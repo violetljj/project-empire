@@ -17,7 +17,9 @@ pub(super) struct Pointer {
     cursor: Option<Vec2>,
     left_down: Option<Vec2>,
     left_up: Option<Vec2>,
+    right_down: Option<Vec2>,
     right_up: Option<Vec2>,
+    pub(super) interrupted: bool,
 }
 
 impl Pointer {
@@ -30,7 +32,9 @@ impl Pointer {
     ) {
         self.left_down = None;
         self.left_up = None;
+        self.right_down = None;
         self.right_up = None;
+        self.interrupted = false;
         for event in events {
             match event {
                 WindowEvent::CursorMoved(e) if Some(e.window) == window => {
@@ -39,13 +43,15 @@ impl Pointer {
                 WindowEvent::CursorLeft(e) if Some(e.window) == window => self.cursor = None,
                 WindowEvent::WindowFocused(e) if Some(e.window) == window && !e.focused => {
                     self.clear();
+                    self.interrupted = true;
                 }
                 WindowEvent::MouseButtonInput(e)
-                    if Some(e.window) == window
-                        && e.button == MouseButton::Right
-                        && e.state == ButtonState::Released =>
+                    if Some(e.window) == window && e.button == MouseButton::Right =>
                 {
-                    self.right_up = self.cursor;
+                    match e.state {
+                        ButtonState::Pressed => self.right_down = self.cursor,
+                        ButtonState::Released => self.right_up = self.cursor,
+                    }
                 }
                 WindowEvent::MouseButtonInput(e)
                     if Some(e.window) == window && e.button == MouseButton::Left =>
@@ -101,6 +107,7 @@ struct RightPress {
     moved: bool,
     attack: bool,
     line_members: Vec<u32>,
+    selection: Vec<u32>,
 }
 
 pub(super) fn handle(
@@ -145,12 +152,30 @@ pub(super) fn handle(
     }
 
     if buttons.just_pressed(MouseButton::Right) {
-        begin_right(input, selection, view, screen, ground, target);
+        let start = input.pointer.right_down.unwrap_or(screen);
+        if !view.projection.viewport.contains(start) {
+            input.capture_pointer();
+            return;
+        }
+        let initial = if start == screen {
+            target
+        } else {
+            view.ray(start)
+                .and_then(|ray| input.pick_grid.pick(ray, view.sample.alpha, &view.frame))
+                .map(|h| h.target)
+        };
+        begin_right(input, selection, view, start, view.ground(start), initial);
         input.pointer.primary = None;
         input.marquee = None;
     }
     if input.pointer.right.is_some() {
-        right_release(input, selection, view, host, buttons, screen, ground);
+        let end = input.pointer.right_up.unwrap_or(screen);
+        let to = if end == screen {
+            ground
+        } else {
+            view.ground(end)
+        };
+        right_release(input, selection, view, host, buttons, end, to);
         if input
             .pointer
             .right
@@ -160,6 +185,15 @@ pub(super) fn handle(
             input.cursor = BattlefieldCursor::Pan;
             return;
         }
+    } else if input.target_order == TargetOrder::DeployLine {
+        let click = buttons.just_pressed(MouseButton::Left);
+        let at = input.pointer.left_down.filter(|_| click).unwrap_or(screen);
+        let point = if at == screen {
+            ground
+        } else {
+            view.ground(at)
+        };
+        super::line_input::place(input, selection, view, host, point, click);
     } else {
         primary(input, selection, view, host, buttons, screen, ground);
     }
@@ -201,8 +235,17 @@ fn primary(
     let frame = &view.frame;
     let shift = view.modifiers.shift;
     if buttons.just_pressed(MouseButton::Left) {
+        let start = input.pointer.left_down.unwrap_or(screen);
+        if !view.projection.viewport.contains(start) {
+            return;
+        }
+        let start_ground = if start == screen {
+            ground
+        } else {
+            view.ground(start)
+        };
         if input.placement.request.is_some() && frame.can_submit() {
-            if let Some(point) = ground {
+            if let Some(point) = start_ground {
                 input.placement.begin(frame, point);
             }
             input.pointer.primary = Some(Primary::Placement);
@@ -211,13 +254,16 @@ fn primary(
             let commands = target_orders(
                 frame,
                 &selected,
-                input.hovered.and_then(|id| frame.by_id(id)),
-                ground.map(milli),
+                pick_at(input, view, start, screen).and_then(|id| frame.by_id(id)),
+                start_ground.map(milli),
                 input.target_order,
                 shift,
                 &input.patrol,
             );
             let successful = !commands.is_empty();
+            if !successful {
+                input.feedback.signal("invalid", 0);
+            }
             if input.target_order == TargetOrder::Patrol {
                 input.submit_orders(host, commands, super::OrderEchoMode::Patrol);
             } else {
@@ -232,10 +278,6 @@ fn primary(
                 input.cancel_order();
             }
         } else {
-            let start = input.pointer.left_down.unwrap_or(screen);
-            if !view.projection.viewport.contains(start) {
-                return;
-            }
             input.pointer.primary = Some(Primary::Select {
                 start,
                 hit: pick_at(input, view, start, screen),
@@ -251,8 +293,10 @@ fn primary(
     }
     if buttons.just_released(MouseButton::Left) {
         match input.pointer.primary.take() {
-            Some(Primary::Placement) if frame.can_submit() => {
-                input.placement.update(frame, ground, shift);
+            Some(Primary::Placement)
+                if frame.can_submit() && view.projection.viewport.contains(end) =>
+            {
+                input.placement.update(frame, view.ground(end), shift);
                 let selected: Vec<_> = selection.actors(frame).collect();
                 let line = input
                     .pending_build()
@@ -265,7 +309,10 @@ fn primary(
                         .wall_crews
                         .replace_from(&orders, frame.view.tick, shift);
                     for command in orders {
-                        let _ = host.submit(command);
+                        if host.submit(command).is_err() {
+                            input.feedback.signal("host_stopped", 0);
+                            break;
+                        }
                     }
                 } else {
                     input.submit(host, orders);
@@ -318,7 +365,13 @@ fn pick_at(
     } else {
         view.ray(point)
             .and_then(|ray| input.pick_grid.pick(ray, view.sample.alpha, &view.frame))
-            .map(|hit| hit.selection)
+            .map(|hit| {
+                if input.target_order == TargetOrder::Context {
+                    hit.selection
+                } else {
+                    hit.target
+                }
+            })
     }
 }
 
@@ -360,6 +413,7 @@ fn begin_right(
         moved: false,
         attack,
         line_members,
+        selection: selection.ids.iter().copied().collect(),
     });
 }
 
@@ -379,7 +433,32 @@ fn right_release(
     if !release && !buttons.pressed(MouseButton::Right) {
         return;
     }
-    press.moved |= press.start.distance_squared(screen) >= 36.0;
+    // Never redirect a held order to a newly selected company. A casualty
+    // while dragging simply leaves that soldier out of the final list.
+    if selection
+        .ids
+        .iter()
+        .any(|id| press.selection.binary_search(id).is_err())
+        || press.selection.iter().any(|&id| {
+            !selection.ids.contains(&id) && view.frame.by_id(id).is_some_and(|actor| actor.live())
+        })
+    {
+        input.feedback.signal("changed", 0);
+        return;
+    }
+    if release && !view.projection.viewport.contains(screen) {
+        return;
+    }
+    // A few pixels of click jitter are not an instruction to reform a
+    // company. At close zoom require an actual viable line or clear drag.
+    let delta = press.start.distance_squared(screen);
+    press.moved |= delta >= 36.
+        && (press.line_members.is_empty()
+            || delta >= 144.
+            || press
+                .ground
+                .zip(ground)
+                .is_some_and(|(a, b)| FormationLine::from_drag(&view.frame, a, b).is_some()));
     if !press.moved && release {
         if press.attack {
             input.cancel_order();
@@ -388,6 +467,13 @@ fn right_release(
             return;
         }
         let selected: Vec<_> = selection.actors(&view.frame).collect();
+        if press
+            .hit
+            .is_some_and(|id| view.frame.by_id(id).is_none_or(|a| !a.live()))
+        {
+            input.feedback.signal("lost", 0);
+            return;
+        }
         let orders = context_orders(
             &view.frame,
             &selected,
@@ -395,6 +481,9 @@ fn right_release(
             press.ground.map(milli),
             press.shift,
         );
+        if orders.is_empty() && !selected.is_empty() {
+            input.feedback.signal("invalid", 0);
+        }
         input.submit(host, orders);
     } else if press.moved {
         if press.line_members.is_empty() {
@@ -405,22 +494,24 @@ fn right_release(
             .and_then(|(start, end)| FormationLine::from_drag(&view.frame, start, end))
         {
             if release && view.frame.can_submit() {
-                let ids = std::mem::take(&mut press.line_members);
+                let mut ids = std::mem::take(&mut press.line_members);
+                ids.retain(|id| selection.ids.contains(id));
+                if ids.is_empty() {
+                    input.feedback.signal("lost", 0);
+                    return;
+                }
                 input.submit(
                     host,
-                    vec![line.order(
-                        view.frame.local_id(),
-                        ids,
-                        press.attack,
-                        view.modifiers.shift,
-                    )],
+                    vec![line.order(view.frame.local_id(), ids, press.attack, press.shift)],
                 );
-                if press.attack && !view.modifiers.shift {
+                if press.attack && !press.shift {
                     input.cancel_order();
                 }
             } else if !release {
                 input.formation_line = Some(line.endpoints());
             }
+        } else if release {
+            input.feedback.signal("short_line", 0);
         }
     }
     if !release {

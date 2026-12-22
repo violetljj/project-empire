@@ -1,6 +1,7 @@
 //! Starts skirmishes and LAN matches requested by the in-window lobby.
 mod lan;
 mod opening;
+pub(super) use opening::prepare_direct;
 use std::{
     borrow::Cow,
     env, fs,
@@ -25,6 +26,8 @@ use empire_host::{
 };
 use empire_render::opening::OpeningFrame;
 use serde_json::{Value, json};
+
+const SOLO_RETURN: &str = "EMPIRE_SOLO_RETURN";
 
 const DIRECT_LAUNCH: &[&str] = &[
     "EMPIRE_MAP_SKELETON",
@@ -73,13 +76,18 @@ pub(super) fn return_to_lobby(
     host: Option<Res<super::HostRuntime>>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    if !host.is_some_and(|host| host.take_lobby_request()) {
-        return;
-    }
+    let Some(destination) = host.and_then(|host| host.take_next_session()) else { return };
     // A new client starts at the in-window lobby with fresh renderer, HUD and input state.
     // Keep the end screen available if Windows cannot start it.
+    let chained_probe = probe_profile().is_some()
+        && env::var("EMPIRE_PROBE_CHAIN").as_deref() == Ok("1");
     let launch = env::current_exe().and_then(|exe| {
         let mut command = Command::new(exe);
+        // One-shot hand-off to the next process, not a setting or a save slot.
+        command.env_remove(SOLO_RETURN);
+        if !matches!(destination, empire_host::runtime::NextSession::Lobby) {
+            command.env(SOLO_RETURN, serde_json::to_string(&destination).map_err(io::Error::other)?);
+        }
         for key in DIRECT_LAUNCH.iter().copied().chain([
             "EMPIRE_WINDOW_BACKGROUND",
             "EMPIRE_OBSERVE",
@@ -91,10 +99,21 @@ pub(super) fn return_to_lobby(
         ]) {
             command.env_remove(key);
         }
+        if chained_probe {
+            // Exercise the real hand-off in an isolated, background-only QA
+            // session. Never let a child take foreground from another app.
+            command
+                .env("EMPIRE_WINDOW_BACKGROUND", "1")
+                .env("EMPIRE_AI", "off")
+                .env("EMPIRE_MATCH_PROBE", "1");
+        }
         command.creation_flags(0x0800_0000).spawn()
     });
     match launch {
-        Ok(_) => {
+        Ok(child) => {
+            if chained_probe {
+                println!("EMPIRE_HANDOFF parent={} child={}", std::process::id(), child.id());
+            }
             exit.write(AppExit::Success);
         }
         Err(error) => error!("无法返回地图大厅：{error}"),
@@ -121,6 +140,22 @@ pub(super) fn install(app: &mut App) -> io::Result<()> {
     app.insert_non_send(lan)
         .init_resource::<LobbyMailbox>()
         .insert_resource(LobbyCatalog(data));
+    if let Ok(value) = env::var(SOLO_RETURN) {
+        use empire_host::runtime::NextSession;
+        match serde_json::from_str(&value) {
+            Ok(NextSession::Rematch(spec)) => {
+                app.insert_resource(LobbyChoice(json!({
+                    "action": "skirmish", "settings": spec.settings,
+                    "rematch": true, "reversed": spec.reversed,
+                })));
+            }
+            Ok(NextSession::Chapter(id)) => {
+                // The same authored catalogue lookup as choosing in the lobby.
+                app.insert_resource(LobbyChoice(json!({"action": "challenge", "id": id})));
+            }
+            _ => {}
+        }
+    }
     // Publish before Update, like loading a save. Otherwise PostUpdate can paint
     // the new town while terrain still has the lobby's 1×1 placeholder texture.
     opening::install(app);
@@ -154,6 +189,27 @@ fn receive_choice(
                 return;
             }
             Some("lan") => lan.request(choice["request"].take(), &mut mailbox),
+            Some("challenge") => {
+                if lan.active() {
+                    mailbox.start_error("请先离开联机房间。");
+                    continue;
+                }
+                match empire_host::scenarios::spawn_challenge(
+                    choice["id"].as_str().unwrap_or(""),
+                    super::REGISTRY,
+                    settings.speed,
+                    frame.is_some() || settings.paused,
+                ) {
+                    Ok(session) => {
+                        opening::enter(&mut commands, session, frame.is_some(), !settings.paused);
+                        return;
+                    }
+                    Err(error) => {
+                        error!("无法开始短局挑战：{error}");
+                        mailbox.start_error("未能开始挑战，请重新选择篇章。");
+                    }
+                }
+            }
             Some("skirmish") => {
                 if lan.active() {
                     mailbox.start_error("请先离开联机房间。");
@@ -168,6 +224,11 @@ fn receive_choice(
                 let result = serde_json::from_value::<SkeletonMatch>(choice["settings"].clone())
                     .map_err(io::Error::other)
                     .and_then(|parameters| {
+                        if choice["rematch"] == true && choice["reversed"] == true {
+                            return skeleton_match::spawn_reversed(
+                                super::REGISTRY, &self::catalog()?, &parameters, initial.speed, initial.paused,
+                            );
+                        }
                         super::spawn_skeleton(&mut commands, &initial, parameters)
                     });
                 match result {
@@ -176,7 +237,8 @@ fn receive_choice(
                         // temporary; never replace the player's custom skirmish settings.
                         if choice["guided"] == true {
                             commands.insert_resource(empire_hud::GuidedOpening);
-                        } else if let Err(error) = save_selection(&catalog.0, &choice["settings"]) {
+                        } else if choice["rematch"] != true
+                            && let Err(error) = save_selection(&catalog.0, &choice["settings"]) {
                             warn!("对局已开始，但未能保存遭遇战设置：{error}");
                         }
                         opening::enter(&mut commands, session, frame.is_some(), !settings.paused);
@@ -252,6 +314,7 @@ fn save_selection(catalog: &Value, selection: &Value) -> io::Result<()> {
         "competitive": selection["competitive"],
         "civs": list("civs", slots, "random"),
         "difficulties": list("difficulties", slots - 1, "standard"),
+        "personas": list("personas", slots - 1, "native"),
     });
     fs::create_dir_all(path.parent().expect("settings path has a parent"))?;
     FileSaves::write(
@@ -283,7 +346,8 @@ fn picker_data(catalog: &[u8]) -> io::Result<Value> {
         warn!("未能恢复上次的遭遇战设置：{error}");
         Value::Null
     });
-    Ok(json!({ "maps": maps, "civilizations": civilizations, "saved": saved }))
+    let challenges = empire_host::scenarios::challenge_catalog()?;
+    Ok(json!({ "maps": maps, "civilizations": civilizations, "saved": saved, "challenges": challenges }))
 }
 
 fn choose_lan(launch: Value, cancelled: &AtomicBool) -> io::Result<Option<super::Session>> {

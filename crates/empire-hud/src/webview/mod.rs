@@ -9,6 +9,7 @@ mod native;
 mod outgoing;
 mod pointer;
 mod reload;
+mod support;
 mod research;
 mod stress;
 
@@ -66,6 +67,11 @@ pub(super) fn install(app: &mut App) {
 
 #[derive(Resource, Default)]
 struct HudTelemetry {
+    holding_field: bool,
+    // A new host frame can arrive after this frame's platform map pull.
+    // Carry the input lock through the next PreUpdate until the renderer
+    // can take over in Update.
+    pending_field: bool,
     /// The page's current hit regions; state pushes start once it has published them.
     regions: Vec<Rect>,
     hit_region: Option<[Rect; 3]>,
@@ -96,7 +102,17 @@ struct Preferences<'w> {
 fn apply_display(
     settings: Res<PlayerSettings>,
     mut window: Query<&mut Window, With<PrimaryWindow>>,
+    mappings: Option<ResMut<empire_input::BattlefieldBindings>>,
 ) {
+    if let Some(mut mappings) = mappings {
+        mappings.set_camera_controls(settings.camera_speed, settings.edge_pan);
+        mappings.reset_shortcuts();
+        for (action, code) in settings.shortcuts() {
+            if !mappings.set_shortcut(action,code) {
+                warn!("unavailable shortcut: {action} -> {code}");
+            }
+        }
+    }
     let Ok(mut window) = window.single_mut() else {
         return;
     };
@@ -114,11 +130,25 @@ fn apply_display(
 #[derive(SystemParam)]
 struct Battlefield<'w> {
     guided: Option<Res<'w, crate::GuidedOpening>>,
+    displayed_map: Option<Res<'w, empire_client_core::BattlefieldMap>>,
+    reloading: Option<Res<'w, empire_client_core::ReloadCurtain>>,
     host: Option<Res<'w, HostRuntime>>,
     presentation: Option<Res<'w, InputPresentation>>,
+    locator: Option<ResMut<'w, empire_client_core::presentation::MapLocator>>,
     context: Option<Res<'w, BattlefieldContext>>,
     input: Option<ResMut<'w, BattlefieldInput>>,
     focus: Option<ResMut<'w, BattlefieldFocus>>,
+}
+
+impl HudTelemetry {
+    fn cover_for_restore(&mut self, active: &Active) -> bool {
+        if !self.holding_field {
+            self.holding_field = active
+                .push(r#"{"type":"first_frame","waiting":true,"restore":true}"#)
+                .is_ok();
+        }
+        self.holding_field
+    }
 }
 
 impl Battlefield<'_> {
@@ -177,9 +207,12 @@ fn pump(
 ) {
     // A live host under the map painting is warming up, not accepting orders.
     let want_lobby = lobby.is_some();
+    let pending = std::mem::take(&mut telemetry.pending_field);
+    let reloading = !want_lobby && (field.reloading.is_some() || pending);
     let mut deploying = want_lobby && field.host.as_ref().is_some_and(|host| host.is_added());
     if let Some(focus) = field.focus.as_deref_mut() {
-        focus.keyboard = mailbox.is_some();
+        focus.application_active = None;
+        focus.keyboard = mailbox.is_some() || reloading;
         focus.pointer = false;
         focus.cursor_pixels = None;
     }
@@ -226,6 +259,13 @@ fn pump(
     let Overlay::Active(active) = &mut *overlay else {
         return;
     };
+    let application_active = active.pointer.take_application_active();
+    if let Some(focus) = field.focus.as_deref_mut() {
+        focus.application_active = Some(application_active);
+    }
+    if !application_active {
+        *cancellations = CancelGate::default();
+    }
     active.keeper.beat();
     if active.lobby() != want_lobby {
         *lobby_ready = false;
@@ -264,8 +304,34 @@ fn pump(
         let _ = active.push(r#"{"type":"field"}"#);
     }
     telemetry.hud_left_presses = active.pointer.left_presses();
+    let holding = !want_lobby && (mailbox.is_some() || reloading);
+    let covered = reloading || (holding && mailbox.as_ref().is_some_and(|m| !m.terrain_ready));
+    // Unlike startup, a restore reuses the page; no Ready message will arrive.
+    if reloading {
+        telemetry.cover_for_restore(active);
+    } else if !covered && telemetry.holding_field {
+        telemetry.holding_field = active
+            .push(r#"{"type":"first_frame","waiting":false}"#)
+            .is_err();
+    }
     let mut card = None;
     while let Some(message) = active.receive() {
+        // A focus change may cross both the native input queue and the
+        // WebView message queue. Keep acknowledgements and UI state alive.
+        if !application_active && matches!(&message,
+            HudMessage::Command(_) | HudMessage::Narrow(_) | HudMessage::PickCrisis(_) | HudMessage::Jump(..) |
+            HudMessage::Order(..) | HudMessage::TeamSignal(_) | HudMessage::EndCoRule) {
+            continue;
+        }
+        // A replay's seek repositions the camera after archive_loaded, and
+        // the archive closes its modal. Neither gives orders to the old map.
+        let restore_notice = reloading && matches!(&message,
+            HudMessage::Jump(..) | HudMessage::Modal(false) | HudMessage::Editing(false));
+        if holding && !restore_notice && !matches!(&message, HudMessage::Ready | HudMessage::FieldReady |
+            HudMessage::Regions{..} | HudMessage::Probe(_) | HudMessage::ResearchIndex |
+            HudMessage::Crashed) {
+            continue;
+        }
         match message {
             HudMessage::ResearchIndex => {
                 if !active.lobby()
@@ -291,6 +357,12 @@ fn pump(
                 telemetry.regions = rects;
             }
             HudMessage::Probe(probe) => {
+                if probe["kind"] == "fieldUi" {
+                    if empire_client_core::support::probe_ui() {
+                        println!("EMPIRE_UI_FRAME {probe}");
+                    }
+                    continue;
+                }
                 if let Some(probes) = probes.as_deref_mut() {
                     probes.0.push(probe);
                 }
@@ -325,6 +397,9 @@ fn pump(
                 if empire_host::hud::apply_match_action(&request, host).is_some() {
                     continue;
                 }
+                if !application_active {
+                    continue;
+                }
                 let view = host.sample_view();
                 if card
                     .as_ref()
@@ -353,6 +428,17 @@ fn pump(
                 let _ = active.show_lobby(active.lobby());
             }
             HudMessage::Ready => {
+                if empire_client_core::support::probe_ui() {
+                    let _ = active.push(r#"{"type":"probe_ui"}"#);
+                }
+                if holding {
+                    let wire = if covered {
+                        r#"{"type":"first_frame","waiting":true}"#
+                    } else {
+                        r#"{"type":"first_frame","waiting":false}"#
+                    };
+                    telemetry.holding_field = active.push(wire).is_err() || covered;
+                }
                 // A fresh page has no sheet open; it reports its own when one opens.
                 if let Some(focus) = field.focus.as_deref_mut() {
                     focus.modal = false;
@@ -384,13 +470,22 @@ fn pump(
                 }
             }
             HudMessage::FieldReady => {
-                if !want_lobby && let Some(messages) = mailbox.as_deref_mut() {
+                if !want_lobby && !covered && let Some(messages) = mailbox.as_deref_mut() {
                     messages.battlefield_ready = true;
                 }
             }
             HudMessage::Lobby(choice) => {
                 if want_lobby && field.host.is_none() && let Some(messages) = mailbox.as_deref_mut() {
                     messages.submit(LobbyChoice(choice));
+                }
+            }
+            HudMessage::Diagnostics => {
+                if !active.lobby() && let Some(host) = field.host.as_deref() {
+                    let (generation, view) = host.sample_with_generation();
+                    let echo = field.presentation.as_deref().and_then(|p| p.order_echoes().last());
+                    let info = support::preview(&view.current, echo, prefs.graphics.as_deref(), prefs.settings.as_deref(),
+                        host.lan_revision().is_some(), host.recent_submission(generation));
+                    let _ = active.push(&info);
                 }
             }
             HudMessage::Graphics(quality) => {
@@ -402,6 +497,7 @@ fn pump(
                     *current = quality;
                     if let Err(error) = quality.save() {
                         warn!(target: "empire_client::hud::webview", "graphics setting not saved: {error}");
+                        let _ = active.push(r#"{"type":"ui","action":"settings_not_saved"}"#);
                     }
                 }
             }
@@ -412,8 +508,13 @@ fn pump(
                         *current = next;
                         if let Err(error) = next.save() {
                             warn!(target: "empire_client::hud::webview", "player settings not saved: {error}");
+                            let _ = active.push(r#"{"type":"ui","action":"settings_not_saved"}"#);
                         }
                     }
+                    // Also echo refused edits, so even a stale page shows the actual bindings.
+                    let mut wire = current.to_json();
+                    wire["type"] = "settings".into();
+                    let _ = active.push(&wire.to_string());
                 }
             }
             HudMessage::Narrow(anchor) => {
@@ -421,9 +522,17 @@ fn pump(
                     input.narrow_selection(anchor);
                 }
             }
-            HudMessage::Jump(x, y) => {
+            HudMessage::PickCrisis(regiment) => {
+                if let Some(input) = field.input.as_deref_mut() {
+                    input.pick_crisis(regiment);
+                }
+            }
+            HudMessage::Jump(x, y, pan) => {
                 if let Some(input) = field.input.as_deref_mut() {
                     input.focus_on(Vec3::new(x, 0.0, y));
+                    if let Some(locator) = field.locator.as_deref_mut() {
+                        locator.0 = (!pan).then_some(Vec2::new(x, y));
+                    }
                 }
             }
             HudMessage::Order(x, y, queued) => {
@@ -434,6 +543,28 @@ fn pump(
             HudMessage::Menu(action) => {
                 if let Some(host) = field.host.as_deref() {
                     empire_host::hud::apply_menu_action(action, host);
+                }
+            }
+            HudMessage::Review(action) => {
+                if let Some(host) = field.host.as_deref() {
+                    let _ = host.review_action(action);
+                }
+            }
+            HudMessage::TeamSignal(signal) => {
+                if let Some(host) = field.host.as_deref() {
+                    let selected = field.presentation.as_deref().map_or(&[][..], |p| p.selected_ids());
+                    let signal = signal.for_selection(&host.sample_view().current, selected);
+                    let _ = host.send_team_signal(signal);
+                }
+            }
+            HudMessage::EndCoRule => {
+                if let Some(host) = field.host.as_deref() {
+                    let _ = host.end_co_rule();
+                }
+            }
+            HudMessage::NetworkPaint(confirmed) => {
+                if let Some(host) = field.host.as_deref() {
+                    host.lan_hud_painted(confirmed);
                 }
             }
             HudMessage::Command(command) => {
@@ -481,5 +612,6 @@ fn pump(
 
 fn disable(overlay: &mut Overlay, error: &windows::core::Error) {
     warn!(target: "empire_client::hud::webview", "WebView2 HUD unavailable: {error}");
+    support::unavailable();
     *overlay = Overlay::Disabled;
 }

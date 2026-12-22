@@ -366,7 +366,9 @@ impl Active {
             return Ok(());
         }
         let scale = scale_override().unwrap_or_else(|| monitor_scale.max(f64::from(height) / HUD_CANVAS_HEIGHT));
-        if (scale - self.scale).abs() > 0.01 {
+        let rescaled = (scale - self.scale).abs() > 0.01;
+        let mounted = self.scale > 0.0;
+        if rescaled {
             unsafe {
                 self.controller.0.cast::<ICoreWebView2Controller3>()?.SetRasterizationScale(scale)?;
             }
@@ -382,6 +384,12 @@ impl Active {
                 self.controller.0.SetBounds(bounds)?;
             }
             self.bounds = bounds;
+        }
+        // Changing monitor and physical size together can leave the logical
+        // viewport unchanged. No CSS resize event is guaranteed in that case.
+        // A page still navigating publishes the new ratio when it mounts.
+        if rescaled && mounted {
+            let _ = self.push(&format!(r#"{{"type":"display_scale","ratio":{scale}}}"#));
         }
         Ok(())
     }

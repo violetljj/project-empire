@@ -17,6 +17,12 @@ impl PageWatch {
             return false;
         }
         self.checked = Some(now);
+        // A foreground edit must not reset a probe's in-flight modal or
+        // confirmation between two physical clicks. Ordinary debug sessions
+        // retain live editing; a new QA launch still reads the latest HUD.
+        if empire_client_core::support::probe_ui() {
+            return false;
+        }
         let newest = std::fs::read_dir(super::native::page_folder())
             .into_iter()
             .flatten()

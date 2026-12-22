@@ -12,6 +12,11 @@ pub struct InputPresentationReady;
 #[derive(Message)]
 pub struct HudAudioCue(pub String);
 
+/// A fixed location requested by a HUD button. Panning the minimap
+/// cancels it. It is neither an order acknowledgement nor an ally ping.
+#[derive(Resource, Default)]
+pub struct MapLocator(pub Option<Vec2>);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OrderEchoKind {
     Move,
@@ -44,6 +49,13 @@ pub struct InputPresentation {
 }
 
 impl InputPresentation {
+    /// Discard both visible orders and local echoes still waiting to be
+    /// published. An entity ID can refer to a different unit after a load.
+    pub fn reset_for_load(&mut self, host: &HostRuntime) {
+        let _ = host.take_order_echoes();
+        *self = Self::default();
+    }
+
     /// Entity IDs in ascending order.
     pub fn selected_ids(&self) -> &[u32] {
         &self.selected_ids

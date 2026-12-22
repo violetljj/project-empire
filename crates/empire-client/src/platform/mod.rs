@@ -2,12 +2,13 @@
 use bevy::prelude::*;
 
 mod asset_watch;
+mod presentation;
 pub(crate) use asset_watch::asset_plugin;
 
 mod saves;
 pub(crate) use saves::data_directory;
 
-#[cfg(all(windows, debug_assertions, feature = "webview2-hud"))]
+#[cfg(all(windows, feature = "webview2-hud"))]
 mod background;
 #[cfg(all(windows, debug_assertions, feature = "webview2-hud"))]
 mod input_probe;
@@ -15,20 +16,22 @@ mod input_probe;
 mod ready;
 
 pub struct PlatformPlugin;
+pub(crate) mod support;
 
 impl Plugin for PlatformPlugin {
     fn build(&self, app: &mut App) {
+        presentation::install(app);
         app.add_systems(PreUpdate, saves::update)
             .add_systems(PostUpdate, saves::route_shortcuts);
         let fps_probe = std::env::var("EMPIRE_PROBE_FPS").as_deref() == Ok("1");
-        #[cfg(all(windows, debug_assertions, feature = "webview2-hud"))]
-        {
-            if std::env::var("EMPIRE_WINDOW_BACKGROUND").as_deref() == Ok("1") {
-                background::install(app);
-                input_probe::install(app);
-            }
-            ready::install(app, fps_probe);
+        #[cfg(all(windows, feature = "webview2-hud"))]
+        if empire_client_core::support::probe_window() {
+            background::install(app);
+            #[cfg(debug_assertions)]
+            input_probe::install(app);
         }
+        #[cfg(all(windows, debug_assertions, feature = "webview2-hud"))]
+        ready::install(app, fps_probe);
         if fps_probe && let Some(assets) = app.world().get_resource::<AssetServer>() {
             info!(
                 "EMPIRE_ASSET_WATCH active={} requested={:?}",

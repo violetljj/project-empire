@@ -1,7 +1,10 @@
 //! Native battlefield input reads the host's last published view and submits standard commands.
 mod cursor;
+mod field;
 mod hotkeys;
+mod interrupt;
 mod keyboard;
+mod line_input;
 mod pointer;
 mod presentation;
 mod zoom;
@@ -37,6 +40,7 @@ use empire_host::{runner::WorldView, view::ViewSample};
 
 pub use empire_client_core::{InputPresentation, InputPresentationReady, OrderEcho, OrderEchoKind};
 pub use empire_host::input::{BattlefieldCursor, BuildPreview, TargetOrder};
+pub use field::{FieldContext, Receipt};
 pub use hotkeys::{BattlefieldBindings, BattlefieldUiShortcut};
 use pointer::Pointer;
 
@@ -109,6 +113,9 @@ impl Plugin for InputPlugin {
 /// WebView sets these flags on focus transitions and when its UI consumes pointer input.
 #[derive(Default, Resource)]
 pub struct BattlefieldFocus {
+    /// Some platforms transfer focus to a child HUD window for a click.
+    /// Distinguish that handoff from leaving the game altogether.
+    pub application_active: Option<bool>,
     pub keyboard: bool,
     pub pointer: bool,
     /// A sheet (menu, help, archive) covers the battlefield: only dismissal shortcuts get through.
@@ -132,7 +139,9 @@ pub struct BattlefieldCamera;
 enum OverlayRequest {
     Idle(IdleSelection),
     Narrow(u32),
+    PickCrisis(i32),
     Move(Vec2, Option<bool>),
+    Patrol,
 }
 
 #[derive(Default, Resource)]
@@ -146,11 +155,15 @@ pub struct BattlefieldInput {
     pointer: Pointer,
     pick_grid: PickGrid,
     sample_identity: Option<(Weak<WorldView>, Weak<WorldView>, u32)>,
+    load_generation: u64,
+    awaiting_home: bool,
     patrol: BTreeSet<u32>,
+    line_anchor: Option<line_input::Anchor>,
     wall_crews: WallCrews,
     camera_motion: CameraMotion,
     overlay_requests: VecDeque<OverlayRequest>,
     pending_removal: PendingRemoval,
+    feedback: field::Feedback,
 }
 
 impl BattlefieldInput {
@@ -173,6 +186,9 @@ impl BattlefieldInput {
 
     pub fn start_targeting(&mut self, target: impl Into<HudTarget>) {
         match target.into() {
+            HudTarget::Order(TargetOrder::Patrol) => {
+                self.overlay_requests.push_back(OverlayRequest::Patrol);
+            }
             HudTarget::Order(mode) => {
                 self.cancel_order();
                 self.target_order = mode;
@@ -211,6 +227,13 @@ impl BattlefieldInput {
             .push_back(OverlayRequest::Narrow(anchor));
     }
 
+    /// A distress call selects only the live company named on the button.
+    /// Membership and eligibility are checked again on the input frame.
+    pub fn pick_crisis(&mut self, regiment: i32) {
+        self.overlay_requests
+            .push_back(OverlayRequest::PickCrisis(regiment));
+    }
+
     pub fn pending_build(&self) -> Option<&str> {
         self.placement.request.as_ref().map(BuildRequest::def_id)
     }
@@ -225,6 +248,8 @@ impl BattlefieldInput {
         self.placement.cancel();
         self.target_order = TargetOrder::Context;
         self.patrol.clear();
+        self.line_anchor = None;
+        self.formation_line = None;
         had_order
     }
 
@@ -242,12 +267,18 @@ impl BattlefieldInput {
         self.submit_orders(host, commands, OrderEchoMode::Command);
     }
 
+    /// Stops and other direct actions from the command card supersede the
+    /// same movement watches and wall crews as their keyboard equivalents.
+    pub fn submit_from_hud(&mut self, host: &HostRuntime, commands: &[SimCommand]) -> bool {
+        self.submit_orders(host, commands.iter().cloned(), OrderEchoMode::Command)
+    }
+
     fn submit_orders(
         &mut self,
         host: &HostRuntime,
-        commands: Vec<SimCommand>,
+        commands: impl IntoIterator<Item = SimCommand>,
         mode: OrderEchoMode,
-    ) {
+    ) -> bool {
         for (index, command) in commands.into_iter().enumerate() {
             self.wall_crews.cancel_for_command(&command);
             // Patrol is a player-selected outbound destination and an automatically queued return.
@@ -256,8 +287,15 @@ impl BattlefieldInput {
             } else {
                 mode
             };
-            let _ = host.submit_with_echo(command, echo);
+            if echo != OrderEchoMode::FollowUp {
+                self.feedback.send(&host.sample_view().current, &command);
+            }
+            if host.submit_with_echo(command, echo).is_err() {
+                self.feedback.signal("host_stopped", 0);
+                return false;
+            }
         }
+        true
     }
 }
 
@@ -265,6 +303,8 @@ impl BattlefieldInput {
 struct CameraMotion {
     camera: Option<Entity>,
     focus: Option<Vec3>,
+    previous: Option<Vec3>,
+    restored: bool,
     translate: Vec3,
     zoom: zoom::Zoom,
 }
@@ -285,6 +325,7 @@ struct BattlefieldState<'w> {
     context: Res<'w, BattlefieldContext>,
     input: ResMut<'w, BattlefieldInput>,
     selection: ResMut<'w, Selection>,
+    presentation: ResMut<'w, InputPresentation>,
     ui: MessageWriter<'w, BattlefieldUiShortcut>,
 }
 
@@ -308,12 +349,20 @@ fn read_battlefield(
     cameras: Cameras,
     mut wheel: MessageReader<MouseWheel>,
     mut events: MessageReader<WindowEvent>,
+    mut barrier: Local<interrupt::Barrier>,
 ) {
     let primary = windows.single().ok();
-    state
-        .input
-        .pointer
-        .read_edges(primary.map(|(id, _)| id), events.read());
+    let window_id = primary.map(|(id, _)| id);
+    state.input.pointer.read_edges(
+        window_id,
+        events
+            .read()
+            .inspect(|e| barrier.observe(e, window_id, &device.keys)),
+    );
+    let native_focus = primary.is_some_and(|(_, w)| w.focused || device.probe_focus.0)
+        && !state.input.pointer.interrupted;
+    let active = device.focus.application_active.unwrap_or(native_focus);
+    let window_focused = active && native_focus;
     let wheel_steps = wheel
         .read()
         .filter(|event| primary.is_some_and(|(window, _)| event.window == window))
@@ -328,6 +377,22 @@ fn read_battlefield(
         state.input.capture_pointer();
         return;
     };
+    // A later tick can also be an entirely different match. Clear the
+    // complete input resource (groups, armed demolition, held drag, HUD
+    // requests and camera inertia) before even taking the new view.
+    let (generation, sample) = host.sample_with_generation();
+    if state.input.load_generation != generation {
+        *state.input = BattlefieldInput {
+            load_generation: generation,
+            awaiting_home: true,
+            ..Default::default()
+        };
+        *state.selection = Selection::default();
+        state.presentation.reset_for_load(host);
+    }
+    if !active {
+        barrier.interrupt(&mut state.input, &mut state.selection, &device.keys);
+    }
     let Some((window_entity, window)) = primary else {
         state.input.capture_pointer();
         return;
@@ -354,9 +419,9 @@ fn read_battlefield(
     let input = &mut *state.input;
     if input.camera_motion.camera != Some(entity) {
         input.camera_motion.zoom = zoom::Zoom::default();
+        input.camera_motion.previous = None;
     }
     input.camera_motion.camera = Some(entity);
-    let sample = host.sample_view();
     let frame = frame::Frame::new(&sample.current, &state.context);
     let new_view = input
         .sample_identity
@@ -387,6 +452,8 @@ fn read_battlefield(
                 input.cancel_order();
                 input.overlay_requests.clear();
                 input.pending_removal.clear();
+                input.camera_motion.previous = None;
+                input.feedback = field::Feedback::default();
             }
             input.sample_identity = Some((
                 Arc::downgrade(&sample.previous),
@@ -394,23 +461,39 @@ fn read_battlefield(
                 sample.current.tick,
             ));
             state.selection.retain_live(&frame);
-            if frame.can_submit() {
+            if active && frame.can_submit() {
                 for command in input.wall_crews.advance(&frame) {
                     let _ = host.submit_with_echo(command, OrderEchoMode::FollowUp);
                 }
             }
         }
     }
+    let keys = barrier.filter(&device.keys);
+    let keyboard = keyboard::Keyboard {
+        keys: &keys,
+        bindings: &device.bindings,
+        dismiss_layer: device.focus.dismiss_layer,
+    };
     let view = InputView {
         sample: &sample,
         projection: &projection,
         frame,
         camera,
         pose,
-        modifiers: hotkeys::pressed_modifiers(&device.keys),
+        modifiers: hotkeys::pressed_modifiers(&keys),
         now: device.time.elapsed_secs_f64(),
     };
-    if view.frame.can_submit() {
+    if input.awaiting_home {
+        input.awaiting_home = false;
+        input.overlay_requests.clear();
+        input.capture_pointer();
+        input.camera_motion.focus = keyboard::town_center(&view);
+        input.camera_motion.restored = input.camera_motion.focus.is_some();
+        input.refresh_field(&state.selection, &view);
+        // Any input edge already in this event batch predates the new map.
+        return;
+    }
+    if active && view.frame.can_submit() {
         while let Some(request) = input.overlay_requests.pop_front() {
             match request {
                 OverlayRequest::Idle(kind) => {
@@ -420,6 +503,19 @@ fn read_battlefield(
                     if state.selection.narrow_to(anchor, &view.frame) {
                         input.cancel_order();
                         input.pending_removal.clear();
+                    }
+                }
+                OverlayRequest::PickCrisis(regiment) => {
+                    input.capture_pointer();
+                    input.cancel_order();
+                    input.pending_removal.clear();
+                    if field::select_crisis(&mut state.selection, &view.frame, regiment) {
+                        input.camera_motion.focus = state.selection.center(view.sample);
+                    } else {
+                        // A following minimap click must not redirect the old
+                        // selection if the alert expired in transit.
+                        input.overlay_requests.clear();
+                        input.feedback.signal("crisis_ended", 0);
                     }
                 }
                 OverlayRequest::Move(tile, queued) => {
@@ -432,20 +528,29 @@ fn read_battlefield(
                         input.submit(host, vec![command]);
                     }
                 }
+                OverlayRequest::Patrol => {
+                    keyboard::dispatch_selection_order(
+                        input,
+                        &state.selection,
+                        &view.frame,
+                        host,
+                        &mut state.ui,
+                        hotkeys::Shortcut::Patrol,
+                    );
+                }
             }
         }
     } else {
         input.overlay_requests.clear();
     }
-    let window_focused = window.focused || device.probe_focus.0;
     if window_focused && !device.focus.keyboard && device.focus.modal {
-        keyboard::handle_modal(&view, &device, &mut state.ui);
+        keyboard::handle_modal(&view, &keyboard, &mut state.ui);
     } else if window_focused && !device.focus.keyboard {
         keyboard::handle(
             input,
             &mut state.selection,
             &view,
-            &device,
+            &keyboard,
             host,
             &mut state.ui,
         );
@@ -454,9 +559,13 @@ fn read_battlefield(
         let keys = if device.focus.keyboard || device.focus.modal {
             Vec2::ZERO
         } else {
-            keyboard::pan_axes(&view, &device)
+            keyboard::pan_axes(&view, &keyboard)
         };
-        let edges = if device.focus.pointer || device.focus.modal {
+        let edges = if device.focus.pointer
+            || device.focus.modal
+            || device.focus.keyboard
+            || !device.bindings.edge_pan
+        {
             Vec2::ZERO
         } else {
             device
@@ -464,13 +573,18 @@ fn read_battlefield(
                 .cursor_pixels
                 .or_else(|| window.physical_cursor_position())
                 .map_or(Vec2::ZERO, |cursor| {
-                    edge_pan_axes(
+                    barrier.edge(
                         cursor,
                         UVec2::new(window.physical_width(), window.physical_height()).as_vec2(),
                     )
                 })
         };
-        pan_camera(input, &view, keys + edges, device.time.delta_secs());
+        pan_camera(
+            input,
+            &view,
+            keys + edges,
+            device.time.delta_secs() * device.bindings.speed,
+        );
     }
     if window_focused && !device.focus.pointer && !device.focus.modal {
         // Use the native release/drag sample for picking, too. Winit's last cursor may
@@ -503,6 +617,16 @@ fn read_battlefield(
     } else {
         input.capture_pointer();
     }
+    if device.focus.modal || device.focus.keyboard || !view.frame.can_submit() {
+        input.pending_removal.clear();
+    }
+    if input
+        .pending_removal
+        .take_dismissal(&state.selection, view.now)
+    {
+        state.ui.write(BattlefieldUiShortcut::DismissRemoval);
+    }
+    input.refresh_field(&state.selection, &view);
 }
 
 fn edge_pan_axes(cursor: Vec2, size: Vec2) -> Vec2 {
@@ -524,7 +648,8 @@ fn pan_camera(input: &mut BattlefieldInput, view: &InputView<'_>, axes: Vec2, dt
         let right = *view.pose.right();
         let pan = Vec3::new(right.x, 0.0, right.z).normalize_or_zero() * axes.x
             - Vec3::new(forward.x, 0.0, forward.z).normalize_or_zero() * axes.y;
-        input.camera_motion.translate += pan.normalize_or_zero() * zoom::pan_speed(view.camera) * dt;
+        input.camera_motion.translate +=
+            pan.normalize_or_zero() * zoom::pan_speed(view.camera) * dt;
     }
 }
 
@@ -601,11 +726,18 @@ fn apply_camera_motion(
         return;
     };
     let offset = if let Some(target) = focus {
-        camera
+        let ray = camera
             .logical_viewport_rect()
             .and_then(|rect| camera.viewport_to_world(pose, rect.center()).ok())
-            .and_then(|ray| picking::plane_hit(view_ray(ray), target.y))
-            .map_or(Vec3::ZERO, |center| target - center)
+            .map(view_ray);
+        let offset = ray
+            .and_then(|ray| picking::plane_hit(ray, target.y))
+            .map_or(Vec3::ZERO, |center| target - center);
+        // Repeatedly framing the same place must not eat the return point.
+        if !std::mem::take(&mut motion.restored) && offset.length_squared() > 0.25 {
+            motion.previous = ray.and_then(|ray| picking::plane_hit(ray, 0.));
+        }
+        offset
     } else {
         Vec3::ZERO
     };

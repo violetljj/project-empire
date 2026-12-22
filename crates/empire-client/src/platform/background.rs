@@ -1,4 +1,4 @@
-//! A debugger-owned window. Winit creates it hidden and unfocused. Its owning UI thread
+//! A test-owned window. Winit creates it hidden and unfocused. Its owning UI thread
 //! installs the no-activation policy before showing it for the first time.
 use std::cell::Cell;
 

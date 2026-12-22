@@ -24,7 +24,14 @@ impl Drop for Relay {
     fn drop(&mut self) {
         // EOF also covers a crash in the game. The connector is stopped by the relay before
         // it exits. Never block Bevy for a network timeout on a cancelled join.
-        drop(self.child.stdin.take());
+        if let Some(mut input) = self.child.stdin.take()
+            && self.ready.get("guestKey").is_some()
+            && !thread::panicking()
+        {
+            // The host relay (not the direct guest helper) knows this is a
+            // deliberate exit. Unwinding, like abrupt loss, sends only EOF.
+            let _ = writeln!(input, "owner-left");
+        }
         let deadline = Instant::now() + Duration::from_secs(3);
         while matches!(self.child.try_wait(), Ok(None)) && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(20));

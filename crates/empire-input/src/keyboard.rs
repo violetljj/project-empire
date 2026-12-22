@@ -7,22 +7,32 @@ use empire_host::input::selection_orders::{
 use empire_client_core::HostRuntime;
 
 use super::{
-    BattlefieldInput, DeviceInput, InputView, Selection, TargetOrder,
+    BattlefieldBindings, BattlefieldInput, InputView, Selection, TargetOrder,
     frame::Frame,
     hotkeys::{BattlefieldUiShortcut as Ui, COMMAND_CARD_KEYS, GROUP_KEYS, Shortcut as S},
     picking::positions,
 };
 
+pub(super) struct Keyboard<'a> {
+    pub keys: &'a ButtonInput<KeyCode>,
+    pub bindings: &'a BattlefieldBindings,
+    pub dismiss_layer: bool,
+}
+
 /// A modal may be dismissed via Esc or the help binding. No gameplay bindings
 /// (including purchases, deletes and camera movement) reach the battlefield.
-pub(super) fn handle_modal(view: &InputView<'_>, device: &DeviceInput<'_>, ui: &mut MessageWriter<Ui>) {
-    for binding in &device.bindings.0 {
+pub(super) fn handle_modal(
+    view: &InputView<'_>,
+    device: &Keyboard<'_>,
+    ui: &mut MessageWriter<Ui>,
+) {
+    for binding in &device.bindings.keys {
         let action = match binding.action {
             S::Cancel => Ui::Menu,
             S::Ui(Ui::Help) => Ui::Help,
             _ => continue,
         };
-        if binding.matches(&device.keys, view.modifiers) {
+        if binding.matches(device.keys, view.modifiers) {
             ui.write(action);
             break;
         }
@@ -33,7 +43,7 @@ pub(super) fn handle(
     input: &mut BattlefieldInput,
     selection: &mut Selection,
     view: &InputView<'_>,
-    device: &DeviceInput<'_>,
+    device: &Keyboard<'_>,
     host: &HostRuntime,
     ui: &mut MessageWriter<Ui>,
 ) {
@@ -47,12 +57,12 @@ pub(super) fn handle(
         }
     }
     let claimed_keys = command_card_keys(input, selection, view, device, host);
-    for binding in &device.bindings.0 {
-        if !binding.matches(&device.keys, modifiers) || claimed_keys.contains(&binding.code) {
+    for binding in &device.bindings.keys {
+        if !binding.matches(device.keys, modifiers) || claimed_keys.contains(&binding.code) {
             continue;
         }
         match binding.action {
-            S::Cancel if device.focus.dismiss_layer => {
+            S::Cancel if device.dismiss_layer => {
                 ui.write(Ui::DismissLayer);
             }
             S::Cancel => {
@@ -66,14 +76,8 @@ pub(super) fn handle(
                 }
             }
             S::FocusSelection => input.camera_motion.focus = selection.center(view.sample),
-            S::FocusTownCenter => {
-                input.camera_motion.focus = positions(view.sample)
-                    .find(|(entity, _)| {
-                        entity.owner_id == frame.local_id()
-                            && frame.entity(entity).def_id == "town_center"
-                    })
-                    .map(|(_, point)| point);
-            }
+            S::ReturnCamera => input.camera_motion.focus = input.camera_motion.previous,
+            S::FocusTownCenter => input.camera_motion.focus = town_center(view),
             S::ZoomIn => input.camera_motion.zoom.request(1.0, None),
             S::ZoomOut => input.camera_motion.zoom.request(-1.0, None),
             S::Rotate => {
@@ -81,12 +85,9 @@ pub(super) fn handle(
             }
             S::Subgroup => {
                 if !input.placement.rotate(frame) {
-                    let models = selection
-                        .actors(frame)
-                        .map(|actor| actor.view.model_index)
-                        .collect::<std::collections::BTreeSet<_>>();
-                    if models.len() >= 2 {
-                        selection.cycle_subgroup(frame);
+                    if selection.cycle_subgroup(frame) {
+                        input.cancel_order();
+                        input.pending_removal.clear();
                     } else {
                         jump_to_attack(input, view, ui);
                     }
@@ -108,6 +109,18 @@ pub(super) fn handle(
     }
 }
 
+pub(super) fn town_center(view: &InputView<'_>) -> Option<Vec3> {
+    let frame = &view.frame;
+    positions(view.sample)
+        .find(|(entity, _)| {
+            let actor = frame.entity(entity);
+            entity.owner_id == frame.local_id()
+                && actor.live()
+                && (actor.def_id == "town_center" || actor.tags("town_center"))
+        })
+        .map(|(_, point)| point)
+}
+
 fn jump_to_attack(input: &mut BattlefieldInput, view: &InputView<'_>, ui: &mut MessageWriter<Ui>) {
     if let Some(at) = &view.frame.view.last_under_attack {
         input.focus_on(Vec3::new(at.x as f32 / 1000.0, 0.0, at.y as f32 / 1000.0));
@@ -119,7 +132,7 @@ fn command_card_keys(
     input: &mut BattlefieldInput,
     selection: &Selection,
     view: &InputView<'_>,
-    device: &DeviceInput<'_>,
+    device: &Keyboard<'_>,
     host: &HostRuntime,
 ) -> Vec<KeyCode> {
     let frame = &view.frame;
@@ -148,10 +161,10 @@ fn command_card_keys(
             continue;
         };
         // A gate being placed owns its rotate shortcut.
-        let rotates_gate = device.bindings.0.iter().any(|binding| {
+        let rotates_gate = device.bindings.keys.iter().any(|binding| {
             binding.code == code
                 && binding.action == S::Rotate
-                && binding.matches(&device.keys, modifiers)
+                && binding.matches(device.keys, modifiers)
         }) && input.placement.rotate(frame);
         if !rotates_gate {
             match action {
@@ -201,7 +214,7 @@ fn command_key(
     }
 }
 
-fn dispatch_selection_order(
+pub(super) fn dispatch_selection_order(
     input: &mut BattlefieldInput,
     selection: &Selection,
     frame: &Frame<'_>,
@@ -224,7 +237,8 @@ fn dispatch_selection_order(
         SelectionIntent::None => {}
         SelectionIntent::Target(mode) => toggle_mode(input, mode),
         SelectionIntent::Patrol(members) => {
-            input.start_targeting(TargetOrder::Patrol);
+            input.cancel_order();
+            input.target_order = TargetOrder::Patrol;
             input.patrol = members;
         }
         SelectionIntent::Commands(commands) => input.submit(host, commands),
@@ -264,7 +278,7 @@ fn toggle_mode(input: &mut BattlefieldInput, mode: TargetOrder) {
     }
 }
 
-pub(super) fn pan_axes(view: &InputView<'_>, device: &DeviceInput<'_>) -> Vec2 {
+pub(super) fn pan_axes(view: &InputView<'_>, device: &Keyboard<'_>) -> Vec2 {
     if view.modifiers.alt || view.modifiers.ctrl || view.modifiers.meta {
         return Vec2::ZERO;
     }

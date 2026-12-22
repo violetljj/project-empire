@@ -20,10 +20,10 @@ use windows::{
             },
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                GetCursorPos, IsChild, WM_CAPTURECHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
-                WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
-                WM_RBUTTONUP,
+                GetCursorPos, GetForegroundWindow, IsChild, WA_INACTIVE, WM_ACTIVATE,
+                WM_ACTIVATEAPP, WM_CAPTURECHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+                WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+                WM_MOUSEWHEEL, WM_NCDESTROY, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP,
             },
         },
     },
@@ -137,6 +137,8 @@ pub(super) struct PointerHook {
 
 struct HookState {
     probe_input: bool,
+    probe_active: Cell<bool>,
+    deactivated: Cell<bool>,
     composition: ICoreWebView2CompositionController,
     route: RefCell<PointerRoute>,
     editing: Cell<bool>,
@@ -155,6 +157,8 @@ impl PointerHook {
     ) -> Result<Self> {
         let state = Box::new(HookState {
             probe_input: std::env::var("EMPIRE_PROBE_INPUT").as_deref() == Ok("1"),
+            probe_active: Cell::new(true),
+            deactivated: Cell::new(false),
             composition,
             route: RefCell::new(PointerRoute {
                 regions,
@@ -188,6 +192,19 @@ impl PointerHook {
 
     pub(super) fn hwnd(&self) -> HWND {
         self.hwnd
+    }
+
+    /// Child WebView focus is still the game. A leave and return within
+    /// the same render frame must nevertheless break the old gesture.
+    pub(super) fn take_application_active(&self) -> bool {
+        let left = self.state.deactivated.take();
+        let foreground = if self.state.probe_input {
+            self.state.probe_active.get()
+        } else {
+            // SAFETY: read-only query on the thread owning our top-level HWND.
+            unsafe { GetForegroundWindow() == self.hwnd }
+        };
+        !left && foreground
     }
 
     pub(super) fn cursor_in_client(&self) -> Option<POINT> {
@@ -308,6 +325,28 @@ unsafe extern "system" fn mouse_proc(
     // SAFETY: PointerHook owns this allocation for the entire subclass registration. This callback
     // runs on the same thread and never holds a mutable borrow across a Win32 or COM call.
     let state = unsafe { &*std::ptr::with_exposed_provenance::<c_void>(data).cast::<HookState>() };
+    // A background probe never activates the user's desktop. Its WM_ACTIVATEAPP
+    // carries -1 instead of a real peer thread id. Consume the tagged message
+    // here, sharing the same interruption and pointer reset as a native switch.
+    let probe_switch = state.probe_input && message == WM_ACTIVATEAPP && lparam.0 == -1;
+    if probe_switch {
+        state.probe_active.set(wparam.0 != 0);
+    }
+    let lost = match message {
+        WM_ACTIVATE => !state.probe_input && wparam.0 & 0xffff == WA_INACTIVE as usize,
+        WM_ACTIVATEAPP => (!state.probe_input || probe_switch) && wparam.0 == 0,
+        _ => false,
+    };
+    if lost {
+        state.deactivated.set(true);
+        let leave = state.route.borrow_mut().leave();
+        if leave {
+            send_leave(state);
+        }
+    }
+    if probe_switch {
+        return LRESULT(0);
+    }
     match message {
         WM_NCDESTROY => {
             state.attached.set(false);

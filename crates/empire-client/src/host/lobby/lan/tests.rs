@@ -74,8 +74,13 @@ fn two_workers(scope: &str, provider: &str) -> io::Result<()> {
         assert!(Instant::now() < deadline, "match start timed out");
         thread::sleep(Duration::from_millis(25));
     }
-    let ((first, _), _guard) = a.thread.take().unwrap().join().unwrap()?.unwrap();
-    let ((second, _), _) = b.thread.take().unwrap().join().unwrap()?.unwrap();
+    let ((first, _), owner) = a.thread.take().unwrap().join().unwrap()?.unwrap();
+    let ((second, _), _guest) = b.thread.take().unwrap().join().unwrap()?.unwrap();
+    let live = |runtime: &empire_host::runtime::HostRuntime| {
+        serde_json::to_value(runtime.lan_status().unwrap().live).unwrap()
+    };
+    assert_eq!(live(&first)["localOwner"], true);
+    assert_eq!(live(&second)["localOwner"], false);
     for runtime in [&first, &second] {
         let status = runtime.lan_status().unwrap();
         assert!(status.room.config.allow_autopilot);
@@ -84,6 +89,19 @@ fn two_workers(scope: &str, provider: &str) -> io::Result<()> {
             [0, 0, 1, 1]
         );
     }
+    // Only the private control pipe may signal a deliberate shutdown.
+    // Keep the guest connector alive until that message has crossed it.
+    drop(owner);
+    let deadline = Instant::now() + Duration::from_secs(6);
+    while second.lan_status().unwrap().connected {
+        assert!(
+            Instant::now() < deadline,
+            "guest never heard the owner exit"
+        );
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert_eq!(live(&second)["failure"], "开房者已离开，本局结束，无法重连");
+    assert!(live(&second)["retry"].is_null());
     Ok(())
 }
 

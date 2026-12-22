@@ -24,17 +24,25 @@ pub(super) enum HudMessage {
     Modal(bool),
     /// Sound levels or window mode changed on the settings page (the fields that changed).
     Settings(Value),
+    Diagnostics,
     Edited(u32),
     Command(SimCommand),
+    /// Coordination traffic only, not a simulation command or an open chat channel.
+    TeamSignal(empire_host::network::TeamSignal),
+    EndCoRule,
+    NetworkPaint(u64),
+    Review(empire_host::runtime::ReviewAction),
     /// A command-plate button the player clicked.
     Action(DesktopHudActionRequest),
     /// Pick one row from the current selection, not an arbitrary list of units.
     Narrow(u32),
+    /// A local crisis id only. Actors and coordinates come from the input frame.
+    PickCrisis(i32),
     /// The stress page's report of what reached it (`stress.rs`).
     Probe(Value),
     Cue(String),
     /// A minimap click or drag: centre the battlefield on this tile position.
-    Jump(f32, f32),
+    Jump(f32, f32, bool),
     Order(f32, f32, Option<bool>),
     Menu(hud::MenuAction),
     /// The player picked a graphics setting in the menu.
@@ -56,7 +64,7 @@ impl HudMessage {
         let mut data: Value = serde_json::from_str(message).ok()?;
         // Lobby messages have an action but no type. Keep the inner LAN request intact.
         if data.get("type").is_none() {
-            return matches!(data["action"].as_str()?, "skirmish" | "lan" | "cancel").then_some(Self::Lobby(data));
+            return matches!(data["action"].as_str()?, "skirmish" | "challenge" | "lan" | "cancel").then_some(Self::Lobby(data));
         }
         match data.get("type")?.as_str()? {
             "research_index" => Some(Self::ResearchIndex),
@@ -78,10 +86,12 @@ impl HudMessage {
             "ready" => Some(Self::Ready),
             "field_ready" => Some(Self::FieldReady),
             "narrow" => Some(Self::Narrow(u32::try_from(data["entityId"].as_u64()?).ok()?)),
+            "pick_crisis" => Some(Self::PickCrisis(i32::try_from(data["regimentId"].as_u64()?).ok()?)),
             "jump" => {
                 let x = data["x"].as_f64()? as f32;
                 let y = data["y"].as_f64()? as f32;
-                (x.is_finite() && y.is_finite()).then_some(Self::Jump(x, y))
+                let pan = data["pan"].as_bool().unwrap_or(false);
+                (x.is_finite() && y.is_finite()).then_some(Self::Jump(x, y, pan))
             }
             "order" => {
                 let x = data["x"].as_f64()? as f32;
@@ -100,7 +110,12 @@ impl HudMessage {
             "editing" => Some(Self::Editing(data["active"].as_bool()?)),
             "modal" => Some(Self::Modal(data["open"].as_bool()?)),
             "settings" => Some(Self::Settings(data)),
+            "diagnostics" => Some(Self::Diagnostics),
             "edited" => Some(Self::Edited(u32::try_from(data["length"].as_u64()?).ok()?)),
+            "team_signal" => Some(Self::TeamSignal(serde_json::from_value(data["signal"].take()).ok()?)),
+            "end_co_rule" if data["confirmed"] == true => Some(Self::EndCoRule),
+            "network_paint" => Some(Self::NetworkPaint(data["confirmed"].as_u64()?)),
+            "review" => Some(Self::Review(serde_json::from_value(data).ok()?)),
             "command" => Some(Self::Command(
                 serde_json::from_value(data["command"].take()).ok()?,
             )),
@@ -134,14 +149,23 @@ fn menu_and_minimap_messages_use_the_local_wire_shape() {
     assert!(matches!(HudMessage::decode(r#"{"type":"regions","rects":[],"dismiss":true}"#), Some(HudMessage::Regions { dismiss: true, .. })));
     assert!(matches!(HudMessage::decode(r#"{"type":"regions","rects":[]}"#), Some(HudMessage::Regions { dismiss: false, .. })));
     assert!(matches!(HudMessage::decode(r#"{"type":"narrow","entityId":9}"#), Some(HudMessage::Narrow(9))));
+    assert!(matches!(HudMessage::decode(r#"{"type":"pick_crisis","regimentId":7}"#), Some(HudMessage::PickCrisis(7))));
     for id in ["-1", "4.2", "4294967296", "null", "[]"] {
         assert!(HudMessage::decode(&format!(r#"{{"type":"narrow","entityId":{id}}}"#)).is_none());
+        assert!(HudMessage::decode(&format!(r#"{{"type":"pick_crisis","regimentId":{id}}}"#)).is_none());
     }
     assert!(HudMessage::decode(r#"{"type":"jump","x":1e100,"y":4}"#).is_none());
+    assert!(matches!(HudMessage::decode(r#"{"type":"jump","x":8,"y":4}"#), Some(HudMessage::Jump(8.,4.,false))));
+    assert!(matches!(HudMessage::decode(r#"{"type":"jump","x":8,"y":4,"pan":true}"#), Some(HudMessage::Jump(8.,4.,true))));
     assert!(matches!(HudMessage::decode(r#"{"type":"menu","action":"resume"}"#), Some(HudMessage::Menu(hud::MenuAction::Resume))));
     assert!(matches!(HudMessage::decode(r#"{"type":"order","x":16.5,"y":4}"#), Some(HudMessage::Order(16.5, 4.0, None))));
     assert!(matches!(HudMessage::decode(r#"{"type":"order","x":16.5,"y":4,"queue":true}"#), Some(HudMessage::Order(16.5, 4.0, Some(true)))));
     assert!(HudMessage::decode(r#"{"type":"menu","action":"unknown"}"#).is_none());
+    assert!(matches!(HudMessage::decode(r#"{"type":"team_signal","signal":{"kind":"flag","x":4,"y":9}}"#), Some(HudMessage::TeamSignal(_))));
+    assert!(HudMessage::decode(r#"{"type":"team_signal","signal":{"kind":"flag","x":4,"y":-1}}"#).is_none());
+    assert!(HudMessage::decode(r#"{"type":"team_signal","signal":{"kind":"free","text":"test"}}"#).is_none());
+    assert!(HudMessage::decode(r#"{"type":"end_co_rule"}"#).is_none());
+    assert!(matches!(HudMessage::decode(r#"{"type":"end_co_rule","confirmed":true}"#), Some(HudMessage::EndCoRule)));
     assert!(matches!(HudMessage::decode(r#"{"type":"graphics","quality":"low"}"#), Some(HudMessage::Graphics(GraphicsQuality::Low))));
     assert!(HudMessage::decode(r#"{"type":"graphics","quality":"ultra"}"#).is_none());
     assert!(HudMessage::decode(r#"{"type":"order","x":1e100,"y":4}"#).is_none());
@@ -191,11 +215,14 @@ impl HudState {
             return applied;
         }
         match self.resolve(request, cancellations) {
-            Some(HudAction::Command(command)) => host.submit(command.clone()).is_ok(),
-            Some(HudAction::Commands(commands)) => commands
-                .iter()
-                .try_for_each(|command| host.submit(command.clone()))
-                .is_ok(),
+            Some(HudAction::Command(command)) => match input {
+                Some(input) => input.submit_from_hud(host, std::slice::from_ref(command)),
+                None => host.submit(command.clone()).is_ok(),
+            },
+            Some(HudAction::Commands(commands)) => match input {
+                Some(input) => input.submit_from_hud(host, commands),
+                None => commands.iter().all(|command| host.submit(command.clone()).is_ok()),
+            },
             Some(HudAction::Build(id)) => input.is_some_and(|input| {
                 input.start_building(id.clone());
                 true

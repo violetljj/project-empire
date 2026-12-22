@@ -58,6 +58,8 @@ impl Plugin for HostPlugin {
             }
             return;
         }
+        #[cfg(windows)]
+        lobby::prepare_direct(app);
         app.add_systems(Startup, start_session);
     }
 }
@@ -77,10 +79,16 @@ fn start_session(
     mut commands: Commands,
     settings: Res<HostSettings>,
     runtime: Option<Res<HostRuntime>>,
+    awaiting_frame: Option<Res<empire_client_core::LobbyMailbox>>,
 ) {
     if runtime.is_some() {
         return;
     }
+    let settings = HostSettings {
+        speed: settings.speed,
+        fake_units: settings.fake_units,
+        paused: settings.paused || awaiting_frame.is_some(),
+    };
     let scenario = std::env::var("EMPIRE_SCENARIO").ok();
     let session = if let Some(name) = scenario.as_deref() {
         empire_host::scenarios::spawn(name, REGISTRY, settings.speed, settings.paused).inspect(

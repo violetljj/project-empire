@@ -29,6 +29,7 @@ pub enum BattlefieldUiShortcut {
     Chat,
     JumpToAttack,
     ConfirmRemoval,
+    DismissRemoval,
 }
 
 impl BattlefieldUiShortcut {
@@ -49,6 +50,7 @@ impl BattlefieldUiShortcut {
             Self::Chat => "chat",
             Self::JumpToAttack => "jump_to_attack",
             Self::ConfirmRemoval => "confirm_removal",
+            Self::DismissRemoval => "dismiss_removal",
         }
     }
 }
@@ -71,6 +73,7 @@ pub enum Shortcut {
     NextIdleScout,
     FocusSelection,
     FocusTownCenter,
+    ReturnCamera,
     ZoomIn,
     ZoomOut,
     Subgroup,
@@ -107,13 +110,108 @@ impl Binding {
 /// Editable native binding table. Defaults follow keyboard-input.ts, input-controller.ts,
 /// command-panel.ts and the browser hotkey help. Codes are physical keyboard positions.
 #[derive(Resource)]
-pub struct BattlefieldBindings(pub Vec<Binding>);
+pub struct BattlefieldBindings {
+    pub keys: Vec<Binding>,
+    pub(super) speed: f32,
+    pub(super) edge_pan: bool,
+}
 
 impl Default for BattlefieldBindings {
     fn default() -> Self {
         use BattlefieldUiShortcut as Ui;
         use Shortcut as S;
-        Self(Vec::from(include!("hotkeys.generated.rs")))
+        let mut keys = Vec::from(include!("hotkeys.generated.rs"));
+        // The checked-in table tracks browser compatibility; remove actions
+        // without a desktop implementation rather than offering dead keys.
+        keys.retain(|b| {
+            !matches!(
+                b.action,
+                S::Ui(Ui::PowerScoreboard | Ui::ToggleAutopilot | Ui::Chat | Ui::Debug)
+            )
+        });
+        for (action, code) in [
+            (S::Ui(Ui::JumpToAttack), KeyCode::F3),
+            (S::ReturnCamera, KeyCode::Backspace),
+        ] {
+            keys.push(Binding {
+                action,
+                code,
+                ctrl: false,
+                shift: false,
+                alt: false,
+            });
+        }
+        Self {
+            keys,
+            speed: 1.,
+            edge_pan: true,
+        }
+    }
+}
+
+impl BattlefieldBindings {
+    pub fn set_camera_controls(&mut self, speed_percent: u16, edge_pan: bool) {
+        self.speed = f32::from(speed_percent.clamp(50, 200)) / 100.;
+        self.edge_pan = edge_pan;
+    }
+
+    pub fn reset_shortcuts(&mut self) {
+        self.keys = Self::default().keys;
+    }
+
+    /// Free single keys only. Do not steal Ctrl shortcuts, card purchases,
+    /// menu dismissal, group recall, save/load, or another action's default.
+    pub fn set_shortcut(&mut self, action: &str, code: &str) -> bool {
+        use KeyCode as K;
+        use Shortcut as S;
+        let (intent, original) = match action {
+            "focus_selection" => (S::FocusSelection, K::Space),
+            "focus_town" => (S::FocusTownCenter, K::KeyH),
+            "return_camera" => (S::ReturnCamera, K::Backspace),
+            "jump_to_attack" => (S::Ui(BattlefieldUiShortcut::JumpToAttack), K::F3),
+            "zoom_in" => (S::ZoomIn, K::PageUp),
+            "zoom_out" => (S::ZoomOut, K::PageDown),
+            "stop" => (S::Stop, K::KeyS),
+            "patrol" => (S::Patrol, K::KeyJ),
+            "pause" => (S::Pause, K::KeyP),
+            _ => return false,
+        };
+        let key = match code {
+            "KeyI" => K::KeyI,
+            "KeyK" => K::KeyK,
+            "KeyL" => K::KeyL,
+            "KeyM" => K::KeyM,
+            "KeyN" => K::KeyN,
+            "KeyO" => K::KeyO,
+            "KeyY" => K::KeyY,
+            "F2" => K::F2,
+            "F7" => K::F7,
+            "Home" => K::Home,
+            "End" => K::End,
+            "Semicolon" => K::Semicolon,
+            "Quote" => K::Quote,
+            "Minus" => K::Minus,
+            "Equal" => K::Equal,
+            _ if code == format!("{original:?}") => original,
+            _ => return false,
+        };
+        let single = |b: &Binding| !b.alt && !b.ctrl && !b.shift;
+        if self
+            .keys
+            .iter()
+            .any(|b| single(b) && b.code == key && b.action != intent)
+        {
+            return false;
+        }
+        let Some(binding) = self
+            .keys
+            .iter_mut()
+            .find(|b| single(b) && b.action == intent && b.code != K::Pause)
+        else {
+            return false;
+        };
+        binding.code = key;
+        true
     }
 }
 

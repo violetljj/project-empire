@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use bevy::{diagnostic::FrameCount, prelude::*};
 use empire_client_core::{InputPresentation, InputPresentationReady};
-use empire_input::BattlefieldInput;
+use empire_input::{BattlefieldFocus, BattlefieldInput};
 use serde_json::json;
 
 pub(super) fn install(app: &mut App) {
@@ -13,16 +13,39 @@ pub(super) fn install(app: &mut App) {
     }
 }
 
+#[derive(Default, PartialEq)]
+struct Edges {
+    marquee: Option<Rect>,
+    active: Option<bool>,
+    camera: Option<[f32; 3]>,
+    zoom: Option<f32>,
+    cursor: empire_host::input::BattlefieldCursor,
+}
+
 fn record(
     frame: Res<FrameCount>,
     view: Res<InputPresentation>,
     input: Res<BattlefieldInput>,
-    mut previous_box: Local<Option<Rect>>,
+    focus: Res<BattlefieldFocus>,
+    cameras: Query<(&Transform, &Projection)>,
+    mut previous: Local<Edges>,
 ) {
-    if !view.is_changed() && input.marquee == *previous_box {
+    let camera = input.camera().and_then(|id| cameras.get(id).ok());
+    let edges = Edges {
+        marquee: input.marquee,
+        active: focus.application_active,
+        cursor: input.cursor,
+        camera: camera.map(|(pose, _)| pose.translation.to_array()),
+        zoom: camera.and_then(|(_, lens)| match lens {
+            Projection::Orthographic(p) => Some(p.scale),
+            Projection::Perspective(p) => Some(p.fov),
+            _ => None,
+        }),
+    };
+    if !view.is_changed() && edges == *previous {
         return;
     }
-    *previous_box = input.marquee;
+    *previous = edges;
     let Ok(timestamp) = SystemTime::now().duration_since(UNIX_EPOCH) else {
         return;
     };
@@ -36,7 +59,11 @@ fn record(
     let sample = json!({
         "publishedUs": timestamp.as_micros(),
         "frame": frame.0,
+        "active": previous.active,
+        "camera": previous.camera,
+        "zoom": previous.zoom,
         "hover": view.hovered_id(),
+        "cursor": format!("{:?}", input.cursor),
         "selected": view.selected_ids(),
         "box": input.marquee.map(|r| [r.min.to_array(), r.max.to_array()]),
         "build": view.placement_def_id(),

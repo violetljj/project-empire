@@ -2,12 +2,14 @@
 //! the socket from connection through launch. Each attempt gets its own channels, so leaving
 //! invalidates every in-flight reply (including an opening) without blocking Bevy on the network.
 mod discovery;
+#[cfg(debug_assertions)]
+mod local_fixture;
 mod relay;
 
 use std::{
     io,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
@@ -111,7 +113,12 @@ impl Worker {
 }
 
 fn failure(message: &str, disconnected: bool) -> Value {
-    json!({"type":"error", "message":message, "disconnected":disconnected})
+    json!({"type":"error", "message":message, "disconnected":disconnected, "version":version()})
+}
+
+fn version() -> &'static empire_host::network::Compatibility {
+    static VERSION: OnceLock<empire_host::network::Compatibility> = OnceLock::new();
+    VERSION.get_or_init(|| LanLobby::compatibility(REGISTRY))
 }
 
 // The bundled relay uses short Chinese explanations. Do not forward arbitrary diagnostic
@@ -132,6 +139,12 @@ fn rejection(message: &str) -> &str {
 impl Lan {
     pub(super) fn fixture(launch: Value) -> io::Result<Self> {
         let worker = Worker::spawn(None, move |flag| {
+            #[cfg(debug_assertions)]
+            if launch["fixture"].get("localProbePort").is_some() {
+                return Ok(
+                    local_fixture::run(&launch["fixture"], flag)?.map(|session| (session, None))
+                );
+            }
             Ok(super::choose_lan(launch, flag)?.map(|session| (session, None)))
         })?;
         Ok(Self {
@@ -153,6 +166,7 @@ impl Lan {
             return; // Only the fixture controls its native window.
         }
         match request["action"].as_str() {
+            Some("version") => mailbox.reply(json!({"type":"version", "version":version()})),
             Some("discover") => {
                 if !self.active() && self.discovery.is_none() {
                     let public = request["scope"] == "public";
@@ -299,12 +313,11 @@ pub(super) fn picker(
                 if let Some(status) = room.status() {
                     awaiting_room = false;
                     if fixture {
-                        println!(
-                            "EMPIRE_LAN_LOBBY code={} seat={}",
-                            status.room.room_code, status.your_seat
-                        );
+                        println!("EMPIRE_LAN_LOBBY seat={}", status.your_seat);
                     }
-                    emit(json!({"type":"room", "status":status, "transport":transport}))?;
+                    emit(
+                        json!({"type":"room", "status":status, "transport":transport, "version":version()}),
+                    )?;
                 }
             }
             Ok(LobbyUpdate::Started) => {
@@ -323,8 +336,9 @@ pub(super) fn picker(
                     lobby = None;
                 }
             }
-            Err(_) => {
-                emit(failure("与中继的连接已断开，请重试。", true))?;
+            Err(error) => {
+                let message = LanLobby::rejection(&error).unwrap_or("与中继的连接已断开，请重试。");
+                emit(failure(message, true))?;
                 lobby = None;
             }
         }
@@ -357,7 +371,7 @@ fn connect(
             return Err("已取消连接。");
         }
         let lobby = LanLobby::connect(endpoint.to_owned(), REGISTRY)
-            .map_err(|_| "无法连接中继，请检查地址。")?;
+            .map_err(|e| LanLobby::rejection(&e).unwrap_or("无法连接中继，请检查地址。"))?;
         if cancelled.load(Ordering::Relaxed) {
             return Err("已取消连接。");
         }
@@ -369,6 +383,9 @@ fn connect(
         let config: NetRoomConfigPatch =
             serde_json::from_value(request["config"].clone()).map_err(|_| "请检查地图设置。")?;
         let mut lobby = open(endpoint)?;
+        if matches!(field("scope"), Some("lan" | "quick")) {
+            lobby.mark_local_owner();
+        }
         lobby
             .create(player, seats, seat.unwrap_or(0), config)
             .map_err(|_| "无法创建房间。")?;

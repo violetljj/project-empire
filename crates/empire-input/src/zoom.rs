@@ -22,6 +22,67 @@ pub(super) struct Zoom {
     cursor: Option<Vec2>,
 }
 
+impl Zoom {
+    pub(super) fn request(&mut self, steps: f32, cursor: Option<Vec2>) {
+        if steps.is_finite() && steps != 0.0 {
+            self.steps += steps;
+            self.cursor = cursor;
+        }
+    }
+
+    pub(super) fn active(&self) -> bool {
+        self.steps != 0.0 || self.target.is_some()
+    }
+
+    pub(super) fn advance(
+        &mut self,
+        camera: &Camera,
+        pose: &GlobalTransform,
+        projection: &mut Projection,
+        dt: f32,
+    ) -> Vec3 {
+        let Projection::Orthographic(ortho) = projection else {
+            *self = Self::default();
+            return Vec3::ZERO;
+        };
+        let ScalingMode::FixedVertical { viewport_height } = &mut ortho.scaling_mode else {
+            *self = Self::default();
+            return Vec3::ZERO;
+        };
+        let old_height = *viewport_height;
+        let steps = std::mem::take(&mut self.steps);
+        let target = (self.target.unwrap_or(old_height) * WHEEL_FACTOR.powf(steps))
+            .clamp(MIN_HEIGHT, MAX_HEIGHT);
+        let next = target + (old_height - target) * (-RESPONSE * dt).exp();
+        let next = if (next - target).abs() < 0.001 {
+            target
+        } else {
+            next
+        };
+        self.target = (next != target).then_some(target);
+        if next == old_height {
+            return Vec3::ZERO;
+        }
+        *viewport_height = next;
+
+        let Some((cursor, viewport)) = self.cursor.zip(camera.logical_viewport_rect()) else {
+            return Vec3::ZERO;
+        };
+        let ground = |pixel| {
+            let ray = camera.viewport_to_world(pose, pixel).ok()?;
+            plane_hit(view_ray(ray), 0.0)
+        };
+        // An orthographic ray's ground offset from the projection origin scales with height.
+        let origin = viewport.min
+            + viewport.size() * Vec2::new(ortho.viewport_origin.x, 1.0 - ortho.viewport_origin.y);
+        ground(cursor)
+            .zip(ground(origin))
+            .map_or(Vec3::ZERO, |(anchor, center)| {
+                (anchor - center) * (1.0 - next / old_height)
+            })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
@@ -126,66 +187,5 @@ mod tests {
             assert_eq!(height(&projection), limit);
             assert!(!zoom.active());
         }
-    }
-}
-
-impl Zoom {
-    pub(super) fn request(&mut self, steps: f32, cursor: Option<Vec2>) {
-        if steps.is_finite() && steps != 0.0 {
-            self.steps += steps;
-            self.cursor = cursor;
-        }
-    }
-
-    pub(super) fn active(&self) -> bool {
-        self.steps != 0.0 || self.target.is_some()
-    }
-
-    pub(super) fn advance(
-        &mut self,
-        camera: &Camera,
-        pose: &GlobalTransform,
-        projection: &mut Projection,
-        dt: f32,
-    ) -> Vec3 {
-        let Projection::Orthographic(ortho) = projection else {
-            *self = Self::default();
-            return Vec3::ZERO;
-        };
-        let ScalingMode::FixedVertical { viewport_height } = &mut ortho.scaling_mode else {
-            *self = Self::default();
-            return Vec3::ZERO;
-        };
-        let old_height = *viewport_height;
-        let steps = std::mem::take(&mut self.steps);
-        let target = (self.target.unwrap_or(old_height) * WHEEL_FACTOR.powf(steps))
-            .clamp(MIN_HEIGHT, MAX_HEIGHT);
-        let next = target + (old_height - target) * (-RESPONSE * dt).exp();
-        let next = if (next - target).abs() < 0.001 {
-            target
-        } else {
-            next
-        };
-        self.target = (next != target).then_some(target);
-        if next == old_height {
-            return Vec3::ZERO;
-        }
-        *viewport_height = next;
-
-        let Some((cursor, viewport)) = self.cursor.zip(camera.logical_viewport_rect()) else {
-            return Vec3::ZERO;
-        };
-        let ground = |pixel| {
-            let ray = camera.viewport_to_world(pose, pixel).ok()?;
-            plane_hit(view_ray(ray), 0.0)
-        };
-        // An orthographic ray's ground offset from the projection origin scales with height.
-        let origin = viewport.min
-            + viewport.size() * Vec2::new(ortho.viewport_origin.x, 1.0 - ortho.viewport_origin.y);
-        ground(cursor)
-            .zip(ground(origin))
-            .map_or(Vec3::ZERO, |(anchor, center)| {
-                (anchor - center) * (1.0 - next / old_height)
-            })
     }
 }

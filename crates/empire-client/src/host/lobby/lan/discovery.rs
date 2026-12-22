@@ -96,6 +96,30 @@ fn scan() -> io::Result<Vec<Value>> {
     Ok(out.into_values().collect())
 }
 
+// Discovered rooms may be from an older server. Absence of a hint means
+// unknown, not incompatible; the WebSocket handshake is authoritative.
+fn version(value: &Value) -> Option<Value> {
+    let protocol = value["protocol"].as_str()?;
+    let simulation = value["simulation"].as_str()?.strip_prefix("desktop-")?;
+    let content = value["content"].as_str()?;
+    let (base, revision) = simulation
+        .split_once(".r")
+        .map_or((simulation, None), |(base, r)| (base, Some(r)));
+    let digits =
+        |s: &str, max| !s.is_empty() && s.len() <= max && s.bytes().all(|c| c.is_ascii_digit());
+    if !digits(protocol, 6)
+        || !digits(base, 6)
+        || revision.is_some_and(|r| !digits(r, 5))
+        || content.len() != 16
+        || !content.bytes().all(|c| c.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    Some(
+        json!({"protocol":protocol, "simulation":format!("desktop-{simulation}"), "content":content}),
+    )
+}
+
 fn parse(data: &[u8], addr: SocketAddr, nonce: &str) -> Option<((String, u16), Value)> {
     let IpAddr::V4(ip) = addr.ip() else {
         return None;
@@ -132,6 +156,7 @@ fn parse(data: &[u8], addr: SocketAddr, nonce: &str) -> Option<((String, u16), V
         (code.into(), port),
         json!({
             "code":code, "hostName":name, "templateId":map, "seats":seats, "occupied":occupied,
+            "version":version(&room["version"]),
             "allowCoRule":room["allowCoRule"].as_bool()?, "relay":format!("ws://{ip}:{port}/"),
         }),
     ))
@@ -140,6 +165,19 @@ fn parse(data: &[u8], addr: SocketAddr, nonce: &str) -> Option<((String, u16), V
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn discovery_only_forwards_the_known_version_tuple() {
+        let mut data = json!({"protocol":"3","simulation":"desktop-27","content":"abcdef9876543210","extra":"private"});
+        let accepted = version(&data).unwrap();
+        assert_eq!(accepted["protocol"], "3");
+        assert!(accepted.get("extra").is_none());
+        data["simulation"] = json!("desktop-26.r1");
+        assert_eq!(version(&data).unwrap()["simulation"], "desktop-26.r1");
+        data["simulation"] = json!("desktop-26.r1.r2");
+        assert!(version(&data).is_none());
+        data["simulation"] = json!("ws://example.invalid/");
+        assert!(version(&data).is_none());
+    }
     #[test]
     fn discover_only_local_sender_and_current_nonce() {
         let packet = json!({"nonce":"a", "port":12345, "room":{

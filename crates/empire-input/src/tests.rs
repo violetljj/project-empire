@@ -23,6 +23,10 @@ use super::{
 
 const RESOLUTION: UVec2 = UVec2::new(1_200, 800);
 
+mod field;
+mod interrupt;
+mod rescue;
+
 fn camera() -> (Camera, Transform) {
     look_camera(Vec3::new(64.0, 0.0, 30.0), 110.0)
 }
@@ -282,7 +286,9 @@ fn fast_marquee(leave_after_release: bool, mixed: bool) {
         .unwrap();
     // The first four actors (alternating owners) fit in this box, not the fifth.
     if mixed {
-        world.resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ControlLeft);
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ControlLeft);
     }
     let end = center + Vec2::splat(23.0);
     for (position, state) in [
@@ -311,7 +317,10 @@ fn fast_marquee(leave_after_release: bool, mixed: bool) {
     }));
     if leave_after_release {
         world.write_message(WindowEvent::CursorLeft(bevy::window::CursorLeft { window }));
-        world.get_mut::<Window>(window).unwrap().set_cursor_position(None);
+        world
+            .get_mut::<Window>(window)
+            .unwrap()
+            .set_cursor_position(None);
     } else {
         set_cursor(&mut app, after);
     }
@@ -496,19 +505,31 @@ fn cancel_dismisses_the_front_layer_before_the_selection() {
 
     let mut app = fake_app(2_000);
     app.world_mut().resource_mut::<Selection>().ids.insert(3);
-    app.world_mut().resource_mut::<BattlefieldFocus>().dismiss_layer = true;
-    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+    app.world_mut()
+        .resource_mut::<BattlefieldFocus>()
+        .dismiss_layer = true;
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::Escape);
     app.update();
     assert!(app.world().resource::<Selection>().ids.contains(&3));
-    let shortcuts = app.world_mut().resource_mut::<Messages<BattlefieldUiShortcut>>()
+    let shortcuts = app
+        .world_mut()
+        .resource_mut::<Messages<BattlefieldUiShortcut>>()
         .drain()
         .collect::<Vec<_>>();
     assert_eq!(shortcuts, [BattlefieldUiShortcut::DismissLayer]);
 
-    app.world_mut().resource_mut::<BattlefieldFocus>().dismiss_layer = false;
-    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::Escape);
+    app.world_mut()
+        .resource_mut::<BattlefieldFocus>()
+        .dismiss_layer = false;
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .release(KeyCode::Escape);
     app.update();
-    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::Escape);
     app.update();
     assert!(app.world().resource::<Selection>().ids.is_empty());
 }

@@ -6,13 +6,14 @@ pub mod order_echo;
 pub mod presentation;
 mod runtime;
 mod settings;
+pub mod support;
 
 use bevy::prelude::Resource;
 use empire_host::SimSpeed;
 
 pub use battlefield::BattlefieldMap;
 pub use graphics::GraphicsQuality;
-pub use lobby::{LobbyCatalog, LobbyChoice, LobbyInputReady, LobbyMailbox};
+pub use lobby::{LobbyCatalog, LobbyChoice, LobbyInputReady, LobbyMailbox, ReloadCurtain};
 pub use order_echo::OrderEchoMode;
 pub use presentation::{BuildPreview, InputPresentation, InputPresentationReady, OrderEcho, OrderEchoKind};
 pub use runtime::HostRuntime;

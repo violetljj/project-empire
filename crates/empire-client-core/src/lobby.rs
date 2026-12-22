@@ -15,6 +15,10 @@ pub struct LobbyChoice(pub Value);
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LobbyInputReady;
 
+/// Present only while a cross-map load is waiting for the new scene to render.
+#[derive(Resource)]
+pub struct ReloadCurtain;
+
 /// WebView2 can deliver several messages during a single Bevy frame. Preserve their order in both
 /// directions, and retain just the public room snapshot for the next page after a reload.
 #[derive(Resource, Default)]
@@ -22,7 +26,9 @@ pub struct LobbyMailbox {
     choices: Vec<LobbyChoice>,
     outgoing: VecDeque<Value>,
     room: Option<Value>,
-    /// The battlefield page has taken over from the full-window lobby.
+    /// The renderer has presented the terrain. The page may now lift its cover.
+    pub terrain_ready: bool,
+    /// The battlefield page has actually painted the unobscured field.
     pub battlefield_ready: bool,
 }
 

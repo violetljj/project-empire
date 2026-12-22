@@ -61,15 +61,21 @@ pub(super) fn install(app: &mut App, probe: bool) {
     }
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         if probe {
-            render.init_resource::<PresentSample>().add_systems(
-                Render,
-                (
-                    record_acquisition
-                        .after(RenderSystems::PrepareViews)
-                        .before(RenderSystems::Render),
-                    measure_presents.after(RenderSystems::Render),
-                ),
-            );
+            let detailed = std::env::var("EMPIRE_FRAME_US").as_deref() == Ok("1");
+            render
+                .insert_resource(PresentSample {
+                    intervals: detailed.then(|| Vec::with_capacity(512)),
+                    ..default()
+                })
+                .add_systems(
+                    Render,
+                    (
+                        record_acquisition
+                            .after(RenderSystems::PrepareViews)
+                            .before(RenderSystems::Render),
+                        measure_presents.after(RenderSystems::Render),
+                    ),
+                );
         }
         render.add_systems(
             Render,
@@ -105,6 +111,10 @@ struct PresentSample {
     acquired: bool,
     started: Option<Instant>,
     frames: u64,
+    // Debug probe only: exact post-present intervals. An FPS average cannot
+    // reconstruct the p99 of a stampede, a pan into fog or a barrage.
+    intervals: Option<Vec<u64>>,
+    previous: Option<Instant>,
 }
 
 fn record_acquisition(
@@ -119,6 +129,10 @@ fn record_acquisition(
     if sample.target != target {
         sample.target = target;
         sample.started = None;
+        sample.previous = None;
+        if let Some(intervals) = &mut sample.intervals {
+            intervals.clear();
+        }
         sample.frames = 0;
     }
     sample.acquired = window.is_some_and(|(_, w)| w.swap_chain_texture.is_some());
@@ -148,6 +162,11 @@ fn measure_presents(
         return;
     }
     let now = Instant::now();
+    if let Some(previous) = sample.previous.replace(now)
+        && let Some(intervals) = &mut sample.intervals
+    {
+        intervals.push(now.duration_since(previous).as_micros() as u64);
+    }
     let Some(started) = sample.started else {
         // Emit once per primary surface size. The first event timestamps the same
         // post-present observation that starts the first FPS interval.
@@ -161,6 +180,23 @@ fn measure_presents(
     sample.frames += 1;
     let elapsed = now.duration_since(started);
     if elapsed >= Duration::from_secs(1) {
+        // Wall time aligns this batch to probe input only. Clock adjustments
+        // cannot affect the measured intervals, all taken with Instant.
+        if let Some(intervals) = &mut sample.intervals {
+            let end = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_micros();
+            // Format before entering the line writer. Formatting the Vec
+            // directly flushes partial 1 KiB chunks at high frame rates;
+            // a simultaneous tracing line on stderr can splice the JSON.
+            use std::io::Write;
+            let line = format!("EMPIRE_FRAME_US end_unix_us={end} intervals={intervals:?}\n");
+            if let Err(error) = std::io::stdout().write_all(line.as_bytes()) {
+                warn_once!("Could not write frame timings: {error}");
+            }
+            intervals.clear();
+        }
         let seconds = elapsed.as_secs_f64();
         println!(
             "EMPIRE_FRAME_SAMPLE source=primary_swapchain_present width={} height={} frames={} elapsed_ms={:.3} fps={:.3}",

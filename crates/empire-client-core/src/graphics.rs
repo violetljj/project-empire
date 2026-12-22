@@ -45,7 +45,7 @@ impl GraphicsQuality {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(path, self.id())
+        empire_host::replay::FileSaves::write(&path, self.id().as_bytes())
     }
 }
 
