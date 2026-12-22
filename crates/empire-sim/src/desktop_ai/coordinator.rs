@@ -12,6 +12,7 @@ use crate::{
 };
 
 use super::{
+    Persona,
     difficulty::{Budget, Profile},
     diplomacy, economy, military,
     military::recruitment,
@@ -19,7 +20,11 @@ use super::{
 };
 use diplomacy::surrender::{self, Surrender};
 
+#[cfg(test)]
+mod persona_tests;
 mod receipts;
+#[cfg(test)]
+mod visibility_tests;
 
 #[path = "hegemony/mod.rs"]
 mod hegemony;
@@ -42,6 +47,8 @@ struct Seat {
     surrender: Surrender,
     #[serde(default)]
     budget: Budget,
+    #[serde(default, skip_serializing_if = "Persona::is_native")]
+    persona: Persona,
 }
 
 struct DecisionBeat {
@@ -57,12 +64,39 @@ pub(crate) struct Coordinator {
 
 impl Coordinator {
     pub(crate) fn new(world: &World) -> Result<Self, EngineError> {
+        Self::with_personas(world, &[])
+    }
+
+    pub(crate) fn personas(&self) -> Vec<(i32, Persona)> {
+        self.seats
+            .iter()
+            .filter(|(_, seat)| !seat.persona.is_native())
+            .map(|(&owner, seat)| (owner, seat.persona))
+            .collect()
+    }
+
+    pub(crate) fn with_personas(
+        world: &World,
+        choices: &[(i32, Persona)],
+    ) -> Result<Self, EngineError> {
+        let mut personas = BTreeMap::new();
+        for &(owner, persona) in choices {
+            if !world.players.get(&owner).is_some_and(|p| p.is_ai)
+                || personas.insert(owner, persona).is_some()
+            {
+                return Err(EngineError(format!(
+                    "invalid or duplicate AI seat: {owner}"
+                )));
+            }
+        }
         let override_profiles = Profiles::registry_override(&world.registry)?;
         let occupation = world.territory.as_ref().map(|t| t.occupation_rules());
         let occupied_cession_cost =
             occupation.and_then(|rules| rules.occupied_cession_cost_permille);
         let home_supply = occupation.is_some_and(|rules| rules.reinforce_owned_region_only);
         let hegemony_profiles = hegemony::Profiles::load(&world.registry)?;
+        // Static, published map targets only; never ask which player is closest.
+        let targets = world.hegemony_targets();
         let profiles = match &override_profiles {
             Some(profiles) => profiles,
             None => Profiles::bundled(),
@@ -71,10 +105,13 @@ impl Coordinator {
             .players
             .values()
             .map(|player| {
-                let profile = profiles.for_civilization(&player.civ_id);
+                let persona = personas.get(&player.player_id).copied().unwrap_or_default();
+                let mut profile = profiles.for_civilization(&player.civ_id);
+                persona.temper(&mut profile);
                 (
                     player.player_id,
                     Seat {
+                        persona,
                         economy: economy::Controller::default(),
                         military: military::Controller::new(profile.military)
                             .with_home_supply(home_supply),
@@ -87,6 +124,8 @@ impl Coordinator {
                             &hegemony_profiles,
                             &player.civ_id,
                             world.config.victory_mode,
+                            persona,
+                            targets,
                         ),
                         surrender: Surrender::default(),
                         budget: Budget::default(),
@@ -270,7 +309,7 @@ impl Coordinator {
                 if let Some(observe) = observe {
                     observe(owner, AiStage::Planning, false);
                 }
-                receipts::reconcile(&view, &mut commands);
+                receipts::reconcile(&view, &regiments.rules, &mut seat.military, &mut commands);
                 if configured_ai
                     && !release_army
                     && commands.len() < remaining as usize
@@ -278,6 +317,10 @@ impl Coordinator {
                     && let Some(order) = hegemony::field_rally(&view, &commands, crowd)
                 {
                     commands.push(order);
+                }
+                if view.military_delegated && world.players[&owner].is_ai {
+                    seat.hegemony
+                        .review_watch(&view, ready.economy, &mut commands);
                 }
                 seat.budget = saved_budget;
                 if let Some(previous) = previous {
@@ -388,7 +431,7 @@ impl Seat {
         }
         let mut raid = None;
         if ready.economy {
-            for order in self.economy.decide_at(view, protect_home) {
+            for order in self.economy.decide_at(view, protect_home, self.persona) {
                 if matches!(order, SimCommand::AttackTarget { .. }) {
                     // The economy identifies profitable raids. The military deputy owns combat
                     // orders and hands their units back when the player reclaims the army.

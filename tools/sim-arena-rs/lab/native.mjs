@@ -106,6 +106,7 @@ async function launch(root,opts,image,{debug,client,registry,id,result}) {
     EMPIRE_ASSET_WATCH: '0',
     RUST_LOG: 'warn',
   });
+  if (opts.view != null) env.EMPIRE_LAB_PLAYER = String(opts.view);
   if (opts.focus) env.EMPIRE_LAB_FOCUS = opts.focus;
   if (opts.zoom) env.EMPIRE_LAB_ZOOM = opts.zoom;
   if (shot) Object.assign(env, {

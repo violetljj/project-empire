@@ -7,6 +7,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Appearance = (i32, String, u8);
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TeamOffer {
+    tick: u32,
+    from: i32,
+    to: i32,
+    subject: i32,
+    kind: empire_contracts::generated::TermsKind,
+    accepted: Option<bool>,
+    resolved_tick: Option<u32>,
+}
+
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Log {
@@ -18,6 +30,10 @@ pub(super) struct Log {
     signals: super::signals::Signals,
     frames: Vec<Frame>,
     events: Vec<Value>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    team_offers: BTreeMap<i32, TeamOffer>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    team_offers_clipped: bool,
     rejections: BTreeMap<i32, BTreeMap<String, u32>>,
     invalid_guards: BTreeMap<i32, u32>,
     commands: BTreeMap<i32, BTreeMap<&'static str, u32>>,
@@ -309,6 +325,38 @@ impl Log {
         let mut landmark = self.landmarks(w);
         for e in &w.events {
             match e {
+                // The endgame ledger is strictly two-seat. Keep a separate
+                // bounded receipt for team games instead of counting every
+                // positive reply as an actual change of status.
+                SimEvent::TermsOffered { tick, offer } if w.players.len() > 2 => {
+                    if self.team_offers.len() < 2048 {
+                        self.team_offers.insert(
+                            offer.id,
+                            TeamOffer {
+                                tick: *tick,
+                                from: offer.from_player_id,
+                                to: offer.to_player_id,
+                                subject: offer.subject_id,
+                                kind: offer.kind,
+                                accepted: None,
+                                resolved_tick: None,
+                            },
+                        );
+                    } else {
+                        self.team_offers_clipped = true;
+                    }
+                }
+                SimEvent::TermsResolved {
+                    tick,
+                    offer_id,
+                    accepted,
+                    ..
+                } => {
+                    if let Some(receipt) = self.team_offers.get_mut(offer_id) {
+                        receipt.resolved_tick = Some(*tick);
+                        receipt.accepted = Some(*accepted);
+                    }
+                }
                 SimEvent::CommandRejected {
                     player_id, reason, ..
                 } => {

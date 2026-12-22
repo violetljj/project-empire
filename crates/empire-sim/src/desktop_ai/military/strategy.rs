@@ -15,6 +15,7 @@ use super::{
     intel::{Battle, distance, point},
 };
 
+mod rally;
 #[cfg(test)]
 mod tests;
 
@@ -23,6 +24,7 @@ const POST_RADIUS: i64 = 4_000;
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub(super) enum Mission {
     Retreat(Vec2i),
+    Relief(u32, Option<Vec2i>),
     Engage(Vec2i),
     Capture(String, Vec2i),
     Hold(String, Vec2i),
@@ -42,6 +44,9 @@ pub(super) fn choose(
 ) -> Option<Mission> {
     let view = battle.view;
     let previous = prior.map(|entry| &entry.mission);
+    if let Some(mission) = rally::relief(battle, group, prior, personality) {
+        return Some(mission);
+    }
     if let Some(assignment) = prior
         && let Mission::Retreat(target) = &assignment.mission
         && !retreat_arrived(battle, &group.center, target)
@@ -52,8 +57,7 @@ pub(super) fn choose(
         // after regrouping in a safe post with no pursuer in contact.
         let reformed = matches!(group.state, RegimentState::Moving | RegimentState::Idle)
             && assignment.regroup.is_none_or(|r| view.tick >= r.until)
-            && distance(&group.center, target) <= POST_RADIUS.pow(2)
-            && battle.districts.iter().any(|d| d.center == *target)
+            && regrouped_at_post(battle, group, target, assignment.last_order)
             && immediate_enemy(battle, group, personality).is_none();
         if !reformed {
             return Some(Mission::Retreat(target.clone()));
@@ -72,22 +76,25 @@ pub(super) fn choose(
             return Some(Mission::Engage(enemy.center.clone()));
         }
     }
+    // The extended contact range also belongs to field companies. If
+    // they clear immediate danger just as they reach a friendly post,
+    // a new scouting order would erase the very threat they fled.
+    let regroup = prior.and_then(|a| a.regroup);
+    if let Some(r) = regroup
+        && view.tick < r.until
+        && let Some(Mission::Retreat(at) | Mission::Hold(_, at)) = previous
+        && distance(&group.center, at) <= POST_RADIUS.pow(2)
+        && battle.still_safe(&group.center, at)
+        && let Some(post) = battle.districts.iter().find(|d| d.center == *at)
+        && (home_guard || r.threatened(view, rules, group, personality))
+    {
+        return Some(Mission::Hold(post.region.id.clone(), at.clone()));
+    }
     if home_guard && let Some(town) = battle.town {
-        // A retreat can take the company just outside contact range. Do not
-        // send it straight back through the contact to fill a home slot.
-        if prior
-            .and_then(|a| a.regroup)
-            .is_some_and(|r| view.tick < r.until)
-            && let Some(Mission::Retreat(at) | Mission::Hold(_, at)) = previous
-            && distance(&group.center, at) <= POST_RADIUS.pow(2)
-            && battle.still_safe(&group.center, at)
-            && let Some(post) = battle.districts.iter().find(|d| d.center == *at)
-        {
-            return Some(Mission::Hold(post.region.id.clone(), at.clone()));
-        }
         return Some(Mission::Guard(town.id));
     }
     if let Some(Mission::Capture(id, target) | Mission::Hold(id, target)) = previous
+        && regroup.is_none()
         && battle
             .districts
             .iter()
@@ -97,7 +104,7 @@ pub(super) fn choose(
         return Some(Mission::Hold(id.clone(), target.clone()));
     }
     if let Some(camp) = battle
-        .camps
+        .camps()
         .iter()
         .copied()
         .filter(|camp| distance(&group.center, &point(camp)) <= 16_000_i64.pow(2))
@@ -132,6 +139,18 @@ pub(super) fn choose(
             district.center.clone(),
         ));
     }
+    // A timed-out patrol may see only the same unreachable tile.
+    // Let its recall change the search centre before looking again.
+    // Contacts, camps and a real capture opportunity still come first.
+    if let Some(order) = prior
+        && let Mission::Guard(id) = order.mission
+        && group.stance == CombatStance::Defensive
+        && view.tick.saturating_sub(order.last_order) < 6 * empire_contracts::generated::SIM_TPS
+        && battle.town.is_some_and(|town| town.id == id)
+        && !stationed(battle, &order.mission, group)
+    {
+        return Some(Mission::Guard(id));
+    }
     let prior_scout = prior.and_then(|entry| match &entry.mission {
         Mission::Scout(at) => Some((at, view.tick.saturating_sub(entry.last_order))),
         _ => None,
@@ -148,6 +167,36 @@ pub(super) fn choose(
         return Some(Mission::Scout(target));
     }
     battle.town.map(|town| Mission::Guard(town.id))
+}
+
+// The first company may occupy the pennant while a subsequent line of
+// infantry physically cannot stack on the same square. After the peel-off
+// window, use nearby, visible friendly companies as cover. A remote roster,
+// an unsettled flag or an enemy at the post must not end the withdrawal.
+fn regrouped_at_post(battle: &Battle, group: &RegimentView, target: &Vec2i, issued: u32) -> bool {
+    let Some(d) = battle.districts.iter().find(|d| d.center == *target) else {
+        return false;
+    };
+    let gap = distance(&group.center, target);
+    gap <= POST_RADIUS.pow(2)
+        || gap <= 8000_i64.pow(2)
+            && battle.view.tick.saturating_sub(issued) >= 30 * empire_contracts::generated::SIM_TPS
+            && d.region.controller_player_id == Some(battle.view.player_id)
+            && !d.region.capture.as_ref().is_some_and(|c| c.contested)
+            && battle
+                .own_regiments
+                .iter()
+                .filter(|other| {
+                    other.id != group.id
+                        && !matches!(
+                            other.state,
+                            RegimentState::Routing | RegimentState::Withdrawing
+                        )
+                        && distance(&other.center, target) <= 6000_i64.pow(2)
+                })
+                .map(|other| other.members.len())
+                .sum::<usize>()
+                >= 8
 }
 
 pub(super) fn immediate_enemy<'a>(
@@ -179,6 +228,20 @@ pub(super) fn outmatched(
         && forecast(rules, &ready, enemy).verdict == EngagementVerdict::Disadvantage
 }
 
+// Separation can push a braced guard just beyond its station, at
+// which point a fresh Retreat would disarm it for one beat, put it
+// straight back on station and alternate indefinitely. Only a posted
+// company defending this same town gets a little space to fight.
+fn holds_gate(group: &RegimentView, at: &Vec2i, town: u32, previous: Option<&Mission>) -> bool {
+    matches!(previous, Some(Mission::Guard(id)) if *id==town)
+        && group.stance == CombatStance::Defensive
+        && matches!(
+            group.state,
+            RegimentState::Engaged | RegimentState::Braced | RegimentState::Idle
+        )
+        && distance(&group.center, at) <= 7000_i64.pow(2)
+}
+
 fn withdraw(
     battle: &Battle,
     group: &RegimentView,
@@ -187,7 +250,8 @@ fn withdraw(
 ) -> Mission {
     let from = &group.center;
     if let Some(town) = battle.town
-        && stationed(battle, &Mission::Guard(town.id), group)
+        && (stationed(battle, &Mission::Guard(town.id), group)
+            || holds_gate(group, &point(town), town.id, previous))
     {
         return Mission::Guard(town.id);
     }
@@ -284,9 +348,10 @@ pub(super) fn movement_target(battle: &Battle, mission: &Mission, group: &Regime
         Mission::Capture(_, target)
         | Mission::Hold(_, target)
         | Mission::Retreat(target)
+        | Mission::Relief(_, Some(target))
         | Mission::Engage(target)
         | Mission::Scout(target) => target,
-        Mission::Guard(_) | Mission::Clear(_) => return false,
+        Mission::Guard(_) | Mission::Relief(_, None) | Mission::Clear(_) => return false,
     };
     let (x, y) = (target.x / 1000, target.y / 1000);
     distance(&group.center, target) <= 2200_i64.pow(2)

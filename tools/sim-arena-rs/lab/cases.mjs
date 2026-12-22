@@ -57,6 +57,9 @@ function pair(value, defaultValue) {
 
 export function duels(opts) {
   const civs = pair(opts.civs, 'aegis_kingdom,steppe_khanate');
+  const teams = civs.map(s=>s.split('+'));
+  if (teams[0].length !== teams[1].length || teams[0].length > 2 || teams.flat().some(c=>!c))
+    throw Error('换边对局请用 --civs A,B 或 --civs A+B,C+D');
   const levels = pair(opts.levels, 'standard');
   const maps = (opts.map ?? 'blackwood_pass,twin_river_crossings').split(',');
   if (new Set(maps).size !== maps.length) throw Error('同一张地图请用 --seeds 换种子，不能重复列名');

@@ -16,6 +16,8 @@ pub(in crate::desktop_ai) use housing::muster_quote;
 
 #[cfg(test)]
 mod redeem_tests;
+#[cfg(test)]
+mod training_tests;
 
 pub(in crate::desktop_ai) fn tagged_any(def: &EntityDef, tags: &[String]) -> bool {
     tags.iter().any(|tag| def.tags.contains(tag))
@@ -402,6 +404,15 @@ pub(super) fn train(sites: &Sites) -> Option<SimCommand> {
         captors.sort_by_key(|d| std::cmp::Reverse(d.age as u8));
         wanted.extend(captors.into_iter().map(|d| (d, 7)));
     }
+    // A staged upgrade locks only its own producer, without using its
+    // training queue. Keep looking for a free barracks or another temple.
+    let upgrading = sites
+        .city
+        .mechanics
+        .as_ref()
+        .and_then(|hud| hud.temples.as_ref())
+        .and_then(|temples| temples.iter().find(|t| t.target_age.is_some()))
+        .map(|t| t.entity_id);
     for (unit, limit) in wanted {
         if unit.age as u8 > view.age as u8
             || inventory(view, &unit.id) >= limit
@@ -414,6 +425,7 @@ pub(super) fn train(sites: &Sites) -> Option<SimCommand> {
             e.hp > 0
                 && e.is_complete
                 && e.production_queue.is_empty()
+                && Some(e.id) != upgrading
                 && view
                     .resolved_defs
                     .get(&e.def_id)

@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::{PlayerView, VisibleEntityView};
 
+pub(super) use self::network::queued_caravans;
 pub(crate) use self::view::{CityView, observe};
 use self::{civilization::Relocation, placement::Sites, recovery::Recovery, view::tagged};
 
@@ -54,10 +55,15 @@ impl Controller {
     }
 
     pub fn decide(&mut self, view: &PlayerView) -> Vec<SimCommand> {
-        self.decide_at(view, false)
+        self.decide_at(view, false, super::Persona::Native)
     }
 
-    pub(super) fn decide_at(&mut self, view: &PlayerView, protect_home: bool) -> Vec<SimCommand> {
+    pub(super) fn decide_at(
+        &mut self,
+        view: &PlayerView,
+        protect_home: bool,
+        persona: super::Persona,
+    ) -> Vec<SimCommand> {
         let Some(city) = &view.desktop_city else {
             return Vec::new();
         };
@@ -77,7 +83,16 @@ impl Controller {
         if view.defeated || view.match_ended {
             return Vec::new();
         }
-        let sites = Sites::observe(view, city);
+        let mut sites = Sites::observe(view, city);
+        if let Some(order) = self.timber.rebuild(&sites, center) {
+            // Never add another market bid to the rescue order. Construction
+            // follows on an observation of the settled stock, not a promise.
+            return vec![order];
+        }
+        sites.commercial = persona == super::Persona::Merchant
+            && view.military_delegated
+            && !protect_home
+            && view.visible_attackers.is_empty();
         let mut orders = Vec::with_capacity(3);
         if let Some(age) = advance(city, view, center) {
             orders.push(age);

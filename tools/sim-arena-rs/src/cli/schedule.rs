@@ -203,7 +203,7 @@ mod tests {
         let civs: Vec<_> = (0..8).map(|i| format!("civ-{i}")).collect();
         let jobs = fixtures(&settings, &civs).unwrap();
         assert_eq!(jobs.len(), 24);
-        for (cycle, group) in jobs.chunks_exact(8).enumerate() {
+        for (cycle, group) in jobs.as_chunks::<8>().0.iter().enumerate() {
             assert_eq!(
                 group
                     .iter()

@@ -11,6 +11,7 @@ use super::{
 };
 
 pub(super) mod grazing;
+mod industry;
 
 fn count(sites: &Sites, id: &str) -> i32 {
     sites
@@ -172,6 +173,27 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
         }
     }
 
+    // The merchant funds one market before optional city projects,
+    // never before subsistence or current housing. Do not apply to a
+    // decorative post or a roster without trainable trade vehicles.
+    if sites.commercial
+        && sites.view.age != AgeId::Dark
+        && let Some(market) = tagged_building(sites, "market")
+        && count(sites, &market.id) == 0
+        && crate::economy::is_trade_origin(market)
+        && market.production.as_ref().is_some_and(|p| {
+            p.trainable_ids.iter().any(|id| {
+                sites
+                    .view
+                    .resolved_defs
+                    .get(id)
+                    .is_some_and(|unit| tagged(unit, "trade"))
+            })
+        })
+        && let Some(order) = sites.quarter(center, market, 3, 8)
+    {
+        return Some(order);
+    }
     // Stay ahead of the *next* housing request. Waiting for every
     // reinforcement to be bedded leaves only a remote, empty square.
     if sites.view.resources.food >= super::civilization::food_reserve(sites.view.age)
@@ -296,7 +318,7 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
     }
     for resource in [ResourceType::Wood, ResourceType::Gold] {
         if let Some((id, def)) = workplace(sites, resource)
-            && count(sites, id) < 6
+            && industry::can_add_shift(sites, id)
             && let Some(order) = sites.quarter(center, def, 4, 9)
         {
             return Some(order);

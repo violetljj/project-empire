@@ -2,6 +2,7 @@
 #[cfg(test)]
 #[path = "solar_hunt/priority_tests.rs"]
 mod priority_tests;
+mod river_detail;
 #[path = "river_diplomacy.rs"]
 mod river_diplomacy;
 #[path = "river_raid.rs"]
@@ -10,7 +11,7 @@ mod river_raid;
 mod solar_hunt;
 use std::collections::BTreeSet;
 
-use empire_contracts::generated::{CivMechanics, EntityKind, SimCommand, Vec2i};
+use empire_contracts::generated::{AgeId, CivMechanics, EntityDef, EntityKind, SimCommand, Vec2i};
 use serde::{Deserialize, Serialize};
 
 use super::super::economy::expeditions::tagged_any;
@@ -48,7 +49,9 @@ pub(super) struct Campaign {
     crossing: bool,
     next_ferry: u32,
     last_ferry_order: u32,
+    ferry_gap: Option<u64>,
     enemy_position: Option<Vec2i>,
+    last_sighting: u32,
     veterans_ashore: BTreeSet<u32>,
     last_march: u32,
 }
@@ -69,16 +72,16 @@ fn march(view: &PlayerView, ids: Vec<u32>, target: Vec2i) -> SimCommand {
         facing_milli_deg: None,
     }
 }
+// A charter can put a map's trade post under a player's flag, far from any
+// of their people. It stays a trade target, not evidence of a settlement.
+fn settlement(def: &EntityDef) -> bool {
+    def.kind == EntityKind::Building && !def.tags.iter().any(|t| t == "gaia")
+}
+
 fn sighting(view: &PlayerView) -> Option<Vec2i> {
     view.visible_enemies
         .iter()
-        .filter(|e| {
-            e.hp > 0
-                && view
-                    .resolved_defs
-                    .get(&e.def_id)
-                    .is_some_and(|d| d.kind == EntityKind::Building)
-        })
+        .filter(|e| e.hp > 0 && view.resolved_defs.get(&e.def_id).is_some_and(settlement))
         .min_by_key(|e| (view.resolved_defs[&e.def_id].combat.is_some(), e.id))
         .map(point)
 }
@@ -128,10 +131,7 @@ impl Campaign {
         };
         field.insert(ship.id);
         field.extend(&ship.garrisoned_ids);
-        if self.ship == Some(ship.id)
-            && !self.crossing
-            && view.tick.saturating_sub(self.last_ferry_order) <= BOARDING_RETRY
-        {
+        if self.ship == Some(ship.id) && !self.crossing && self.arriving(view, ship) {
             field.extend(&self.boarding);
         }
     }
@@ -150,12 +150,13 @@ impl Campaign {
             self.claimed.clear();
             self.boarding.clear();
             self.ship = None;
+            self.ferry_gap = None;
             self.crossing = false;
             return;
         }
         let mut extra = Vec::new();
         if let Some(rule) = rules(view) {
-            self.claimed.clear();
+            let previous = std::mem::take(&mut self.claimed);
             let escorts: BTreeSet<u32> = escorts(view).collect();
             self.claimed.extend(&escorts);
             if let Some(home) = view
@@ -175,9 +176,7 @@ impl Campaign {
                         .find(|e| e.hp > 0 && e.is_complete && altar.contains(&e.def_id))
                 })
             {
-                if let Some(target) = sighting(view) {
-                    self.enemy_position = Some(target);
-                }
+                self.refresh_position(view);
                 if let Some(landing) = &rule.landing_buff {
                     if diplomatic_beat && let Some(fame) = &rule.fame {
                         self.raid_diplomacy(view, landing, fame, commands);
@@ -192,6 +191,8 @@ impl Campaign {
                         field,
                         &mut extra,
                     );
+                    self.confirmed(view, &previous, &extra);
+                    self.claimed.extend(&escorts);
                 }
                 if let Some(capture) = &rule.capture {
                     if diplomatic_beat {
@@ -201,7 +202,12 @@ impl Campaign {
                 }
             }
             if view.tick >= self.next_review {
-                self.next_review = view.tick + 96;
+                // The first prisoner must survive the turn from pursuit to escort.
+                // Review local contact sooner, not the whole patrol or other raids.
+                let contact = view.age == AgeId::Dark
+                    && rule.capture.is_some()
+                    && (!view.visible_enemies.is_empty() || !escorts.is_empty());
+                self.next_review = view.tick + if contact { 48 } else { 96 };
             }
         }
         // Also surrender cached claims when this view carries no city ledger.
@@ -216,6 +222,22 @@ impl Campaign {
         commands.retain_mut(|cmd| unclaimed(cmd, &self.claimed));
         issued.extend(&self.claimed);
         commands.extend(extra);
+    }
+
+    // An old camp is a search hint, not a permanent landing order. An
+    // empty, newly visible tile invalidates it immediately, including a
+    // building packed or abandoned while the expedition was crossing.
+    fn refresh_position(&mut self, view: &PlayerView) {
+        if let Some(target) = sighting(view) {
+            self.enemy_position = Some(target);
+            self.last_sighting = view.tick;
+        } else if self.enemy_position.as_ref().is_some_and(|p| {
+            view.is_visible(p.x.div_euclid(1000), p.y.div_euclid(1000))
+                || view.tick.saturating_sub(self.last_sighting)
+                    >= 90 * empire_contracts::generated::SIM_TPS
+        }) {
+            self.enemy_position = None;
+        }
     }
 
     fn scout_goal(&self, view: &PlayerView, home: &VisibleEntityView) -> Vec2i {

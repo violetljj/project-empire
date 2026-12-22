@@ -214,6 +214,33 @@ fn existing<'a>(sites: &'a Sites, def: &EntityDef) -> Option<&'a VisibleEntityVi
         .find(|e| e.hp > 0 && e.def_id == def.id)
 }
 
+// A scout can disclose a distant mine without making it a safe
+// industrial site. Use the same local reach as line defence. Only a
+// disclosed hostile building matters; fog is not a placement oracle.
+fn isolated_mine(sites: &Sites, home: &VisibleEntityView, mine: Plot) -> bool {
+    use super::garrison::LINE_REACH;
+    let view = sites.view;
+    if mine.within(home, LINE_REACH) {
+        return false;
+    }
+    let mut resolve = crate::desktop_ai::observed_def(view);
+    view.visible_enemies.iter().any(|e| {
+        e.owner_id >= 0
+            && e.hp > 0
+            && mine.within(e, LINE_REACH)
+            && resolve(&e.def_id).is_some_and(|d| d.kind == EntityKind::Building)
+    }) && !view.own_entities.iter().any(|e| {
+        e.hp > 0
+            && e.is_complete
+            && mine.within(e, LINE_REACH)
+            && (sites.city.workplaces.contains_key(&e.def_id)
+                || view
+                    .resolved_defs
+                    .get(&e.def_id)
+                    .is_some_and(|d| d.tags.iter().any(|t| t == "town_center")))
+    })
+}
+
 pub(super) fn project(sites: &Sites, home: &VisibleEntityView) -> Option<SimCommand> {
     let rule = sites.city.rules.as_ref()?;
     let chain = rule.chain.as_ref()?;
@@ -263,6 +290,9 @@ pub(super) fn project(sites: &Sites, home: &VisibleEntityView) -> Option<SimComm
                                 && muster_exit(view, q, Some(p), None) != Access::Shut
                         })
                 }) {
+                    if isolated_mine(sites, home, mine) {
+                        break;
+                    }
                     return issue(forge, foundation);
                 }
             }
@@ -364,41 +394,4 @@ fn missing_track(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_enclosed_apron_is_not_a_street_but_a_bend_can_serve_it() {
-        let yard = Yard::project_producer((96, 96), (73500, 79500), None, (72, 78), (3, 3));
-        assert_eq!(yard.apron(0, 0), (73, 77));
-        let lot = |(x, y)| (73..=74).contains(&x) && (76..=77).contains(&y);
-        assert!(!roomy(yard, lot));
-        assert!(roomy(yard, |p| lot(p) || (p.1 == 77 && p.0 > 74)));
-        assert!(!roomy(yard, |(_, y)| y == 77));
-    }
-    #[test]
-    fn muster_point_rejects_a_three_tile_cul_de_sac_but_accepts_a_connected_street() {
-        let pocket = [(0, 0), (1, 0), (0, 1)];
-        assert!(!exit_reaches_street((0, 0), |p| pocket.contains(&p)));
-        assert!(exit_reaches_street((0, 0), |p| pocket.contains(&p) || p.1 == 1));
-    }
-
-    #[test]
-    fn track_joins_a_side_but_not_a_diagonal_or_overlapping_plot() {
-        let forge = Plot {
-            x: 6,
-            y: 3,
-            width: 3,
-            height: 2,
-        };
-        let tile = |x, y| Plot {
-            x,
-            y,
-            width: 1,
-            height: 1,
-        };
-        assert_eq!(gap(forge, tile(5, 4)), 1);
-        assert_eq!(gap(forge, tile(5, 5)), 2);
-        assert_eq!(gap(forge, tile(7, 4)), 0);
-    }
-}
+mod tests;

@@ -1,6 +1,8 @@
 use super::placement::{Sites, tile};
-use crate::engine::VisibleEntityView;
-use empire_contracts::generated::{EntityActionState, EntityDef, SimCommand};
+use crate::engine::{PlayerView, VisibleEntityView};
+use empire_contracts::generated::{
+    EntityActionState, EntityDef, ProductionQueueItemViewKind, SimCommand,
+};
 
 fn hub(def: &EntityDef) -> bool {
     def.building_aura
@@ -52,6 +54,23 @@ pub(super) fn extend(sites: &Sites, center: &VisibleEntityView) -> Option<SimCom
     })
 }
 
+/// Payment is made when training starts. Count those commitments across
+/// *all* our producers; another empty market is not an unspent cart slot.
+pub(in crate::desktop_ai) fn queued_caravans(view: &PlayerView) -> usize {
+    view.own_entities
+        .iter()
+        .filter(|actor| actor.hp > 0)
+        .flat_map(|actor| &actor.production_queue)
+        .filter(|item| {
+            item.kind == ProductionQueueItemViewKind::Unit
+                && view
+                    .resolved_defs
+                    .get(&item.id)
+                    .is_some_and(|def| def.tags.iter().any(|tag| tag == "trade"))
+        })
+        .count()
+}
+
 pub(super) fn caravan(sites: &Sites) -> Option<SimCommand> {
     let view = sites.view;
     let rules = sites.city.rules.as_ref()?;
@@ -84,7 +103,7 @@ pub(super) fn caravan(sites: &Sites) -> Option<SimCommand> {
                     || connected.is_some_and(|nodes| nodes.entity_ids.contains(&e.id)))
         })
         .min_by_key(|e| (distance(e), e.id))?;
-    let mut carts = view.own_entities.iter().filter(|e| {
+    let carts = view.own_entities.iter().filter(|e| {
         e.hp > 0
             && view.resolved_defs.get(&e.def_id).is_some_and(|def| {
                 def.locomotion.is_some() && def.tags.iter().any(|tag| tag == "trade")
@@ -98,7 +117,7 @@ pub(super) fn caravan(sites: &Sites) -> Option<SimCommand> {
             target_market_id: i32::try_from(remote.id).ok()?,
         });
     }
-    if carts.by_ref().take(2).count() >= 2 || !home.production_queue.is_empty() {
+    if !home.production_queue.is_empty() || carts.take(2).count() + queued_caravans(view) >= 2 {
         return None;
     }
     let cart = view

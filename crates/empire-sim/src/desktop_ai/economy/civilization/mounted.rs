@@ -63,36 +63,49 @@ fn outriders(sites: &Sites) -> Option<SimCommand> {
             && d.tags.iter().any(|t| t == "cavalry")
             && d.tags.iter().any(|t| t == "ranged")
     };
+    let archers: Vec<_> = city
+        .livestock_costs
+        .keys()
+        .filter_map(|id| {
+            v.resolved_defs
+                .get(id)
+                .filter(|d| archer(d))
+                .map(|d| d.id.as_str())
+        })
+        .collect();
+    if archers.is_empty() {
+        return None;
+    }
     let mut strength = 0;
     for e in v.own_entities.iter().filter(|e| e.hp > 0) {
         if e.production_queue
             .iter()
-            .any(|q| v.resolved_defs.get(&q.id).is_some_and(archer))
+            .any(|q| archers.contains(&q.id.as_str()))
         {
             return None;
         }
-        if v.resolved_defs.get(&e.def_id).is_some_and(archer) {
+        if archers.contains(&e.def_id.as_str()) {
             strength += 1;
+            if strength >= 4 {
+                return None;
+            }
         }
     }
-    if strength >= 4 {
-        return None;
-    }
+    let mut resolve = crate::desktop_ai::observed_def(v);
     let mut best = None;
     for producer in v
         .own_entities
         .iter()
         .filter(|e| e.is_complete && e.hp > 0 && e.production_queue.is_empty())
     {
-        let Some(line) = v
-            .resolved_defs
-            .get(&producer.def_id)
-            .and_then(|d| d.production.as_ref())
-        else {
+        let Some(line) = resolve(&producer.def_id).and_then(|d| d.production.as_ref()) else {
             continue;
         };
         for id in &line.trainable_ids {
-            let Some(unit) = v.resolved_defs.get(id).filter(|d| archer(d)) else {
+            if !archers.contains(&id.as_str()) {
+                continue;
+            }
+            let Some(unit) = v.resolved_defs.get(id) else {
                 continue;
             };
             let Some(cost) = &unit.cost else { continue };

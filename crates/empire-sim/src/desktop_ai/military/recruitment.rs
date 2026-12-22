@@ -145,9 +145,10 @@ impl Gaps {
     pub(in crate::desktop_ai) fn survey(view: &PlayerView, rules: &RegimentRules) -> Self {
         use RegimentArchetype::*;
         let roles = [Spear, Archer, LightCavalry, HeavyCavalry];
+        let mut resolve = crate::desktop_ai::observed_def(view);
         let mut enemies = [0_i64; 4];
         for e in view.visible_enemies.iter().filter(|e| e.hp > 0) {
-            if let Some(role) = view.resolved_defs.get(&e.def_id).and_then(|d| d.archetype) {
+            if let Some(role) = resolve(&e.def_id).and_then(|d| d.archetype) {
                 enemies[role as usize] += 1;
             }
         }
@@ -156,7 +157,7 @@ impl Gaps {
         }
         let mut screen = [0_i64; 4];
         for e in view.own_entities.iter().filter(|e| e.hp > 0) {
-            if let Some(role) = view.resolved_defs.get(&e.def_id).and_then(|d| d.archetype) {
+            if let Some(role) = resolve(&e.def_id).and_then(|d| d.archetype) {
                 screen[role as usize] += 1;
             }
             for order in &e.production_queue {

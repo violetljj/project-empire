@@ -63,3 +63,32 @@ fn a_sealed_market_waits_but_one_visible_lane_can_receive_the_company() {
     view.fog = fog.into();
     assert_eq!(selected(&view), Some(a));
 }
+
+// A grove isolates the wide northern forecourt. The south road is the
+// only retained exit. The company must fit there, not across both yards.
+#[test]
+fn recruits_cannot_count_doors_in_the_discarded_courtyard() {
+    let (mut view, a, b) = markets();
+    let mut fog = vec![0; (view.map_width * view.map_height) as usize];
+    for (x, y) in (4..=6)
+        .map(|x| (x, 3))
+        .chain((7..=12).map(|y| (5, y)))
+        .chain((15..=19).flat_map(|x| (15..=19).map(move |y| (x, y))))
+    {
+        fog[(y * view.map_width + x) as usize] = 2;
+    }
+    view.fog = fog.into();
+    let mut worker = view.own_entities[0].clone();
+    worker.def_id = "villager".into();
+    worker.x = 5500;
+    for y in 7..=12 {
+        worker.id = (7000 + y) as u32;
+        worker.y = y * 1000 + 500;
+        view.own_entities.push(worker.clone());
+    }
+    assert_eq!(selected(&view), Some(b));
+    view.own_entities.retain(|unit| unit.id != b);
+    assert_eq!(selected(&view), None);
+    view.own_entities.retain(|unit| unit.id < 7000);
+    assert_eq!(selected(&view), Some(a));
+}

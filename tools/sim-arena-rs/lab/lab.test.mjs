@@ -5,6 +5,13 @@ import { duels, fixOrders, inputHash, sampleRate, sha, validateBase } from './ca
 import { summarize, compare, series } from './audit.mjs';
 import { pool } from './native.mjs';
 
+test('only two-seat duel recordings use the bilateral endgame ledger', () => {
+  assert.equal(options(['duel','--endgame']).endgame, true);
+  assert.throws(() => options(['duel','--civs','A+B,C+D','--endgame']), /1 对 1/);
+  assert.throws(() => options(['quick','--endgame']), /1 对 1/);
+  assert.throws(() => options(['duel','--at','4:10','--endgame']), /1 对 1/);
+});
+
 test('each opening runs twice with the same seed; difficulty follows the civilization', () => {
   const opts = options(['duel','--civs','A,B','--levels','hard,standard','--seeds','2']);
   const games = duels(opts);
@@ -26,9 +33,37 @@ test('each opening runs twice with the same seed; difficulty follows the civiliz
   }
 });
 
+test('only inspect a selected player at a single offline checkpoint', () => {
+  for (const seat of [0,1,17])
+    assert.equal(options(['--view',String(seat),'--at','01:10']).view,seat);
+  for (const bad of ['','-1','1.5','2147483648'])
+    assert.throws(() => options(['--view',bad,'--at','01:10']));
+  assert.throws(() => options(['--view','1']));
+});
+
+test('2v2 reverses whole teams and scores the winning cell exactly once', () => {
+  const games=duels(options(['duel','--map','blackwood_pass','--civs','A+B,C+D','--levels','hard,standard']));
+  assert.deepEqual(games[1].duel.civs,['C+D','A+B']);
+  assert.deepEqual(games[1].duel.levels,['standard','hard']);
+  const players=[1,1,2,2].map((team,playerId)=>({team,playerId}));
+  const table=series(games.map((g,i)=>({...g, players, result:{winnerTeam:i+1,reason:'conquest'}})));
+  assert.deepEqual(table.wins,[2,0]);
+  assert.deepEqual(table.seatWins,[1,1]);
+  for(const civs of ['A+B,C','A+,C+D','A+B+C,D+E+F']) {
+    assert.throws(()=>duels(options(['duel','--civs',civs])));
+  }
+});
+
 test('resume validates one offline image; no accidental overwrite or second input', () => {
   const run=['resume','--config','a.empire-lab'];
   assert.equal(options(run).ticks,600);
+  const trace=options([...run,'--trace','--interval','7','--out','segment']);
+  assert.equal(trace.interval,7);
+  assert.ok(trace.out.endsWith('segment'));
+  assert.ok(options([...run,'--trace']).interval>0);
+  assert.throws(()=>options([...run,'--interval','7']),/--trace/);
+  assert.throws(()=>options([...run,'--trace','--interval','0']),/--interval/);
+  assert.throws(()=>options([...run,'--trace','--fixed','dev']));
   assert.equal(options([...run,'--ticks','20']).ticks,20);
   assert.ok(options([...run,'--snapshot','b.empire-lab']).snapshot.endsWith('b.empire-lab'));
   assert.ok(options(['duel','--snapshot','c.empire-lab']).snapshot.endsWith('c.empire-lab'));

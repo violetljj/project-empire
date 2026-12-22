@@ -1,15 +1,98 @@
 //! Eight minutes without an interception is expensive if only the other
 //! side can exploit them. No estimate here reads their treasury or routes.
 use super::{DiplomaticOffer, Front, PlayerView, PublicSeat, regional_price};
-use empire_contracts::generated::{AgeId, TermsKind};
+use empire_contracts::generated::{AgeId, SIM_TPS, TermsKind};
+
+// A late control clock is not the same threat as an economic sprint.
+// Allow the eight-minute truce plus time to reach the front again.
+fn time_to_recover(view: &PlayerView) -> bool {
+    view.hegemony_countdowns.iter().all(|c| {
+        c.player_id == view.player_id
+            || [c.diplomacy, c.economy]
+                .into_iter()
+                .flatten()
+                .all(|t| t > (10 * 60 * SIM_TPS) as i32)
+    })
+}
+
+/// Preserve an already acceptable response only when the rival pays us
+/// and no title changes hands. This cannot force an offer or acceptance.
+pub(in crate::desktop_ai) fn recovery_offer(view: &PlayerView, offer: &DiplomaticOffer) -> bool {
+    let (land, income) = regional_price(offer);
+    offer.kind == TermsKind::Peace
+        && offer.subject_id == offer.from_player_id
+        && land == 0
+        && income > 0
+        && view
+            .other_players
+            .iter()
+            .find(|p| p.player_id == offer.from_player_id)
+            .is_some_and(|p| Front::observe(view, p).needs_refit(view, p))
+}
 
 impl Front {
+    // Recovery has a real use when several companies have been mauled.
+    // Only our own men count: the view may contain allied and enemy regiments.
+    fn needs_refit(&self, view: &PlayerView, rival: &PublicSeat) -> bool {
+        !view.conquest
+            && view.war_weariness >= 90
+            && rival.war_weariness >= 90
+            && self.advantage <= 0
+            && time_to_recover(view)
+            && view
+                .regiments
+                .iter()
+                .filter(|r| {
+                    r.members.len() as i32 * 2 <= r.size
+                        && r.members.first().is_some_and(|&id| {
+                            view.own_entities
+                                .binary_search_by_key(&(id as u32), |e| e.id)
+                                .is_ok()
+                        })
+                })
+                .nth(1)
+                .is_some()
+    }
+
+    // A courier may arrive after a counter-capture. If we would concede
+    // more titles than we gain, compare the letter with today's visible
+    // front. Do not forgo a necessary refit or a payment for our recovery.
+    pub(super) fn stale_cession(
+        &self,
+        view: &PlayerView,
+        rival: &PublicSeat,
+        offer: &DiplomaticOffer,
+    ) -> bool {
+        let (count, gold) = regional_price(offer);
+        if !view.military_delegated
+            || count == 0
+            || (offer.subject_id == rival.player_id && gold > 0)
+            || self.needs_refit(view, rival)
+        {
+            return false;
+        }
+        let named = offer
+            .regional_terms
+            .as_ref()
+            .and_then(|terms| terms.cede_region_ids.as_deref())
+            .unwrap_or_default();
+        finishing_capture(view, rival.player_id)
+            || (self.occupied > 0
+                && view.regions.iter().flatten().any(|r| {
+                    r.owner_player_id == Some(rival.player_id)
+                        && r.controller_player_id == Some(view.player_id)
+                        && view.is_visible(r.capture_tile.x, r.capture_tile.y)
+                        && !named.contains(&r.id)
+                }))
+    }
+
     pub(super) fn needs_open_front(&self, view: &PlayerView, rival: &PublicSeat) -> bool {
         // A fresh battalion can still contest the roads. Do not block a
         // relief deal for a collapsing army. Once weariness impairs both
         // economies, peace would restore the rival's harvest as well.
         view.military_delegated
             && !rival.has_truce
+            && !self.needs_refit(view, rival)
             && matches!(rival.age, AgeId::Castle | AgeId::Imperial)
             && (view.war_weariness <= 60 || rival.war_weariness > 60)
             && (self.lost < 2 || self.occupied > 0 || self.advantage >= 0)
@@ -34,7 +117,7 @@ impl Front {
 // Peace recognises both occupations in the same list; the subject
 // determines who pays tribute, not who receives every district. A flag
 // that cannot be inspected is never credited as a guaranteed gain.
-pub(super) fn land_balance(view: &PlayerView, offer: &DiplomaticOffer) -> i32 {
+pub(in crate::desktop_ai) fn land_balance(view: &PlayerView, offer: &DiplomaticOffer) -> i32 {
     let count = regional_price(offer).0;
     if offer.kind != TermsKind::Peace {
         return if offer.subject_id == view.player_id {
@@ -57,4 +140,21 @@ pub(super) fn land_balance(view: &PlayerView, offer: &DiplomaticOffer) -> i32 {
         })
         .count() as i32;
     known_gains * 2 - count
+}
+
+// A peace draft fixes the list of occupations now, and a truce can
+// interrupt the last seconds of a capture. Reprice on the next diplomatic
+// beat instead. A stale flag, a contested point or a different front is
+// not a reason to postpone a real settlement.
+pub(super) fn finishing_capture(view: &PlayerView, rival: i32) -> bool {
+    view.military_delegated
+        && view.regions.iter().flatten().any(|r| {
+            r.controller_player_id == Some(rival)
+                && r.capture.as_ref().is_some_and(|c| {
+                    c.player_id == Some(view.player_id)
+                        && !c.contested
+                        && c.progress_permille >= 500
+                })
+                && view.is_visible(r.capture_tile.x, r.capture_tile.y)
+        })
 }

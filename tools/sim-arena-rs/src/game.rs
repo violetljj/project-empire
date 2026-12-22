@@ -382,13 +382,10 @@ fn play(
         } else {
             engine.step(&[]);
         }
-        let opening_endgame = endgame
-            .as_ref()
-            .filter(|_| engine.world().tick <= 5 * 60 * empire_contracts::generated::SIM_TPS);
-        if verify || opening_endgame.is_some() || assault.is_some() {
+        if verify || endgame.is_some() || assault.is_some() {
             let orders = engine.take_replay_commands();
-            if let Some(observer) = opening_endgame {
-                observer.opening_orders(engine.world(), &orders);
+            if let Some(observer) = &endgame {
+                observer.orders(engine.world(), &orders);
             }
             if let Some(observer) = &mut assault {
                 observer.record(engine.world(), &orders, &mut seats);

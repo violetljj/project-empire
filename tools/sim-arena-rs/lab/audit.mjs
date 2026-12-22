@@ -9,8 +9,8 @@ export function time(tick, tps = 20) {
 }
 export function verdict(data) {
   if (!data.result) return data.draw ? '平局' : '到时未决';
-  const seat = data.players.find(s => s.team === data.result.winnerTeam);
-  return (seat ? 'P' + (seat.playerId + 1) : '队伍' + data.result.winnerTeam) + ' · ' +
+  const winners = data.players.filter(s => s.team === data.result.winnerTeam);
+  return (winners.map(p=>'P'+(p.playerId+1)).join('+') || '队伍' + data.result.winnerTeam) + ' · ' +
     (reason[data.result.reason] ?? data.result.reason);
 }
 
@@ -29,7 +29,8 @@ export function summarize({ id, title, fingerprint, input, external, bundled, so
     if (e.type === 'break') leaders.delete(key);
   }
   const route = { economic_hegemony: 'economy', diplomatic_hegemony: 'diplomacy' }[result?.reason];
-  const winner = result && data.players.find(s => s.team === result.winnerTeam)?.playerId;
+  const winner = result && data.players.find(s => s.team === result.winnerTeam &&
+    leaders.has(s.playerId + '/' + route))?.playerId;
   const clock = route && leaders.get(winner + '/' + route);
   const diagnosis = [];
   if (clock) {
@@ -131,7 +132,7 @@ export function series(rows) {
       else ++result.pending;
       continue;
     }
-    const seat = r.players.findIndex(p=>p.team===r.result.winnerTeam);
+    const seat = [...new Set(r.players.map(p=>p.team))].indexOf(r.result.winnerTeam);
     if (seat<0) throw Error('无法识别胜方：'+r.id);
     ++result.seatWins[seat];
     ++result.wins[rematch?1-seat:seat];

@@ -330,7 +330,7 @@ fn run_seed(
                 .map_err(|error| error.to_string())
         };
         let (one, two) = std::thread::scope(|scope| {
-            let one = scope.spawn(&run);
+            let one = scope.spawn(run);
             let two = run();
             (one.join().expect("fixed-tape replay worker"), two)
         });

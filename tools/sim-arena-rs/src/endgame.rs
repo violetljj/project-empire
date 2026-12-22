@@ -1,11 +1,16 @@
 //! Read-only observer for the three regional victory routes. It never issues a command.
+mod activity;
+mod decision;
+mod logistics;
 mod pressure;
+mod record;
+mod siege;
 
 use empire_contracts::generated::{
-    DiplomaticStance, EntityActionState, EntityKind, PlunderMechanicRewardsTrigger, SIM_TPS,
-    SimCommand, SimEvent, TermsKind,
+    DiplomaticOfferTribute, DiplomaticRegionalTermsTributeByRegion, EntityActionState, EntityKind,
+    SIM_TPS, TermsKind,
 };
-use empire_sim::engine::{Engine, Phase, TickSystem, World};
+use empire_sim::engine::{Engine, MatchTracker, Phase, TickSystem, World};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -13,6 +18,10 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Report {
+    #[serde(default)]
+    tempo: activity::Tempo,
+    #[serde(default)]
+    truncated_building_hits: u32,
     thresholds: Thresholds,
     seats: [Seat; 2],
     regions: Vec<Region>,
@@ -42,6 +51,26 @@ struct Offer {
     beneficiary: i32,
     offered_tick: u32,
     cessions: Vec<String>,
+    // Peace can recognize occupations on both sides. The payer of
+    // tribute need not lose every district in the offer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cession_owners: Option<Vec<Option<i32>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    receipt: Option<serde_json::Value>,
+    #[serde(default)]
+    payments: Option<Vec<DiplomaticRegionalTermsTributeByRegion>>,
+    #[serde(default)]
+    tribute: Option<DiplomaticOfferTribute>,
+    #[serde(default)]
+    tribute_rate_pct: Option<i32>,
+    #[serde(default)]
+    expires_tick: Option<i32>,
+    #[serde(default)]
+    offered_weariness: Option<[i32; 2]>,
+    #[serde(default)]
+    proposer_clock: Option<[Option<i32>; 2]>,
+    #[serde(default)]
+    recipient_clock: Option<[Option<i32>; 2]>,
     resolved_tick: Option<u32>,
     accepted: Option<bool>,
 }
@@ -58,6 +87,16 @@ struct Region {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Seat {
+    #[serde(default)]
+    road_cost: activity::RoadCost,
+    #[serde(default)]
+    fleet: logistics::Logistics,
+    #[serde(default)]
+    assaults_truncated: bool,
+    #[serde(default)]
+    evidence: decision::Evidence,
+    #[serde(default)]
+    assaults: Vec<siege::Assault>,
     max_guarded_routes: i32,
     max_wealth: i32,
     max_wealth_with_guard: Option<i32>,
@@ -101,6 +140,9 @@ struct Seat {
 
 #[derive(Default)]
 struct Ledger {
+    producers: logistics::Producers,
+    trace: decision::Trace,
+    siege: siege::Survey,
     cursor: usize,
     report: Report,
     collapse_ticks: [u32; 2],
@@ -108,91 +150,13 @@ struct Ledger {
 }
 
 impl Ledger {
-    fn events(&mut self, world: &World) {
-        // Fast matches clear this tick's buffer after ObserveTick; replay-recording matches append.
-        let start = if world.config.retain_history == Some(false) {
-            0
-        } else {
-            self.cursor
-        };
-        for event in &world.events[start..] {
-            match event {
-                SimEvent::PlunderAwarded {
-                    tick,
-                    player_id,
-                    target_id,
-                    ..
-                } if let Some(seat) = self.report.seats.get_mut(*player_id as usize) => {
-                    if seat.first_plunder_tick.is_some() {
-                        seat.second_plunder_tick.get_or_insert(*tick);
-                    } else {
-                        seat.first_plunder_tick = Some(*tick);
-                        seat.first_plunder_target = world
-                            .entities
-                            .get(*target_id as u32)
-                            .map(|target| target.def_id.clone());
-                    }
-                }
-                SimEvent::DiplomacyChanged {
-                    tick,
-                    player_id,
-                    target_player_id,
-                    stance: DiplomaticStance::Enemy,
-                } => {
-                    for id in [*player_id, *target_player_id] {
-                        if let Some(seat) = self.report.seats.get_mut(id as usize) {
-                            seat.first_hostile_tick.get_or_insert(*tick);
-                        }
-                    }
-                }
-                SimEvent::TermsOffered { tick, offer } => {
-                    let beneficiary = if offer.subject_id == offer.from_player_id {
-                        offer.to_player_id
-                    } else {
-                        offer.from_player_id
-                    };
-                    self.report.offers.insert(
-                        offer.id,
-                        Offer {
-                            kind: offer.kind,
-                            from: Some(offer.from_player_id),
-                            subject: offer.subject_id,
-                            beneficiary,
-                            offered_tick: *tick,
-                            cessions: offer
-                                .regional_terms
-                                .iter()
-                                .flat_map(|terms| terms.cede_region_ids.iter().flatten().cloned())
-                                .collect(),
-                            accepted: None,
-                            resolved_tick: None,
-                        },
-                    );
-                }
-                SimEvent::TermsResolved {
-                    tick,
-                    offer_id,
-                    accepted,
-                    ..
-                } => {
-                    let offer = self
-                        .report
-                        .offers
-                        .get_mut(offer_id)
-                        .expect("a resolution follows its offer in the same match");
-                    offer.accepted = Some(*accepted);
-                    offer.resolved_tick = Some(*tick);
-                }
-                _ => {}
-            }
-        }
-        self.cursor = world.events.len();
-    }
-
     fn step(&mut self, world: &World) {
+        self.costs(world, true);
         if world.tick.is_multiple_of(60 * SIM_TPS) {
             self.report.pressure.sample(world);
         }
+        self.crossings(world);
+        self.activity(world);
         let mut holding = [false; 2];
         for (id, seat) in self.report.seats.iter_mut().enumerate() {
             let Some(progress) = world.hegemony_progress(id as i32) else {
@@ -215,6 +179,13 @@ impl Ledger {
             let economy = progress.economy;
             holding[id] = economy.held_ticks > 0;
             let thresholds = &self.report.thresholds;
+            seat.evidence.gates(
+                world.tick,
+                world.players[&(id as i32)].war_weariness,
+                progress.diplomacy.controlled_regions,
+                &economy,
+                thresholds,
+            );
             seat.guarded_routes = economy.guarded_trade_routes;
             seat.wealth = economy.wealth;
             seat.max_guarded_routes = seat.max_guarded_routes.max(seat.guarded_routes);
@@ -333,7 +304,16 @@ fn military(def: &empire_contracts::generated::EntityDef) -> bool {
 pub(super) struct Observer(Arc<Mutex<Ledger>>);
 
 pub(super) fn attach(engine: &mut Engine) -> Observer {
+    // Keep the event log off. The optional scoreboard records actual paid
+    // trips and individual impacts, independently of gameplay and replays.
+    if engine.world().analytics.is_none() {
+        engine.world_mut().analytics = Some(MatchTracker::new(engine.world()));
+    }
+    if let Some(scores) = &mut engine.world_mut().analytics {
+        scores.observe_building_damage();
+    }
     let mut ledger = Ledger::default();
+    ledger.prepare(engine.world());
     ledger.report.pressure.before(engine.world());
     if let Some(t) = engine.world().hegemony_targets() {
         ledger.report.thresholds = Thresholds {
@@ -352,6 +332,12 @@ pub(super) fn attach(engine: &mut Engine) -> Observer {
 impl TickSystem for Observer {
     fn run(&mut self, phase: Phase, world: &mut World) {
         match phase {
+            Phase::Seasons => self.0.lock().expect("arena observer").costs(world, false),
+            Phase::BeforeCombat | Phase::Combat => self
+                .0
+                .lock()
+                .expect("arena observer")
+                .combat(world, phase == Phase::BeforeCombat),
             // This is the last opportunity to read the complete fast-mode event buffer.
             Phase::ObserveTick => self.0.lock().expect("arena observer").events(world),
             // The engine advances the regional clocks in Terms, *after* ObserveTick.
@@ -362,61 +348,16 @@ impl TickSystem for Observer {
 }
 
 impl Observer {
-    pub(super) fn opening_orders(&self, world: &World, commands: &[SimCommand]) {
-        let tick = world.tick.saturating_sub(1);
-        if tick >= 5 * 60 * SIM_TPS {
-            return;
-        }
-        let mut ledger = self.0.lock().expect("arena observer");
-        for command in commands {
-            let SimCommand::AttackTarget {
-                player_id,
-                entity_ids,
-                target_entity_id,
-                ..
-            } = command
-            else {
-                continue;
-            };
-            let Some(seat) = ledger.report.seats.get_mut(*player_id as usize) else {
-                continue;
-            };
-            let Some(target) = world.entities.get(*target_entity_id) else {
-                continue;
-            };
-            if seat.first_opening_raid_order_tick.is_some()
-                || target.owner_id < 0
-                || target.owner_id == *player_id
-                || !entity_ids.iter().any(|&id| {
-                    world.entities.get(id).is_some_and(|unit| {
-                        world
-                            .get_def_for_entity(unit)
-                            .tags
-                            .iter()
-                            .any(|tag| tag == "cavalry")
-                    })
-                })
-            {
-                continue;
-            }
-            if empire_sim::mechanics::civilization_mechanics(world, *player_id)
-                .and_then(|mechanics| mechanics.plunder)
-                .is_some_and(|plunder| {
-                    plunder.rewards.iter().any(|reward| {
-                        reward.trigger == PlunderMechanicRewardsTrigger::RaidResource
-                            && reward.target_def_ids.contains(&target.def_id)
-                    })
-                })
-            {
-                seat.first_opening_raid_order_tick = Some(tick);
-            }
-        }
-    }
-
     pub(super) fn finish(self, world: &World) -> Report {
         let mut ledger = self.0.lock().expect("arena observer");
         ledger.events(world);
         let report = &mut ledger.report;
+        if let Some(scores) = &world.analytics {
+            report.truncated_building_hits = scores.truncated_building_hits();
+            for (id, seat) in report.seats.iter_mut().enumerate() {
+                seat.evidence.receipts(scores, id as i32);
+            }
+        }
         report.pressure.after(world);
         // Spectator view: do not mistake one seat's fog memory for legal or actual control.
         report.regions = world

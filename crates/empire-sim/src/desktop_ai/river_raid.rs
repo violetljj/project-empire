@@ -1,5 +1,6 @@
 //! A beachhead is an expedition, not a shuttle: delivered men advance inland,
 //! fresh crews rendezvous at home and the field deputy retains the other troops.
+use super::river_detail::{pick, ready};
 use super::{BOARDING_RETRY, Campaign, attack, combatants, distance, march, point, tagged_any};
 use crate::engine::{PlayerView, VisibleEntityView};
 use empire_contracts::{
@@ -66,12 +67,13 @@ impl Campaign {
         out: &mut Vec<SimCommand>,
     ) {
         let mut troops = combatants(view, &rule.unit_tags);
-        troops.retain(|e| !field.contains(&e.id));
+        troops.retain(|e| ready(e) && !field.contains(&e.id));
         let ship = self.transport(view);
         if self.ship != ship.map(|e| e.id) {
             self.ship = ship.map(|e| e.id);
             self.boarding.clear();
             self.crossing = false;
+            self.ferry_gap = None;
             self.last_ferry_order = 0;
         }
         self.veterans_ashore.retain(|id| {
@@ -81,6 +83,22 @@ impl Campaign {
         if let Some(ship) = ship {
             // A timed-out boarder can now be sent elsewhere. Never call it
             // back out of the field column on the next ferry retry.
+            if ship.garrisoned_ids.is_empty()
+                && !self.crossing
+                && !self.boarding.is_empty()
+                && (!self.arriving(view, ship)
+                    || self
+                        .boarding
+                        .iter()
+                        .any(|&id| !troops.iter().any(|e| e.id == id)))
+            {
+                // Hand a stalled or intercepted party back on this beat, not
+                // after its replacement is chosen by the shore patrol.
+                troops.retain(|e| !self.boarding.contains(&e.id));
+                self.boarding.clear();
+                self.ferry_gap = None;
+                self.next_ferry = view.tick.saturating_add(600);
+            }
             self.boarding
                 .retain(|id| !field.contains(id) || ship.garrisoned_ids.contains(id));
             self.ferry(view, home, ship, &troops, out);
@@ -97,8 +115,8 @@ impl Campaign {
                     .iter()
                     .copied()
                     .filter(|e| !self.veterans_ashore.contains(&e.id))
-                    .take(2)
                     .collect();
+                let guard = pick(view, &guard, 2);
                 let ids: Vec<_> = guard.iter().map(|e| e.id).collect();
                 self.claimed.extend(&ids);
                 troops.retain(|e| !ids.contains(&e.id));
@@ -160,18 +178,25 @@ impl Campaign {
             })
             .collect();
         choices.sort_by_key(|(range, soldier, _)| (*range, soldier.id));
+        let ordered: Vec<_> = choices.iter().map(|(_, e, _)| *e).collect();
+        let detached = pick(view, &ordered, 6);
         let mut raiding = BTreeSet::new();
         let mut parties = BTreeMap::new();
         for (_, soldier, site) in choices {
             if raiding.len() >= 6 {
                 break;
             }
-            if raiding.contains(&soldier.id) {
+            if raiding.contains(&soldier.id) || !detached.iter().any(|mate| mate.id == soldier.id) {
                 continue;
             }
-            raiding.extend(regiment_mates(view, &[soldier.id]));
+            let mates = regiment_mates(view, &[soldier.id]);
             let (_, party) = parties.entry(site.id).or_insert_with(|| (site, Vec::new()));
-            party.push(soldier);
+            for &mate in &detached {
+                if mates.contains(&mate.id) {
+                    party.push(mate);
+                    raiding.insert(mate.id);
+                }
+            }
         }
         if view.tick >= self.next_review {
             for (_, (site, party)) in parties {
@@ -188,9 +213,8 @@ impl Campaign {
                 e.id,
             )
         });
-        troops.truncate(6);
-        let participants: Vec<_> = troops.iter().map(|e| e.id).collect();
-        self.claimed.extend(regiment_mates(view, &participants));
+        let troops = pick(view, &troops, 6usize.saturating_sub(raiding.len()));
+        self.claimed.extend(troops.iter().map(|e| e.id));
         if troops.is_empty() || view.tick < self.next_review {
             return;
         }
@@ -296,8 +320,13 @@ impl Campaign {
                     e.id,
                 )
             });
-            self.boarding
-                .extend(crew.into_iter().take(capacity.min(6)).map(|e| e.id));
+            let applicants = pick(view, &crew, capacity.min(6));
+            self.boarding.extend(applicants.iter().map(|e| e.id));
+            if Self::pressed(view, ship, &self.boarding) {
+                self.boarding.clear();
+                self.next_ferry = view.tick.saturating_add(140);
+                return;
+            }
             self.last_ferry_order = 0;
         }
         if !self.boarding.is_empty()
@@ -311,6 +340,7 @@ impl Campaign {
                 building_id: ship.id,
             });
             self.last_ferry_order = view.tick;
+            self.ferry_gap = self.boarding_gap(view, ship);
         }
     }
 }

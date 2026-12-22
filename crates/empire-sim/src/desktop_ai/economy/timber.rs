@@ -1,5 +1,5 @@
-//! Restore a stalled lumber supply for industrial or district towns. Do not
-//! reserve timber for troops paid solely in food and gold.
+//! Rebuild a lost lumber supply, or clear a stalled delivery lane in an
+//! industrial or district town. Keep those interventions independent.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -11,7 +11,10 @@ use empire_contracts::generated::{
 use super::{
     Sites, expeditions::housing, recovery::available_builder, settlement::tagged_building, tagged,
 };
-use crate::engine::VisibleEntityView;
+use crate::engine::{PlayerView, VisibleEntityView};
+
+#[cfg(test)]
+mod relief_tests;
 
 const STALLED_TICKS: u32 = 2 * 60 * SIM_TPS;
 
@@ -19,9 +22,136 @@ const STALLED_TICKS: u32 = 2 * 60 * SIM_TPS;
 pub(super) struct Relief {
     stock: Option<i32>,
     since: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_import: Option<u32>,
+}
+
+impl super::CityView {
+    fn expected_wood(&self, view: &PlayerView) -> i32 {
+        view.own_entities
+            .iter()
+            .filter(|e| e.hp > 0 && e.carry_type == Some(ResourceType::Wood))
+            .fold(
+                view.resources.wood.saturating_add(self.cart_wood),
+                |total, e| total.saturating_add(e.carry_amount.max(0)),
+            )
+    }
+
+    /// A functioning market can cover the missing timber for an emergency
+    /// muster. Never invoke the lost-lumber-camp exception for a barracks.
+    /// Quote a single lot now; wait for it to land before the next decision.
+    pub(in crate::desktop_ai) fn timber_for_muster(
+        &self,
+        view: &PlayerView,
+        bill: &empire_contracts::generated::ResourceBundle,
+    ) -> Option<SimCommand> {
+        let price = self.quotes.wood;
+        if price <= 0
+            || self.expected_wood(view) >= bill.wood
+            || view.resources.food < bill.food
+            || view.resources.stone < bill.stone
+            || !view.own_entities.iter().any(|e| {
+                e.hp > 0
+                    && e.is_complete
+                    && view
+                        .resolved_defs
+                        .get(&e.def_id)
+                        .is_some_and(crate::economy::is_trade_origin)
+            })
+        {
+            return None;
+        }
+        // Cover the full shortfall at this quote and leave one lot in
+        // reserve. A later change to the ask is checked again, not assumed.
+        let lots = bill
+            .wood
+            .saturating_sub(view.resources.wood)
+            .saturating_add(99)
+            / 100;
+        let gold = bill.gold.saturating_add(price.saturating_mul(lots + 1));
+        (view.resources.gold >= gold).then_some(SimCommand::MarketTrade {
+            player_id: view.player_id,
+            queued: None,
+            action: SimCommandMarketTradeAction::Buy,
+            resource: ResourceType::Wood,
+            amount: 100,
+        })
+    }
 }
 
 impl Relief {
+    pub(super) fn rebuild(
+        &mut self,
+        sites: &Sites,
+        center: &VisibleEntityView,
+    ) -> Option<SimCommand> {
+        let view = sites.view;
+        let city = sites.city;
+        if self
+            .last_import
+            .is_some_and(|t| view.tick.saturating_sub(t) >= 60 * SIM_TPS)
+        {
+            self.last_import = None;
+        }
+        if !city.city.wood_rebuild
+            && city.city.relief_wood_gold.is_none()
+            && self.last_import.is_none()
+        {
+            return None;
+        }
+        // A standing site or a foundation already represents paid timber.
+        // Include alternate workshops, not just the cheapest recipe.
+        if view
+            .own_entities
+            .iter()
+            .any(|e| e.hp > 0 && city.workplaces.get(&e.def_id) == Some(&ResourceType::Wood))
+        {
+            self.last_import = None;
+            return None;
+        }
+        let (wood, workshop) = city
+            .workplaces
+            .iter()
+            .filter(|(id, kind)| **kind == ResourceType::Wood && city.available.contains(*id))
+            .filter_map(|(id, _)| view.resolved_defs.get(id))
+            .filter(|def| def.age as u8 <= view.age as u8)
+            .filter_map(|def| Some((def.cost.as_ref()?.wood, def)))
+            .min_by_key(|(wood, _)| *wood)?;
+        if view.resources.wood >= wood {
+            return sites.build(workshop, super::placement::tile(center), 3, 7);
+        }
+        if self
+            .last_import
+            .is_some_and(|t| view.tick.saturating_sub(t) < 18 * SIM_TPS)
+        {
+            return None;
+        }
+        let price = city.city.relief_wood_gold.or_else(|| {
+            (city.city.wood_rebuild
+                && view.own_entities.iter().any(|e| {
+                    e.hp > 0
+                        && e.is_complete
+                        && view
+                            .resolved_defs
+                            .get(&e.def_id)
+                            .is_some_and(crate::economy::is_trade_origin)
+                }))
+            .then_some(city.quotes.wood)
+        })?;
+        let expected = city.expected_wood(view);
+        if expected >= wood || price <= 0 || view.resources.gold < price {
+            return None;
+        }
+        self.last_import = Some(view.tick);
+        Some(SimCommand::MarketTrade {
+            player_id: view.player_id,
+            queued: None,
+            action: SimCommandMarketTradeAction::Buy,
+            resource: ResourceType::Wood,
+            amount: 100,
+        })
+    }
+
     pub(super) fn orders(&mut self, sites: &Sites) -> Vec<SimCommand> {
         let view = sites.view;
         if view.age != AgeId::Imperial

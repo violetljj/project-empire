@@ -43,7 +43,7 @@ pub(super) fn regroup(
 }
 
 impl Regroup {
-    fn threatened(
+    pub(super) fn threatened(
         self,
         view: &PlayerView,
         rules: &RegimentRules,
@@ -375,6 +375,33 @@ mod tests {
         riders.center = retreat.destination.clone();
         riders.stance = CombatStance::NoAttack;
         let expected: BTreeSet<_> = riders.members.iter().map(|&m| m as u32).collect();
+        // The retreat is over but the same spears are visible just beyond
+        // immediate contact. A field formation must not scout between beats.
+        let mut edge = view.clone();
+        let mut field = ai.clone();
+        let range = 7000 + 5 * i32::from(ai.personality.aggression_permille.min(1000));
+        let rival = edge.regiments.iter_mut().find(|g| g.id != id).unwrap();
+        rival.center.x = retreat.destination.x;
+        rival.center.y = retreat.destination.y - range - 1000;
+        edge.tick += 32;
+        let battle = Battle::observe(&edge);
+        assert!(
+            strategy::immediate_enemy(&battle, &battle.own_regiments[0], ai.personality).is_none()
+        );
+        field.decide(&edge, &rules);
+        assert!(matches!(
+            field.assignments[&id].mission,
+            Mission::Hold(_, _)
+        ));
+        let mut kept = BTreeSet::new();
+        field.reserve_withdrawals(&edge, &rules, &mut kept);
+        assert_eq!(kept, expected);
+        edge.tick = 80 + REGROUP;
+        field.decide(&edge, &rules);
+        let mut expired = BTreeSet::new();
+        field.reserve_withdrawals(&edge, &rules, &mut expired);
+        assert!(expired.is_empty());
+
         view.tick += 64;
         ai.decide(&view, &rules);
         assert!(matches!(ai.assignments[&id].mission, Mission::Hold(_, _)));

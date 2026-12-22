@@ -26,6 +26,8 @@ pub(crate) struct CityView {
     pub places: BTreeMap<u32, CityEntityView>,
     pub can_call_militia: bool,
     pub seeking_shelter: BTreeSet<u32>,
+    pub levies: BTreeMap<u32, i32>,
+    pub(super) cart_wood: i32,
     pub workplaces: BTreeMap<String, ResourceType>,
     pub(super) quotes: empire_contracts::generated::MarketPrices,
     pub available: BTreeSet<String>,
@@ -85,6 +87,8 @@ pub(crate) fn observe(world: &World, view: &PlayerView) -> Option<CityView> {
         .map(|def| def.id.clone())
         .collect();
     let mut seeking_shelter = BTreeSet::new();
+    let mut levies = BTreeMap::new();
+    let mut cart_wood = 0_i32;
     let mut idle_workers = Vec::new();
     let mut relief_posts = Vec::new();
     let mut trading_homes = BTreeSet::new();
@@ -95,16 +99,22 @@ pub(crate) fn observe(world: &World, view: &PlayerView) -> Option<CityView> {
         .iter()
         .filter_map(|e| {
             let info = residents.entity_view(e.id);
+            if let Some(group) = info.draft_group_id {
+                levies.insert(e.id, group);
+            }
             // Only the home of our own dispatched cart. A route is not
             // proof of a paid return or of activity at the other end.
             if e.hp > 0
                 && e.action == EntityActionState::Trading
-                && let Some(home) = world
-                    .entities
-                    .get(e.id)
-                    .and_then(|cart| cart.trade_home_market_id)
+                && let Some(cart) = world.entities.get(e.id)
+                && let Some(home) = cart.trade_home_market_id
             {
                 trading_homes.insert(home);
+                if e.trade_cargo_resource == Some(ResourceType::Wood) {
+                    // The trade subsystem stores the selected commodity's
+                    // amount here, including for a non-gold shipment.
+                    cart_wood = cart_wood.saturating_add(cart.trade_gold_carried.max(0));
+                }
             }
             // The public resident state changes when the shelter order starts,
             // before the worker acquires a garrisoned_in_id at the door.
@@ -197,7 +207,7 @@ pub(crate) fn observe(world: &World, view: &PlayerView) -> Option<CityView> {
     };
     let profile = crate::desktop_ai::difficulty::Profile::for_seat(&world.config.players, owner);
     Some(CityView {
-        city: residents.player_view(owner),
+        city: residents.local_view(world, owner),
         population_limit: world.config.max_population_cap.unwrap_or(200),
         recruit_limit: profile.recruit_limit,
         recruit_reserve_percent: profile.recruit_reserve_percent,
@@ -211,6 +221,8 @@ pub(crate) fn observe(world: &World, view: &PlayerView) -> Option<CityView> {
         places,
         can_call_militia: !unavailable_recruits.contains(residents.militia_def_id()),
         seeking_shelter,
+        levies,
+        cart_wood,
         workplaces: residents
             .workplace_kinds()
             .map(|(id, kind)| (id.to_owned(), kind))
@@ -271,7 +283,10 @@ impl CityView {
             } => {
                 let (stock, price) = match resource {
                     ResourceType::Food => (&mut bill.food, self.quotes.food),
-                    ResourceType::Wood => (&mut bill.wood, self.quotes.wood),
+                    ResourceType::Wood => (
+                        &mut bill.wood,
+                        self.city.relief_wood_gold.unwrap_or(self.quotes.wood),
+                    ),
                     ResourceType::Stone => (&mut bill.stone, self.quotes.stone),
                     ResourceType::Gold => return None,
                 };
@@ -288,6 +303,40 @@ impl CityView {
                     return None;
                 }
                 bill.gold = board.offers.iter().find(|o| o.id == *offer_id)?.gold_cost;
+            }
+            SimCommand::LevyDistrict { building_id, .. } => {
+                // The quoted price covers the district's whole contingent,
+                // not one soldier at the training rate.
+                return self
+                    .mechanics
+                    .as_ref()?
+                    .districts
+                    .as_ref()?
+                    .iter()
+                    .find(|d| d.entity_id == *building_id && d.entity_ids.is_empty())
+                    .map(|d| d.cost.clone());
+            }
+            SimCommand::Subvert {
+                mode,
+                target_entity_id,
+                target_player_id,
+                patron_player_id,
+                ..
+            } => {
+                bill.gold = self
+                    .mechanics
+                    .as_ref()?
+                    .subvert
+                    .as_ref()?
+                    .quotes
+                    .iter()
+                    .find(|q| {
+                        q.mode == *mode
+                            && q.target_entity_id == *target_entity_id
+                            && q.target_player_id == *target_player_id
+                            && q.patron_player_id == *patron_player_id
+                    })?
+                    .gold_cost;
             }
             SimCommand::RefitUnit {
                 entity_id,
@@ -307,8 +356,27 @@ impl CityView {
                 return self.studies.iter().find_map(|study| study.quote(tech_id));
             }
             SimCommand::AdvanceAge { target_age, .. } => {
-                let (age, price) = self.standard_age.as_ref()?;
-                return (age == target_age).then(|| price.clone());
+                use empire_contracts::generated::{AdvancingAge, AgeId};
+                if let Some((age, price)) = &self.standard_age {
+                    return (age == target_age).then(|| price.clone());
+                }
+                // Progress points can qualify a seat for an immediate purchase.
+                // Only the public price, not the progress threshold, debits gold.
+                let age = match target_age {
+                    AgeId::Dark => return None,
+                    AgeId::Feudal => AdvancingAge::Feudal,
+                    AgeId::Castle => AdvancingAge::Castle,
+                    AgeId::Imperial => AdvancingAge::Imperial,
+                };
+                bill.gold = self
+                    .rules
+                    .as_ref()?
+                    .age_progress
+                    .as_ref()?
+                    .transitions
+                    .iter()
+                    .find(|stage| stage.target_age == age)?
+                    .gold_cost?;
             }
             _ => return None,
         }

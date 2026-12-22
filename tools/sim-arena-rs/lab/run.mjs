@@ -17,11 +17,13 @@ const help = [
   'pnpm sim:lab                                         黑林、双河各换边 1 次，跑开局 5 分钟',
   'pnpm sim:lab ford --verify                            风磨渡七种打法 + 逐局指令回放',
   'pnpm sim:lab duel --map blackwood_pass --seeds 3 --save old',
+  'pnpm sim:lab duel --civs aegis_kingdom+steppe_khanate,ironforge_guild+crescent_sultanate --levels hard,standard    2v2 整队换边',
   'pnpm sim:lab duel --map blackwood_pass --seeds 3 --against old',
   'pnpm sim:lab --trace --save before                   保存基线和真实双方指令',
   'pnpm sim:lab --fixed before --against before          关闭自主决策，只比较规则',
   'pnpm sim:lab ford --case escort --at 02:40             在实机暂停打开该时刻',
   'pnpm sim:lab ford --case assault --at 420 --shot bridge.png --focus 46,61 --zoom 15',
+  '          --at 可加 --view 玩家ID（仅离线全 AI；保留该席迷雾，默认首席）',
   'pnpm sim:lab custom --config match.json --registry registry.json --tape manual.json',
   'pnpm sim:lab resume --config battle.empire-lab --ticks 600    续打、重存并核验后半程每一步',
   '单局 / 续打加 --snapshot 路径.empire-lab 留下终点镜像；不覆盖文件。脚本局须先跑完外部指令。',
@@ -31,14 +33,16 @@ const help = [
   '          --save 名字（保存精简基线） --against 名字或.json --strict（对照不同则失败）',
   '          --profile（按阶段计时、定位最慢 tick） --fixed 基线名或指令带 .gz',
   '          --no-html（批量仅写摘要） --check（有明确失效护卫或未执行完的指令带则失败）',
+  '续打加 --trace：仅录这一段的指令和轨迹，按 --interval 采样，滚动写到 --out 下的 resume.json.gz。',
   '普通地图：--seed 1207 --seeds 1 --map id[,id] --civs A,B --levels standard,hard',
+  '          duel --endgame（1 对 1；附商路、攻城、谈判证据，支持 --fixed 复盘）',
   '风磨渡：idle archers assault cart escort recall dual ；依赖 LivingWard 开局，可指定 --config 和 --registry。',
   '实机 --at 需要已有调试版客户端。--shot 后台取景，仅含引擎层。默认只滚动更新一份报告。',
 ].join('\n');
 
-const flags = ['help','profile','verify','repeat','trace','strict','no-html','check'];
+const flags = ['help','profile','verify','repeat','trace','endgame','strict','no-html','check'];
 const values = ['ticks','interval','workers','case','out','against','save','seed','seeds','map',
-  'civs','levels','fixed','opening','at','shot','zoom','focus','config','registry','tape','snapshot'];
+  'civs','levels','fixed','opening','at','shot','zoom','focus','view','config','registry','tape','snapshot'];
 const positive = (s, low, high, name) => {
   if (!/^\d+$/.test(s) || +s < low || +s > high) throw Error(name + ' 需要 ' + low + '..' + high + ' 范围内的整数');
   return +s;
@@ -59,14 +63,22 @@ export function options(args) {
   }
   if (opts.mode === 'resume') {
     if (positionals.length !== 1 || !opts.config?.endsWith('.empire-lab') ||
-        Object.keys(opts).some(k=>!['mode','ticks','config','registry','snapshot'].includes(k))) {
-      throw Error('resume 需要 --config 对局.empire-lab，可选 --ticks、--registry 和 --snapshot；不读取玩家存档槽');
+        Object.keys(opts).some(k=>!['mode','ticks','config','registry','snapshot','trace','out','interval'].includes(k))) {
+      throw Error('resume 需要 --config 对局.empire-lab，可选 --ticks、--registry、--snapshot 和 --trace；不读取玩家存档槽');
     }
     opts.ticks=positive(opts.ticks ?? 600,2,2_000_000,'--ticks');
+    if (opts.trace) {
+      opts.interval=positive(opts.interval ?? Math.max(20,Math.ceil(opts.ticks/180)),1,2_000_000,'--interval');
+      opts.out=resolve(opts.out ?? join(root,'tmp/sim-lab'));
+    } else if (opts.out!=null || opts.interval!=null) {
+      throw Error('续打保存轨迹需同时使用 --trace');
+    }
     return opts;
   }
   if (positionals.length > 1 || !['quick', 'ford', 'duel', 'custom'].includes(opts.mode)) throw Error(help);
   if (opts.mode === 'custom' && !opts.config) throw Error('custom 需要 --config');
+  if (opts.endgame && (opts.mode !== 'duel' || opts.civs?.includes('+') || opts.at != null))
+    throw Error('--endgame 用于 1 对 1 duel 批次，不能与 --at 合用');
   if (!['custom','ford'].includes(opts.mode) && opts.config) throw Error('使用 custom --config 指定开局');
   if (opts.mode !== 'custom' && opts.tape) throw Error('使用 custom --tape 指定外部指令');
   if (['custom','ford'].includes(opts.mode) && ['civs','map','levels','seed','seeds'].some(k => k in opts))
@@ -74,7 +86,8 @@ export function options(args) {
   if (opts.strict && !opts.against) throw Error('--strict 需要 --against');
   if (opts.fixed && !/^[a-zA-Z0-9_-]+$/.test(opts.fixed) && !opts.fixed.endsWith('.gz')) throw Error('--fixed 指定基线名或指令带 .gz');
   if (opts.save && !/^[a-zA-Z0-9_-]+$/.test(opts.save)) throw Error('基线名称限字母、数字、横杠和下划线');
-  if ((opts.shot || opts.focus || opts.zoom || opts.opening) && opts.at == null) throw Error('取景参数需要 --at');
+  if ((opts.shot || opts.focus || opts.zoom || opts.opening || opts.view != null) && opts.at == null) throw Error('取景参数需要 --at');
+  if (opts.view != null) opts.view=positive(opts.view,0,2147483647,'--view');
   if (opts.opening != null) opts.opening=positive(opts.opening,0,4294967295,'--opening');
   if (opts.focus && !/^\d+(?:\.\d+)?,\d+(?:\.\d+)?$/.test(opts.focus)) throw Error('--focus 使用 x,y');
   if (opts.zoom && !(Number.isFinite(+opts.zoom) && +opts.zoom>0)) throw Error('--zoom 必须为正');
@@ -121,7 +134,7 @@ export function reportHTML(report) {
 }
 
 function comparable(data) {
-  return JSON.stringify([data.opening, data.hash, data.ticks, data.checksums, data.orders]);
+  return JSON.stringify([data.opening, data.hash, data.ticks, data.checksums, data.orders, data.endgame]);
 }
 
 export function validateSnapshot(opts, jobs) {
@@ -143,11 +156,17 @@ async function main(opts, tools) {
   if (opts.snapshot && existsSync(opts.snapshot)) throw Error('镜像已存在，不会覆盖：'+opts.snapshot);
   const { queueMs } = tools;
   if (opts.mode === 'resume') {
-    const input={resume:resolve(opts.config), ticks:opts.ticks, interval:0, image:opts.snapshot};
+    const input={resume:resolve(opts.config), ticks:opts.ticks, interval:opts.interval ?? 0, trace:!!opts.trace, image:opts.snapshot};
     if (opts.registry) input.registry=resolve(opts.registry);
     if (!existsSync(input.resume)) throw Error('找不到实验存档：'+input.resume);
     const result=await runCase(tools.binary,input);
-    console.log(JSON.stringify(result));
+    if (opts.trace) {
+      mkdirSync(opts.out,{recursive:true});
+      const path=join(opts.out,'resume.json.gz');
+      const {log,orders,...summary}=result;
+      atomic(path,gzipSync(JSON.stringify(result)));
+      console.log(JSON.stringify({...summary,trace:path,frames:log.frames.length,batches:orders.length}));
+    } else console.log(JSON.stringify(result));
     console.log('恢复 '+result.initialTick+' → 重存 '+result.resavedTick+' → 终点 '+result.tick+
       (result.checkedTicks ? ' · 后半程逐 tick 核对指令和哈希 '+result.checkedTicks+' 次' : ' · 已重载，无后续 tick 可比对')+
       ' · 拒单 '+result.rejected+' 次'+(result.complete?'（对局结束）':'')+
@@ -190,7 +209,7 @@ async function main(opts, tools) {
   const batch = performance.now();
   console.log('演武台 · ' + (fixed?'固定双方指令 · ':'') + jobs.length + ' 局 / ' + workers + ' 线程 · ' + opts.ticks + ' tick 上限');
   const rows = await pool(jobs, workers, async job => {
-    const request = { ...job.input, profile:!!opts.profile, interval, trace: opts.trace || opts.repeat };
+    const request = { ...job.input, profile:!!opts.profile, interval, trace: opts.trace || opts.repeat, endgame:opts.endgame };
     const data = await run({ ...request, image: opts.snapshot });
     if (fixed && data.opening !== job.expectedOpening) throw Error(job.id+'：实际开局哈希已变');
     if (opts.repeat) {
@@ -198,6 +217,7 @@ async function main(opts, tools) {
       if (comparable(data) !== comparable(again)) throw Error(job.id + ' 自主复跑结果不一致');
     }
     const summary = summarize(job, data);
+    if (opts.endgame) summary.endgame = data.endgame;
     if (opts.trace) summary.recording={digest:sha(JSON.stringify(data.orders)),ticks:data.ticks};
     if (data.profile) {
       const p=summary.profile=data.profile;

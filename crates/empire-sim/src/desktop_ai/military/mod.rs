@@ -208,7 +208,8 @@ fn will_issue(
 ) -> bool {
     let Some(old) = old else { return true };
     let elapsed = battle.view.tick - old.last_order;
-    if let (Mission::Engage(a), Mission::Engage(b)) = (next, &old.mission)
+    if let (Mission::Engage(a), Mission::Engage(b))
+    | (Mission::Relief(_, Some(a)), Mission::Relief(_, Some(b))) = (next, &old.mission)
         && distance(a, b) <= profile.retarget_distance.pow(2)
         && elapsed < profile.order_retry_ticks
     {
@@ -219,7 +220,7 @@ fn will_issue(
     }
     // scouting_goal ages the original probe out after 15 seconds. Reissuing
     // the same target every six seconds would restart that clock forever.
-    if matches!(next, Mission::Scout(_)) {
+    if matches!(next, Mission::Scout(_) | Mission::Relief(_, None)) {
         return false;
     }
     // A patrol may have taken the company after its guard order was
@@ -257,7 +258,7 @@ fn issue(
     }
     let stance = match mission {
         Mission::Retreat(_) => CombatStance::NoAttack,
-        Mission::Guard(_) => CombatStance::Defensive,
+        Mission::Guard(_) | Mission::Relief(_, _) => CombatStance::Defensive,
         Mission::Hold(_, _) => CombatStance::StandGround,
         _ => CombatStance::Aggressive,
     };
@@ -278,6 +279,18 @@ fn issue(
         });
     }
     let post = match mission {
+        Mission::Relief(_, None) => {
+            // Halt only a failed march through the friendly line. A soldier
+            // already defending an inner point should not drop that target.
+            if group.stance == CombatStance::NoAttack && group.state == RegimentState::Moving {
+                commands.push(SimCommand::Stop {
+                    player_id,
+                    queued: None,
+                    entity_ids,
+                });
+            }
+            return;
+        }
         Mission::Guard(_) if stationed(battle, mission, group) => {
             if matches!(group.state, RegimentState::Moving | RegimentState::Charging) {
                 commands.push(SimCommand::Stop {
@@ -308,7 +321,10 @@ fn issue(
             });
             return;
         }
-        Mission::Engage(target) | Mission::Capture(_, target) | Mission::Scout(target) => {
+        Mission::Engage(target)
+        | Mission::Relief(_, Some(target))
+        | Mission::Capture(_, target)
+        | Mission::Scout(target) => {
             commands.push(SimCommand::AttackMove {
                 player_id,
                 queued: None,

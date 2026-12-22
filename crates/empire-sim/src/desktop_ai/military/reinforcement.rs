@@ -2,7 +2,7 @@ mod landing;
 
 use std::{cmp::Reverse, collections::BTreeMap};
 
-use empire_contracts::generated::{RegimentState, RegimentView, SimCommand};
+use empire_contracts::generated::{RegimentState, RegimentView, ResourceBundle, SimCommand};
 use serde::{Deserialize, Serialize};
 
 use super::intel::{Battle, distance, point};
@@ -33,6 +33,35 @@ fn supplied(view: &PlayerView, camp: &VisibleEntityView) -> bool {
             && region.owner_player_id == Some(view.player_id)
             && region.controller_player_id == Some(view.player_id)
     })
+}
+
+impl super::Controller {
+    /// Called after the other deputies have settled the final batch. A
+    /// deferred purchase did not test a camp exit: do not start a cooldown.
+    pub(in crate::desktop_ai) fn fund_refill(
+        &mut self,
+        view: &PlayerView,
+        rules: &RegimentRules,
+        regiment_id: i32,
+        stock: &ResourceBundle,
+    ) -> bool {
+        let funded = view
+            .regiments
+            .iter()
+            .find(|g| g.id == regiment_id)
+            .is_some_and(|g| {
+                view.resolved_defs.get(&g.def_id).is_some_and(|def| {
+                    // The camp can accept a partial refill. Only one place
+                    // has to fit, at this seat's resolved price.
+                    let due = crate::regiments::reinforce_price(def, rules.profile(g.archetype));
+                    crate::economy::contains(stock, &due)
+                })
+            });
+        if !funded {
+            self.reinforcements.attempts.remove(&regiment_id);
+        }
+        funded
+    }
 }
 
 impl Reinforcements {

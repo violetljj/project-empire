@@ -9,6 +9,7 @@ use empire_contracts::{
 };
 use std::sync::Arc;
 
+mod commercial;
 mod timber_recovery;
 
 fn opening(mechanic: &str) -> Engine {

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::engine::{PlayerView, PublicSeat};
 
 mod armistice;
+pub(super) use armistice::{land_balance, recovery_offer};
 pub(super) mod surrender;
 
 pub(super) const DECISION_TICKS: u32 = 64;
@@ -181,12 +182,18 @@ impl Controller {
             {
                 if offer.expires_tick > view.tick as i32 {
                     let balance = armistice::land_balance(view, offer);
+                    let reprice = offer.kind == TermsKind::Peace
+                        && (press
+                            || keep_options && balance <= 0
+                            || review_peace
+                                && !need_peace
+                                && balance < 0
+                                && front.stale_cession(view, rival, offer));
                     commands.push(SimCommand::RespondTerms {
                         player_id: view.player_id,
                         queued: None,
                         offer_id: offer.id,
-                        accept: !(offer.kind == TermsKind::Peace
-                            && (press || keep_options && balance <= 0))
+                        accept: !reprice
                             && (front.accepts(
                                 view.player_id,
                                 view.resources.gold,
@@ -237,7 +244,11 @@ impl Controller {
                         }))
             };
             let gains_title = subject == id && front.occupied > front.lost;
-            if !vassal && (press || keep_options && !gains_title) {
+            if !vassal
+                && (press
+                    || keep_options && !gains_title
+                    || review_peace && !need_peace && armistice::finishing_capture(view, id))
+            {
                 continue;
             }
             commands.push(SimCommand::ProposeTerms {
@@ -408,47 +419,4 @@ fn regional_price(offer: &DiplomaticOffer) -> (i32, i32) {
                 .sum(),
         )
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use empire_contracts::generated::{
-        DiplomaticRegionalTerms, DiplomaticRegionalTermsTributeByRegion,
-    };
-
-    use super::*;
-
-    #[test]
-    fn a_costly_truce_requires_pressure_and_an_affordable_first_payment() {
-        let offer = DiplomaticOffer {
-            id: 1,
-            from_player_id: 2,
-            to_player_id: 1,
-            kind: TermsKind::Peace,
-            subject_id: 1,
-            tribute: None,
-            tribute_rate_pct: None,
-            regional_terms: Some(DiplomaticRegionalTerms {
-                cede_region_ids: Some(vec!["flank".into()]),
-                tribute_by_region: Some(vec![DiplomaticRegionalTermsTributeByRegion {
-                    region_id: "home".into(),
-                    gold: 30,
-                    interval_ticks: 400,
-                }]),
-            }),
-            expires_tick: 600,
-        };
-        let mut front = Front {
-            lost: 1,
-            occupied: 0,
-            advantage: -120,
-            ours: 22,
-            theirs: 5,
-            contact: true,
-        };
-        assert!(!front.accepts(1, 100, &offer, 19, -1, 0));
-        front.ours = 40;
-        assert!(!front.accepts(1, 29, &offer, 19, -1, 0));
-        assert!(front.accepts(1, 30, &offer, 19, -1, 0));
-    }
 }

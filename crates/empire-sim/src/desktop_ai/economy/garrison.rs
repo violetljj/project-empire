@@ -14,6 +14,8 @@ use std::collections::BTreeSet;
 mod equipment;
 mod subversion;
 
+pub(super) const LINE_REACH: i32 = 14;
+
 fn distance(a: &VisibleEntityView, b: &VisibleEntityView) -> i64 {
     i64::from(a.x - b.x).pow(2) + i64::from(a.y - b.y).pow(2)
 }
@@ -122,6 +124,11 @@ impl Defense {
                 let sites = Sites::observe(view, city);
                 let review = view.tick >= self.next_review;
                 if let Some(districts) = &hud.districts {
+                    let beds = rules.district.as_ref().and_then(|d| {
+                        let unit = view.resolved_defs.get(&d.unit_def_id)?;
+                        d.unit_count.checked_mul(unit.population_cost)
+                    });
+                    let mut free = view.population_cap.saturating_sub(view.population);
                     for district in districts {
                         let Some(headquarters) = view
                             .own_entities
@@ -131,18 +138,12 @@ impl Defense {
                             continue;
                         };
                         let threat = nearest_threat(view, headquarters, district.radius_tiles + 4);
-                        let quota = rules.district.as_ref().map_or(1, |d| d.unit_count) as usize;
                         if district.entity_ids.is_empty()
                             && crate::economy::contains(&view.resources, &district.cost)
-                            && rules
-                                .district
-                                .as_ref()
-                                .and_then(|d| view.resolved_defs.get(&d.unit_def_id))
-                                .is_some_and(|u| {
-                                    view.population + quota as i32 * u.population_cost
-                                        <= view.population_cap
-                                })
+                            && let Some(cost) = beds
+                            && free >= cost
                         {
+                            free -= cost;
                             extra.push(SimCommand::LevyDistrict {
                                 player_id: view.player_id,
                                 queued: None,
@@ -204,7 +205,7 @@ fn threatened_line<'a>(
     hud: &empire_contracts::generated::DesktopHudMechanics,
     forge: &'a VisibleEntityView,
 ) -> Option<(&'a VisibleEntityView, &'a VisibleEntityView)> {
-    if let Some(enemy) = nearest_threat(view, forge, 14) {
+    if let Some(enemy) = nearest_threat(view, forge, LINE_REACH) {
         return Some((forge, enemy));
     }
     let line = hud

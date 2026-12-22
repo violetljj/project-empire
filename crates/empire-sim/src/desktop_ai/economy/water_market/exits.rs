@@ -2,7 +2,8 @@
 //! the entire offer using only the same observed streets as other city jobs.
 use super::{MercenaryOffer, Sites, VisibleEntityView};
 use crate::math::MILLI_TILE;
-use empire_contracts::generated::EntityKind;
+use crate::regiments::prefer_room_by;
+use empire_contracts::generated::{EntityKind, Vec2i};
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 enum Room {
@@ -79,15 +80,27 @@ fn room(sites: &Sites, market: &VisibleEntityView, need: usize, radius: i32) -> 
             .iter()
             .all(|&(ux, uy, gap)| i64::from(cx - ux).pow(2) + i64::from(cy - uy).pow(2) >= gap)
     };
-    // Only cardinal edges are exits; an open courtyard inside the market
-    // or an isolated diagonal pocket cannot receive a recruit.
-    let doors = (x0..x0 + w)
-        .flat_map(|x| [(x, y0 - 1, 0, -1), (x, y0 + h, 0, 1)])
-        .chain((y0..y0 + h).flat_map(|y| [(x0 - 1, y, -1, 0), (x0 + w, y, 1, 0)]))
-        .filter(|&(x, y, _, _)| sites.open_street(x, y));
+    // Doors leading into a shed or the smaller half of a split yard
+    // cannot supplement a hire on the main street. Apply the same bounded
+    // outlet preference as training, but only to our observed streets.
+    let center = |(x, y): (i32, i32)| Vec2i {
+        x: x * MILLI_TILE + half,
+        y: y * MILLI_TILE + half,
+    };
+    let mut doors: Vec<_> = (x0..x0 + w)
+        .flat_map(|x| [(x, y0 - 1), (x, y0 + h)])
+        .chain((y0..y0 + h).flat_map(|y| [(x0 - 1, y), (x0 + w, y)]))
+        .filter(|&(x, y)| sites.open_street(x, y))
+        .map(center)
+        .collect();
+    doors.sort_unstable_by_key(|p| (p.y, p.x));
+    prefer_room_by(&mut doors, |_, step| {
+        sites.open_street(step.x.div_euclid(MILLI_TILE), step.y.div_euclid(MILLI_TILE))
+    });
+    let doors = doors.iter().map(|p| (p.x / MILLI_TILE, p.y / MILLI_TILE));
     let mut free = doors
         .clone()
-        .filter(|&(x, y, _, _)| vacant(x, y))
+        .filter(|&(x, y)| vacant(x, y))
         .take(need + 1)
         .count();
     if free > need {
@@ -98,7 +111,9 @@ fn room(sites: &Sites, market: &VisibleEntityView, need: usize, radius: i32) -> 
     }
     // A narrow lane can fit a company in file. Probe only in congestion,
     // in straight lines from a real exit, without building another nav map.
-    for (x, y, dx, dy) in doors {
+    for (x, y) in doors {
+        let dx = x - x.clamp(x0, x0 + w - 1);
+        let dy = y - y.clamp(y0, y0 + h - 1);
         for step in 1..=2 {
             let (tx, ty) = (x + step * dx, y + step * dy);
             if !sites.open_street(tx, ty) {

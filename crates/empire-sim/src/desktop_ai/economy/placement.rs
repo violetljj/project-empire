@@ -1,6 +1,7 @@
 mod coast;
 mod quarter;
 use crate::desktop_ai::site_traffic::Traffic;
+use crate::engine::SurveyRow;
 use std::{cell::OnceCell, collections::BTreeSet};
 
 use empire_contracts::{
@@ -82,6 +83,7 @@ fn board_index(view: &PlayerView, x: i32, y: i32) -> Option<usize> {
 pub(super) struct Sites<'a> {
     pub view: &'a PlayerView,
     pub city: &'a CityView,
+    pub commercial: bool,
     geometry: OnceCell<Geometry<'a>>,
 }
 
@@ -99,6 +101,7 @@ impl<'a> Sites<'a> {
         Self {
             view,
             city,
+            commercial: false,
             geometry: OnceCell::new(),
         }
     }
@@ -186,11 +189,21 @@ impl<'a> Geometry<'a> {
                 occupied[i] = true;
             }
         }
-        for e in view
-            .visible_entities()
-            .filter(|e| e.hp > 0 && e.garrisoned_in_id.is_none())
-        {
-            let Some(def) = view.resolved_defs.get(&e.def_id) else {
+        let mut resolve = crate::desktop_ai::observed_def(view);
+        for row in view.survey_rows() {
+            let e = match row {
+                SurveyRow::Actor(e) => e,
+                SurveyRow::Cell { x, y, .. } => {
+                    if let Some(i) = board_index(view, x, y) {
+                        occupied[i] = true;
+                    }
+                    continue;
+                }
+            };
+            if e.hp <= 0 || e.garrisoned_in_id.is_some() {
+                continue;
+            }
+            let Some(def) = resolve(&e.def_id) else {
                 continue;
             };
             if def.kind == EntityKind::Unit {
@@ -219,6 +232,12 @@ impl<'a> Geometry<'a> {
             } else {
                 tile(e)
             };
+            if width == 1 && height == 1 && e.owner_id != view.player_id {
+                if let Some(i) = board_index(view, x, y) {
+                    occupied[i] = true;
+                }
+                continue;
+            }
             let plot = Plot {
                 x,
                 y,
@@ -282,6 +301,10 @@ impl Sites<'_> {
                 self.land_site(def, plot)
             };
         clear
+            && !self
+                .geometry()
+                .traffic
+                .outnumbered(def, plot.x, plot.y, plot.width, plot.height)
             && self.geometry().influence.as_ref().is_none_or(|influence| {
                 influence.exempt(&def.id)
                     || influence.covers(

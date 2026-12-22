@@ -11,7 +11,7 @@ use empire_contracts::{
     map::TerrainType,
 };
 
-use super::{Campaign, attack, distance, point, tagged_any};
+use super::{Campaign, attack, distance, point, settlement, tagged_any};
 
 fn travel(view: &PlayerView, ids: Vec<u32>, destination: Vec2i) -> SimCommand {
     SimCommand::Move {
@@ -333,8 +333,24 @@ impl Campaign {
                 }
                 let weak =
                     e.hp * 3 <= e.max_hp * 2 || view.resolved_defs[&e.def_id].gatherer.is_some();
+                // Do not abandon a close capture to chase an apparently safer
+                // worker across a whole village. The threat veto still applies.
+                let finish = first_hunt
+                    && altar.is_some()
+                    && (hunters
+                        .iter()
+                        .filter(|h| distance(&point(h), &point(e)) <= 6000_i64.pow(2))
+                        .take(2)
+                        .count()
+                        == 2
+                        || (e.hp < e.max_hp
+                            && hunters.iter().any(|h| {
+                                h.target_entity_id == Some(e.id)
+                                    && distance(&point(h), &point(e)) <= 4000_i64.pow(2)
+                            })));
                 let rank = (
                     !near_home,
+                    !finish,
                     threat / 2,
                     !weak,
                     distance(&point(e), &point(center)) / 9_000_000,
@@ -363,7 +379,7 @@ impl Campaign {
                     && e.owner_id != view.player_id
                     && !view.mutually_allied(e.owner_id)
                     && view.resolved_defs.get(&e.def_id).is_some_and(|d| {
-                        d.kind == EntityKind::Building
+                        settlement(d)
                             && d.tags.iter().any(|tag| {
                                 matches!(tag.as_str(), "house" | "economic" | "town_center")
                             })
@@ -402,10 +418,7 @@ impl Campaign {
             e.owner_id >= 0
                 && e.owner_id != view.player_id
                 && !view.mutually_allied(e.owner_id)
-                && view
-                    .resolved_defs
-                    .get(&e.def_id)
-                    .is_some_and(|d| d.kind == EntityKind::Building)
+                && view.resolved_defs.get(&e.def_id).is_some_and(settlement)
         }) {
             open_point(view, known)
         } else {

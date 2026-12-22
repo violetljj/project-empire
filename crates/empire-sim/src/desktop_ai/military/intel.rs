@@ -39,7 +39,7 @@ pub(super) struct Battle<'a> {
     pub enemies: Vec<&'a RegimentView>,
     pub districts: Vec<District<'a>>,
     pub town: Option<&'a VisibleEntityView>,
-    pub camps: Vec<&'a VisibleEntityView>,
+    camps: std::cell::OnceCell<Vec<&'a VisibleEntityView>>,
 }
 
 impl<'a> Battle<'a> {
@@ -102,39 +102,45 @@ impl<'a> Battle<'a> {
                 districts[index].enemies += 1;
             }
         }
-        let camps = view
-            .visible_enemies
-            .iter()
-            .chain(&view.neutral_entities)
-            .chain(&view.discovered_resources)
-            .filter(|actor| {
-                actor.owner_id < 0
-                    && actor.hp > 0
-                    && !actor.resource_felled
-                    && view.is_visible(actor.x / 1000, actor.y / 1000)
-                    && view.resolved_defs.get(&actor.def_id).is_some_and(|def| {
-                        def.wildlife_behavior.as_ref().is_some_and(|behavior| {
-                            matches!(
-                                behavior.temperament,
-                                WildlifeBehaviorDefTemperament::Aggressive
-                                    | WildlifeBehaviorDefTemperament::Retaliatory
-                            )
-                        }) || (def.kind == EntityKind::Building
-                            && def
-                                .tags
-                                .iter()
-                                .any(|tag| tag == "outpost" || tag == "neutral_camp"))
-                    })
-            })
-            .collect();
         Self {
             view,
             own_regiments,
             enemies,
             districts,
             town,
-            camps,
+            camps: Default::default(),
         }
+    }
+
+    pub(super) fn camps(&self) -> &[&'a VisibleEntityView] {
+        self.camps.get_or_init(|| {
+            let view = self.view;
+            let mut resolve = crate::desktop_ai::observed_def(view);
+            view.visible_enemies
+                .iter()
+                .chain(&view.neutral_entities)
+                .chain(view.other_resources())
+                .filter(|actor| {
+                    actor.owner_id < 0
+                        && actor.hp > 0
+                        && !actor.resource_felled
+                        && view.is_visible(actor.x / 1000, actor.y / 1000)
+                        && resolve(&actor.def_id).is_some_and(|def| {
+                            def.wildlife_behavior.as_ref().is_some_and(|behavior| {
+                                matches!(
+                                    behavior.temperament,
+                                    WildlifeBehaviorDefTemperament::Aggressive
+                                        | WildlifeBehaviorDefTemperament::Retaliatory
+                                )
+                            }) || (def.kind == EntityKind::Building
+                                && def
+                                    .tags
+                                    .iter()
+                                    .any(|tag| tag == "outpost" || tag == "neutral_camp"))
+                        })
+                })
+                .collect()
+        })
     }
 
     pub(super) fn friendly(&self, region: &RegionView) -> bool {

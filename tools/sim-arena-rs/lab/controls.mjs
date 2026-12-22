@@ -195,10 +195,14 @@ function runReport(report) {
     $('next').disabled=events.every(e=>e.tick<=tick);
   }
   function bars(stats) {
-    const a=stats[0],b=stats[1]||{};
+    const paired=stats.length===4 && row.players.length===4 &&
+      row.players[0].team===row.players[1].team && row.players[2].team===row.players[3].team &&
+      row.players[0].team!==row.players[2].team;
+    const sides=paired?[stats.slice(0,2),stats.slice(2)]:[[stats[0]],[stats[1]||{}]];
+    const labelSide=side=>side.map(s=>seat(row.players.find(p=>p.playerId===s.seat),s)).join(' · ');
     const statsBox=$('stats');statsBox.replaceChildren();
-    text('one',seat(row.players.find(p=>p.playerId===a.seat),a));
-    text('two',seat(row.players.find(p=>p.playerId===b.seat),b));
+    text('one',labelSide(sides[0]));
+    text('two',labelSide(sides[1]));
     const pct = s => s.control==null?'-':(s.control/1000).toFixed(1);
     const g = log.field.goals;
     for(const [label,k,format,max] of [
@@ -209,14 +213,19 @@ function runReport(report) {
       ['有效控制区','control',pct,log.field.flags.length*1000],
       ['护商线路','guarded',s=>s.guarded??'-',g?.guarded],
     ]){
-      if(a[k]==null && b[k]==null)continue;
-      const denom=Math.max(a[k]||0,b[k]||0,max||0,1);
-      for(const [i,data] of [a,b].entries()){
+      if(stats.every(s=>s[k]==null))continue;
+      const denom=Math.max(...stats.map(s=>s[k]||0),max||0,1);
+      for(const [i,side] of sides.entries()){
         if(i)node(statsBox,'div',label);
-        const span=node(statsBox,'span',format(data));
-        if(k==='wealth'&&data.stores)span.title='粮 / 木 / 金 / 石：'+['food','wood','gold','stone'].map(k=>data.stores[k]).join(' / ');
-        const meter=node(span,'div','','meter');
-        const bar=node(meter,'i','');bar.style.width=(100*(data[k]||0)/denom)+'%';
+        const span=node(statsBox,'span','');
+        for (const data of side) {
+          const cell=paired?node(span,'div',''):span;
+          cell.textContent=(paired?'P'+(data.seat+1)+' · ':'')+format(data);
+          if(k==='wealth'&&data.stores)cell.title='粮 / 木 / 金 / 石：'+['food','wood','gold','stone'].map(k=>data.stores[k]).join(' / ');
+          const meter=node(cell,'div','','meter');
+          const bar=node(meter,'i','');bar.style.width=(100*(data[k]||0)/denom)+'%';
+          if(paired)bar.style.background=tint(data.seat);
+        }
       }
     }
     text('fight','双方采样');
@@ -266,7 +275,7 @@ function runReport(report) {
     }
     const center=map.center();
     if(center)cmd+=' --focus '+center.map(n=>Math.max(0,n).toFixed(1)).join(',')+' --zoom 16';
-    return /^[\w :,.-]+$/.test(cmd)?cmd:'';
+    return /^[\w :,.+-]+$/.test(cmd)?cmd:'';
   }
   $('jump').onclick=async()=>{
     const cmd=copyText();if(!cmd)return;

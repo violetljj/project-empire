@@ -29,10 +29,63 @@ struct Duel {
     levels: [String; 2],
 }
 
+impl Duel {
+    fn config(&self, registry: &ContentRegistry, ticks: u32) -> Result<MatchConfig, String> {
+        let [left, right] = self
+            .civs
+            .each_ref()
+            .map(|s| s.split('+').collect::<Vec<_>>());
+        let job = |i: usize| Job {
+            desktop: true,
+            endgame: true,
+            index: 0,
+            seed: self.seed,
+            map: self.map.clone(),
+            civ_a: left[i].into(),
+            civ_b: right[i].into(),
+            difficulties: self.levels.clone(),
+            ladder: false,
+            max_ticks: ticks,
+            size: 64,
+        };
+        if (left.len(), right.len()) == (1, 1) {
+            return game::match_config(&job(0), registry, None);
+        }
+        use empire_sim::mapgen::skeleton::{cell_count, generate_desktop};
+        let def = game::skeleton(&self.map)?;
+        if (left.len(), right.len()) != (2, 2) || cell_count(&def) != 2 {
+            return Err("Team scrimmages require A+B,C+D and two symmetric cells".into());
+        }
+        let terrain = generate_desktop(registry, &def, i64::from(self.seed), 4, false)
+            .map_err(|e| e.message)?
+            .map;
+        let mut config = game::match_config(&job(0), registry, Some(&terrain))?;
+        let partners = game::match_config(&job(1), registry, Some(&terrain))?;
+        // Match the host: adjacent seats occupy one cell and form one team.
+        config.players = config
+            .players
+            .into_iter()
+            .zip(partners.players)
+            .flat_map(|(a, b)| [a, b])
+            .enumerate()
+            .map(|(i, mut player)| {
+                player.player_id = i as i32;
+                player.color_index = player.player_id;
+                player.team = player.player_id / 2 + 1;
+                player
+            })
+            .collect();
+        Ok(config)
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Request {
     duel: Option<Duel>,
+    /// Optional seat-order overrides. No effect on the ordinary league.
+    #[serde(default)]
+    personas: Vec<empire_sim::desktop_ai::Persona>,
     config: Option<PathBuf>,
     registry: Option<PathBuf>,
     ticks: u32,
@@ -47,6 +100,8 @@ struct Request {
     verify: bool,
     #[serde(default)]
     trace: bool,
+    #[serde(default)]
+    endgame: bool,
     image: Option<PathBuf>,
     resume: Option<PathBuf>,
 }
@@ -60,23 +115,7 @@ impl Request {
         let mut config = match (&self.config, &self.duel) {
             (Some(path), None) => serde_json::from_slice::<MatchConfig>(&read(path)?)
                 .map_err(|e| format!("{}: {e}", path.display()))?,
-            (None, Some(duel)) => game::match_config(
-                &Job {
-                    desktop: true,
-                    endgame: true,
-                    index: 0,
-                    seed: duel.seed,
-                    map: duel.map.clone(),
-                    civ_a: duel.civs[0].clone(),
-                    civ_b: duel.civs[1].clone(),
-                    difficulties: duel.levels.clone(),
-                    ladder: false,
-                    max_ticks: self.ticks,
-                    size: 64,
-                },
-                registry,
-                None,
-            )?,
+            (None, Some(duel)) => duel.config(registry, self.ticks)?,
             _ => return Err("Specify exactly one of duel or config".into()),
         };
         if config.ruleset != Some(RulesetId::DesktopV1) || config.players.is_empty() {
@@ -137,9 +176,10 @@ fn play(request: Request) -> Result<Value, String> {
     if let Some(path) = &request.resume {
         if request.duel.is_some()
             || request.config.is_some()
+            || !request.personas.is_empty()
             || request.fixed
             || request.verify
-            || request.trace
+            || request.endgame
             || request.profile
             || !request.tape.is_empty()
             || !(2..=2_000_000).contains(&request.ticks)
@@ -151,9 +191,20 @@ fn play(request: Request) -> Result<Value, String> {
             &read(path)?,
             request.ticks,
             request.image.as_deref(),
+            request.trace.then_some(request.interval),
         );
     }
     let config = request.config(&registry)?;
+    if !request.personas.is_empty()
+        && (request.duel.is_none()
+            || request.fixed
+            || request.personas.len() != config.players.len())
+    {
+        return Err("Persona overrides require one choice per live duel seat".into());
+    }
+    if request.endgame && (config.players.len() != 2 || request.duel.is_none()) {
+        return Err("Endgame ledgers require a two-seat desktop duel".into());
+    }
     // A captured order stream already includes every AI seat. Keep the
     // original player flags for setup, but do not run a second set of brains.
     let mut engine = if request.fixed {
@@ -164,6 +215,19 @@ fn play(request: Request) -> Result<Value, String> {
     } else {
         Engine::new_live(Arc::clone(&registry), config.clone()).map_err(|e| e.to_string())?
     };
+    if !request.personas.is_empty() {
+        let choices: Vec<_> = config
+            .players
+            .iter()
+            .zip(&request.personas)
+            .map(|(player, &persona)| (player.player_id, persona))
+            .collect();
+        engine
+            .set_desktop_ai_personas(&choices)
+            .map_err(|e| e.to_string())?;
+    }
+    let personas = engine.desktop_ai_personas();
+    let ledger = request.endgame.then(|| crate::endgame::attach(&mut engine));
     let start = engine.state_hash();
     let mut log = observe::Log::new(engine.world(), request.interval, request.ticks == 0);
     let mut cursor = 0;
@@ -189,6 +253,10 @@ fn play(request: Request) -> Result<Value, String> {
         }
         let monitor = request.profile.then(Instant::now);
         let orders = engine.take_replay_commands();
+        if let Some(ledger) = &ledger {
+            ledger.orders(engine.world(), &orders);
+            ledger.drain(engine.world());
+        }
         log.observe(engine.world(), &orders);
         engine.world_mut().events.clear();
         if let Some(started) = monitor {
@@ -208,6 +276,7 @@ fn play(request: Request) -> Result<Value, String> {
         snapshot(&engine, &path)?;
     }
     let result = engine.world().game_over.clone();
+    let endgame = ledger.map(|ledger| ledger.finish(engine.world()));
     let draw = engine.world().all_players_defeated;
     let mut summary = engine.match_analytics().players;
     for player in &mut summary {
@@ -227,10 +296,11 @@ fn play(request: Request) -> Result<Value, String> {
     };
     Ok(json!({
         "version":1, "tps":SIM_TPS, "seed":config.seed, "players":config.players,
+        "personas":personas,
         "opening":start, "hash":hash, "ticks":ticks, "millis":millis, "appliedBatches":cursor,
         "result":result,"draw":draw, "verification":checked, "log":log,
         "orders":request.trace.then_some(replay.command_log),
         "checksums": replay.checksums,
-        "totals":summary, "profile":profile,
+        "totals":summary, "profile":profile,"endgame":endgame,
     }))
 }

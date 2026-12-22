@@ -249,6 +249,26 @@ mod tests {
         p.resources.gold = 1_000;
         w.update_fog();
         let mut view = w.desktop_player_view(0).unwrap();
+        let city = view.desktop_city.as_ref().unwrap();
+        let quotes = &city
+            .mechanics
+            .as_ref()
+            .unwrap()
+            .subvert
+            .as_ref()
+            .unwrap()
+            .quotes;
+        let quote = quotes
+            .iter()
+            .find(|q| q.mode == SubvertMode::Defect && q.target_entity_id == Some(merc))
+            .unwrap();
+        assert_eq!(
+            city.order_cost(&command(0, quote)).unwrap().gold,
+            quote.gold_cost
+        );
+        let mut stale = quote.clone();
+        stale.target_entity_id = Some(u32::MAX);
+        assert!(city.order_cost(&command(0, &stale)).is_none());
         view.incoming_offers.push(DiplomaticOffer {
             id: 7,
             from_player_id: 1,

@@ -1,4 +1,6 @@
 //! Arbitration at the real field/campaign boundary; no world ticks needed.
+#[path = "landing_tests.rs"]
+mod landing_tests;
 use super::super::hegemony::Controller;
 use super::{BOARDING_RETRY, Campaign, PlayerView, SimCommand, Vec2i};
 use crate::{
@@ -71,12 +73,46 @@ fn field(ids: &[u32]) -> Controller {
     serde_json::from_value(json!({"army":{"claimed":ids}})).unwrap()
 }
 
+#[path = "truce_tests.rs"]
+mod truce_tests;
+
 fn stop(ids: &[u32]) -> SimCommand {
     SimCommand::Stop {
         player_id: 0,
         queued: None,
         entity_ids: ids.to_vec(),
     }
+}
+
+#[test]
+fn a_hidden_camp_expires_and_observing_the_vacant_tile_clears_it_sooner() {
+    let (mut view, _, _) = scene("capture", "eagle_scout", "sun_pyramid");
+    let mut enemy = view
+        .own_entities
+        .iter()
+        .find(|e| e.def_id == "sun_pyramid")
+        .unwrap()
+        .clone();
+    enemy.owner_id = 1;
+    let cell = (enemy.y.div_euclid(1000) * view.map_width + enemy.x.div_euclid(1000)) as usize;
+    view.visible_enemies = vec![enemy];
+    let mut raid = Campaign::default();
+    view.tick = 1234;
+    raid.refresh_position(&view);
+    assert!(raid.enemy_position.is_some());
+    view.visible_enemies.clear();
+    let mut empty = raid.clone();
+    empty.refresh_position(&view);
+    assert!(empty.enemy_position.is_none());
+    let mut fog = view.fog.to_vec();
+    fog[cell] = 1;
+    view.fog = fog.into();
+    view.tick += 89 * empire_contracts::generated::SIM_TPS;
+    raid.refresh_position(&view);
+    assert!(raid.enemy_position.is_some());
+    view.tick += empire_contracts::generated::SIM_TPS;
+    raid.refresh_position(&view);
+    assert!(raid.enemy_position.is_none());
 }
 
 #[test]
@@ -133,6 +169,41 @@ fn a_cart_intercept_and_quiet_post_survive_hunting_then_release_the_hunters() {
         matches!(orders.as_slice(), [SimCommand::AttackTarget { entity_ids, .. }]
         if entity_ids == &[a, b, c])
     );
+}
+
+#[test]
+fn the_first_hunt_finishes_a_close_capture_before_chasing_a_distant_worker() {
+    let (mut view, [a, _, _], _) = scene("capture", "eagle_scout", "sun_pyramid");
+    let mut prey = view
+        .own_entities
+        .iter()
+        .find(|e| e.id == a)
+        .unwrap()
+        .clone();
+    prey.id = 901;
+    prey.owner_id = 1;
+    let mut worker = prey.clone();
+    worker.id = 902;
+    worker.def_id = "villager".into();
+    worker.x += 10_000;
+    view.visible_enemies = vec![worker, prey];
+    let mut orders = Vec::new();
+    let mut raid = Campaign::default();
+    raid.orders(
+        &view,
+        &mut orders,
+        &mut BTreeSet::new(),
+        false,
+        &BTreeSet::new(),
+    );
+    assert!(matches!(
+        orders.as_slice(),
+        [SimCommand::AttackTarget {
+            target_entity_id: 901,
+            ..
+        }]
+    ));
+    assert_eq!(raid.next_review, view.tick + 48);
 }
 
 #[test]

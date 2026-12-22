@@ -19,6 +19,9 @@ fn finished(engine: &Engine) -> bool {
 
 #[derive(Default)]
 struct Probe {
+    // Observe only the uninterrupted branch. Deserializing midway does
+    // not count as an arrival or restart the sample cadence.
+    log: Option<observe::Log>,
     first: Option<Value>,
     rejections: Vec<Value>,
     rejected: usize,
@@ -44,6 +47,9 @@ impl Probe {
                 }
             }
         }
+        if let Some(log) = &mut self.log {
+            log.observe(engine.world(), &orders);
+        }
         engine.world_mut().events.clear();
         orders
     }
@@ -54,9 +60,13 @@ pub(super) fn check(
     bytes: &[u8],
     ticks: u32,
     image: Option<&std::path::Path>,
+    trace_interval: Option<u32>,
 ) -> Result<Value, String> {
     let mut live = decode(registry, bytes)?;
-    let mut probe = Probe::default();
+    let mut probe = Probe {
+        log: trace_interval.map(|n| observe::Log::new(live.world(), n, false)),
+        ..Probe::default()
+    };
     let first = live.world().tick;
     let end = first.checked_add(ticks).ok_or("Tick limit overflows")?;
     let hash = live.state_hash();
@@ -101,7 +111,7 @@ pub(super) fn check(
     }
     let world = resumed.world();
     let rules = world.hegemony_targets();
-    Ok(json!({
+    let mut result = json!({
         "map":world.map.template_id, "version":tape.simulation_version,
         "initialTick":first, "initialHash":hash, "resavedTick":second,
         "tick":world.tick, "hash":resumed.state_hash(), "checkedTicks":world.tick-second,
@@ -109,5 +119,16 @@ pub(super) fn check(
         "rejected":probe.rejected, "rejections":probe.rejections,
         "holdTicks":rules.as_ref().and_then(|r|r.diplomacy_hold_ticks),
         "councilTick":rules.as_ref().and_then(|r|r.council_tick),
-    }))
+    });
+    if let Some(mut log) = probe.log {
+        log.finish(world);
+        result["log"] = json!(log);
+        result["orders"] = json!(
+            tape.command_log
+                .iter()
+                .filter(|b| b.tick >= first)
+                .collect::<Vec<_>>()
+        );
+    }
+    Ok(result)
 }
