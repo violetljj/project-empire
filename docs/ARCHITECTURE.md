@@ -47,6 +47,12 @@
 
 **自适应锁步**：[中继](../tools/mp-server/src/room-lockstep.ts)仍只发两个引导回合。桌面自适应局到第 4 个已确认回合才把提交窗口扩大到 4，按最大 RTT、速度和抖动余量取 1–10 tick；[客户端](../crates/empire-net/src/turns.rs)按截止时间发令，停顿后有限追赶。预留的是提交机会，不是预演未来帧。每个正常回合仍等所有有效真人提交，重放记录实际回合长度和指令顺序；固定同步与旧浏览器保持原策略。
 
+#### 桌面联机与存档的版本边界
+
+- 桌面联机检查锁步协议、[宿主规则](../crates/empire-host/src/saves/identity.rs)（当前 `desktop-26.r7`）和[内容标记](../crates/empire-host/src/network.rs)（注册表、地图目录与桌面内容）。创建、加入和重连使用同一个 `simulationBuild`；不同代不能同房。发现和「复制版本」只公布版本三元组，不公布邀请码、地址或重连凭据。版本标记用于排障，不是身份凭证。
+- [中继](../tools/mp-server/src/desktop-session.ts)通过端到端 `welcome.serverVersion` 的 `+field7` 后缀宣告能力，不改变 `LOCKSTEP_PROTOCOL_VERSION` 或指令带格式。当前客户端对 `+field1` 至 `+field7` 可用私密信号与收回共管；当前 r7 只在 `+field7` 开放单方认输。中继分别接受 r2 至 r7 房内本席原主控的认输；较早客户端不认识新后缀时禁用扩展功能，需配套更新。无能力时不把私密句子降级到全局聊天。
+- [单机存档](../crates/empire-host/src/saves/)在引擎兼容、玩法内容校验通过时允许 r1 至 r6 迁移到 r7，原件不因读取而改写。更早未标记档走既有结构和内容检查，不推断等价性。迁移后按现规则推进，原始指令的旧版本标记不改写。若桌面旧局的指令版本和当前不同，新快照另记当前版本；从恢复点开始只回看后来新录的续局片段，不尝试重演旧指令。[最近一战](../crates/empire-host/src/replay/review.rs)只回看同规则代且内容匹配的完整记录，旧录像提示使用录制时的游戏包。公共 `desktop-26` 与固定指令回归输入没有随宿主修订号改变。
+
 ### 3.2 工作区清单
 
 根 [Cargo 工作区](../Cargo.toml) 包含 `crates/*`。下表从各 crate 的 Cargo.toml 读取直接本地依赖，分工例外见[开工与分工](../AGENTS.md#1-开工与分工)。刷新：`pnpm squad:status --sync-docs`。
@@ -110,7 +116,7 @@ AI 只读本席 `PlayerView`，输出标准 `SimCommand`。固定指令重放绕
 * 原生会话在相邻视图间共享 `native_map` 和 `local_civilization`。渲染实体来自同一发布边界，模型键由 `model_ids[model_index]` 取得。模拟的 x、y 对应 Bevy 的 X、Z，高程 z 对应 Bevy 的 Y。
 * `take_events(&mut Vec<SimEvent>)` 按事件产生次序交出本 tick 事件。`state_hash()` 给出最近一次引擎录像校验点的哈希，首 tick 前给出开局哈希。录像校验点标记处理该批命令时的 tick 编号。
 * `take_replay_commands(external)` 默认交回外部命令，普通 AI 席位可以把当 tick 录入录像的 AI 指令一并交回。托管席位按录像中的交接指令重生成决策。
-* `HostRuntime::sample_view()` 提供前后两个不可变视图以及宿主时钟给出的插值系数。实体配对使用 ID，出生和死亡按 tick 边界交接。
+* `HostRuntime::sample_view()` 提供前后两个不可变视图以及宿主时钟给出的插值系数。实体配对使用 ID，出生和死亡按 tick 边界交接。读档处用 `sample_with_generation()` 一次取视图与世代；同 tick 再读也清理旧选择、待播音效和交互。换图等待渲染回执；同图不额外切帘。
 * 固定 20 TPS，支持 0.5×、1×、2×、4×、8×、暂停与单步。一次最多补四个 tick，超额积压重置墙钟，逻辑 tick 连续推进。假模拟默认 2,000 单位，`EMPIRE_FAKE_UNITS` 可设 10–10,000。
 * 录像每 100 tick 记一个校验和，`finalTick` 是右开边界。`FileSaves` 读写录像 JSON 与不透明存档，存档兼容以现行宿主和对应模拟版本为准。
 

@@ -184,7 +184,8 @@ Codex 负责新增或重制 3D 资产的设计、制作和自检，主代理负�
 * **启动页 & 加载幕布主视觉**：16:9 黄金时刻帝国全景油画 `packages/client/public/assets/ui/boot-backdrop.jpg`。
 * **浏览器版 HUD 图标与文明纹章**：全量 `195` 张 Blender 统一打光透明 PNG 头像 + 多色鎏金珐琅矢量图标（`svg-icons.ts`）。
 * **浏览器版音频资产库**：**27 首** Flow Music `Lyria 3.5` `-16 LUFS` 交响原声（`public/assets/music/manifest.json`，8 文明各 3 首 + 主页/交战/决战）与 **330 条**中/英/日男女分轨古装正剧语音（`public/assets/voices/manifest.json`）。
-* **桌面版现行清单**（`233f8d42`）：[曲表](../crates/empire-client/assets/audio/music/cues.json) 72 项，含菜单 1、和平 23、紧张 10、作战 10、升代 / 胜利 / 失败各 8、环境声 4。另有[事件表](../crates/empire-client/assets/audio/manifest.json)中的 26 个中文语音事件，对应 48 个不同的录音文件。命令应答按[实际收令者](../crates/empire-audio/src/speech.rs)选择。不要把浏览器三语库计入桌面，也不要用合成音效覆盖录音。
+* **桌面版现行清单**：[曲表](../crates/empire-client/assets/audio/music/cues.json) 72 项，含菜单 1、和平 23、紧张 10、作战 10、升代 / 胜利 / 失败各 8、环境声 4。另有[事件表](../crates/empire-client/assets/audio/manifest.json)中的 26 个中文语音事件（不含同总线的 6 个选取音效），对应 48 个不同的录音文件。命令应答按[实际收令者](../crates/empire-audio/src/speech.rs)选择。不要把浏览器三语库计入桌面，也不要用合成音效覆盖录音。
+* **六国临战和战斗曲**：玄曜、新月、霜狼、曦阳、紫宸、赤铁各两首，加上圣盾和苍穹各四首，合计 20 首紧张 / 作战曲。用配有 Silk9、Orch8 与 Orient8 的制谱环境执行 `music-python -B tools/audio-gen/standards/press.py --out tmp/score-pass byzantine_med ironforge_guild nordic_viking desert_oasis meso_sun east_asia`（输出必须是新目录）。逐曲检查首尾拼接、48 kHz 双声道长度、响度和峰值，复印比 SHA-256，再用真实切换录音复听。核对[录音表](../tools/audio-gen/standards/recordings.json)、曲表及[随包来源卡](../crates/empire-client/assets/audio/music/STANDARDS.txt)。[早期合成脚本](../tools/audio-gen/music.py) 只还原旧版到临时目录，不用它覆盖新曲。
 * **桌面版首批音乐与环境声（TASK-254，2026-12-03，历史批次）**：19 首音乐（圣盾、苍穹各 9 首，加共用主菜单 1 首）与 4 段环境声（森林、河流、草原风、城镇），由 Google Flow Music `Lyria 3.5` 纯器乐模式生成，FFmpeg 8.1.2 做双遍 EBU R128 响度校准、等功率交叉淡化无缝循环，编码为 48 kHz 双声道 Ogg Vorbis。音乐 `-18 LUFS`，环境声 `-24 LUFS`。曲表 `crates/empire-client/assets/audio/music/cues.json`，由 `empire-audio` 读取。项目暂不商用，未设授权门槛。WAV 母带不入库。
 
 ---

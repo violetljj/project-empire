@@ -45,6 +45,9 @@ node tools/job-lock/cli.mjs run --name ts-build --resource light --threads 6 --o
 
 - `pnpm verify:release --plan` 看计划；去掉 `--plan` 跑 `verify:full --with-build`、桌面构建、全矩阵、交互实测、新便携包和仓外启动检查。工序失败即停止，报告在 `tmp/release-check/<id>/report.json`，新 ZIP 在 `dist/desktop/<id>/` 下。单独 `pnpm desktop:package --out-dir <新目录>` 可避免覆盖同版本产物。
 - `pnpm verify:release --check` 只读源码部署清单；加 `--zip <包>` 或 `--dir <目录>` 只查已有包结构，不解压、不启动。`--smoke --zip <包>` 或 `--smoke --dir <目录>` 只对自有可信包执行仓外运行验收：需一份临时展开空间，可能短暂激活真实窗口。核对独立资源、WebView2、HUD 热区、冻结 tick 与哈希，保留启动日志和截图。
+- 带版本清单的新包还要跑一轮**只读安装目录下的真实游戏**。发起 F5、继续、F8、认输，分别撤去 HUD 与音效清单核验提示，恢复后重启并再次读档。打包中继的离线检查、受限路径与游戏进程均不借用源码树的资产或 SDK 搜索路径。明细在同一报告目录的 `launch.json`。独立应用数据目录不是另一台电脑，也不是切换 Windows 账户。
+- 跨版本时可在完整验收或新包 `--smoke` 后加 `--upgrade-from <上一版测试局的快速档.empiresave>`。用首席、未结束、还能推进几秒的 F5 样本。另建空配置，**只复制该文件**，从正常开局 F8 回原刻，核对原地重存后的地图、种子、首席资源与存活对象的位置、血量；再推进、存档、继续、倒回并核对同版状态和检查点。复验前后比对原件 SHA-256，不要求新旧规则下整战录像相同。
+- 默认在仓库的同级目录展开。工作盘放不下 ZIP 和展开副本时，完整验收或 `--smoke` 可加 `--temp-stage`，仅将本次展开副本与隔离用户目录放到 Windows 当前用户的本地 Temp；验收后核对归属并移除本次临时副本。完整验收还可用 `--out-dir <不存在的新目录>` 把 ZIP 放在另一卷；可以与 `--temp-stage` 同用，不改报告与 Cargo 位置。
 - 结构预检、已有包启动、完整发行不能互相冒充；以上不发布到外部，不验证安装/卸载。
 
 复查 12 月 19 日的浏览器版模拟问题，可只跑以下五个文件：
@@ -90,7 +93,14 @@ node tools/job-lock/cli.mjs run --name browser-sim-recheck -- pnpm exec vitest r
 | 临时公网邀请 | 本地中继只监听回环。EM2 通过 [localhost.run](https://localhost.run/docs/security) 匿名 SSH，隔离用户配置和密钥，固定主机公钥；若已有指向回环地址且无凭据的 HTTP 代理（优先 `HTTPS_PROXY`，未设置时查 Windows 已启用的静态代理），仅把该 SSH 连接经它转发。EM1 通过 [Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)，按需校验并缓存固定版 cloudflared 到 `%LOCALAPPDATA%\ProjectEmpire\relay`，可用 `EMPIRE_CLOUDFLARED` 复用同一校验值的本机文件。两者均仅在房主主动创建时启动。邀请码含访客路径，不能进日志或截图。 |
 | 固定公网服务 | 在单个常驻中继前做 WSS 反向代理并保留 WebSocket Upgrade；同房连接及重连必须回到同一进程。对局在内存中，重启中继不能续局。开发或打包前设 `EMPIRE_PUBLIC_RELAY=wss://你的域名/mp`（或根路径），包内 `relay/public.txt` 仅含公开地址，不放密钥。双方使用同一预设才可只填 6 位码。没有预设则不展示该选项。 |
 
-**复验**：`node tools/lan-check/cli.mjs` 自带编译与模拟队列，实跑黑林 #1000 双端分队、下令与重连、同席冲突、托管并收回。加 `--long` 跑共管 20 分钟。两台电脑分别设置 `EMPIRE_LAN_RELAY` 后各跑同一命令，房主加 `--host`，朋友加 `--join 六位房间码`，比对同 tick 哈希。独立中继用 `pnpm mp:server`，勿把回环测试报成两台电脑。
+**联机复验**（[版本与兼容边界](./ARCHITECTURE.md#桌面联机与存档的版本边界)）：
+
+- `pnpm lan:check --portable`（长版加 `--long`）使用打包中继和本机两个进程。同一局先断真实 WebRTC 直连、切到中继，再切断并接回回环 WebSocket。记录切换前后各段的生效回合与命令耗时，不能仅凭最后世界一致认定恢复正常。此项不能替代外网双机。
+- 保持 `EMPIRE_LAN_RELAY` 未设置，运行 `node tools/lan-check/cli.mjs`，自带编译与模拟队列。黑林 #1000 双端分队、下令与重连、同席冲突、托管与收回。加 `--long` 跑共管 20 分钟；另跑 `--escort`，三端检查同席护车请求、对方收不到标记、护送复运及实际卸货。
+- 先构建调试客户端，再用 `node tools/job-lock/cli.mjs run --name lan-gui --resource gpu -- python -B tools/lan-check/native.py`。两个真实本机窗口在独立测试配置下走回环服务；实点信号、定位、静音与收回，切断副手连接后验证重连发令和相同回合世界。操作样本由脚本驱动，不是异地网络或两名真人。
+- 双窗加 `--saver`，副手从实际菜单开启节能、失焦收令、断线重连和复焦后发令。另用 `node tools/job-lock/cli.mjs run --name lan-rescue --resource gpu -- python -B tools/lan-check/rescue.py --test-bin <同构建的empire-host单测程序>`，分别不加和加 `--saver`。一扇原生窗口用鼠标选侦骑、护车、重新通商；主控准备现场，另一无界面对手核对隔离与真世界。只给独立测试窗口投递应用激活消息；帧率只取完整的 5 秒段，不能据此推断真实设备功耗、拔插外设或系统休眠表现。
+- 双机或分账户复核：`node tools/lan-check/cli.mjs --field-kit tmp/lan-field-test` 生成 Windows x64 测试目录。使用双方约定的私有中继与同一份测试目录；按[复核卡](../tools/lan-check/field-checklist.md)交互输入地址和房码，避免留在命令行历史。独立中继用 `pnpm mp:server`。短段、长局、异地、直连与故障恢复分开记录。
+- 复核包本机自检：`node tools/job-lock/cli.mjs run --name lan-field --resource sim --threads 2 -- node --import tsx tools/lan-check/field-local.mjs tmp/lan-field-test 1`，末尾改为 `20` 跑长版。独立两进程、各 40 令、中断访客回环链路、恢复后实际移动、房主认输、验证双方全部回合。不要把这条本机测试当成不同物理机的结果。
 
 真实大厅后端（不启窗口）：设置 `EMPIRE_LAN_TEST_LOOPBACK=1`，运行 `node tools/job-lock/cli.mjs run --name lan-room --resource compile -- cargo test -p empire-client --jobs 8 embedded_room_discovery_to_match -- --ignored --nocapture`。公网测试仅在获准对外开放临时测试房时单独运行，把过滤名换成 `temporary_public_invitation_to_match`，并显式设置 `EMPIRE_TEST_TUNNEL=localhost.run` 或 `cloudflare`；不要在日常验证里开启。两项检查都要确认实跑 1 项。
 
@@ -103,7 +113,7 @@ node tools/job-lock/cli.mjs run --name browser-sim-recheck -- pnpm exec vitest r
 
 外部测试单独选用：`mapped` 只通过 Cloudflare STUN 获取真实映射后尝试本机回流（出口可能不支持），`public-direct` 用 localhost.run 信令后强制真实直连，`public-relay` 强制对战经该服务中转。后两项会临时开放独立测试房，探针结束时关闭。同机直连可能选中本地路径，不能当异地双机网速。
 
-读数：RTT 采样保留首次及变化值；`ackMs` 是提交到本端在同步回合中看到该指令的时间，不含渲染或单位走到目标的时间。结尾比对双方录像共同前缀和逐回合哈希。速度是样本首末两次模拟更新间游戏时间与实耗之比，短时间追帧可能超过 1；还要看更新间隔、尾部停顿和延迟。
+读数：RTT 采样保留首次及变化值；`ackMs` 是提交到本端在同步回合中看到该指令的时间，不含单位执行或上屏。游戏面板另报同步到网页显示机会的估算，非 GPU 呈现时刻。比较两端录像的共同前缀；默认 `hashKind=checkpoint` 是周期校验点，加 `--audit-worlds` 才逐回合算完整世界，另有末态实值，两种模式的耗时不能混报。推进速度是样本首末两次模拟更新间游戏时间与实耗之比，追帧可短时超过 1；还要看最长更新间隔与尾部延迟。
 
 ### Windows 桌面版
 
@@ -275,6 +285,7 @@ pnpm sim:lab duel --seeds 2 --workers 8 --profile          # 两张地图，1207
 pnpm sim:lab duel --civs aegis_kingdom,xuanyao_dynasty --levels standard,hard --map twin_river_crossings
 pnpm sim:lab ford --case escort --at 02:35                 # 实机暂停打开，按 P 继续
 pnpm sim:lab ford --case escort --at 3100 --focus 43,46 --zoom 16 --shot tmp/escort.png
+pnpm sim:lab duel --map blackwood_pass --case blackwood_pass-1207-a --at 10:00 --view 1  # 离线全 AI，按 playerId 看指定席的迷雾
 pnpm sim:lab custom --config match.json --registry registry.json --tape manual.json
 ```
 
@@ -692,6 +703,7 @@ pnpm assets:validate --stdin
 | dev | `dev:dashboard` |
 | git | `git:assets` · `git:guard` |
 | jobs | `jobs:status` |
+| lan | `lan:check` |
 | map | `map:preview` |
 | mp | `mp:host` · `mp:server` |
 | pack | `pack:scaffold` |
