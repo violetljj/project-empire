@@ -270,7 +270,16 @@ export class StrategicProduction {
       (frame.uniqueUnits.has(u.id) && !represented.has(u.id) && !plan.vulnerableUnits.has(u.id)) ||
       (breaksBuildings(u) && siegeCount < plan.siegeGoal) || needsCounter(u) || needsMedic(u);
     const reserve = !advancing && (savingForAge || view.age === 'feudal' || view.age === 'dark') ? plan.advance : undefined;
-    const labs = frame.rules.microDepth ? available.filter(host => {
+    const consumesSiegeReserve = (unit: EntityDef) => plan.siegeReserve && unit.cost && !unit.tags.includes('siege') &&
+      !unit.gatherer && resourceKeys.some(k => unit.cost![k] && budget.funds[k] < unit.cost![k] + plan.siegeReserve![k]);
+    // Sorting elite hosts first is ineffective if optional labs take the last
+    // command first. Hold just the first paid specialist, never a full queue.
+    const firstElite = frame.rules.microDepth >= 2 && !responding && !plan.threat && frame.uniqueUnit &&
+      !represented.has(frame.uniqueUnit) && !plan.vulnerableUnits.has(frame.uniqueUnit) &&
+      plan.unitScores.has(frame.uniqueUnit) && available.some(host => budget.available(host.id) &&
+        trainedUnits(frame.defs.get(host.defId)!, frame).some(u => u.id === frame.uniqueUnit &&
+          u.cost && hasSupply(u) && budget.canAfford(u.cost) && !consumesSiegeReserve(u)));
+    const labs = frame.rules.microDepth && !firstElite ? available.filter(host => {
       const d = frame.defs.get(host.defId)!;
       if (!hostTechs(frame, d).length) return false;
       if (view.age === 'dark' && (!d.production?.canAdvanceAge || workerCount < plan.workerGoal || advancing)) return false;
@@ -324,13 +333,13 @@ export class StrategicProduction {
             budget.funds.food < workerFood + recruit.cost!.food && workerCount >= 16) continue;
         if (breacherDue && plan.siegeReserve && unit.tags.includes('siege') && !breaksBuildings(unit)) continue;
         if (plan.expansionFund && unit.cost?.wood && !breaksBuildings(unit) && !needsCounter(unit) &&
+            !(firstElite && unit.id === frame.uniqueUnit && !represented.has(unit.id)) &&
             budget.funds.wood - unit.cost.wood < plan.expansionFund.wood && armyCount >= firstWave) continue;
         if (closeCastle && unit.cost && plan.advance && resourceKeys.some(k => unit.cost![k] > 0 &&
             plan.advance!.advanceCost[k] > 0 && budget.funds[k] - unit.cost![k] < plan.advance!.advanceCost[k])) continue;
         if (castleDrive && unit.gatherer && workerCount >= (forming && !contested ? Math.max(14, plan.ageWorkers) : 18) &&
             budget.funds.food < (plan.advance?.advanceCost.food ?? 0) + (unit.cost?.food ?? 0)) continue;
-        if (plan.siegeReserve && unit.cost && !unit.tags.includes('siege') && !unit.gatherer &&
-            resourceKeys.some(k => unit.cost![k] && budget.funds[k] < unit.cost![k] + plan.siegeReserve![k])) continue;
+        if (consumesSiegeReserve(unit)) continue;
         if (castleDrive && (unit.cost?.food ?? 0) > 0 && !unit.gatherer &&
             armyCount >= firstWave && !(needsCounter(unit) && counterCount === 0) &&
             budget.funds.food < (plan.advance?.advanceCost.food ?? 0) + unit.cost!.food) continue;

@@ -93,6 +93,10 @@ function runLateGame() {
     sim.step(tick === 0 ? orders : undefined);
     if (tick >= 16) times.push(performance.now() - start);
     if (sim.tick % 28 === 0) hashes.push(sim.computeStateHash());
+    // Pin the actual changes at contact, not just an opaque end-state checksum.
+    if (sim.tick === 28) expect(sim.players.get(0)?.lastWarContact?.[4]).toBe(14);
+    if (sim.tick === 79) expect(sim.entities.get(726)).toMatchObject({ defId: 'knight', hp: 90 });
+    if (sim.tick === 80) expect(sim.entities.get(707)).toMatchObject({ defId: 'spearman', hp: 4 });
     fired ||= towers.some(t => (t.turretCooldownTicks ?? 0) > 0);
     if (sim.tick === 2) for (const archer of ambushers) {
       const viewer = (archer.ownerId + 4) % 8;
@@ -111,8 +115,11 @@ it('keeps eight imperial armies, their auras, sacred sites, gates, forest observ
   expect(live.opening[0]).toBe(640);
   expect(live.opening[1]).toBeGreaterThanOrEqual(224);
   expect(live.tick).toBe(112);
-  // Tick 28 matches 41386abc. Towers use center-range (perimeter reach scoped to <=4000 milli-tiles like boiling_oil); from tick 35, the tower leads a moving spearman under M24 ballistics.
-  expect(live.hashes).toEqual([1100564149, 1346163765, 3259071565, 860274065]);
+  // The same deployment under 42a29e38 through 4e8eecbf produced
+  // [1100564149, 1346163765, 3259071565, 860274065]. Then 4ab4857e changed
+  // flanking damage (5 → 4 hp), f13f2f14 added shield cover (88 → 90 hp)
+  // and dc2a8fd6 included war contacts in the state hash from the first hit.
+  expect(live.hashes).toEqual([2835340853, 1878121973, 2593975304, 1879770223]);
   expect(live.hashes).toEqual(replay.hashes);
   expect(live.owners).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
   expect(live.detected).toEqual([true, false, true, false, true, false, true, false]);

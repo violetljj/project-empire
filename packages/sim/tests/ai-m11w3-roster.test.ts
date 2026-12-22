@@ -59,6 +59,18 @@ it.each(['aegis_kingdom', 'steppe_khanate', 'xuanyao_dynasty', 'crescent_sultana
     }
   });
 
+it('does not reserve the same stone twice for a bastion and a castle', () => {
+  const sim = town('aurelian_empire');
+  const defense = registry.getCivilization('aurelian_empire').extraUniqueBuildingIds![0]!;
+  const castle = registry.getEntity('castle').cost!, bill = registry.getEntity(defense).cost!;
+  expect(rich.stone).toBeGreaterThanOrEqual(Math.max(castle.stone, bill.stone));
+  expect(rich.stone).toBeLessThan(castle.stone + bill.stone);
+  sim.setAIController(0, brain());
+  for (let i = 0; i < 40; i++) sim.step();
+  expect(built(orders(sim)).filter(id => id === defense || id === 'castle')).toEqual([defense]);
+  expect(sim.getPlayerView(0).ownEntities.some(e => e.defId === defense)).toBe(true);
+});
+
 it('defers new signatures while the town is Feudal, poor, or racing the victory clock', () => {
   const civ = 'ironforge_guild';
   const feudal = town(civ, 'feudal').getPlayerView(0), castle = town(civ).getPlayerView(0);

@@ -80,6 +80,11 @@ function policyForecast(frame: AIFrame, posture: Posture, registry: ContentRegis
     }
     const choices = units.filter(u => u.tags.includes('military') || u.tags.includes('fishing_boat'));
     if (!choices.length) continue;
+    // A free scout is not evidence that an idle Dark-age barracks is running.
+    // Don't count hypothetical land recruits against the real food line in
+    // peacetime. A fishing dock is an economic producer even without troops.
+    if (view.age === 'dark' && frame.workers.length && !combat && !hostile.length &&
+        !choices.some(unit => unit.tags.includes('fishing_boat') || frame.army.some(e => e.defId === unit.id))) continue;
     // Split throughput across legal choices. A barracks with eight upgrades
     // still has only one queue. Contact increases the value of filling it.
     for (const unit of choices) {

@@ -12,7 +12,6 @@ import type {
   FormationType,
   MapDocument,
   PlayerId,
-  PlayerView,
   ProductionQueueItemView,
   ResourceBundle,
   ResourceType,
@@ -24,38 +23,10 @@ import type {
   TurretUpgradeId,
   Vec2i,
   VictoryMode,
-  VisibleEntityView,
   VillagerRole,
 } from '@empire/contracts';
 
-/** Simulation projections for fields absent from the shared AI interface. */
-export interface SimPlayerView extends PlayerView {
-  seasonProgress?: number;
-  /** Includes garrisoned troops and ships when measuring directive casualties. */
-  campaignArmyCount?: number;
-  militaryDelegated?: boolean;
-  ownEntities: readonly SimVisibleEntityView[];
-  visibleEnemies: readonly SimVisibleEntityView[];
-}
-
-/** Decision metadata travels back to the originating seat without exposing its world. */
-const intentPublishers = new WeakMap<PlayerView, (intent: StrategicIntent) => void>();
-
-export function bindStrategicIntent(view: PlayerView, publish: (intent: StrategicIntent) => void): void {
-  intentPublishers.set(view, publish);
-}
-
-export function publishStrategicIntent(view: PlayerView, intent: StrategicIntent): void {
-  const publish = intentPublishers.get(view);
-  if (publish) {
-    intentPublishers.delete(view);
-    publish(intent);
-  }
-}
-
-interface SimVisibleEntityView extends VisibleEntityView {
-  turretUpgradeProgress?: number;
-}
+export type { SimPlayerView } from './ai/seat-observation.js';
 
 export type TacticalCallout = (tick: number, kind: Extract<SimEvent, { type: 'tactical_callout' }>['kind'],
   x: number, y: number) => void;

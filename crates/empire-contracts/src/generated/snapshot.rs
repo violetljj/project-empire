@@ -25,6 +25,7 @@ use super::TurretUpgradeId;
 use super::Vec2i;
 use super::VictoryCountdown;
 use super::VillagerRole;
+use super::WildlifeBehaviorDef;
 use super::WorkPriority;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -209,6 +210,16 @@ pub struct DesktopHudCarry {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudGround {
+    #[serde(rename = "blocksMovement")]
+    pub blocks_movement: bool,
+    #[serde(rename = "regionId", skip_serializing_if = "Option::is_none")]
+    pub region_id: Option<String>,
+    #[serde(rename = "flagDistanceMilli", skip_serializing_if = "Option::is_none")]
+    pub flag_distance_milli: Option<i32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DesktopHudIdle {
     pub villagers: i32,
     pub military: i32,
@@ -283,6 +294,12 @@ pub enum DesktopHudOutcomeReason {
     EconomicHegemony,
     #[serde(rename = "diplomatic_hegemony")]
     DiplomaticHegemony,
+    #[serde(rename = "vassalage")]
+    Vassalage,
+    #[serde(rename = "challenge")]
+    Challenge,
+    #[serde(rename = "challenge_timeout")]
+    ChallengeTimeout,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -335,6 +352,14 @@ pub struct DesktopHudSelectionItem {
     pub draft_group_id: Option<i32>,
     #[serde(rename = "marketReceipt", skip_serializing_if = "Option::is_none")]
     pub market_receipt: Option<MarketReceipt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stock: Option<DesktopHudStock>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ground: Option<DesktopHudGround>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wildlife: Option<WildlifeBehaviorDef>,
+    #[serde(rename = "wildlifeEnraged", skip_serializing_if = "Option::is_none")]
+    pub wildlife_enraged: Option<bool>,
     #[serde(rename = "populationSupport", skip_serializing_if = "Option::is_none")]
     pub population_support: Option<i32>,
     #[serde(rename = "regimentId", skip_serializing_if = "Option::is_none")]
@@ -435,6 +460,16 @@ pub struct DesktopHudState {
     pub civ_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub idle: Option<DesktopHudIdle>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudStock {
+    pub resource: ResourceType,
+    pub remaining: i32,
+    #[serde(rename = "maxGatherers")]
+    pub max_gatherers: i32,
+    #[serde(rename = "depositRatePct", skip_serializing_if = "Option::is_none")]
+    pub deposit_rate_pct: Option<i32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

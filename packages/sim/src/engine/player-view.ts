@@ -5,17 +5,17 @@ import { milliToTile } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import { diplomacyObservations, type DiplomacyObservation } from '../ai/diplomacy-agent.js';
 import { winterObservations, type WinterObservation } from '../ai/adaptive-campaign.js';
-import { livingCampaignMember, type CampaignObservation } from '../ai/campaign-directives.js';
+import { bindStrategicIntent, indexById, passengers, type SimPlayerView } from '../ai/seat-observation.js';
 import { visibleAttackers } from '../systems/combat.js';
 import { alliedFlares, getStance, isHostile, isMutualAlly, receivedTributes } from '../systems/diplomacy.js';
 import { createStealthQuery, tacticsObservation } from '../systems/tactics-m10b.js';
 import { isInsideGarrison } from '../systems/wall-battlements.js';
-import { bindStrategicIntent, type SimEntity, type SimPlayerView } from '../types.js';
+import type { SimEntity } from '../types.js';
 import type { EngineState } from './engine-state.js';
 import { publicPowerRatings } from './power-rating.js';
 import { incomingTerms, overlordTheatre } from './endgame-state.js';
 
-type ObservedPlayer = SimPlayerView & DiplomacyObservation & WinterObservation & CampaignObservation;
+type ObservedPlayer = SimPlayerView & DiplomacyObservation & WinterObservation;
 
 function observed(e: SimEntity, remembered = false): VisibleEntityView {
   return {
@@ -32,16 +32,6 @@ function isMapObjective(def: EntityDef): boolean {
 
 function tileIndex(e: SimEntity, width: number): number {
   return milliToTile(e.y) * width + milliToTile(e.x);
-}
-
-function indexById(list: readonly { id: EntityId }[], id: EntityId): number {
-  let low = 0, high = list.length;
-  while (low < high) {
-    const mid = (low + high) >>> 1;
-    if (list[mid]!.id < id) low = mid + 1;
-    else high = mid;
-  }
-  return low;
 }
 
 function mergeById<T extends { id: EntityId }>(base: readonly T[], extra: readonly T[]): readonly T[] {
@@ -371,11 +361,7 @@ export function getPlayerView(engine: SimEngine, state: EngineState, playerId: P
     mapWidth: engine.map.width,
     mapHeight: engine.map.height,
     ownEntities,
-    [livingCampaignMember]: id => {
-      if (ownPassengers?.has(id)) return true;
-      const own = ownEntities[indexById(ownEntities, id)];
-      return own?.id === id && own.hp > 0;
-    },
+    [passengers]: ownPassengers ?? null,
     ...(player.campaignDirective && {
       campaignDirective: { ...player.campaignDirective },
       campaignArmyCount: campaignArmyCount(engine, playerId),

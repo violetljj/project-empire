@@ -326,8 +326,12 @@ export class StrategicDirector extends StrategicProduction {
       signatureLab = this.bestResearch(frame, land.filter(host => (host.constructionProgress ?? 1) >= 1),
         unitScores, pendingTechs, undefined, true, t => frame.budget.canAfford(t.cost))?.host;
     }
-    const fortBill = canInvest && castle?.cost && workers.length >= 10 &&
-      (frame.budget.funds.stone >= castle.cost.stone || hasIncome(frame, 'stone')) ? castle : undefined;
+    // A funded signature bastion *is* the planned defense. Don't reserve its
+    // stone again for a generic castle and veto the project we just selected.
+    const fortTarget = civic && frame.uniqueBuildings.has(civic.def.id) && civic.def.tags.includes('defense')
+      ? civic.def : castle;
+    const fortBill = canInvest && fortTarget?.cost && workers.length >= 10 &&
+      (frame.budget.funds.stone >= fortTarget.cost.stone || hasIncome(frame, 'stone')) ? fortTarget : undefined;
     const nextCenter = rules.microDepth >= 2 && rank >= 1 && !threat ? expansionGoal(frame, nextAge?.advanceCost) : undefined;
     const signature = canInvest && frame.uniqueBuilding && !existing.has(frame.uniqueBuilding)
       ? frame.buildings.find(d => d.id === frame.uniqueBuilding) : undefined;

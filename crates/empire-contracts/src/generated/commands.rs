@@ -614,6 +614,13 @@ pub enum SimCommand {
         #[serde(skip_serializing_if = "Option::is_none")]
         queued: Option<bool>,
     },
+    #[serde(rename = "resign")]
+    Resign {
+        #[serde(rename = "playerId")]
+        player_id: i32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        queued: Option<bool>,
+    },
     #[serde(rename = "tribute")]
     Tribute {
         #[serde(rename = "playerId")]
@@ -888,6 +895,7 @@ impl SimCommand {
             Self::ProposeTerms { player_id, .. } => *player_id,
             Self::RespondTerms { player_id, .. } => *player_id,
             Self::DeclareIndependence { player_id, .. } => *player_id,
+            Self::Resign { player_id, .. } => *player_id,
             Self::Tribute { player_id, .. } => *player_id,
             Self::Repair { player_id, .. } => *player_id,
             Self::TownBell { player_id, .. } => *player_id,
@@ -952,6 +960,7 @@ impl SimCommand {
             Self::ProposeTerms { .. } => "propose_terms",
             Self::RespondTerms { .. } => "respond_terms",
             Self::DeclareIndependence { .. } => "declare_independence",
+            Self::Resign { .. } => "resign",
             Self::Tribute { .. } => "tribute",
             Self::Repair { .. } => "repair",
             Self::TownBell { .. } => "town_bell",

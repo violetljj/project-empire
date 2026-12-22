@@ -170,7 +170,7 @@ const TWIN_RIVER_CROSSINGS = MapSkeletonDefSchema.parse({
 const GOLDEN_BASIN_HIGHLANDS = MapSkeletonDefSchema.parse({
   id: 'golden_basin_highlands',
   displayName: '金盆高地',
-  question: '所有人都想要盆地里的金子，但从高地下去就回不来。',
+  question: '先下金盆占矿，还是扼住通往高地的山口？',
   biome: 'golden_highland',
   lightPreset: 'noon',
   sizes: [{ seats: 2, sizeTiles: 112 }, { seats: 4, sizeTiles: 128 }],
@@ -233,7 +233,7 @@ const GOLDEN_BASIN_HIGHLANDS = MapSkeletonDefSchema.parse({
 const GRASS_SEA = MapSkeletonDefSchema.parse({
   id: 'grass_sea',
   displayName: '草海',
-  question: '一望无际的草原，木头才是稀缺资源。',
+  question: '草海好纵马。先绕袭敌城，还是护住自家的工场？',
   biome: 'steppe',
   lightPreset: 'dusk',
   sizes: [{ seats: 2, sizeTiles: 96 }, { seats: 4, sizeTiles: 128 }],

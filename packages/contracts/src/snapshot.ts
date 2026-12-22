@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { DebugFlagsSchema } from './commands.js';
+import { WildlifeBehaviorDefSchema } from './content.js';
 import { DesktopHudMechanicsSchema, DesktopMechanicEventSchema } from './mechanics.js';
 import {
   AgeIdSchema,
@@ -140,9 +141,32 @@ export const MarketReceiptSchema = z.object({
 });
 export type MarketReceipt = z.infer<typeof MarketReceiptSchema>;
 
+/** A currently visible resource node. A remembered marker carries no live stock. */
+export const DesktopHudStockSchema = z.object({
+  resource: ResourceTypeSchema,
+  remaining: cityCount,
+  /** Zero when collection is by workplace, not by individual order. */
+  maxGatherers: cityCount,
+  depositRatePct: cityCount.positive().optional(),
+});
+export type DesktopHudStock = z.infer<typeof DesktopHudStockSchema>;
+
+/** Only a visible site in a discovered district can give a distance to its flag. */
+export const DesktopHudGroundSchema = z.object({
+  blocksMovement: z.boolean(),
+  regionId: z.string().optional(),
+  flagDistanceMilli: cityCount.optional(),
+});
+export type DesktopHudGround = z.infer<typeof DesktopHudGroundSchema>;
+
 export const DesktopHudSelectionItemSchema = z.object({
   ...cityEntityFields,
   marketReceipt: MarketReceiptSchema.optional(),
+  stock: DesktopHudStockSchema.optional(),
+  ground: DesktopHudGroundSchema.optional(),
+  /** Living, visible wild animals only; never infer a current reaction through fog. */
+  wildlife: WildlifeBehaviorDefSchema.optional(),
+  wildlifeEnraged: z.boolean().optional(),
   /** A mixed-use camp can support more people than it houses as resident families. */
   populationSupport: cityCount.optional(),
   regimentId: regimentId.optional(),
@@ -214,7 +238,7 @@ export const DesktopHudOutcomeSchema = z.object({
   result: z.enum(['victory', 'defeat']),
   reason: z.enum([
     'conquest', 'surrender', 'wonder', 'relic', 'sacred_sites', 'regicide',
-    'economic_hegemony', 'diplomatic_hegemony',
+    'economic_hegemony', 'diplomatic_hegemony', 'vassalage', 'challenge', 'challenge_timeout',
   ]),
   tick: z.number().int().min(0).max(0xffff_ffff),
 });
@@ -248,7 +272,8 @@ export const RegionViewSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   captureTile: Vec2iSchema,
-  values: z.array(RegionValueSchema).min(1),
+  /** A scouted flag can be known before any of its deposits are explored. */
+  values: z.array(RegionValueSchema),
   /** Current control, which may change before diplomatic title does. */
   controllerPlayerId: z.number().int().nonnegative().optional(),
   ownerPlayerId: z.number().int().nonnegative().optional(),

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 d14a7d35f26f887010c2ef1c87921307ccdbdbf482299cef46f027110be230b7",
+  "$comment": "Source SHA-256 db0eb851a9901139fc0ce9be5b0c0c90b5fc760f92be9dd3b6acf6b35939c66b",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -7089,6 +7089,29 @@
             },
             "type": {
               "type": "string",
+              "const": "resign"
+            }
+          },
+          "required": [
+            "playerId",
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
               "const": "tribute"
             },
             "targetPlayerId": {
@@ -8242,6 +8265,28 @@
       ],
       "additionalProperties": false
     },
+    "DesktopHudGround": {
+      "type": "object",
+      "properties": {
+        "blocksMovement": {
+          "type": "boolean"
+        },
+        "regionId": {
+          "type": "string",
+          "x-zod-optional": true
+        },
+        "flagDistanceMilli": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "x-zod-optional": true
+        }
+      },
+      "required": [
+        "blocksMovement"
+      ],
+      "additionalProperties": false
+    },
     "DesktopHudIdle": {
       "type": "object",
       "properties": {
@@ -8354,7 +8399,10 @@
             "sacred_sites",
             "regicide",
             "economic_hegemony",
-            "diplomatic_hegemony"
+            "diplomatic_hegemony",
+            "vassalage",
+            "challenge",
+            "challenge_timeout"
           ]
         },
         "tick": {
@@ -8493,6 +8541,22 @@
         },
         "marketReceipt": {
           "$ref": "#/definitions/MarketReceipt",
+          "x-zod-optional": true
+        },
+        "stock": {
+          "$ref": "#/definitions/DesktopHudStock",
+          "x-zod-optional": true
+        },
+        "ground": {
+          "$ref": "#/definitions/DesktopHudGround",
+          "x-zod-optional": true
+        },
+        "wildlife": {
+          "$ref": "#/definitions/WildlifeBehaviorDef",
+          "x-zod-optional": true
+        },
+        "wildlifeEnraged": {
+          "type": "boolean",
           "x-zod-optional": true
         },
         "populationSupport": {
@@ -8755,6 +8819,37 @@
         "actions",
         "matchEnded",
         "defeated"
+      ],
+      "additionalProperties": false
+    },
+    "DesktopHudStock": {
+      "type": "object",
+      "properties": {
+        "resource": {
+          "$ref": "#/definitions/ResourceType"
+        },
+        "remaining": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "maxGatherers": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "depositRatePct": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "exclusiveMinimum": 0,
+          "x-zod-optional": true
+        }
+      },
+      "required": [
+        "resource",
+        "remaining",
+        "maxGatherers"
       ],
       "additionalProperties": false
     },
@@ -10104,8 +10199,7 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/RegionValue"
-          },
-          "minItems": 1
+          }
         },
         "controllerPlayerId": {
           "type": "integer",
@@ -14750,6 +14844,33 @@
             "type": {
               "type": "string",
               "const": "declare_independence"
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "resign"
             },
             "clientId": {
               "type": "string",

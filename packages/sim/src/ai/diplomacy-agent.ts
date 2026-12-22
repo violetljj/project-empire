@@ -2,7 +2,7 @@ import {
   SIM_TPS, type DiplomaticPersonality, type DiplomaticStance, type PlayerId, type PlayerView,
   type ResourceBundle, type RivalDiplomacyView, type DiplomaticOffer, type CampaignDirective, type TermsKind,
 } from '@empire/contracts';
-import { ENDGAME_RULES as rules } from '../endgame-rules.js';
+import { ENDGAME_RULES as rules } from '@empire/data';
 import { StateHasher } from '@empire/math';
 import { resourceKeys, type AIFrame } from './ai-context.js';
 

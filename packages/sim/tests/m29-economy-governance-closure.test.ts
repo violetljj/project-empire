@@ -77,6 +77,22 @@ function position(civId: string, entities: VisibleEntityView[], extra: Partial<P
     visibleObjectives: [], economicPolicyId: 'agrarian', policyCooldownTicks: 0, researchedTechIds: [], ...extra };
 }
 
+it('does not infer wartime recruitment from a starting scout and an idle barracks', () => {
+  const food = { ...piece(91, 'berry_bush'), ownerId: GAIA_PLAYER_ID, resourceRemaining: 200 };
+  const crew = Array.from({ length: 6 }, (_, i) => ({ ...piece(10 + i, 'villager', 'gathering'), workTargetId: food.id }));
+  const start = position('steppe_khanate', [...crew, piece(2, 'scout_cavalry')], {
+    age: 'dark', visibleResources: [food], resources: { food: 125, wood: 10, gold: 100, stone: 150 },
+    economicPolicyId: 'mercantile',
+  });
+  const idle = { ...start, ownEntities: [...start.ownEntities, piece(3, 'barracks')] };
+  const raid = { ...idle, visibleEnemies: [51, 52, 53].map(id => ({ ...piece(id, 'knight'), ownerId: 1 })) };
+  const policy = (view: PlayerView) => new HierarchicalAIController('standard', registry).decide(view)
+    .find(c => c.type === 'set_economic_policy')?.policyId ?? view.economicPolicyId;
+  expect(policy(start)).toBe('mercantile');
+  expect(policy(idle)).toBe(policy(start));
+  expect(policy(raid)).toBe('war_economy');
+});
+
 it('reconsiders agrarian when timber becomes the bottleneck within the same age', () => {
   const tree = { ...piece(90, 'oak_tree'), ownerId: GAIA_PLAYER_ID, resourceRemaining: 200 };
   const food = { ...piece(91, 'berry_bush'), ownerId: GAIA_PLAYER_ID, resourceRemaining: 200 };

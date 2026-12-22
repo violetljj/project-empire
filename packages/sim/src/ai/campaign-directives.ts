@@ -1,6 +1,6 @@
 import { MILLI_TILE, type EntityDef, type EntityId, type Vec2i, type VisibleEntityView } from '@empire/contracts';
 import { cosDegMilli, distMilli, sinDegMilli } from '@empire/math';
-import type { SimPlayerView } from '../types.js';
+import { indexById, passengers, type SimPlayerView } from './seat-observation.js';
 import type { FieldDirective } from './adaptive-campaign.js';
 import type { AIFrame } from './ai-context.js';
 import type { ScoutMemory } from './scout-memory.js';
@@ -8,11 +8,6 @@ import { canStorm } from './siege-support.js';
 import { away, center, ids, nearest, sq } from './unit-micro.js';
 
 type Unit = VisibleEntityView;
-/** Seat-local liveness at the observation tick, including passengers. */
-export const livingCampaignMember = Symbol('living campaign member');
-export interface CampaignObservation {
-  readonly [livingCampaignMember]?: (id: EntityId) => boolean;
-}
 type FieldOrder = { kind: 'move' | 'attack_move'; point: Vec2i; tolerance: number } |
   { kind: 'attack_target'; enemy: Unit };
 
@@ -139,10 +134,12 @@ export class CampaignCommander {
   private accountLosses(frame: AIFrame, field: readonly Unit[]): void {
     const missing = this.initialCount - field.length;
     if (missing <= this.lostCount) return;
-    const alive = (frame.view as CampaignObservation)[livingCampaignMember];
-    if (alive) {
+    const sheltered = (frame.view as SimPlayerView)[passengers];
+    if (sheltered !== undefined) {
       for (const id of this.members) {
-        if (alive(id)) continue;
+        if (sheltered?.has(id)) continue;
+        const own = frame.own[indexById(frame.own, id)];
+        if (own?.id === id && own.hp > 0) continue;
         this.members.delete(id);
         this.lostCount++;
       }

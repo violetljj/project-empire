@@ -1,0 +1,77 @@
+[
+  {
+    "id": "hearthford_watch",
+    "kind": "守渡",
+    "brief": "抢下南桥，守住两岸。",
+    "rules": {
+      "chapter": "两岸灯火",
+      "seat": 0,
+      "limitSeconds": 480,
+      "opening": {
+        "title": "夺回南桥头",
+        "instruction": "框选南军，攻击移动过桥",
+        "flags": ["ford"],
+        "seconds": 20
+      },
+      "second": {
+        "title": "守住两岸",
+        "instruction": "两岸各留一队，失守重新计时",
+        "flags": ["north", "ford"],
+        "seconds": 75
+      }
+    }
+  },
+  {
+    "id": "hearthford_relief",
+    "kind": "护商",
+    "brief": "夺桥走近路，或护送粮车绕行。",
+    "rules": {
+      "chapter": "最后一辆粮车",
+      "market": { "name": "西驿市场", "x": 25, "y": 42 },
+      "seat": 0,
+      "limitSeconds": 600,
+      "opening": {
+        "title": "选择护送路线",
+        "instruction": "夺桥，或让商车直达西驿",
+        "flags": ["ford"],
+        "seconds": 10
+      },
+      "second": {
+        "title": "护送粮车",
+        "instruction": "商车右击西驿市场，两端留兵",
+        "flags": ["west", "north"],
+        "seconds": 45,
+        "route": true
+      },
+      "roadFirst": {
+        "title": "护送粮车绕行",
+        "instruction": "两端留兵，商车保持通行",
+        "flags": ["west", "north"],
+        "seconds": 90,
+        "route": true
+      }
+    }
+  },
+  {
+    "id": "hearthford_push",
+    "kind": "反攻",
+    "brief": "冲破桥头防线，攻下敌军前营。",
+    "rules": {
+      "chapter": "越过南桥",
+      "seat": 0,
+      "limitSeconds": 600,
+      "opening": {
+        "title": "抢占南桥头",
+        "instruction": "城南部队攻击移动过桥",
+        "flags": ["ford"],
+        "seconds": 30
+      },
+      "second": {
+        "title": "攻下前营",
+        "instruction": "改为追击，攻入前营",
+        "flags": ["post"],
+        "seconds": 45
+      }
+    }
+  }
+]

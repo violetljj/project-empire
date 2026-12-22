@@ -182,6 +182,11 @@ export const SimCommandSchema = z.discriminatedUnion('type', [
   BaseCommandSchema.extend({
     type: z.literal('declare_independence'),
   }),
+  // Desktop: relinquish *only* this seat. No recipient, payment or diplomatic
+  // consent. A negotiated surrender remains a propose_terms / respond_terms pair.
+  BaseCommandSchema.extend({
+    type: z.literal('resign'),
+  }),
   BaseCommandSchema.extend({
     type: z.literal('tribute'),
     targetPlayerId: I32Schema.min(0),

@@ -8,7 +8,7 @@ import { BasePlanner } from './base-planner.js';
 import { AllyCoordination } from './ally-coordination.js';
 import { AdaptiveCampaign } from './adaptive-campaign.js';
 import { CampaignCommander } from './campaign-directives.js';
-import { publishStrategicIntent, type SimPlayerView } from '../types.js';
+import { publishStrategicIntent, type SimPlayerView } from './seat-observation.js';
 import { CivicMicro } from './civic-micro.js';
 import { CoastSurvey } from './coast-survey.js';
 import { CountdownBattle } from './countdown-battle.js';
