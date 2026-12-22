@@ -19,7 +19,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from artisan_people import OUT, Glb, bake_vat, publish, same_bundle
 from task269_sources import review_baseline
 from army_cut import tailored
-from army_grip import articulate
+from army_grip import articulate, verify_pole_grip
 
 BASE="348f12e1b95532668d8ea4107aa85f15fdc90992"
 
@@ -33,6 +33,7 @@ def issue(key,old,target,ease):
         props={k:v for k,v in view.items() if k not in ("buffer","byteOffset","byteLength")}
         g.append(changes.get(i,g.view(i)),**props)
     report=articulate(g,key,arrays,grips)
+    a = {**a, "indices": g.document["meshes"][0]["primitives"][0]["indices"]}
     for name,values in arrays.items():
         acc=g.document["accessors"][a[name]]
         vals=values.astype(g.array(a[name]).dtype)
@@ -66,10 +67,35 @@ def verify(key,old,stage):
     # Standard bearers include an explicit reverse on the flag. Count
     # both sides against the limit and check every index against the donor.
     original,=a.document["meshes"][0]["primitives"]
-    if (triangles>6000 or part["extras"]!=original["extras"]
-            or not np.array_equal(a.array(original["indices"]), b.array(part["indices"]))):
+    source = a.array(original["indices"]).reshape(-1,3)
+    result = b.array(part["indices"]).reshape(-1,3)
+    if triangles>6000 or part["extras"]!=original["extras"] or source.shape!=result.shape:
         raise ValueError("triangle budget")
-    for field in ("COLOR_0","WEIGHTS_0","TEXCOORD_1"):
+    expected_weights = a.array(original["attributes"]["WEIGHTS_0"]).copy()
+    if not np.array_equal(source, result):
+        # Only the two closed grips have new faces. Both must use exactly
+        # the same vertex slots, leaving sleeves and equipment untouched.
+        from task271_foot_mesh import joint_names
+        names = joint_names(b.document)
+        if not ("spearman" in key or "halberdier" in key):
+            raise ValueError("unexpected topology change")
+        attrs = part["attributes"]
+        joints = b.array(attrs["JOINTS_0"])
+        same = (source == result).all(1)
+        for side in ("R", "L"):
+            hand = joints[:, 0] == names.index("Palm."+side)
+            expected_weights[hand] = (1., 0., 0., 0.)
+            rows = np.all(hand[source], axis=1)
+            if not 480 <= rows.sum() <= 500 or not np.array_equal(
+                    np.unique(source[rows]), np.unique(result[rows])):
+                raise ValueError("grip vertex slots")
+            same |= rows
+        verify_pole_grip(b)
+        if not same.all():
+            raise ValueError("change outside grip")
+    if not np.array_equal(expected_weights, b.array(part["attributes"]["WEIGHTS_0"])):
+        raise ValueError("unexpected skin weights")
+    for field in ("COLOR_0","TEXCOORD_1"):
         if field in part["attributes"]:
             idx=part["attributes"][field]
             if field=="TEXCOORD_1" and idx==part["attributes"]["TEXCOORD_0"]:
