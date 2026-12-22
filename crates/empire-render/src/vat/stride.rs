@@ -156,11 +156,14 @@ fn step(t: f32, style: Style, braced: bool) -> Step {
     let (ankle, rot) = placement(t, style, braced);
     let (other, _) = placement((t + 0.5).fract(), style, braced);
     let phase = t * TAU;
-    let impact = (2.0 * phase - 0.25).cos();
+    // Compress just before mid-stance, release more slowly off the toe.
+    // Solve the knee again below rather than translating planted boots.
+    let load = (2. * phase + 0.34).cos();
+    let impact = load + 0.21 * (2. * load * load - 1.);
     let drop = if braced {
         -0.068 - 0.009 * impact
     } else {
-        -0.039 - 0.020 * style.inertia * impact
+        -0.040 - 0.024 * style.inertia * impact
     };
     let upper = KNEE.distance(HIP);
     let lower = ANKLE.distance(KNEE);
@@ -184,7 +187,7 @@ fn step(t: f32, style: Style, braced: bool) -> Step {
         shoe: transform(ANKLE, ankle, rot),
         weight: Vec4::new(
             drop,
-            0.011 * phase.cos(),
+            (0.012 + 0.005 * style.inertia) * (phase + 0.16).cos(),
             (phase - 0.26).sin(),
             (phase - 0.56).sin(),
         ),

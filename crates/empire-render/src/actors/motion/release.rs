@@ -43,10 +43,18 @@ fn cycle(age: f32, reload: i32, clip: f32) -> f32 {
     let delay = reload.max(1) as f32;
     let span = (clip * SIM_TPS as f32).clamp(1., delay);
     let t = age.max(0.);
+    // Round the return to guard and the next lift, not the release itself.
+    // Match value and slope at both ends of the short ease. Keep more than
+    // one 20 ms tag quantum in reserve until a new cooldown edge arrives.
+    let ease = |x: f32| {
+        let s = (x / 0.14).clamp(0., 1.);
+        x * s * (2. - s)
+    };
     if t <= span * (1. - CONTACT) {
-        clip * (CONTACT + t / span).min(1.)
+        clip * (1. - ease((1. - CONTACT - t / span).max(0.)))
     } else {
-        clip * (CONTACT - (delay - t) / span).clamp(0., CONTACT - 0.065)
+        let reserve = (0.025 / clip.max(0.1)).clamp(0.02, 0.1);
+        clip * ease((CONTACT - (delay - t) / span).clamp(0., CONTACT - reserve))
     }
 }
 
@@ -73,6 +81,17 @@ mod tests {
             assert!(left_recovery);
             assert!(cycle(1000., reload, duration) < duration * CONTACT);
         }
+    }
+
+    #[test]
+    fn return_and_lift_settle_at_guard_without_a_second_release() {
+        let span = SIM_TPS as f32;
+        let rest = span * (1. - CONTACT);
+        let lift = 60. - span * CONTACT;
+        assert!(1. - cycle(rest - 0.01 * span, 60, 1.) < 0.002);
+        assert!(cycle(lift + 0.01 * span, 60, 1.) < 0.002);
+        let held = cycle(60., 60, 1.);
+        assert!(held + 0.02 < CONTACT && held > CONTACT - 0.03);
     }
 
     #[test]

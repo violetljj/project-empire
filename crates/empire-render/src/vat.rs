@@ -21,6 +21,7 @@ mod clock;
 pub(crate) mod formation;
 mod playback;
 mod response;
+mod saddle;
 mod reveal;
 pub(crate) use reveal::MatchSilhouettes;
 pub(crate) mod stride;
@@ -62,13 +63,15 @@ pub struct VatParams {
     pub playback: Vec2,
     /// Waterline rig: half length and midships freeboard in bind space. Zero off boats.
     pub hull: Vec2,
-    /// Belt reference point and VAT index, only on the shared walking rig.
+    /// Belt or saddle reference point and VAT index.
     pub belt: Vec4,
     pub gait: u32,
     /// Non-looping attack clip for this grip. Absent on mounted, ranged,
     /// unarmed and unrecognised rigs. Both fit in the final uniform row.
     pub cut: u32,
     pub thrust: u32,
+    /// One motion family per clip, four bits each. See clock::configure_motion.
+    pub actions: u32,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -188,6 +191,7 @@ impl VatBake {
                 gait: u32::MAX,
                 cut: u32::MAX,
                 thrust: u32::MAX,
+                actions: 0,
             },
             clip_names,
             primitives,
@@ -209,6 +213,7 @@ pub struct VatPlugin;
 
 impl Plugin for VatPlugin {
     fn build(&self, app: &mut App) {
+        load_shader_library!(app, "vat/body.wesl");
         load_shader_library!(app, "vat/pose.wesl");
         load_shader_library!(app, "vat/carvel.wesl");
         embedded_asset!(app, "vat.wesl");
@@ -399,7 +404,7 @@ pub fn build_unit_kind(
     let mut style = stride::Style::default();
     let mut elbows = Vec2::splat(-1.);
     let mut tip_set = 0.;
-    if bake.params.waist == 0.34
+    if bake.params.waist > 0.
         && let Some(walk) = bake.find("walk")
         && let Some(skin) = gltf.skins.first()
         && let [(index, offset)] = bake.primitives.as_slice()
@@ -407,7 +412,14 @@ pub fn build_unit_kind(
     {
         let Some(skin) = skins.get(skin) else { return Err(Box::new(bake)) };
         let Some(source) = meshes.get(&primitive.mesh) else { return Err(Box::new(bake)) };
-        if let Some(body) = stride::Rig::read(gltf, skin, source, *offset) {
+        if bake.params.waist > 0.5 {
+            if let Some(rider) = saddle::Saddle::read(gltf, skin, source, *offset) {
+                bake.params.belt = rider.anchor;
+                rig = Some(rider.masks);
+                let margin = Vec3::new(0.18, 0.16, 0.24);
+                bake.bounds = (bake.bounds.0 - margin, bake.bounds.1 + margin);
+            }
+        } else if let Some(body) = stride::Rig::read(gltf, skin, source, *offset) {
             bake.params.gait = walk;
             bake.params.belt = body.anchor;
             if let Some(index) = bake.find("attack")

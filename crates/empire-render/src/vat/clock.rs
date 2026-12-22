@@ -95,7 +95,18 @@ impl VatBake {
     pub(super) fn configure_motion(&mut self, waist: f32) {
         self.params.waist = waist;
         self.params.idle_clip = self.find("idle").unwrap_or(u32::MAX);
-        for (clip, name) in self.params.clips.iter_mut().zip(&self.clip_names) {
+        self.params.actions = 0;
+        for (slot, (clip, name)) in self.params.clips.iter_mut().zip(&self.clip_names).enumerate() {
+            // The clip table varies (e.g. gather precedes attack on workers).
+            // Never add breathing or wind to a death or stopped charge.
+            let action = match name.as_str() {
+                "attack" if clip.w < 0.5 => 1,
+                "gather" | "build" => 2,
+                "walk" | "run" => 3,
+                "charge" => 4,
+                _ => 0,
+            };
+            self.params.actions |= action << (4 * slot);
             if clip.w > 0.5 {
                 // Walking varies less than breathing: keep planted feet close
                 // to the authored gait. One-shots always keep their real timing.
@@ -154,6 +165,20 @@ mod tests {
         };
         bake.configure_motion(0.34);
         bake
+    }
+
+    #[test]
+    fn action_slots_follow_the_bake_not_a_fixed_unit_order() {
+        let mut bake = figure();
+        assert_eq!(bake.params.actions, 0x030);
+        bake.clip_names = ["idle", "walk", "run", "build", "gather", "attack", "death", "recoil"]
+            .map(str::to_string).into();
+        bake.configure_motion(0.34);
+        assert_eq!(bake.params.actions, 0x0012_2330);
+        bake.clip_names = ["idle", "walk", "run", "attack", "death", "charge", "recoil"]
+            .map(str::to_string).into();
+        bake.configure_motion(0.62);
+        assert_eq!(bake.params.actions, 0x0040_1330);
     }
 
     #[test]
