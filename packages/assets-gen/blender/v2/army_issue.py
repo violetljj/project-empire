@@ -33,6 +33,9 @@ def issue(key,old,target,ease):
         props={k:v for k,v in view.items() if k not in ("buffer","byteOffset","byteLength")}
         g.append(changes.get(i,g.view(i)),**props)
     report=articulate(g,key,arrays,grips)
+    if key.startswith(('v2_villager_', 'v2_solar_captive_laborer_')):
+        from army_work import axe_tracks
+        axe_tracks(g)
     a = {**a, "indices": g.document["meshes"][0]["primitives"][0]["indices"]}
     for name,values in arrays.items():
         acc=g.document["accessors"][a[name]]
@@ -62,6 +65,9 @@ def verify(key,old,stage):
     if data["sourceSha256"]!=sha256(b.raw).hexdigest() or max(data["maxBakedPositionErrorMm"],
                                                                data["maxBakedNormalErrorDegrees"])>.1:
         raise ValueError("invalid bake")
+    if key.startswith(('v2_villager_', 'v2_solar_captive_laborer_')):
+        from army_work import validate_axe
+        validate_axe(b)
     part,=b.document["meshes"][0]["primitives"]
     triangles=len(b.array(part["indices"]))//3
     # Standard bearers include an explicit reverse on the flag. Count
