@@ -51,11 +51,16 @@ fn strike(t: f32, mounted: bool, ranged: bool) -> Vec3 {
         let loose = rise(t, 0.56, 0.64) - rise(t, 0.64, 0.9);
         return Vec3::new(-0.02 * loose, 0.014 * wind, 0.025 * wind - 0.044 * loose);
     }
+    // The planted hand holds until key 18; then the weight rolls through
+    // the knees before the trailing shoulder takes it back. No displacement
+    // at the authored contact or the ends of the clip.
+    let brake = rise(t, 0.665, 0.727) - rise(t, 0.727, 0.85);
+    let recover = rise(t, 0.735, 0.852) - rise(t, 0.852, 0.99);
     let heft = if mounted { 0.75 } else { 1. };
     Vec3::new(
-        0.052 * wind - 0.044 * hit,
-        0.029 * wind + 0.042 * hit,
-        0.174 * hit - 0.094 * wind,
+        0.052 * wind - 0.044 * hit - 0.024 * brake + 0.021 * recover,
+        0.029 * wind + 0.042 * hit + 0.023 * brake,
+        0.174 * hit - 0.094 * wind - 0.046 * recover,
     ) * heft
 }
 
@@ -136,8 +141,11 @@ impl Balance {
         if !(0.0..0.35).contains(&t) {
             return self.drive;
         }
-        let back = rise(t, 0., 0.069) - rise(t, 0.093, 0.244);
-        let fold = rise(t, 0.035, 0.131) - rise(t, 0.14, 0.329);
+        // A heavy blow loads the legs longer than a glancing arrow.
+        // The initial kick is as prompt; only the return is delayed.
+        let load = 0.043 * self.impulse;
+        let back = rise(t, 0., 0.055) - rise(t, 0.064 + load, 0.201 + load);
+        let fold = rise(t, 0.026, 0.102 + load) - rise(t, 0.133 + load, 0.34);
         let catch = rise(t, 0.19, 0.248) - rise(t, 0.248, 0.35);
         let side = if id.wrapping_mul(0x9e37_79b9) >> 31 == 0 {
             1.
@@ -157,7 +165,7 @@ impl Balance {
         );
         let reaction = Vec3::new(
             recoil.x * (1. - 0.46 * committed),
-            0.066 * fold,
+            0.081 * fold,
             recoil.y * (1. - 0.83 * committed),
         );
         self.drive * (1. - back * self.impulse * (0.89 - 0.82 * committed))

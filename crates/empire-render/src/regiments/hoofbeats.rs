@@ -16,6 +16,7 @@ struct Print {
     side: f32,
     along: Vec3,
     charge: bool,
+    pace: f32,
 }
 
 struct Rider {
@@ -61,6 +62,7 @@ impl Trails {
             return;
         }
         let dir = delta / distance;
+        let pace = (distance / ((now - self.now) * 3.6)).clamp(0.23, 1.);
         rider.remainder += distance;
         while rider.remainder >= STEP {
             rider.remainder -= STEP;
@@ -71,7 +73,7 @@ impl Trails {
             if rider.prints.len() >= 8 {
                 rider.prints.pop_front();
             }
-            rider.prints.push_back(Print { at: foot, birth, side, charge, along: dir });
+            rider.prints.push_back(Print { at: foot, birth, side, charge, along: dir, pace });
         }
     }
 
@@ -94,9 +96,12 @@ pub(super) fn draw(
     reduced: Res<crate::ReducedEffects>,
     mut batch: Local<Plumes>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    (mut materials, weather): (ResMut<Assets<StandardMaterial>>, Res<crate::ruin::Turbulence>),
 ) {
     if let Some(field) = field {
+        for &(at, radius) in &cues.contacts {
+            batch.contact(&field, at, radius);
+        }
         for rider in cues.trails.riders.values() {
             for p in &rider.prints {
                 let t = (cues.trails.now - p.birth) / LIFE;
@@ -104,6 +109,7 @@ pub(super) fn draw(
                     continue;
                 }
                 let power = if reduced.0 { 0.42 } else if p.charge { 1. } else { 0.55 };
+                let power = power * (0.42 + 0.58 * p.pace);
                 let (x, z) = (p.at.x, p.at.z);
                 let deck = deck_height(&field.document, x, z);
                 if deck.is_none() && let Some(y) = water_surface(&field.document, x, z) {
@@ -119,21 +125,25 @@ pub(super) fn draw(
                     // Alternating puffs coalesce into a wake only at a gallop.
                     let surge = 1. - (1. - t).powi(3);
                     let falloff = power * (1. - t).powi(2);
-                    let offset = Vec3::new(p.along.z, 0., -p.along.x) * (p.side * 0.16);
-                    let drift = (offset - p.along * 0.31) * surge;
-                    let width = (0.17 + 0.52 * surge) * (0.52 + 0.48 * power);
+                    let offset = Vec3::new(p.along.z, 0., -p.along.x) * (p.side * 0.18);
+                    let drift = (offset - p.along * (0.08 + 0.14 * p.pace)) * surge;
+                    let width = (0.128 + 0.472 * surge) * (0.52 + 0.48 * power);
                     if t < 0.44 {
-                        batch.puff(base, width*0.83, width*0.42, [0.078,0.051,0.024,falloff * 0.76]);
+                        batch.puff(base, width, width * 0.41, [0.07, 0.045, 0.03, falloff * (1. - t / 0.44)]);
                     }
-                    let light = base + drift + Vec3::new(0.15,0.38 + 0.13*p.side,0.12) * t;
-                    let pigment = if deck.is_some() { [0.79,0.68,0.49] } else { [0.65,0.48,0.28] };
-                    batch.puff(light, width, width*(0.68+0.17*p.side), [pigment[0],pigment[1],pigment[2],falloff*0.91]);
+                    // Fine dust lags the print, rises into the slipstream,
+                    // then shears in the same breeze as the impact plumes.
+                    let lift = (0.46 + 0.11 * p.side) * power * t * (1.58 - t);
+                    let light = base + drift + Vec3::new(0.22 * t, lift, 0.165 * t);
+                    let tint = if deck.is_some() { [0.46, 0.39, 0.32] } else { [0.49, 0.338, 0.203] };
+                    let opacity = falloff * (t * 12.).min(1.) * if deck.is_some() { 0.56 } else { 0.99 };
+                    batch.puff(light, width, width * (0.63 + 0.15 * p.side), [tint[0], tint[1], tint[2], opacity]);
                 }
             }
         }
         cues.impacts.clouds(&mut batch);
     }
-    batch.submit(&mut commands, &mut meshes, &mut materials);
+    batch.submit(&mut commands, &mut meshes, &mut materials, &weather);
 }
 
 #[test]

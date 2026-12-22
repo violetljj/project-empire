@@ -232,7 +232,7 @@ fn standard(pattern: Pattern) -> Mesh {
         Vec3::new(0.58 * x, HEIGHT - 0.048 - drop - 0.09 * u, -0.33 * x + 0.034 * fold)
     };
     let [r, g, b, _] = TEAM_COLOURS[pattern.dye].to_linear().to_f32_array();
-    let dye = Vec3::new(r, g, b) * 1.26 + SILK * 0.023;
+    let dye = Vec3::new(r, g, b) * 1.16 + SILK * 0.009;
     let badge = if matches!(pattern.dye, 3 | 4 | 7) { Vec3::new(0.045, 0.028, 0.018) } else { SILK };
     // A dark canton keeps a bright device legible against wheat and fire.
     // The rest of the cloth, including the fly, still carries the seat dye.
@@ -252,7 +252,14 @@ fn standard(pattern: Pattern) -> Mesh {
                 (1..=5, 1..=5) if embroidery(pattern.emblem, i - 1, j - 1, 2) => badge,
                 _ => dye,
             };
-            face([cloth(u, a), cloth(u, b), cloth(w, b), cloth(w, a)], tint, [u, u, w, w]);
+            // A narrow turned hem separates a dark flag from trees and
+            // a light one from wheat. Leave high-contrast devices untouched.
+            let shade = if pattern.bold { 1. } else if i + 1 == columns {
+                0.53
+            } else {
+                0.88 + 0.12 * ((u + w) * 5.4 + a * 1.6).cos()
+            };
+            face([cloth(u, a), cloth(u, b), cloth(w, b), cloth(w, a)], tint * shade, [u, u, w, w]);
         }
     }
     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)

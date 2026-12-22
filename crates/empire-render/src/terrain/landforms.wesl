@@ -44,13 +44,13 @@ fn province(site: vec3<f32>, atlas: vec3<f32>, near: vec4<f32>, brush: vec4<f32>
         let fringe = runnel(near.y - 2.6 + drift * 1.2 + grain, 1.2);
         let run = runnel(near.y - 1.25 + drift * 0.94 + grain, 0.78);
         let bracken = smoothstep(0.10, 0.60, 0.49 * fringe + 0.40 * drift + grain);
-        land.turf = mix(vec3<f32>(0.107, 0.287, 0.43), vec3<f32>(0.43, 0.69, 0.49), light);
-        land.turf = mix(land.turf, vec3<f32>(0.55, 0.68, 0.28), bracken * 0.65);
-        land.turf *= 1.0 + 0.14 * fringe - 0.20 * run + 0.18 * grain;
+        land.turf = mix(vec3<f32>(0.156, 0.265, 0.336), vec3<f32>(0.469, 0.594, 0.408), light);
+        land.turf = mix(land.turf, vec3<f32>(0.61, 0.571, 0.33), bracken * 0.65);
+        land.turf *= 0.96 + 0.15 * fringe - 0.33 * run + 0.27 * grain;
         land.exposure = 0.30 * run * (1.0 - light);
         land.scree = 0.69 * ledge * smoothstep(-0.19, 0.20, tuft + drift * 0.61 + grit * 0.38);
         land.clay = vec3<f32>(0.63, 0.56, 0.47);
-        land.loam = vec3<f32>(0.30, 0.45, 0.50);
+        land.loam = vec3<f32>(0.38, 0.411, 0.394);
         land.rock = vec3<f32>(0.46, 0.59, 0.68);
     } else if id == 2 {
         // Twin Rivers. The old high water mark is wider on the shallows.
@@ -59,8 +59,8 @@ fn province(site: vec3<f32>, atlas: vec3<f32>, near: vec4<f32>, brush: vec4<f32>
         let wet = 1.0 - smoothstep(1.3, 6.5, bar);
         let flood = runnel(bar - 3.45, 1.25) * smoothstep(-0.26, 0.12, drift + grain);
         let silt = runnel(burn - 1.78 + wide * 1.3, 0.85) * (1.0 - flood);
-        land.turf = mix(vec3<f32>(0.103, 0.34, 0.51), vec3<f32>(0.53, 0.79, 0.53), smoothstep(0.12, 0.85, sun + grain * 0.32));
-        land.turf = mix(land.turf, vec3<f32>(0.088, 0.34, 0.50), wet * 0.83);
+        land.turf = mix(vec3<f32>(0.19, 0.32, 0.408), vec3<f32>(0.51, 0.654, 0.51), smoothstep(0.12, 0.85, sun + grain * 0.32));
+        land.turf = mix(land.turf, vec3<f32>(0.141, 0.313, 0.407), wet * 0.83);
         land.turf *= 1.0 + 0.36 * flood + grain * 0.19;
         land.exposure = silt * (0.64 + 0.54 * drift);
         land.scree = max(flood * 0.63, silt * smoothstep(-0.23, 0.30, grain + drift));
@@ -76,7 +76,7 @@ fn province(site: vec3<f32>, atlas: vec3<f32>, near: vec4<f32>, brush: vec4<f32>
         let seam = smoothstep(0.66, 0.99, cos(contour * 2.0 + 1.10 * tuft)) * crop;
         let ridge = smoothstep(0.35, 0.80, bench + grain * 0.47);
         let apron = smoothstep(-0.06, 0.24, drift + 0.6 * grain) * ledge;
-        land.turf = mix(vec3<f32>(0.37, 0.49, 0.25), vec3<f32>(0.98, 0.73, 0.48), 0.27 + 0.68 * sun);
+        land.turf = mix(vec3<f32>(0.37, 0.49, 0.25), vec3<f32>(0.858, 0.69, 0.54), 0.27 + 0.68 * sun);
         land.turf *= 1.0 - 0.18 * seam + 0.12 * bench;
         land.scree = max(0.85 * ridge, 0.66 * apron);
         land.exposure = 0.72 * bench;
@@ -123,7 +123,7 @@ fn carriage(code: vec4<f32>, dirt: f32, brush: vec3<f32>) -> vec4<f32> {
     let curl = brush.z - 0.5;
     let d = code.r * 3.0;
     let span = max(0.64, code.g * 2.55 * 0.86);
-    let warp = 0.41 * wear + 0.23 * speckle + 0.27 * curl;
+    let warp = 0.54 * wear + 0.43 * speckle + 0.31 * curl;
     let core = (1.0 - smoothstep(span - 0.35, span + 0.42, d + warp)) * smoothstep(0.14, 0.87, dirt);
     let rut = runnel(d - min(span * 0.48, 0.62) + 0.13 * wear, 0.15) * code.b;
     let lip = runnel(d + warp - span - 0.18, 0.36) * smoothstep(0.06, 0.74, dirt);
@@ -134,8 +134,8 @@ fn worn_road(earth: vec3<f32>, pigment: vec3<f32>, way: vec4<f32>, brush: vec3<f
     let fine = brush.x - 0.46;
     let dust = brush.y - 0.5;
     let long_mark = 0.13 * (brush.z - 0.5);
-    let packed = mix(earth, vec3<f32>(0.255, 0.210, 0.158) * pigment, 0.73);
-    let light = 1.05 + long_mark + 0.26 * fine + 0.12 * dust;
+    let packed = mix(earth, vec3<f32>(0.236, 0.202, 0.172) * pigment, 0.54);
+    let light = 1.02 + long_mark + 0.38 * fine + 0.25 * dust;
     let groove = way.y * smoothstep(-0.40, 0.12, fine + dust * 0.63);
-    return mix(earth, packed * (light - 0.49 * groove), way.x);
+    return mix(earth, packed * (light - 0.62 * groove), way.x);
 }

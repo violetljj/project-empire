@@ -1,3 +1,4 @@
+import package::daylight::{FOCUS, airlight, skylight};
 // Fog of war on scenery (ART_DIRECTION §9): buildings, trees, rocks and props shade exactly like the ground
 // under them (terrain.wesl): in view as lit; explored but out of view dimmed, desaturated and a little
 // cool; never explored sinks into the table, keeping a faint relief.
@@ -291,8 +292,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.diffuse_occlusion = max(pbr_input.diffuse_occlusion, vec3<f32>(0.38));
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
-    let bounce = pbr_input.material.base_color.rgb * lights.ambient_color.rgb * (0.105 * view.exposure);
-    out.color = vec4<f32>(max(out.color.rgb, bounce) + reflection, out.color.a);
+    let albedo = pbr_input.material.base_color.rgb;
+    var fill = skylight(out.color.rgb, albedo);
+@if(!EMPIRE_LEAVES)
+    if fog.map.z == 0.25 && fog.cut.w == 0.0 {
+        // A field colour is thin linen: light comes through from the
+        // reverse too. Reinforce the dye, never add white to its shadows.
+        let light = lights.directional_lights[0];
+        let reverse = saturate(-dot(pbr_input.N, light.direction_to_light));
+        let through = light.color.rgb * (0.026 + 0.061 * reverse) * view.exposure;
+        fill += albedo * through;
+    }
+    out.color = vec4<f32>(fill + reflection, out.color.a);
     if building {
         // Looking into the open shell: the inside of the walls in shade, the newest course a little
         // paler, like fresh timber and stone.
@@ -309,7 +320,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     let lit = out.color.rgb;
     let remembered = memory_light(lit, shade.w);
-    let shown = mix(remembered, lit, seen);
+    let visible = select(airlight(lit, in.world_position.xyz, FOCUS), lit, fog.map.w < 0.0);
+    let shown = mix(remembered, visible, seen);
     // At the edge an unseen canopy or glint cannot sketch itself against
     // the background. Terrain and the translucent river meet the same dusk.
     let unlit = DUSK * (1.01 + 0.055 * clamp(in.world_position.y, 0.0, 3.0));

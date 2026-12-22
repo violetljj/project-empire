@@ -15,6 +15,7 @@ pub(super) struct Shard {
     delay: f32,
     turn: f32,
     spin: f32,
+    rebound: f32,
     extent: Vec3,
     colour: Vec3,
 }
@@ -23,10 +24,11 @@ impl Shard {
     fn pose(&self, t: f32) -> (Vec3, Quat) {
         let speed = (self.launch.powi(2) + 2. * G * (self.from.y - self.to.y).max(0.)).sqrt();
         let fall = (speed + self.launch) / G;
-        let hop = 2. * speed * 0.216 / G;
+        let hop = 2. * speed * self.rebound / G;
         let u = (t / fall).min(1.);
         let v = ((t - fall) / hop).clamp(0., 1.);
-        let travel = 0.87 * u + 0.13 * (1. - (1. - v).powi(2));
+        let skid = 0.68 * self.rebound;
+        let travel = (1. - skid) * u + skid * (1. - (1. - v).powi(2));
         let up = 0.5 * G * (fall.powi(2) * u * (1. - u) + hop.powi(2) * v * (1. - v));
         let at = self.from.lerp(self.to, travel).with_y(self.from.y.lerp(self.to.y, u));
         let pitch = self.spin * ((fall - t).max(0.) + 0.45 * hop * (1. - v));
@@ -86,12 +88,13 @@ pub(super) fn eject(site: Footing, map: &MapDocument, seed: u32, collapsed: bool
             };
             let across = dir * grain.range(0.46, 1.27) * fling * size;
             let w = size * grain.range(0.066, 0.163) * if collapsed { 1.17 } else { 0.82 };
-            let (extent, colour) = if field || fabric || (site.fabric == Fabric::Timber && !roof) {
-                (Vec3::new(1.73, 0.33, 0.42), CHAR * 2.8)
+            // Ashlar loses more energy at impact than a loose tile or a splinter.
+            let (extent, colour, rebound) = if field || fabric || (site.fabric == Fabric::Timber && !roof) {
+                (Vec3::new(1.73, 0.33, 0.42), CHAR * 2.8, 0.285)
             } else if roof && site.fabric == Fabric::Timber {
-                (Vec3::new(1.16, 0.26, 0.89), TILE)
+                (Vec3::new(1.16, 0.26, 0.89), TILE, 0.212)
             } else {
-                (Vec3::new(1.21, 0.81, 0.96), ASHLAR)
+                (Vec3::new(1.21, 0.81, 0.96), ASHLAR, 0.128)
             };
             let extent = extent * w;
             let end = ground(map, start + across.extend(0.).xzy()) + Vec3::Y * extent.y * 0.43;
@@ -110,6 +113,7 @@ pub(super) fn eject(site: Footing, map: &MapDocument, seed: u32, collapsed: bool
                 turn: grain.next() * TAU,
                 spin: grain.range(-15., 16.),
                 extent,
+                rebound,
                 colour: colour * grain.range(0.63, 1.16),
             }
         })
@@ -125,12 +129,17 @@ fn second_arc_rebounds_above_the_footing_and_finishes_at_rest() {
         delay: 0.,
         turn: 0.,
         spin: 11.,
+        rebound: 0.212,
         extent: Vec3::ONE,
         colour: TILE,
     };
     let impact = (1. + (1. + G * 4.).sqrt()) / G;
     assert!((test.pose(impact).0.y - 1.).abs() < 1e-4);
-    assert!(test.pose(impact + 0.05).0.y > 1.);
+    let tile = test.pose(impact + 0.05).0.y;
+    let ashlar = Shard { rebound: 0.128, ..test };
+    assert!(tile > ashlar.pose(impact + 0.05).0.y);
+    assert!(ashlar.pose(impact + 0.05).0.y > 1.);
+    assert_eq!(ashlar.pose(2.).0, test.to);
     let (settled, angle) = test.pose(2.);
     assert_eq!(settled, test.to);
     assert_eq!(angle, Quat::IDENTITY);

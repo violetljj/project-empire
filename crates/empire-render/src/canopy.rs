@@ -95,10 +95,15 @@ impl Crown {
             let height = (y - low) / (high - low).max(0.01);
             let a = (x * 3.7 + y * 2.2 + z * 1.6).sin();
             let b = (z * 4.3 - y * 1.1 + x * 1.7).sin();
-            let normal = Vec3::new(x * spread + a * 0.13, 0.84 + height * 0.36, z * spread + b * 0.13);
-            let sun = (height * 1.06 + (a + b) * 0.11).clamp(0.0, 1.0);
+            // Turn lower boughs away from the zenith. With an upward-only
+            // normal even the underside of a pine caught full midday sun.
+            let spread = spread * (1.34 - 0.30 * height);
+            let normal = Vec3::new(x * spread + a * 0.21, 0.52 + height * 0.54, z * spread + b * 0.21);
+            let sun = (height + (a + b) * 0.14).clamp(0.0, 1.0);
+            let pigment = shade.lerp(tips, sun);
+            let light = Vec3::new(0.73, 0.77, 0.89).lerp(Vec3::new(1.03, 0.88, 0.82), sun);
             normals.push(normal.normalize().to_array());
-            colours.push(shade.lerp(tips, sun).extend(1.0).to_array());
+            colours.push((pigment * light).extend(1.0).to_array());
         }
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);

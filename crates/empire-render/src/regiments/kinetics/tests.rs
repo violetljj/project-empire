@@ -1,6 +1,17 @@
 use super::*;
 
 #[test]
+fn the_follow_through_loads_the_knees_but_keeps_feet_and_release_fixed() {
+    let hit = strike(0.57, false, false);
+    assert_eq!(hit, strike(0.64, false, false));
+    let brake = strike(0.727, false, false);
+    assert!(brake.y > hit.y && brake.z < hit.z);
+    let foot = Vec3::new(0.14, 0., -0.22);
+    assert_eq!(planted(brake).transform_point(foot), foot);
+    assert_eq!(strike(1., false, false), Vec3::ZERO);
+}
+
+#[test]
 fn the_written_contact_holds_for_two_frames_across_the_clock_wrap() {
     let tag = crate::vat::vat_tag(3, 0, 3599.5).value;
     let clip = Vec4::new(117., 34., 1.1, 0.);

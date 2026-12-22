@@ -1,3 +1,4 @@
+import package::daylight::airlight;
 import package::veil::{DUSK, memory_light, veil};
 import bevy_pbr::{
     prepass::utils::{prepass_depth,prepass_normal},
@@ -68,10 +69,7 @@ fn fragment(@builtin(position) at: vec4<f32>) -> Lit {
     p.material.metallic = 0.0;
     p.diffuse_occlusion = vec3(values.x);
     let direct = apply_pbr_lighting(p);
-    let distance = dot(view.world_position - world, view.world_from_view[2].xyz);
-    let air = 0.13 * smoothstep(1.0, 20.0, distance - terrain.landscape.w);
-    let skylight = lights.ambient_color.rgb * view.exposure * vec3(0.19, 0.15, 0.12);
-    let shown = mix(memory_light(direct.rgb, shade.w), mix(direct.rgb, skylight, air), shade.y);
+    let shown = mix(memory_light(direct.rgb, shade.w), airlight(direct.rgb, world, terrain.landscape.w), shade.y);
     let rgb = mix(DUSK, mix(dusk, shown, shade.x), shade.z);
     return Lit(depth, main_pass_post_lighting_processing(p, vec4(rgb, direct.a)));
 }

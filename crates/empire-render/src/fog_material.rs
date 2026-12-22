@@ -17,12 +17,15 @@ use super::fog::FogImage;
 use super::wind::Sway;
 use empire_client_core::BattlefieldMap;
 
+/// FogParams.map.z tag for cloth transmission in fog_scene.wesl.
+pub(crate) const SILK: f32 = 0.25;
+
 pub type FoggedMaterial = ExtendedMaterial<StandardMaterial, FogExtension>;
 pub type SiteMaterial = ExtendedMaterial<StandardMaterial, FogExtension<true>>;
 
 #[derive(Clone, Copy, Debug, ShaderType, Reflect)]
 pub struct FogParams {
-    /// x, y map size in tiles; z: 1 water, -1 untextured street batches, 0 ordinary scenery.
+    /// x, y map size in tiles; z: 1 water, -1 street batches, SILK thin flags, 0 ordinary scenery.
     pub map: Vec4,
     /// A building under construction (`feedback.rs`): x the world height it has reached, y 1 to cut
     /// everything above it, z its base height. Intact leaf cards use -Y; an aperture
@@ -170,10 +173,8 @@ pub(crate) fn fog_scenery<const STUDIO: bool>(
             Some(handle) => handle.clone(),
             None => {
                 let Some(mut base) = standard.get(id).cloned() else { continue };
-                // A porous lime wash and sawn timber scatter the hard white
-                // grazing highlight. Metal fittings retain the atlas' metal map.
-                if primitive.is_some_and(|(slot, _)| matches!(slot.0.as_str(), "MAT_FORD" | "MAT_FORD_MOORED")) {
-                    base.reflectance = 0.32;
+                if let Some((slot, _)) = primitive {
+                    weather(&slot.0, &mut base);
                 }
                 // Each crown GLB has a single leaf primitive and its own material. Derive
                 // the volume shading once here, not once per tree or once per frame.
@@ -203,9 +204,43 @@ pub(crate) fn fog_scenery<const STUDIO: bool>(
     }
 }
 
+// Calibrate the actual glTF slots once, before instancing. Keep the
+// authors' normal, occlusion and metallic maps; no per-object materials.
+fn weather(slot: &str, base: &mut StandardMaterial) {
+    let (tint, reflectance) = match slot {
+        "MAT_FORD" | "MAT_FORD_MOORED" => (Vec3::ONE, 0.32),
+        "MAT_BUILDING_ATLAS" => (Vec3::new(0.91, 0.914, 0.928), 0.36),
+        "Littoral limestone" | "Sun bleached limestone" | "Limestone bedding" => {
+            (Vec3::new(0.58, 0.60, 0.63), 0.29)
+        }
+        "Native gold - broken faces" | "Native gold ore" => {
+            (Vec3::new(0.79, 0.68, 0.59), 0.37)
+        }
+        "Milky quartz - weathered margins" => (Vec3::new(0.72, 0.67, 0.62), 0.32),
+        "Berry alpha-cut foliage" => (Vec3::new(0.87, 0.76, 0.77), 0.24),
+        "Redcurrant bloom" => (Vec3::new(0.92, 0.68, 0.52), 0.34),
+        _ => return,
+    };
+    let c = base.base_color.to_linear();
+    base.base_color = Color::linear_rgba(c.red * tint.x, c.green * tint.y, c.blue * tint.z, c.alpha);
+    base.reflectance = reflectance;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn calibration_preserves_cutouts_and_never_retints_unrelated_slots() {
+        let initial = Color::linear_rgba(0.75, 0.5, 0.25, 0.68);
+        let mut surface = StandardMaterial { base_color: initial, ..default() };
+        weather("banner", &mut surface);
+        assert_eq!(surface.base_color, initial);
+        weather("Berry alpha-cut foliage", &mut surface);
+        let tinted = surface.base_color.to_linear();
+        assert_eq!(tinted.alpha, 0.68);
+        assert!(tinted.green < 0.5 && tinted.green > 0.3);
+    }
 
     #[test]
     fn only_single_texture_leaf_cards_can_share_the_emission_sample() {

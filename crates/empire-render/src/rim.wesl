@@ -1,3 +1,4 @@
+import package::daylight::{FOCUS, airlight};
 // Rim light (ART_DIRECTION §4 and §8: units must separate from the ground under every lighting preset).
 // Standard PBR lighting, then a fresnel edge in the sun's colour that grows when the sun is behind the
 // subject, the backlit case where a unit's camera-facing side sits in its own shadow.
@@ -12,7 +13,7 @@ import package::vat::pose::vat;
 @if(VERTEX_COLORS)
 import package::vat::carvel::careen;
 
-const RIM_STRENGTH: f32 = 0.55;
+const RIM_STRENGTH: f32 = 0.46;
 const RIM_POWER: f32 = 3.0;
 // Rim light still reaches faces in shadow, but less: a thin highlight, not a glow.
 const RIM_FLOOR: f32 = 0.35;
@@ -52,8 +53,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     } else if any(in.color.rgb < vec3<f32>(0.999)) {
         let atlas = pbr_input.material.base_color;
         let pigment = dot(atlas.rgb, vec3<f32>(1.0)) / max(dot(in.color.rgb, vec3<f32>(1.0)), 0.001);
-        let weave = clamp(0.68 + 0.98 * pigment, 0.68, 1.32);
-        let fold = mix(0.68, 1.04, pbr_input.diffuse_occlusion.r);
+        let weave = clamp(0.54 + 1.35 * pigment, 0.60, 1.29);
+        let fold = mix(0.57, 1.04, pbr_input.diffuse_occlusion.r);
         pbr_input.material.base_color = vec4<f32>(in.color.rgb * weave * fold, atlas.a);
         pbr_input.material.metallic = 0.0;
         pbr_input.material.perceptual_roughness = clamp(pbr_input.material.perceptual_roughness, 0.68, 0.94);
@@ -71,7 +72,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // A soft floor for the diffuse cloth return. Preserve lit folds and leave
     // faces, leather, mounts and the rest of the atlas entirely untouched.
     if !timber && any(in.color.rgb < vec3<f32>(0.999)) {
-        let floor_rgb = pbr_input.material.base_color.rgb * 0.29;
+        let floor_rgb = pbr_input.material.base_color.rgb * 0.35;
         out.color = vec4<f32>(out.color.rgb + max(floor_rgb - out.color.rgb, vec3<f32>(0.0)) * 0.65, out.color.a);
     }
 }
@@ -85,7 +86,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Only edges that face the sun's side of the sky catch it.
     let facing = saturate(dot(n, sun.direction_to_light) + 0.6);
     let rim = sun.color.rgb * view.exposure * fresnel * backlight * facing * RIM_STRENGTH;
-    out.color = vec4<f32>(out.color.rgb + rim * pbr_input.material.base_color.rgb * 1.4, out.color.a);
+    // A narrow sunward glint on steel. Rough cloth scatters a broader,
+    // dyed rim instead of taking the same white flash as a helmet.
+    let metal = pbr_input.material.metallic * (1.0 - pbr_input.material.perceptual_roughness);
+    let edge = mix(pbr_input.material.base_color.rgb * 1.38, vec3<f32>(1.0, 0.91, 0.78), metal);
+    let lit = out.color.rgb + rim * edge;
+    // Figures share the air over distant terrain; a lighter veil preserves
+    // formation colours behind the first rank without a screen-space outline.
+    out.color = vec4<f32>(mix(lit, airlight(lit, in.world_position.xyz, FOCUS), 0.54), out.color.a);
 
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;

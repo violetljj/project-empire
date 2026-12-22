@@ -296,7 +296,7 @@ impl Hit {
         let t = age / self.weight.life();
         let base = self.at;
         let on_stone = deck_height(&frame.field.document, base.x, base.z).is_some();
-        let toe = Vec3::new(0.33, 0., 0.12) * t;
+        let toe = Vec3::new(0.22, 0., 0.165) * t;
         let energy = (1. - (1. - t).powi(3)) * power;
         let count = if frame.reduced || self.weight == Weight::Footing {
             1
@@ -310,14 +310,20 @@ impl Hit {
         for i in 0..count {
             let n = i as f32;
             let (a, b) = (n * 2.4 + base.x * 5.7 + base.z * 0.37).sin_cos();
-            let spread = if on_stone { 0.83 } else { 1.12 };
+            // Heavy fragments fall near the impact. Fine material takes
+            // the wind and stays suspended after the initial kick.
+            let coarse = !self.wet && i % 3 == 0 && count > 1;
+            let spread = if on_stone { 0.69 } else { 0.91 };
             let away = (side * a + side.cross(Vec3::Y) * b * 0.62) * (0.19 + spread * energy);
             let height = if self.wet {
                 t * (1. - t) * 1.77
+            } else if coarse {
+                let u = (t / 0.55).min(1.);
+                0.038 + (1.33 + 0.39 * a) * power * u * (1. - u)
             } else {
                 0.06 + (0.23 + 0.32 * (a * b + 0.45)) * energy
             };
-            let at = base + away + Vec3::Y * height + toe;
+            let at = base + away + Vec3::Y * height + if coarse { toe * 0.2 } else { toe };
             if !frame.visible(at.xz()) {
                 continue;
             }
@@ -326,12 +332,13 @@ impl Hit {
             }
             let fade = (1. - t).powf(1.32) * power * (0.18 + (7. * t).min(1.)) * emphasis;
             let width = (0.26 + 0.61 * t.sqrt()) * (0.49 + 0.70 * power) * (1. + 0.34 * b);
+            let width = if coarse { width * 0.41 } else { width };
             let tint = if self.wet {
                 [0.56, 0.75, 0.83, 0.84 * fade]
             } else if on_stone {
-                [0.62, 0.46, 0.33, 0.44 * fade]
+                [0.46, 0.39, 0.32, 0.48 * fade]
             } else {
-                [0.55, 0.36, 0.17, 0.69 * fade]
+                [0.49, 0.338, 0.203, 0.88 * fade]
             };
             dust.push(Dust {
                 at,

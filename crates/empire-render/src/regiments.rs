@@ -62,6 +62,7 @@ struct Cue {
 struct Cues {
     companies: HashMap<i32, Cue>,
     standards: HashMap<i32, standards::Order>,
+    contacts: Vec<(Vec3, f32)>,
     trails: hoofbeats::Trails,
     impacts: impacts::Impacts,
     breaches: breach::Breaches,
@@ -250,6 +251,7 @@ impl Cues {
     fn forget(&mut self) {
         self.companies.clear();
         self.standards.clear();
+        self.contacts.clear();
         self.trails.clear();
         self.impacts.clear();
         self.breaches = default();
@@ -328,26 +330,38 @@ fn draw_regiments(
     if !view.projectiles.is_empty() {
         projectiles::draw(&mut gizmos, &field, view, sample.alpha, camera);
     }
-    let Cues { companies, standards, trails, impacts, breaches, .. } = &mut *cues;
+    let Cues { companies, standards, contacts, trails, impacts, breaches, .. } = &mut *cues;
     standards.clear();
     if !reset {
         let previous = new_tick.then_some(sample.previous.as_ref());
         impacts.advance(&frame, &reports.batches, previous);
         breaches.draw(&mut warnings, &frame, &reports.batches);
     }
-    if player.regiments.is_empty() {
-        companies.clear();
-        trails.clear();
-        return;
-    }
+    // Include free units as well as formed ranks. Contact shadows never
+    // persist a frame after a death, sight change, or boarding a ship.
+    contacts.clear();
+    let formed = !player.regiments.is_empty();
     ranks.live.clear();
     ranks.streets.clear();
     for (mark, transform, plot) in &actors {
         if mark.unit && mark.hp > 0 {
-            ranks.live.insert(mark.id, (*transform, mark.radius));
-        } else if plot.is_some_and(|p| p.through()) {
+            let at = transform.translation;
+            if frame.in_shot(at, 0.56) && frame.visible(at.xz())
+                && super::battlefield::water_surface(&field.document, at.x, at.z).is_none()
+            {
+                contacts.push((at, (mark.radius * 1.25).clamp(0.19, 0.48)));
+            }
+            if formed {
+                ranks.live.insert(mark.id, (*transform, mark.radius));
+            }
+        } else if formed && plot.is_some_and(|p| p.through()) {
             ranks.streets.mark(transform);
         }
+    }
+    if !formed {
+        companies.clear();
+        trails.clear();
+        return;
     }
     let mut priority = rally::Priority::default();
     for regiment in &player.regiments {

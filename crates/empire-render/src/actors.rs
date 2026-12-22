@@ -816,6 +816,9 @@ fn sync_actors(
                         root.insert(Construction::new(progress));
                     }
                 } else if !rolling {
+                    if let Some(bed) = crate::battlefield::settlement::Outcrop::model(key, scale) {
+                        root.insert(bed);
+                    }
                     changes.write(ResourceChange(now.xz(), half));
                 }
                 root.id()

@@ -21,6 +21,7 @@ pub struct FogPlugin;
 impl Plugin for FogPlugin {
     fn build(&self, app: &mut App) {
         load_shader_library!(app, "veil.wesl");
+        load_shader_library!(app, "daylight.wesl");
         if super::scene() == super::Scene::Battlefield {
             // The very last terrain vertices meet this low, cool ambient value.
             // No full-screen pass or geometry outside the playable board.

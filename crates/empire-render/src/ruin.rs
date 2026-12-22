@@ -14,6 +14,7 @@ use crate::vat::Playback;
 mod fracture;
 mod patina;
 mod plumes;
+pub(crate) use plumes::Turbulence;
 mod rubble;
 
 const CLEAR: f32 = 14.;

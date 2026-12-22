@@ -42,7 +42,7 @@ pub(crate) fn road_dust(
     mut carts: Query<&mut Cart, With<ActorMark>>,
     mut clouds: Local<Plumes>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    (mut materials, weather): (ResMut<Assets<StandardMaterial>>, Res<crate::ruin::Turbulence>),
 ) {
     let now = playback.elapsed(time.elapsed()).as_secs_f32();
     let sight = reports.sample.as_ref().and_then(|s| s.current.player_view.as_deref());
@@ -69,11 +69,11 @@ pub(crate) fn road_dust(
             let drift = Vec3::new(0.087, 0.125 + puff.bias * 0.029, 0.058);
             let at = puff.pos + Vec3::Y * 0.057 + drift * age;
             if visible(at) {
-                clouds.puff(at, radius, radius * 0.67, [0.425, 0.321, 0.197, 0.34 * (1. - age).powi(2)]);
+                clouds.puff(at, radius, radius * 0.67, [0.49, 0.338, 0.203, 0.44 * (1. - age).powi(2)]);
             }
         }
     }
-    clouds.submit(&mut commands, &mut meshes, &mut materials);
+    clouds.submit(&mut commands, &mut meshes, &mut materials, &weather);
 }
 
 #[test]

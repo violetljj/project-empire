@@ -51,7 +51,7 @@ pub(crate) struct StreetMotion {
 
 /// Town standards and field colours share the same cloth, wind and visibility.
 pub(crate) fn cloth_material(field: &BattlefieldMap, fog: &FogImage) -> StreetMaterial {
-    let map = Vec4::new(field.document.width as f32, field.document.height as f32, 0., 0.);
+    let map = Vec4::new(field.document.width as f32, field.document.height as f32, crate::fog_material::SILK, 0.);
     StreetMaterial {
         base: StandardMaterial {
             perceptual_roughness: 0.96,

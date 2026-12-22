@@ -280,12 +280,12 @@ fn animate(time: Res<Time>, mut movers: Query<(&Motion, &mut Transform)>) {
 // Only update at film cadence, irrespective of simulation or display speed.
 fn drift(
     mut commands: Commands,
-    time: Res<Time>,
-    mut next: Local<f32>,
+    (time, mut next): (Res<Time>, Local<f32>),
     hearths: Query<(&Hearth, &Transform)>,
     movers: Query<(&Motion, &Transform)>,
     mut batch: Local<crate::plumes::Plumes>,
-    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
+    mut meshes: ResMut<Assets<Mesh>>,
+    (mut materials, weather): (ResMut<Assets<StandardMaterial>>, Res<crate::ruin::Turbulence>),
 ) {
     let now = time.elapsed_secs();
     if now < *next {
@@ -334,5 +334,5 @@ fn drift(
             }
         }
     }
-    batch.submit(&mut commands, &mut meshes, &mut materials);
+    batch.submit(&mut commands, &mut meshes, &mut materials, &weather);
 }

@@ -1,3 +1,4 @@
+import package::daylight::airlight;
 // Terrain v0 (ART_DIRECTION §5, §6, §11): four scanned CC0 layers blended in world space.
 // On the battlefield the weights come from the map's surface types (a per-tile splat) and the slope;
 // review scenes use procedural masks (meadow, worn earth, forest floor, a winding road). Height-blending makes transitions
@@ -70,7 +71,8 @@ fn wood_floor(ground: vec2<f32>, light: vec3<f32>, frost: f32, rough: f32, detai
     // Reuse the filtered footprint for the wider penumbra. Long oak ribs
     // extend beyond the half-tile rim, especially on a cut bank.
     let shade = smoothstep(0.016, 0.159, spread * (0.89 + 0.27 * rough));
-    let colour = light * (1.0 - 0.34 * shade);
+    let litter = vec3<f32>(0.76, 0.59, 0.49) + vec3<f32>(0.16, 0.14, 0.15) * rough;
+    let colour = light * mix(vec3<f32>(1.0), litter, shade * (1.0 - frost));
     let cell = floor(ground);
     let bed = textureLoad(fog_map, vec2<i32>(cell), 0).ba;
     if bed.x == 0.0 { return colour; }
@@ -344,22 +346,27 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
     // meadow (north star: grass a full value step below the road) and let large patches drift between
     // lusher green and sun-dried straw so the field never reads as one flat felt.
     let lush = macro_fbm(p * 0.109 + 33.0) * 0.53 + tuft * 0.32 + streak * 0.15;
-    let grass_tint = mix(vec3<f32>(0.115, 0.346, 0.256), vec3<f32>(0.55, 0.72, 0.327), smoothstep(0.31, 0.63, lush));
+    let grass_tint = mix(vec3<f32>(0.166, 0.306, 0.319), vec3<f32>(0.459, 0.564, 0.433), smoothstep(0.31, 0.63, lush));
     let straw = smoothstep(0.53, 0.74, lush + 0.14 * (rough_edge - 0.5));
     let meadow_light = 1.0 + meadow * (0.045 + 0.24 * (streak - 0.5));
-    let blades = mix(grass_tint, vec3<f32>(0.93, 0.83, 0.49), straw * (1.0 - 0.70 * moss));
+    let blades = mix(grass_tint, vec3<f32>(0.59, 0.601, 0.42), straw * (1.0 - 0.70 * moss));
     // Mown ribbons give way to clumps of seed heads. Reuse the turf scan and the
     // damp/woodland fields so the warm patches follow the open, drier ground.
     let pasture = smoothstep(0.41, 0.69, 0.46 * streak + 0.34 * tuft + 0.20 * rough_edge);
     let oats = pasture * (1.0 - max(moss, damp)) * terrain.map.z;
-    let thatch = mix(blades, vec3<f32>(0.92, 0.77, 0.44), oats * 0.46);
+    let thatch = mix(blades, vec3<f32>(0.61, 0.577, 0.397), oats * 0.29);
     let cover = select(thatch, land.turf, terrain.landscape.z > 0.5);
     let shoulder = way.z * (1.0 - damp) * (0.08 + 0.19 * rough_edge);
     // A wide cool shadow and a narrow broken hem where the turf
     // overhangs the bank. It ends at dry rock and the road, not the tile.
     let drift = smoothstep(0.19, 0.73, 0.61 * lush + 0.39 * streak);
     let velvet = mix(vec3<f32>(0.71, 0.81, 0.91), vec3<f32>(1.12, 1.085, 0.98), drift);
-    let grass_colour = grass.colour * cover * meadow_light * (1.0 - shoulder) * velvet;
+    // Wind-scoured tawny tufts use the same grain as the lane. Limit the
+    // ochre to sunlit grass: preserve the floodplain and dark pine floor.
+    let dry = smoothstep(0.47, 0.78, 0.51 * lush + 0.27 * tuft + 0.22 * rough_edge);
+    let hay = mix(vec3<f32>(0.93, 0.95, 1.0), vec3<f32>(1.18, 1.04, 0.89), dry);
+    let grass_colour = grass.colour * cover * meadow_light * (1.0 - shoulder) * velvet
+        * mix(hay, vec3<f32>(1.0), max(damp, moss));
     // Sand and river beds reuse the earth layer, bleached and warmed.
     let dye = mix(land.clay, vec3<f32>(1.08, 0.98, 0.74), sandiness);
     let silt = mix(dirt.colour * dye, vec3<f32>(0.245, 0.191, 0.136),
@@ -377,8 +384,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
     if harvest {
         // Connected pools of sage in hollows, sun-bleached ochre on the crests.
         // Reuse the same masks that decide blade density, not a new noise layer.
-        let dry = smoothstep(0.27, 0.79, 0.66 * lush + 0.34 * streak);
-        let pigment = mix(vec3<f32>(0.67, 0.89, 1.15), vec3<f32>(1.16, 0.97, 0.84), dry);
+        let bleached = smoothstep(0.27, 0.79, 0.66 * lush + 0.34 * streak);
+        let pigment = mix(vec3<f32>(0.67, 0.89, 1.15), vec3<f32>(1.16, 0.97, 0.84), bleached);
         colour = colour * mix(vec3<f32>(1.0), pigment, w.x) * (0.87 + 0.24 * tuft);
     }
     // Green breaks along the tree line; cooler and darker silt between gravel and open water.
@@ -407,7 +414,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
         let setts = paving(p + 0.048 * vec2<f32>(tuft, rough_edge), rough_edge, detail);
         let meet = max(way.x, way.z * 0.65);
         let skirt = min(1.0, 4.0 * street.r) * (1.0 - street.r);
-        let road = smoothstep(0.025, 0.88, street.r + skirt * (0.67 * broken + 0.32 * meet));
+        let road = smoothstep(0.025, 0.88, street.r + skirt * (1.06 * broken + 0.32 * meet));
         let rim = 4.0 * road * (1.0 - road) * (1.0 - 0.84 * meet);
         let fringe = min(1.0, 3.0 * street.g) * (1.0 - street.g);
         let scuff = (setts.w * 0.74 + broken * 0.41 - way.y * 0.46) * fringe;
@@ -417,12 +424,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
         // Dust beds into the joints on busy paving. Keep their darker edges
         // at the verge, not a black grid across the full width of the street.
         let joint = setts.z * (1.0 - 0.43 * court);
-        let mortar = (1.0 - 0.34 * joint) * (1.0 + broken * 0.16);
+        let mortar = (1.0 - 0.47 * joint) * (1.0 + broken * 0.16);
         // Cool flags stay distinct from the warmer trampled earth and the
         // sunlit bridge. Worn pale centres break into deeper joints at edges.
         let quarry = vec3<f32>(1.03, 0.964, 0.875) + setts.w * vec3<f32>(0.53, 0.42, 0.30);
         let stonework = mix(gravel.colour, dirt.colour, 0.30) * quarry * mortar;
-        let beaten = mix(earth * (1.04 + 0.24 * streak - 0.38 * rut), stone * 1.22, chip * 0.55);
+        let beaten = mix(earth * (0.94 + 0.22 * streak - 0.51 * rut), stone * 1.07, chip * 0.45);
         var lane = mix(beaten * (0.82 + 0.20 * tuft), stonework * (1.0 - 0.15 * joint), court);
         if harvest {
             // Distinguish pale dusty wheel paths, warmer packed loam and the
@@ -432,14 +439,33 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
                 stonework * vec3<f32>(0.82, 0.86, 0.94) * (1.0 - 0.14 * joint), court);
         }
         let path = mix(lane, snow, terrain.look.w * (0.23 + 0.20 * rough_edge - 0.16 * rut));
-        let root = street.b * (1.0 - 0.24 * street.g);
+        let root = street.b * (1.0 - 0.31 * street.g);
         let weeds = rim * (1.0 - rough_edge) * (1.0 - frost) * (1.0 - court) * (1.0 - street.a);
-        colour = mix(colour, path, road) * (1.0 - root * 0.46 - weeds * 0.22);
-        let paved_n = vec3<f32>(gravel.normal.xy * 0.68 + setts.xy * 0.14, 1.0);
+        // Dark damp stone at the sill, warm worn earth beyond. Dust eats
+        // through the joint near the verge instead of ending in a hard disc.
+        let grit = smoothstep(0.26, 0.69, rough_edge + broken * 0.7);
+        let verge = mix(vec3<f32>(0.71, 0.65, 0.57), vec3<f32>(1.04, 1.0, 0.93), grit);
+        let edge = mix(vec3<f32>(1.0), verge, rim * (1.0 - frost));
+        // Broken rock against damp footings. No added scatter in the
+        // middle of roads or across the player's two wheel tracks.
+        let chips = root * (1.0 - court) * smoothstep(0.32, 0.68, h.w + broken + 0.17);
+        let bedrock = mix(path, stone, chips * 0.64 * (1.0 - frost));
+        colour = mix(colour, bedrock, road) * edge * (1.0 - root * 0.58 - weeds * 0.18);
+        let paved_n = vec3<f32>(gravel.normal.xy * 0.68 + setts.xy * 0.24, 1.0);
         surface_n = mix(surface_n, mix(dirt.normal, paved_n, court), road);
         ao = mix(ao, mix(dirt.ao, gravel.ao * (1.0 - 0.24 * joint), court), road);
         let dry_rock = clamp(0.48 * gravel.rough + 0.52 + 0.06 * joint, 0.84, 0.98);
         rough = mix(rough, mix(dirt.rough - 0.13 * rut, dry_rock, court), road);
+    }
+    // Short flattened stems between the broad colour fields. Suppress
+    // subpixel marks before pulling back. Winter, paving and water stay clean.
+    let stubble = (1.0 - smoothstep(0.016, 0.059, footprint)) * w.x
+        * (1.0 - frost) * (1.0 - damp) * (1.0 - max(street.r, street.b));
+    if stubble > 0.01 {
+        let brush = vec2<f32>(0.84*p.x + 0.54*p.y, 0.84*p.y - 0.54*p.x);
+        let grain = value_noise(brush * vec2<f32>(10.0, 28.0) + rough_edge * 1.27);
+        let seeds = smoothstep(0.65, 0.93, grain) * (0.07 + 0.38 * dry);
+        colour *= 1.0 + stubble * ((grain - 0.5) * 0.34 + seeds * vec3<f32>(1.0, 0.75, 0.36));
     }
     let close_detail = 1.0 - smoothstep(0.009, 0.033, footprint);
     if terrain.map.z > 0.5 && field.b > 0.001 {
@@ -509,10 +535,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
         let remembered = memory_light(lit, shade.w);
         // Signed distance beyond focus, not radial distance: the orthographic foreground
         // stays clear. Only visible ground picks up the cool skylight; memory is unchanged.
-        let depth = dot(view.world_position - in.world_position.xyz, view.world_from_view[2].xyz);
-        let air = 0.13 * smoothstep(1.0, 20.0, depth - terrain.landscape.w);
-        let skylight = lights.ambient_color.rgb * view.exposure * vec3<f32>(0.19, 0.15, 0.12);
-        let shown = mix(remembered, mix(lit, skylight, air), seen);
+        let shown = mix(remembered, airlight(lit, in.world_position.xyz, terrain.landscape.w), seen);
         let shaded = mix(DUSK * relief, shown, known);
         out.color = vec4<f32>(mix(DUSK, shaded, shade.z), out.color.a);
     }

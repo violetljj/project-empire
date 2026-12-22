@@ -139,11 +139,11 @@ fn fly(
         pending.clear();
         return;
     };
-    let wrap = |base| FoggedMaterial {
+    let wrap = |base, kind| FoggedMaterial {
         base,
         extension: FogExtension {
             params: FogParams {
-                map: Vec4::new(field.document.width as f32, field.document.height as f32, 0., 0.),
+                map: Vec4::new(field.document.width as f32, field.document.height as f32, kind, 0.),
                 cut: Vec4::ZERO,
             },
             fog: fog.0.clone(),
@@ -157,7 +157,7 @@ fn fly(
             .metal
             .get_or_insert_with(|| {
                 let finish = StandardMaterial { perceptual_roughness: 0.48, metallic: 0.28, ..default() };
-                assets.add(wrap(finish))
+                assets.add(wrap(finish, 0.))
             })
             .clone();
         let cut = post.silk.cut();
@@ -170,7 +170,7 @@ fn fly(
                 double_sided: true,
                 cull_mode: None,
                 ..default()
-            }))
+            }, crate::fog_material::SILK))
         });
         // The socket stays on the capture tile. Change just the silk on
         // handoff, never shorten the post when the clock becomes a tower.

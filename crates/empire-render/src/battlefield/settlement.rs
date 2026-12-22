@@ -29,6 +29,8 @@ mod verges;
 mod ward;
 mod paving;
 mod doorstep;
+mod outcrops;
+pub(crate) use outcrops::Outcrop;
 use paving::Paving;
 mod streetscape;
 mod frontage;
@@ -229,13 +231,32 @@ impl Paint<'_> {
             let front = (0.5 + q.y / (2.0 * half.y)).clamp(0.0, 1.0);
             let edge = q.abs() - half;
             let d = edge.max(Vec2::ZERO).length() + edge.max_element().min(0.);
-            let band = if wall || field { 0.46 } else { 0.51 + 0.56 * front };
+            // A cultivated headland, not the civic stamp shrunk to farm size.
+            // Keep the furrows in plot space as the building rotates. Use the
+            // existing soil and contact channels, never the wheel or sett mask.
+            if field {
+                let rows = 0.5 + 0.5 * (q.x * 11.4 + q.y * 0.34).cos();
+                let turned = (1.0 - d.max(0.) / (0.54 + 0.26 * front)).max(0.);
+                let furrow = rows * (edge.y * 4.0).clamp(0., 1.);
+                let bund = (1. - (d - 0.31).abs() * 5.).max(0.);
+                let soil = turned * (0.94 + 0.31 * furrow);
+                let shade = turned * (0.84 - 0.33 * furrow) + 0.16 * bund;
+                return Vec4::new(soil, 0., shade, 0.);
+            }
+            let band = if wall { 0.46 } else { 0.76 + 0.57 * front };
             let skirt = (1.0 - d.max(0.0) / band).max(0.0);
             let offset = Vec2::new((q.x + lot.door_x()) * 0.86, q.y - half.y - apron * 0.23);
             let walk = if wall { 0.0 } else { (1.0 - offset.length() / apron).max(0.0) };
-            let earth = (skirt * (0.46 + 0.27 * front)).max(walk * 1.56);
-            let stone = if civic { (skirt * front * 0.64).max(walk * 1.45) } else { 0.0 };
-            let contact = (1.0 - (d + 0.08).max(0.0) / 0.56).max(0.0);
+            let earth = (skirt * (0.58 + 0.25 * front)).max(walk * 1.56);
+            let stone = if civic {
+                (skirt * front * 0.73).max(walk * 1.45)
+            } else if lot.complete && !wall {
+                // Salvaged stone at a workshop door fades into the cart lane.
+                walk * 0.61 * (1. - d.max(0.) / 0.88).max(0.)
+            } else {
+                0.
+            };
+            let contact = (1.0 - (d - 0.025).max(0.0) / 0.83).max(0.0);
             if let Some(landing) = landing {
                 return landing.ink(p, q.y - half.y, skirt, contact);
             }
@@ -447,7 +468,7 @@ pub(super) fn refresh(
     materials: Res<Assets<TerrainMaterial>>,
     mut images: ResMut<Assets<Image>>,
     plots: Query<SurveyPlot>,
-    changes: Query<(), PlotChange>,
+    (changes, mut beds): (Query<(), PlotChange>, outcrops::Outcrops),
     mut finished: RemovedComponents<Construction>,
     preset: Res<CurrentPreset>,
     mut removed: RemovedComponents<Plot>,
@@ -458,11 +479,12 @@ pub(super) fn refresh(
     mut landscape: landscape::Landscape,
     mut resources: MessageReader<crate::actors::ResourceChange>,
 ) {
+    let beds_changed = beds.changed();
     let changed = removed.read().count() + finished.read().count() > 0 || !changes.is_empty();
     let (Some(field), Some(kit)) = (field, kit) else { return };
     // A felled tree may open an arch or a lane. Only inspect the nearer half
     // of a possible lane at either end, plus the curve and shoulder allowance.
-    let repaint = changed || field.is_changed() || resources.read().any(|change| {
+    let repaint = changed || beds_changed || field.is_changed() || resources.read().any(|change| {
         // Near a bridge the other endpoint is terrain, not a second plot.
         let near_deck = field.document.bridges.iter().flatten().any(|bridge| {
             [(bridge.start_tile_x, bridge.start_tile_y), (bridge.end_tile_x, bridge.end_tile_y)]
@@ -554,6 +576,8 @@ pub(super) fn refresh(
     if ward {
         thresholds::weather(&mut paint, &lots);
     }
+    // Last, so the contact bed cannot reroute a footpath or block a stall.
+    beds.draw(&mut paint);
 }
 
 #[cfg(test)]
@@ -631,6 +655,24 @@ mod tests {
             (roads,mask.data)
         };
         assert_eq!(render([1,2,3,4]),render([4,3,2,1]));
+    }
+
+    #[test]
+    fn a_turned_field_keeps_its_headland_off_the_water_and_out_of_the_cart_mask() {
+        let mut map = valley();
+        map.terrain[6 * 16 + 10] = TerrainType::ShallowWater;
+        let mut field = Plot::new("farm", 0, 10, 1.);
+        field.half = Vec2::new(1., 2.);
+        let mut mask = blank(&map);
+        let mut paint = Paint { cache: None, pixels: mask.data.as_mut().unwrap(), map: &map };
+        let at = Transform::from_xyz(8., 0., 6.)
+            .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
+        paint.yard(Lot::new(Entity::PLACEHOLDER, &field, &at, true));
+        assert_eq!(paint.texel(Vec2::new(10.2, 6.2)), [0; 4]);
+        let bank = paint.texel(Vec2::new(10.2, 5.8));
+        assert!(bank[0] > 80 && bank[2] > 24);
+        assert_eq!(paint.texel(Vec2::new(8., 7.9)), [0; 4]);
+        assert!(paint.pixels.as_chunks::<4>().0.iter().all(|p| p[1] == 0 && p[3] == 0));
     }
 
     #[test]

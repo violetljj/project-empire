@@ -14,7 +14,19 @@ use crate::fog::FogImage;
 
 mod embers;
 
+/// One tileable noise field. Fire reads red; the dust fans modulate
+/// density and light with the same curl instead of flat alpha discs.
+#[derive(Resource)]
+pub(crate) struct Turbulence(pub Handle<Image>);
+
+impl Turbulence {
+    const SIDE: u32 = 128;
+    pub(crate) const CONTACT: [f32; 2] = [0.5 / Self::SIDE as f32; 2];
+}
+
 pub(super) fn install(app: &mut App) {
+    let weather = app.world().resource::<AssetServer>().add(turbulence());
+    app.insert_resource(Turbulence(weather));
     embedded_asset!(app, "plumes/embers.wesl");
     app.add_plugins(MaterialPlugin::<Veil>::default())
         .add_systems(Update, (draw, embers::firelight).after(super::gather));
@@ -68,7 +80,7 @@ fn draw(
     effects: Res<Effects>,
     reduced: Res<crate::ReducedEffects>,
     mut meshes: ResMut<Assets<Mesh>>,
-    assets: Res<AssetServer>,
+    (assets, weather): (Res<AssetServer>, Res<Turbulence>),
     mut sheet: Local<Sheet>,
 ) {
     let sheet = &mut *sheet;
@@ -119,7 +131,7 @@ fn draw(
                 },
                 extension: Vapour {
                     fog: fog.0.clone(),
-                    noise: assets.add(turbulence()),
+                    noise: weather.0.clone(),
                 },
             })
         });
@@ -175,8 +187,8 @@ fn write(mesh: &mut Mesh, stamps: &[Stamp], eye: Vec3) {
 // Bilinear tileable octaves, shared by the fire's updraught and the slower
 // dust fronts. A second sample of the same field distorts its coordinates.
 fn turbulence() -> Image {
-    const SIDE: u32 = 128;
-    let mut data = Vec::with_capacity((SIDE * SIDE) as usize);
+    const SIDE: u32 = Turbulence::SIDE;
+    let mut data = Vec::with_capacity((SIDE * SIDE * 4) as usize);
     for y in 0..SIDE {
         for x in 0..SIDE {
             let mut sum = 0.;
@@ -193,7 +205,12 @@ fn turbulence() -> Image {
                 let hi = at(0, 1).lerp(at(1, 1), t.x);
                 sum += weight * lo.lerp(hi, t.y);
             }
-            data.push((255. * sum) as u8);
+            let value = (255. * sum) as u8;
+            let density = (255. * (0.69 + 1.76 * (sum - 0.50)).clamp(0.09, 1.)) as u8;
+            // Contact triangles sample one texel centre, never a noisy
+            // patch. Keep fire's red-channel noise unchanged everywhere.
+            let alpha = if x == 0 && y == 0 { 255 } else { density };
+            data.extend([value, value, value, alpha]);
         }
     }
     let mut image = Image::new(
@@ -204,7 +221,7 @@ fn turbulence() -> Image {
         },
         TextureDimension::D2,
         data,
-        TextureFormat::R8Unorm,
+        TextureFormat::Rgba8Unorm,
         RenderAssetUsages::RENDER_WORLD,
     );
     image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {

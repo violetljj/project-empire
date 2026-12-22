@@ -20,37 +20,37 @@ fn hour(template: &str) -> Daylight {
         // A pine valley at first light; cold reflected light in the
         // shadows, a low honey-coloured edge on the east-facing roofs.
         "blackwood_pass" => Daylight {
-            sun: Vec3::new(55., 35., -7.),
-            direct: Color::srgb(1., 0.824, 0.625),
-            sky: Color::srgb(0.627, 0.77, 0.997),
-            haze: Color::srgb(0.87, 0.918, 0.98),
+            sun: Vec3::new(48., 33., -26.),
+            direct: Color::srgb(1., 0.804, 0.603),
+            sky: Color::srgb(0.73, 0.782, 0.934),
+            haze: Color::srgb(1., 0.884, 0.758),
         },
         // The damp silver of two floodplains after a shower.
         "twin_river_crossings" => Daylight {
-            sun: Vec3::new(46., 43., 19.),
+            sun: Vec3::new(37., 41., -31.),
             direct: Color::srgb(1., 0.854, 0.723),
-            sky: Color::srgb(0.638, 0.774, 0.917),
+            sky: Color::srgb(0.69, 0.797, 0.947),
             haze: Color::srgb(0.829, 0.956, 0.96),
         },
         // Dry rock and clay, light bounced off the ochre escarpments.
         "golden_basin_highlands" => Daylight {
-            sun: Vec3::new(48., 39., 22.),
+            sun: Vec3::new(51., 34., 9.),
             direct: Color::srgb(1., 0.794, 0.563),
             sky: Color::srgb(0.765, 0.755, 0.868),
             haze: Color::srgb(1., 0.813, 0.59),
         },
         // Long grasses, high clear sun, short shadows.
         "grass_sea" => Daylight {
-            sun: Vec3::new(48., 46., -3.),
+            sun: Vec3::new(48., 46., -7.),
             direct: Color::srgb(1., 0.858, 0.647),
             sky: Color::srgb(0.651, 0.754, 0.989),
             haze: Color::srgb(1., 0.917, 0.777),
         },
         // Longwater and custom maps retain the reference afternoon.
         _ => Daylight {
-            sun: Vec3::new(55., 39., 7.5),
-            direct: Color::srgb(1., 0.825, 0.616),
-            sky: Color::srgb(0.66, 0.747, 0.92),
+            sun: Vec3::new(51., 35., -13.),
+            direct: Color::srgb(1., 0.815, 0.638),
+            sky: Color::srgb(0.722, 0.773, 0.923),
             haze: Color::srgb(1., 0.86, 0.68),
         },
     }
@@ -58,7 +58,9 @@ fn hour(template: &str) -> Daylight {
 
 fn sunlight(day: &Daylight) -> f32 {
     // Keep horizontal irradiance stable despite differences of sun angle.
-    (0.575 / day.sun.normalize().y).clamp(0.89, 1.10) * 25_350.
+    let reference = look(super::Preset::GoldenHour);
+    let irradiance = reference.sun_lux * reference.sun_dir_from.normalize().y;
+    irradiance / day.sun.normalize().y.max(0.45)
 }
 
 pub(super) fn relight(
