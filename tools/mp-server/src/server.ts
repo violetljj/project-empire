@@ -66,8 +66,8 @@ export function createMpServer(options: number | ServerOptions = {}) {
         });
       });
     },
-    async close(): Promise<void> {
-      rooms.close();
+    async close(ownerLeft = false): Promise<void> {
+      rooms.close(ownerLeft && !!embedded);
       await transport.close();
     },
   };

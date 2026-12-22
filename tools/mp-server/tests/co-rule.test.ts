@@ -198,6 +198,30 @@ test('shares a seat only by request and waits for each co-ruler to ready', () =>
   expect(host.last('desync_detected').hashes).toEqual({ [hostId]: 1, [guestId]: 2 });
 });
 
+test('a new opponent invalidates the deputy’s previous ready vote, not their seat', () => {
+  const { host, join } = lobby(true);
+  const deputy = join('副手', 0);
+  const ready = { type: 'update_seat', seatIndex: 0, ready: true } as const;
+  deputy.send(ready);
+  expect(host.last('room_state').room.seats[0]?.ready).toBe(true);
+  const updates = deputy.all('room_state').length;
+  host.send({ type: 'update_room_config', config: { allowCoRule: true, seed: 1000 } });
+  expect(deputy.all('room_state')).toHaveLength(updates + 1);
+  expect(deputy.last('room_state').room.seats[0]?.ready).toBe(true);
+  const opponent = join('对手', 1);
+  opponent.send({ type: 'update_seat', seatIndex: 1, ready: true });
+  const state = deputy.last('room_state');
+  expect(state.yourSeatIndex).toBe(0);
+  expect(state.room.seats.map(seat => seat.ready)).toEqual([false, true]);
+  expect(state.room.seats[0]?.coRulers).toContain(deputy.last('welcome').clientId);
+  host.send({ type: 'start_match' });
+  expect(host.last('error').code).toBe('not_ready');
+  expect(host.all('match_started')).toHaveLength(0);
+  deputy.send(ready);
+  host.send({ type: 'start_match' });
+  expect(deputy.last('match_started').room.seats.map(seat => seat.occupant)).toEqual(['human', 'human']);
+});
+
 test('keeps the seat human when one member drops and catches up without stalling their co-ruler', () => {
   vi.useFakeTimers();
   const { host, join, reclaim } = lobby(true);

@@ -7,6 +7,13 @@ const host = '127.0.0.1';
 export async function openProxies(upstream) {
   const listeners = [], circuits = new Set(), interruptible = new Set();
   let blockedUntil = 0;
+  let admissions = 0;
+  function interrupt() {
+    const dropped = interruptible.size;
+    blockedUntil = performance.now() + 2300;
+    for (const stop of interruptible) stop();
+    return dropped;
+  }
   let seed = 257;
   function jitterMs() {
     seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
@@ -25,7 +32,10 @@ export async function openProxies(upstream) {
       remote.destroy();
     }
     circuits.add(stop);
-    if (!jitter) interruptible.add(stop);
+    if (!jitter) {
+      admissions++;
+      interruptible.add(stop);
+    }
     for (const [from, to] of [[local, remote], [remote, local]]) {
       from.setNoDelay(true).on('error', stop).on('close', stop);
       // Simulated delays apply per direction. A later packet cannot
@@ -69,14 +79,13 @@ export async function openProxies(upstream) {
     const cut = await listen(socket => forward(socket, false));
     const jitter = await listen(socket => forward(socket, true));
     const control = await listen(socket => {
-      blockedUntil = performance.now() + 2300;
-      for (const stop of interruptible) stop();
+      interrupt();
       socket.destroy();
     });
     return {
       env: { EMPIRE_257_CUT_PROXY: 'ws://' + cut + '/', EMPIRE_257_JITTER_PROXY: 'ws://' + jitter + '/',
         EMPIRE_257_CUT_CONTROL: control },
-      close,
+      close, interrupt, admissions: () => admissions,
     };
   } catch (error) {
     await close();

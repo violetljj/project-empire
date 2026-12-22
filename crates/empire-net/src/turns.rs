@@ -17,6 +17,38 @@ const BROWSER_HASH_INTERVAL: u32 = 30;
 const MAX_COMMANDS_PER_SUBMISSION: usize = 256;
 const MAX_BUNDLED_COMMANDS: usize = 8_256;
 
+pub(crate) struct VerifiedHistory<'a> {
+    bundles: &'a [LockstepTurnBundle],
+    default_ticks: u32,
+}
+
+impl VerifiedHistory<'_> {
+    pub fn replay<S: TurnSink>(&self, retained: usize, sink: &mut S) -> Result<(), NetError> {
+        let tail = self
+            .bundles
+            .get(retained..)
+            .ok_or(NetError::Protocol("invalid retained turn count"))?;
+        sink.restoring(self.bundles.len() as u32);
+        for bundle in tail {
+            // advance() already checked this addition and the whole tape.
+            let end = bundle.start_tick + bundle.ticks.unwrap_or(self.default_ticks);
+            simulate(bundle, end, sink, false)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+enum Release {
+    #[default]
+    Normal,
+    // Batches sent before a room pause remain at the relay.
+    Resuming,
+    // The first of two in-flight batches was just confirmed. Remember
+    // the short link's RTT until the second reply or the bounded deadline.
+    Paired(Duration),
+}
+
 pub(crate) struct TurnWindow {
     next_turn: u32,
     next_tick: u32,
@@ -29,11 +61,13 @@ pub(crate) struct TurnWindow {
     allow_autopilot: bool,
     initial_humans: Vec<i32>,
     authors: BTreeMap<String, i32>,
+    primary: BTreeMap<i32, String>,
     attributed: bool,
     seat: i32,
     paused: bool,
     speed: f64,
     anchor: Instant,
+    release: Release,
 }
 
 impl TurnWindow {
@@ -42,6 +76,7 @@ impl TurnWindow {
         initial_seats: &[NetSeatState],
         seat: i32,
         attributed: bool,
+        resignation: bool,
         now: Instant,
     ) -> Result<Self, NetError> {
         let default_ticks = room.config.turn_ticks;
@@ -62,10 +97,14 @@ impl TurnWindow {
             ));
         }
         let mut authors = BTreeMap::new();
+        let mut primary = BTreeMap::new();
         for seat in initial_seats
             .iter()
             .filter(|seat| seat.occupant == NetSeatOccupant::Human)
         {
+            if resignation && let Some(id) = &seat.client_id {
+                primary.insert(seat.seat_index, id.clone());
+            }
             for id in seat.client_id.iter().chain(seat.co_rulers.iter().flatten()) {
                 if authors
                     .insert(id.clone(), seat.seat_index)
@@ -89,16 +128,26 @@ impl TurnWindow {
             allow_autopilot: room.config.allow_autopilot,
             initial_humans,
             authors,
+            primary,
             attributed,
             seat,
             paused: room.paused.unwrap_or(false),
             speed,
             anchor: now,
+            release: Release::Normal,
         })
     }
 
     pub fn next_turn(&self) -> u32 {
         self.next_turn
+    }
+
+    pub fn next_submission(&self) -> u32 {
+        self.next_submission
+    }
+
+    pub fn primary(&self, id: &str) -> bool {
+        self.primary.get(&self.seat).is_some_and(|p| p == id)
     }
 
     pub fn queue(&mut self, command: SimCommand) -> Result<(), NetError> {
@@ -122,6 +171,11 @@ impl TurnWindow {
             return Err(NetError::Protocol("invalid match speed"));
         }
         if paused != self.paused || speed != self.speed {
+            self.release = if self.paused && !paused && self.next_submission > self.next_turn {
+                Release::Resuming
+            } else {
+                Release::Normal
+            };
             self.anchor = if self.paused {
                 now
             } else {
@@ -137,6 +191,7 @@ impl TurnWindow {
 
     pub fn reset_pacing(&mut self, now: Instant) {
         self.anchor = now;
+        self.release = Release::Normal;
     }
 
     /// A wider live admission window grants *send* slots, not simulation steps. The
@@ -152,6 +207,7 @@ impl TurnWindow {
         self.slots
             .resize(self.slots.len() + additional, self.last_ticks);
         self.depth = depth;
+        self.release = Release::Normal;
         Ok(())
     }
 
@@ -160,8 +216,46 @@ impl TurnWindow {
             return None;
         }
         let ticks = self.slots.front()?;
-        let duration = Duration::from_millis(u64::from(ticks * SIM_TICK_MS));
-        Some(self.anchor + duration.div_f64(self.speed))
+        // Do not seal the following turn just before the peer's previous
+        // submission arrives. Never wait indefinitely on a stale RTT.
+        let periods = if matches!(self.release, Release::Paired(_)) {
+            2
+        } else {
+            1
+        };
+        Some(self.anchor + self.interval(*ticks) * periods)
+    }
+
+    fn interval(&self, ticks: u32) -> Duration {
+        Duration::from_millis(u64::from(ticks * SIM_TICK_MS)).div_f64(self.speed)
+    }
+
+    /// When a fast peer used *both* fixed slots while a slower peer stalled,
+    /// do not immediately fill another one as the first reply releases capacity.
+    /// A full window is normal over a longer link or an adaptive pipeline.
+    pub fn observe_release(&mut self, received: Instant, rtt_ms: Option<u32>) {
+        let prior = mem::take(&mut self.release);
+        if !self.paused
+            && self.depth == LOCKSTEP_PIPELINE_DEPTH
+            && self.next_turn > self.depth
+            && let Some(rtt) = rtt_ms.map(|ms| Duration::from_millis(u64::from(ms)))
+            && rtt < self.interval(self.last_ticks) / 2
+        {
+            // A resumed peer may confirm our pre-pause batch just *before*
+            // our timer fires. In the other ordering we already sent another
+            // batch. Don't double-count back-to-back replies within one RTT.
+            let realign = match prior {
+                Release::Resuming => true,
+                Release::Paired(delay) => received.saturating_duration_since(self.anchor) > delay,
+                Release::Normal => false,
+            };
+            if self.slots.len() == 1 || realign {
+                self.anchor = self.anchor.max(received);
+            }
+            if self.slots.len() == 1 {
+                self.release = Release::Paired(rtt);
+            }
+        }
     }
 
     pub fn take_submission(&mut self, now: Instant) -> Option<ClientNetMessage> {
@@ -170,17 +264,14 @@ impl TurnWindow {
             return None;
         }
         let turn = self.next_submission;
-        self.slots.pop_front();
+        let ticks = self.slots.pop_front()?;
+        self.release = Release::Normal;
         self.next_submission += 1;
-        // Keep the negotiated clock instead of adding OS wake-up delays to every
-        // turn. After a stall, catch up by at most one current in-flight window.
-        self.anchor = if self.depth > LOCKSTEP_PIPELINE_DEPTH {
-            let interval = due.duration_since(self.anchor);
-            let debt = now.duration_since(due).min(interval * (self.depth - 1));
-            now - debt
-        } else {
-            now
-        };
+        // Both fixed and adaptive clocks keep their negotiated period. Even a
+        // 1 ms oversleep per turn can otherwise put one seat a full turn ahead.
+        let interval = self.interval(ticks);
+        let debt = now.duration_since(due).min(interval * (self.depth - 1));
+        self.anchor = now - debt;
         Some(ClientNetMessage::TurnCommands {
             turn,
             commands: mem::take(&mut self.pending),
@@ -194,8 +285,42 @@ impl TurnWindow {
         sink: &mut S,
         live: bool,
     ) -> Result<Option<Vec<ClientNetMessage>>, NetError> {
-        if bundle.turn < self.next_turn {
+        if !self.advance(bundle, system_prefix)? {
             return Ok(None);
+        }
+        simulate(bundle, self.next_tick, sink, live).map(Some)
+    }
+
+    /// Check *all* turns, even a prefix that may not need simulating twice.
+    /// Build a fresh submission horizon before touching the previous world.
+    pub fn history<'a>(
+        &mut self,
+        bundles: &'a [LockstepTurnBundle],
+        prefixes: &[usize],
+    ) -> Result<VerifiedHistory<'a>, NetError> {
+        if bundles.len() != prefixes.len() {
+            return Err(NetError::Protocol("incomplete reconnect metadata"));
+        }
+        for (bundle, &prefix) in bundles.iter().zip(prefixes) {
+            if !self.advance(bundle, prefix)? {
+                return Err(NetError::Protocol(
+                    "reconnect history contains repeated turns",
+                ));
+            }
+        }
+        Ok(VerifiedHistory {
+            bundles,
+            default_ticks: self.default_ticks,
+        })
+    }
+
+    fn advance(
+        &mut self,
+        bundle: &LockstepTurnBundle,
+        system_prefix: usize,
+    ) -> Result<bool, NetError> {
+        if bundle.turn < self.next_turn {
+            return Ok(false);
         }
         if bundle.turn != self.next_turn || bundle.start_tick != self.next_tick {
             return Err(NetError::TurnGap {
@@ -215,7 +340,8 @@ impl TurnWindow {
             .turn
             .checked_add(self.depth)
             .ok_or(NetError::Protocol("turn horizon overflow"))?;
-        if bundle.commands.len() > MAX_BUNDLED_COMMANDS
+        if system_prefix > bundle.commands.len()
+            || bundle.commands.len() > MAX_BUNDLED_COMMANDS
             || bundle.commands.iter().enumerate().any(|(index, entry)| {
                 let command = &entry.command;
                 let seat = command.player_id();
@@ -228,6 +354,14 @@ impl TurnWindow {
                         || !(is_delegation(command)
                             || matches!(command, SimCommand::ToggleAutoShelter { .. }));
                 }
+                // Check both live bundles and replayed reconnect history.
+                // Anonymous, system and co-ruler entries cannot end a seat.
+                if matches!(command, SimCommand::Resign { .. }) {
+                    return entry
+                        .client_id
+                        .as_ref()
+                        .is_none_or(|id| self.primary.get(&seat) != Some(id));
+                }
                 let authorized = entry
                     .client_id
                     .as_ref()
@@ -238,34 +372,9 @@ impl TurnWindow {
             return Err(NetError::Protocol("turn contains an unauthorized command"));
         }
 
-        let commands: Vec<_> = bundle
-            .commands
-            .iter()
-            .map(|entry| entry.command.clone())
-            .collect();
-        let mut reports = Vec::new();
-        for tick in self.next_tick..end_tick {
-            let commands = if tick == self.next_tick {
-                &commands[..]
-            } else {
-                &[][..]
-            };
-            let state_hash = sink
-                .step(tick, commands)
-                .map_err(|error| NetError::Sink(Box::new(error)))?;
-            // Simulation tick is zero-based. The hash describes the state at its exclusive end.
-            let complete = tick + 1;
-            if live && (complete == end_tick || complete.is_multiple_of(BROWSER_HASH_INTERVAL)) {
-                reports.push(ClientNetMessage::HashReport {
-                    tick: complete,
-                    state_hash,
-                });
-            }
-        }
-
         self.next_turn += 1;
         self.next_tick = end_tick;
-        // Rebuilding the submission window from history discards slots for committed turns.
+        // Rebuilding from history discards slots for committed turns.
         while self.next_submission <= bundle.turn {
             self.slots.pop_front();
             self.next_submission += 1;
@@ -273,9 +382,43 @@ impl TurnWindow {
         debug_assert_eq!(self.next_submission + self.slots.len() as u32, future_turn);
         self.last_ticks = ticks;
         self.slots.push_back(ticks);
-        sink.committed(bundle);
-        Ok(Some(reports))
+        Ok(true)
     }
+}
+
+fn simulate<S: TurnSink>(
+    bundle: &LockstepTurnBundle,
+    end_tick: u32,
+    sink: &mut S,
+    live: bool,
+) -> Result<Vec<ClientNetMessage>, NetError> {
+    let commands: Vec<_> = bundle
+        .commands
+        .iter()
+        .map(|entry| entry.command.clone())
+        .collect();
+    let mut reports = Vec::new();
+    for tick in bundle.start_tick..end_tick {
+        let commands = if tick == bundle.start_tick {
+            &commands[..]
+        } else {
+            &[][..]
+        };
+        let state_hash = sink
+            .step(tick, commands)
+            .map_err(|error| NetError::Sink(Box::new(error)))?;
+        // Simulation tick is zero-based. The hash describes the state at its exclusive end.
+        let complete = tick + 1;
+        if live && (complete == end_tick || complete.is_multiple_of(BROWSER_HASH_INTERVAL)) {
+            reports.push(ClientNetMessage::HashReport {
+                tick: complete,
+                state_hash,
+            });
+        }
+    }
+
+    sink.committed(bundle);
+    Ok(reports)
 }
 
 fn is_delegation(command: &SimCommand) -> bool {

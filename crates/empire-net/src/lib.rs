@@ -40,7 +40,7 @@ pub enum NetError {
 }
 
 /// The simulation host receives only ordered, authoritative ticks. A reconnect
-/// resets the same map and roster before replaying the relay's history.
+/// normally resets the same map and roster and replays the entire history.
 pub trait TurnSink {
     type Error: std::error::Error + Send + Sync + 'static;
 
@@ -55,10 +55,27 @@ pub trait TurnSink {
     /// Commands belong to the first tick of each turn, in relay order.
     fn step(&mut self, tick: u32, commands: &[SimCommand]) -> Result<u32, Self::Error>;
 
+    /// On automatic reconnect only, return the number of whole, committed
+    /// turns already represented by this sink. Opt in only when the opening,
+    /// local identity, **every** command and the exact simulation boundary match
+    /// the verified history. Never count predicted ticks or pending input.
+    /// Zero requests a fresh reset; a retained prefix gets no duplicate calls
+    /// to `step` or `committed`. The send window is always rebuilt from scratch.
+    fn reusable_prefix(
+        &self,
+        _room: &NetRoomState,
+        _initial_seats: &[NetSeatState],
+        _your_seat: i32,
+        _author: &str,
+        _history: &[LockstepTurnBundle],
+    ) -> usize {
+        0
+    }
+
     /// Called once before replaying a reconnect snapshot. Report progress via
     /// `committed`, not wall time: the cost of a turn varies over the match.
     fn restoring(&mut self, _total_turns: u32) {}
 
-    /// Invoked after every accepted bundle, including history during reconnect.
+    /// Invoked after each simulated bundle, including new history on reconnect.
     fn committed(&mut self, _bundle: &LockstepTurnBundle) {}
 }

@@ -114,15 +114,49 @@ impl LockstepClient {
     }
 
     pub fn queue_command(&mut self, command: SimCommand) -> Result<(), NetError> {
+        self.queue_tracked(command).map(|_| ())
+    }
+
+    /// Return the submission slot, not an acknowledgement. A command counts
+    /// as synchronized only when this author's entry is in a committed bundle.
+    pub fn queue_tracked(&mut self, command: SimCommand) -> Result<u32, NetError> {
+        if matches!(command, SimCommand::Resign { .. }) && !self.can_resign() {
+            return Err(NetError::InvalidInput("seat cannot resign on this relay"));
+        }
         if self.relay.is_none() || self.restore_deadline.is_some() {
             return Err(NetError::InvalidInput(
                 "local seat is disconnected or restoring",
             ));
         }
-        self.window
+        let window = self
+            .window
             .as_mut()
-            .ok_or(NetError::InvalidInput("no active lockstep game"))?
-            .queue(command)
+            .ok_or(NetError::InvalidInput("no active lockstep game"))?;
+        window.queue(command)?;
+        Ok(window.next_submission())
+    }
+
+    pub fn field_controls(&self) -> bool {
+        self.relay
+            .as_ref()
+            .is_some_and(|relay| relay.field_revision > 0)
+    }
+
+    /// A deputy keeps issuing ordinary commands when the primary drops.
+    /// Neither temporary control nor room ownership grants the right to
+    /// concede a country. Reconnect restores the original issuing identity.
+    pub fn can_resign(&self) -> bool {
+        self.connected()
+            && self
+                .window
+                .as_ref()
+                .is_some_and(|window| window.primary(&self.client_id))
+    }
+
+    fn resignation_enabled(&self) -> bool {
+        self.relay
+            .as_ref()
+            .is_some_and(|relay| permits_resignation(relay.field_revision, &self.simulation_build))
     }
 
     pub async fn finish_match(&mut self) -> Result<(), NetError> {
@@ -265,13 +299,11 @@ impl LockstepClient {
                     reconnect_token.as_deref(),
                     your_client_id.as_deref(),
                 )?;
-                self.window = Some(begin(
-                    room,
-                    initial_seats.as_deref().unwrap_or(&room.seats),
-                    *your_seat_index,
-                    self.simulation_build.starts_with("desktop-v1-") || room.config.allow_co_rule,
-                    sink,
-                )?);
+                let seats = initial_seats.as_deref().unwrap_or(&room.seats);
+                let window = self.new_window(room, seats, *your_seat_index)?;
+                sink.reset(room, seats, *your_seat_index)
+                    .map_err(|error| NetError::Sink(Box::new(error)))?;
+                self.window = Some(window);
             }
             ServerNetMessage::ReconnectSnapshot {
                 room,
@@ -282,33 +314,30 @@ impl LockstepClient {
                 current_turn,
                 your_client_id,
             } => {
-                self.update_room(
-                    room,
-                    *your_seat_index,
-                    Some(reconnect_token),
-                    your_client_id.as_deref(),
-                )?;
-                let mut window = begin(
-                    room,
-                    initial_seats,
-                    *your_seat_index,
-                    self.simulation_build.starts_with("desktop-v1-") || room.config.allow_co_rule,
-                    sink,
-                )?;
                 if bundles.len() != *current_turn as usize {
                     return Err(NetError::Protocol(
                         "reconnect snapshot does not cover the current turn",
                     ));
                 }
-                sink.restoring(*current_turn);
-                for (bundle, system_prefix) in bundles.iter().zip(system_prefixes) {
-                    window.apply(bundle, system_prefix, sink, false)?;
+                let seat = *your_seat_index;
+                let mut window = self.new_window(room, initial_seats, seat)?;
+                let history = window.history(bundles, &system_prefixes)?;
+                debug_assert_eq!(window.next_turn(), *current_turn);
+                // A fresh reclaim never inherits an unrelated sink. Check the
+                // previous credential *before* update_room replaces it.
+                let retained = if self.same_retry(room, seat, reconnect_token)
+                    && let Some(author) = your_client_id.as_deref()
+                {
+                    sink.reusable_prefix(room, initial_seats, seat, author, bundles)
+                } else {
+                    0
+                };
+                self.update_room(room, seat, Some(reconnect_token), your_client_id.as_deref())?;
+                if retained == 0 {
+                    sink.reset(room, initial_seats, seat)
+                        .map_err(|error| NetError::Sink(Box::new(error)))?;
                 }
-                if window.next_turn() != *current_turn {
-                    return Err(NetError::Protocol(
-                        "reconnect history contains repeated turns",
-                    ));
-                }
+                history.replay(retained, sink)?;
                 self.relay()?.opening_ready().await?;
                 let now = Instant::now();
                 window.reset_pacing(now);
@@ -326,9 +355,11 @@ impl LockstepClient {
                     return Ok(None);
                 };
                 let system_prefix = system_prefixes.first().copied().unwrap_or(0);
+                let received = Instant::now();
                 let Some(reports) = window.apply(bundle, system_prefix, sink, true)? else {
                     return Ok(None);
                 };
+                window.observe_release(received, self.last_rtt_ms);
                 for report in reports {
                     self.send(&report).await?;
                 }
@@ -362,7 +393,14 @@ impl LockstepClient {
                 return Err(NetError::Timeout("local turn"));
             }
             ServerNetMessage::Error { code, message }
-                if self.restore_deadline.is_some() || code == "version_mismatch" =>
+                if self.restore_deadline.is_some()
+                    || matches!(
+                        code.as_str(),
+                        "version_mismatch"
+                            | "content_mismatch"
+                            | "simulation_mismatch"
+                            | "owner_left"
+                    ) =>
             {
                 return Err(NetError::Rejected {
                     code: code.clone(),
@@ -379,6 +417,33 @@ impl LockstepClient {
             _ => {}
         }
         Ok(Some(message))
+    }
+
+    fn same_retry(&self, room: &NetRoomState, seat: i32, token: &str) -> bool {
+        self.retry_count > 0
+            && self.restore_deadline.is_some()
+            && self.window.is_none()
+            && self.your_seat == Some(seat)
+            && room.phase == NetRoomPhase::Playing
+            && self.credential.as_ref().is_some_and(|previous| {
+                previous.room_code == room.room_code && previous.token == token
+            })
+    }
+
+    fn new_window(
+        &self,
+        room: &NetRoomState,
+        initial: &[NetSeatState],
+        seat: i32,
+    ) -> Result<TurnWindow, NetError> {
+        TurnWindow::new(
+            room,
+            initial,
+            seat,
+            self.simulation_build.starts_with("desktop-v1-") || room.config.allow_co_rule,
+            self.resignation_enabled(),
+            Instant::now(),
+        )
     }
 
     fn update_room(
@@ -485,15 +550,68 @@ impl LockstepClient {
     }
 }
 
-fn begin<S: TurnSink>(
-    room: &NetRoomState,
-    initial_seats: &[NetSeatState],
-    seat: i32,
-    attributed: bool,
-    sink: &mut S,
-) -> Result<TurnWindow, NetError> {
-    let window = TurnWindow::new(room, initial_seats, seat, attributed, Instant::now())?;
-    sink.reset(room, initial_seats, seat)
-        .map_err(|error| NetError::Sink(Box::new(error)))?;
-    Ok(window)
+// field2 relays know resign only in r2 rooms. Never show an irreversible
+// action that the far end cannot authorize, even over a newer local bridge.
+fn permits_resignation(field: u8, build: &str) -> bool {
+    let Some((tag, content)) = build
+        .strip_prefix("desktop-v1-desktop-")
+        .and_then(|value| value.rsplit_once('-'))
+    else {
+        return false;
+    };
+    let Some((version, revision)) = tag.split_once('.') else {
+        return false;
+    };
+    (1..=6).contains(&version.len())
+        && version.bytes().all(|c| c.is_ascii_digit())
+        && content.len() == 16
+        && content
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        && matches!(
+            (field, revision),
+            (2..=7, "r2")
+                | (3..=7, "r3")
+                | (4..=7, "r4")
+                | (5..=7, "r5")
+                | (6 | 7, "r6")
+                | (7, "r7")
+        )
+}
+
+#[test]
+fn resignation_requires_a_compatible_relay_and_known_rules() {
+    let allowed = |field, rule| {
+        permits_resignation(
+            field,
+            &format!("desktop-v1-desktop-26.{rule}-0123456789abcdef"),
+        )
+    };
+    assert!(allowed(2, "r2") && allowed(3, "r2") && allowed(3, "r3"));
+    assert!(allowed(4, "r2") && allowed(4, "r3") && allowed(4, "r4"));
+    assert!(["r2", "r3", "r4", "r5"].iter().all(|r| allowed(5, r)));
+    assert!(["r2", "r3", "r4", "r5", "r6"].iter().all(|r| allowed(6, r)));
+    assert!(
+        ["r2", "r3", "r4", "r5", "r6", "r7"]
+            .iter()
+            .all(|r| allowed(7, r))
+    );
+    for (field, rule) in [
+        (1, "r2"),
+        (2, "r3"),
+        (3, "r1"),
+        (3, "r4"),
+        (4, "r5"),
+        (5, "r05"),
+        (5, "r6"),
+        (6, "r06"),
+        (6, "r7"),
+        (7, "r07"),
+        (7, "r8"),
+        (8, "r7"),
+        (3, "r1.r3"),
+    ] {
+        assert!(!allowed(field, rule));
+    }
+    assert!(!permits_resignation(7, "desktop-v1-desktop-26.r7-corrupt"));
 }

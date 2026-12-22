@@ -1,9 +1,14 @@
 use super::*;
 use std::convert::Infallible;
 
+mod cadence;
+mod reconnect;
+
 #[derive(Default)]
 struct Clock {
     steps: Vec<(u32, usize)>,
+    commits: Vec<u32>,
+    target: Option<u32>,
 }
 
 impl TurnSink for Clock {
@@ -17,18 +22,65 @@ impl TurnSink for Clock {
         self.steps.push((tick, commands.len()));
         Ok(tick + 100)
     }
+
+    fn committed(&mut self, bundle: &LockstepTurnBundle) {
+        self.commits.push(bundle.turn);
+    }
+
+    fn restoring(&mut self, total: u32) {
+        self.target = Some(total);
+    }
 }
 
 fn start(now: Instant) -> TurnWindow {
-    let room: NetRoomState = serde_json::from_value(serde_json::json!({
+    opening(now, false)
+}
+
+fn opening(now: Instant, allow_resignation: bool) -> TurnWindow {
+    let room = fixture();
+    TurnWindow::new(&room, &room.seats, 0, false, allow_resignation, now).expect("turn window")
+}
+
+fn fixture() -> NetRoomState {
+    serde_json::from_value(serde_json::json!({
         "roomCode": "TEST22", "hostClientId": "host", "phase": "playing",
         "config": { "seed": 225 },
         "seats": [
-            { "seatIndex": 0, "occupant": "human", "clientId": "peer-a", "name": "Host", "civId": "aegis_kingdom", "team": 0 },
+            { "seatIndex": 0, "occupant": "human", "clientId": "peer-a", "coRulers": ["peer-a","deputy"], "name": "Host", "civId": "aegis_kingdom", "team": 0 },
             { "seatIndex": 1, "occupant": "human", "clientId": "peer-b", "name": "Peer", "civId": "aurelian_empire", "team": 1 },
         ]
-    })).expect("room wire fixture");
-    TurnWindow::new(&room, &room.seats, 0, false, now).expect("turn window")
+    })).expect("room wire fixture")
+}
+
+#[test]
+fn resignation_requires_the_original_primary_in_live_and_restored_turns() {
+    let now = Instant::now();
+    for live in [true, false] {
+        for (enabled, author, prefix, valid) in [
+            (true, Some("peer-a"), 0, true),
+            (true, Some("deputy"), 0, false),
+            (true, Some("peer-b"), 0, false),
+            (true, None, 0, false),
+            (true, None, 1, false),
+            (false, Some("peer-a"), 0, false),
+        ] {
+            let mut window = opening(now, enabled);
+            assert_eq!(window.primary("peer-a"), enabled);
+            assert!(!window.primary("deputy"));
+            let mut turn = bundle(0, 0, 3);
+            turn.commands
+                .push(empire_contracts::generated::LockstepCommand {
+                    client_id: author.map(str::to_string),
+                    command: SimCommand::Resign {
+                        player_id: 0,
+                        queued: None,
+                    },
+                });
+            let mut world = Clock::default();
+            assert_eq!(window.apply(&turn, prefix, &mut world, live).is_ok(), valid);
+            assert_eq!(!world.steps.is_empty(), valid);
+        }
+    }
 }
 
 fn bundle(turn: u32, start_tick: u32, ticks: u32) -> LockstepTurnBundle {

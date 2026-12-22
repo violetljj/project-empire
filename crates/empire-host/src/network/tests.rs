@@ -1,6 +1,9 @@
 //! `node tools/lan-check/cli.mjs` runs real clients against a disposable loopback relay.
 
 mod delegation;
+mod delivery;
+mod economy_delivery;
+mod escort;
 mod teams;
 
 use std::{
@@ -14,7 +17,7 @@ use std::{
 use empire_contracts::generated::{NetSeatOccupant, SIM_TPS, SimCommand, Vec2i};
 use serde_json::json;
 
-use super::{LanLobby, LanReplay, LobbyUpdate};
+use super::{LanHashKind, LanLobby, LanReplay, LobbyUpdate};
 use crate::{
     battlefield::{BattlefieldMap, OpeningEntity},
     blackwood::TEST_REGISTRY,
@@ -23,6 +26,20 @@ use crate::{
 
 fn env_value(name: &str, default: &str) -> String {
     env::var(name).unwrap_or_else(|_| default.into())
+}
+
+// The portable smoke harness alone supplies a local direct guest bridge
+// and the loopback URL of the matching relay, both owned by this trial.
+fn local_fallback() -> Option<String> {
+    env::var("EMPIRE_257_LOCAL_FALLBACK").ok().inspect(|url| {
+        assert!(url.starts_with("ws://127.0.0.1:"));
+    })
+}
+
+fn check_local_route(peer: &HostRuntime, expected: &str) {
+    if local_fallback().is_some() {
+        wait(Duration::from_secs(3), || live(peer)["route"] == expected);
+    }
 }
 
 #[track_caller]
@@ -54,14 +71,22 @@ enum Shared {
     Default,
     Deputy,
     Conflict,
+    Recovery,
 }
 
 fn co_rule(a: &str, b: &str, mode: Shared) -> (HostRuntime, HostRuntime, BattlefieldMap) {
     let mut a = LanLobby::connect(a.into(), TEST_REGISTRY).unwrap();
     let mut b = LanLobby::connect(b.into(), TEST_REGISTRY).unwrap();
+    if mode == Shared::Recovery
+        && let Some(fallback) = local_fallback()
+    {
+        b.prefer_direct(fallback);
+    }
     let config = serde_json::from_value(json!({
         "templateId": "blackwood_pass", "mapSize": 88, "seed": 1000, "allowCoRule": true,
         "allowAutopilot": mode == Shared::Deputy,
+        "startingAge": if mode == Shared::Recovery { "castle" } else { "dark" },
+        "startingResourcesMode": if mode == Shared::Recovery { "high" } else { "standard" },
         "turnTicks": if mode == Shared::Conflict { 10 } else { 3 },
         "adaptiveSync": mode != Shared::Conflict,
     }))
@@ -111,11 +136,17 @@ fn co_rule(a: &str, b: &str, mode: Shared) -> (HostRuntime, HostRuntime, Battlef
 }
 
 fn tape(host: &HostRuntime) -> LanReplay {
-    host.request_lan_replay()
+    let tape = host
+        .request_lan_replay()
         .unwrap()
         .recv_timeout(Duration::from_secs(60))
         .unwrap()
-        .unwrap()
+        .unwrap();
+    assert_eq!(tape.hash_kind, LanHashKind::World);
+    if let Some(&last) = tape.turn_hashes.last() {
+        assert_eq!(tape.final_world_hash, Some(last));
+    }
+    tape
 }
 
 fn live(host: &HostRuntime) -> serde_json::Value {
@@ -123,6 +154,8 @@ fn live(host: &HostRuntime) -> serde_json::Value {
 }
 
 fn compare(a: &LanReplay, b: &LanReplay) -> usize {
+    assert_eq!(a.hash_kind, LanHashKind::World);
+    assert_eq!(b.hash_kind, LanHashKind::World);
     let len = a.lockstep_turns.len().min(b.lockstep_turns.len());
     assert_ne!(
         len, 0,
@@ -226,8 +259,13 @@ fn blackwood_20_minutes() -> io::Result<()> {
             .all(|order| order.client_id.is_some())
     );
     println!(
-        "TASK257 PASS long turns={turns} ticks={target_tick} hash={} orders={counts:?} elapsed={:.1}s",
+        "TASK257 PASS long turns={turns} ticks={target_tick} hash={} orders={} elapsed={:.1}s",
         left.turn_hashes[turns - 1],
+        counts
+            .values()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(","),
         started.elapsed().as_secs_f32()
     );
     save("blackwood-A.replay.json", &left)?;

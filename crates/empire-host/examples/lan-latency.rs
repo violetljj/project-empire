@@ -335,7 +335,13 @@ fn main() -> io::Result<()> {
     }
     let (left, right) = (tape(&peers[0])?, tape(&peers[1])?);
     let turns = left.turn_hashes.len().min(right.turn_hashes.len());
+    let final_ticks = [left.replay.final_tick, right.replay.final_tick];
+    let worlds = [left.final_world_hash, right.final_world_hash];
     if turns == 0
+        || left.hash_kind != right.hash_kind
+        || final_ticks.contains(&None)
+        || worlds.contains(&None)
+        || (final_ticks[0] == final_ticks[1] && worlds[0] != worlds[1])
         || left.turn_hashes[..turns] != right.turn_hashes[..turns]
         || left.lockstep_turns[..turns] != right.lockstep_turns[..turns]
     {
@@ -350,6 +356,7 @@ fn main() -> io::Result<()> {
         json!({
             "turns":turns, "sent":stats.each_ref().map(|s|s.sent.len()),
             "inFlight":stats.each_ref().map(|s|s.pending), "hash":left.turn_hashes[turns-1],
+            "hashKind":left.hash_kind, "finalTicks":final_ticks, "finalWorldHashes":worlds,
             "endTicks":stats.each_ref().map(|s|s.tick), "committed":committed,
             "acknowledged":stats.each_ref().map(|s|s.acks.len()),
             "disconnects":stats.each_ref().map(|s|s.disconnects),

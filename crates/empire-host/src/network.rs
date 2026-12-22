@@ -1,7 +1,9 @@
 //! Native LAN lobby and relay-driven simulation sessions.
 
 mod opening;
+mod receipts;
 mod session;
+mod signals;
 mod simulation;
 #[cfg(test)]
 mod tests;
@@ -9,17 +11,26 @@ mod tests;
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     io,
-    sync::{Arc, PoisonError, RwLock},
+    sync::{
+        Arc, PoisonError, RwLock,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
 pub use empire_contracts::generated::NetRoomConfigPatch;
 use empire_contracts::generated::{
-    ClientNetMessage, CoRuleHud, CoRuleMember, DESKTOP_REPLAY_SIMULATION_VERSION,
-    LockstepTurnBundle, NetRoomPhase, NetRoomState, ReplayDocument, ServerNetMessage,
+    ClientNetMessage, CoRuleHud, CoRuleMember, LockstepTurnBundle, NetRoomPhase, NetRoomState,
+    ReplayDocument, ServerNetMessage,
 };
-use empire_net::{ClientEvent, ClientTimeouts, LockstepClient};
+use empire_net::{ClientEvent, ClientTimeouts, LockstepClient, NetError};
+pub use signals::TeamSignal;
 use tokio::runtime::{Builder, Runtime};
+
+/// Desktop simulation and local rules identifier; safe to show in diagnostics.
+pub fn desktop_rules() -> String {
+    crate::saves::identity::desktop_rules()
+}
 
 use crate::{battlefield::BattlefieldMap, runtime::HostRuntime, skeleton_match::PACKAGED_CATALOG};
 use session::LanSession;
@@ -94,11 +105,19 @@ impl LanStatus {
 }
 
 #[derive(Clone)]
-pub(super) struct SharedLanStatus(Arc<RwLock<LanStatus>>);
+pub(super) struct SharedLanStatus(Arc<RwLock<LanStatus>>, Arc<AtomicU64>);
 
 impl SharedLanStatus {
     fn new(status: LanStatus) -> Self {
-        Self(Arc::new(RwLock::new(status)))
+        Self(Arc::new(RwLock::new(status)), Arc::new(AtomicU64::new(1)))
+    }
+
+    pub(super) fn revision(&self) -> u64 {
+        self.1.load(Ordering::Acquire)
+    }
+
+    fn changed(&self) {
+        self.1.fetch_add(1, Ordering::Release);
     }
 
     pub(super) fn snapshot(&self) -> LanStatus {
@@ -112,12 +131,27 @@ impl SharedLanStatus {
         let mut status = self.0.write().unwrap_or_else(PoisonError::into_inner);
         if let Some(mut next) = LanStatus::from_client(client) {
             next.live = std::mem::take(&mut status.live);
+            next.live.can_resign = client.can_resign();
+            next.live
+                .delivery
+                .control(next.room.paused.unwrap_or(false), next.room.pause_reason);
             apply(&mut next.live);
             *status = next;
         } else {
             status.connected = false;
         }
+        self.changed();
     }
+}
+
+/// Historical LAN tapes sampled the engine's last periodic checkpoint, not
+/// the world at every turn. Never upgrade their evidence on deserialisation.
+#[derive(Debug, Default, PartialEq, Eq, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LanHashKind {
+    #[default]
+    Checkpoint,
+    World,
 }
 
 /// The normal replay format with the authoritative LAN turn tape attached.
@@ -127,8 +161,17 @@ pub struct LanReplay {
     #[serde(flatten)]
     pub replay: ReplayDocument,
     pub lockstep_turns: Vec<LockstepTurnBundle>,
-    /// State at the end of each entry in `lockstep_turns`, including replayed history.
+    /// One sample per lockstep turn, including replayed history. See hash_kind.
     pub turn_hashes: Vec<u32>,
+    // Private paired test only. Never change the LAN tape or wire format.
+    #[cfg(test)]
+    #[serde(skip)]
+    tick_hashes: Vec<u32>,
+    #[serde(default)]
+    pub hash_kind: LanHashKind,
+    /// Full world at replay.final_tick, calculated only on export.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_world_hash: Option<u32>,
 }
 
 impl LanReplay {
@@ -157,20 +200,59 @@ pub struct LanLobby {
     client: LockstepClient,
     simulation: LanSimulation,
     route: Option<GuestRoute>,
+    local_owner: bool,
+}
+
+/// A deliberately narrow diagnostic. No invite, player, address or reconnect credential.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Compatibility {
+    pub protocol: &'static str,
+    pub simulation: String,
+    pub content: String,
+}
+
+impl Compatibility {
+    fn build(&self) -> String {
+        format!("desktop-v1-{}-{}", self.simulation, self.content)
+    }
 }
 
 impl LanLobby {
-    pub fn connect(endpoint: String, registry: &'static [u8]) -> io::Result<Self> {
-        let io = Builder::new_current_thread().enable_all().build()?;
+    pub fn compatibility(registry: &'static [u8]) -> Compatibility {
         let mut content = DefaultHasher::new();
         registry.hash(&mut content);
         PACKAGED_CATALOG.hash(&mut content);
         include_bytes!("../../../packages/data/src/packs/desktop/content.json").hash(&mut content);
-        let build = format!(
-            "desktop-v1-{}-{:016x}",
-            DESKTOP_REPLAY_SIMULATION_VERSION,
-            content.finish()
-        );
+        Compatibility {
+            protocol: empire_contracts::generated::LOCKSTEP_PROTOCOL_VERSION,
+            simulation: desktop_rules(),
+            content: format!("{:016x}", content.finish()),
+        }
+    }
+
+    /// Never forward arbitrary diagnostics, which may include a private endpoint.
+    pub fn rejection(error: &io::Error) -> Option<&'static str> {
+        let NetError::Rejected { code, .. } = error.get_ref()?.downcast_ref::<NetError>()? else {
+            return None;
+        };
+        Self::rejection_code(code)
+    }
+
+    fn rejection_code(code: &str) -> Option<&'static str> {
+        Some(match code {
+            "protocol_mismatch" => "中继协议不兼容，请更换同版中继或更新客户端。",
+            "version_mismatch" => "联机版本不一致，请与开房者核对版本。",
+            "content_mismatch" => "地图或游戏内容版本不同，请使用同一份游戏包。",
+            "simulation_mismatch" => "模拟规则版本不同，请与开房者同步游戏版本。",
+            "owner_left" => "开房者已关闭房间。",
+            "kicked" => "已被移出房间。",
+            _ => return None,
+        })
+    }
+
+    pub fn connect(endpoint: String, registry: &'static [u8]) -> io::Result<Self> {
+        let io = Builder::new_current_thread().enable_all().build()?;
+        let build = Self::compatibility(registry).build();
         let client = io
             .block_on(LockstepClient::connect(
                 endpoint,
@@ -183,6 +265,7 @@ impl LanLobby {
             client,
             simulation: LanSimulation::new(registry),
             route: None,
+            local_owner: false,
         })
     }
 
@@ -196,6 +279,10 @@ impl LanLobby {
 
     pub fn mark_relay(&mut self) {
         self.route = Some(GuestRoute::Relay);
+    }
+
+    pub fn mark_local_owner(&mut self) {
+        self.local_owner = true;
     }
 
     pub fn create(
@@ -257,6 +344,9 @@ impl LanLobby {
     pub fn status(&self) -> Option<LanStatus> {
         let mut status = LanStatus::from_client(&self.client)?;
         status.live.route = self.route;
+        status.live.local_owner = self.local_owner;
+        status.live.field_controls = self.client.field_controls();
+        status.live.can_resign = self.client.can_resign();
         Some(status)
     }
 

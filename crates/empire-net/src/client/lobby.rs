@@ -116,6 +116,14 @@ impl LockstepClient {
     }
 
     pub async fn send_control(&mut self, message: &ClientNetMessage) -> Result<(), NetError> {
+        if matches!(message, ClientNetMessage::Chat { text } if text.trim_start().starts_with("@field1"))
+            && !self.field_controls()
+        {
+            // Older relays broadcast all chat. Never put team markers on them.
+            return Err(NetError::InvalidInput(
+                "relay does not support private signals",
+            ));
+        }
         if matches!(
             message,
             ClientNetMessage::CreateRoom { .. }

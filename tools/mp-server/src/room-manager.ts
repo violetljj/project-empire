@@ -8,6 +8,9 @@ import {
 import { BASE_CONTENT_PACK } from '../../../packages/data/src/packs/base/index.js';
 import { RoomLockstep } from './room-lockstep.js';
 import {
+  compatibility, DESKTOP_RELAY_VERSION, incompatibleBuild, reclaimControl, teamSignal,
+} from './desktop-session.js';
+import {
   assignSeat, attach, broadcast, onlinePlayers, publishSeats, recordLatency, refreshSeat, resetGuestReadiness,
   type Player, type Room, type Send, type Session,
 } from './room-members.js';
@@ -118,7 +121,8 @@ export class RoomManager {
     return [...this.rooms.values()].filter(room => room.desktop && room.state.phase === 'lobby').map(room => {
       const { roomCode, hostClientId, seats, config } = room.state;
       const host = onlinePlayers(room).find(player => player.id === hostClientId);
-      return { code: roomCode, hostName: host?.name ?? '房主', templateId: config.templateId,
+      const version = compatibility(room.simulationBuild);
+      return { code: roomCode, hostName: host?.name ?? '房主', templateId: config.templateId, ...(version && { version }),
         seats: seats.length, occupied: seats.filter(seat => seat.occupant !== 'open').length, allowCoRule: config.allowCoRule };
     });
   }
@@ -126,7 +130,7 @@ export class RoomManager {
   connect(send: Send, decode: (text: string) => unknown = JSON.parse) {
     const session: Session = { id: randomUUID(), send, chatTimes: [] };
     let connected = true;
-    send({ type: 'welcome', clientId: session.id, serverVersion: LOCKSTEP_PROTOCOL_VERSION, protocolVersion: LOCKSTEP_PROTOCOL_VERSION });
+    send({ type: 'welcome', clientId: session.id, serverVersion: DESKTOP_RELAY_VERSION, protocolVersion: LOCKSTEP_PROTOCOL_VERSION });
     return {
       receive: (text: string): void => {
         if (!connected) return;
@@ -154,8 +158,11 @@ export class RoomManager {
     };
   }
 
-  close(): void {
+  close(ownerLeft = false): void {
     for (const room of this.rooms.values()) {
+      if (ownerLeft && room.state.phase !== 'ended') {
+        broadcast(room, { type: 'error', code: 'owner_left', message: '开房者已离开，本机中继已关闭。' });
+      }
       room.match?.close();
       clearTimeout(room.emptyDeadline);
       for (const player of onlinePlayers(room)) if (player.session) player.session.membership = undefined;
@@ -190,7 +197,9 @@ export class RoomManager {
     if (member.membership) return error(member, 'already_in_room', '请先离开当前房间。');
     const room = this.rooms.get(message.roomCode.toUpperCase());
     if (!room) return error(member, 'room_not_found', '房间不存在。');
-    if (message.simulationBuild !== room.simulationBuild) return error(member, 'version_mismatch', '你的模拟版本与房间不一致，请同步游戏版本。');
+    if (message.simulationBuild !== room.simulationBuild) {
+      return member.send({ type: 'error', ...incompatibleBuild(room.simulationBuild, message.simulationBuild) });
+    }
     if (room.state.phase !== 'lobby') return error(member, 'wrong_phase', '对局已开始。');
     const seat = message.seatIndex === undefined
       ? room.state.seats.find(candidate => candidate.occupant === 'open')
@@ -213,7 +222,9 @@ export class RoomManager {
     if (member.membership) return error(member, 'already_in_room', '请先离开当前房间。');
     const room = this.rooms.get(message.roomCode.toUpperCase());
     if (!room) return error(member, 'room_not_found', '房间不存在。');
-    if (message.simulationBuild !== room.simulationBuild) return error(member, 'version_mismatch', '你的模拟版本与房间不一致，请同步游戏版本。');
+    if (message.simulationBuild !== room.simulationBuild) {
+      return member.send({ type: 'error', ...incompatibleBuild(room.simulationBuild, message.simulationBuild) });
+    }
     const player = room.players.get(message.reconnectToken);
     if (!player) return error(member, 'invalid_token', '重连凭证无效或席位已释放。');
     const { seat } = player;
@@ -264,7 +275,7 @@ export class RoomManager {
     member.membership = undefined;
     delete player.session;
     delete player.rttMs;
-    if (!room.match) room.players.delete(player.token);
+    if (!room.match || (explicit && room.desktop)) room.players.delete(player.token);
     const connected = onlinePlayers(room);
     if (room.state.hostClientId === player.id && connected[0]) room.state.hostClientId = connected[0].id;
     refreshSeat(room, seat);
@@ -307,7 +318,8 @@ export class RoomManager {
         error(silent, 'turn_timeout', '回合超时，请重新连接房间。');
         this.leave(silent);
       }
-    }, () => publishSeats(room), this.turnTimeoutMs, room.desktop);
+    }, () => publishSeats(room), this.turnTimeoutMs, room.desktop,
+    /\.r[2-7]$/.test(compatibility(room.simulationBuild)?.simulation ?? ''));
     room.match = match;
     match.prepareStart();
     publishSeats(room, 'match_started');
@@ -345,12 +357,22 @@ export class RoomManager {
       while (times.length && now - times[0]! >= CHAT_WINDOW_MS) times.shift();
       if (times.length >= CHAT_LIMIT) return error(member, 'CHAT_RATE_LIMIT', '消息发送过快，请稍后再发。');
       times.push(now);
+      if (text.startsWith('@field1')) {
+        const issue = teamSignal(room, player, text);
+        if (issue) error(member, issue.code, issue.message);
+        return;
+      }
       return broadcast(room, { type: 'chat', seatIndex: seat.seatIndex, senderName: player.name, text });
     }
     if (message.type === 'turn_commands' || message.type === 'hash_report') {
       if (!room.match || room.state.phase !== 'playing') return error(member, 'wrong_phase', '当前没有正在进行的对局。');
       if (message.type === 'hash_report') return reportHash(room, player, message.tick, message.stateHash);
       const issue = room.match.submit(player, message.turn, message.commands);
+      if (issue) error(member, issue.code, issue.message);
+      return;
+    }
+    if (message.type === 'kick_seat' && room.state.phase === 'playing' && room.desktop) {
+      const issue = reclaimControl(room, player, message.seatIndex);
       if (issue) error(member, issue.code, issue.message);
       return;
     }
@@ -398,10 +420,14 @@ export class RoomManager {
       if (message.config.allowCoRule === false && onlinePlayers(room).length > room.state.seats.filter(s => s.occupant === 'human').length) {
         return error(member, 'seat_occupied', '同一席位仍有多位玩家。');
       }
-      const newMap = message.config.templateId !== undefined && message.config.templateId !== room.state.config.templateId;
+      const before = { ...room.state.config };
+      const newMap = message.config.templateId !== undefined && message.config.templateId !== before.templateId;
       Object.assign(room.state.config, message.config);
       desktopLayout(room, newMap);
-      resetGuestReadiness(room);
+      // A retry or a map size normalised back to the current layout does
+      // not alter what the guests agreed to. Still publish the receipt.
+      const keys = Object.keys(message.config) as (keyof typeof message.config)[];
+      if (!room.desktop || keys.some(key => before[key] !== room.state.config[key])) resetGuestReadiness(room);
     }
     publishSeats(room);
   }

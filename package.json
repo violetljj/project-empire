@@ -65,6 +65,7 @@
     "qa:visual": "node tools/qa-visual/cli.mjs",
     "qa:desktop": "node tools/qa-desktop/run.mjs desktop",
     "qa:play": "node tools/qa-desktop/run.mjs play",
+    "lan:check": "node tools/lan-check/cli.mjs",
     "qa:combat": "tsx tools/qa-visual/combat.mjs",
     "data:lint": "node --import tsx tools/data-lint/src/cli.ts",
     "balance:lab": "tsx tools/balance-lab/src/cli.ts",

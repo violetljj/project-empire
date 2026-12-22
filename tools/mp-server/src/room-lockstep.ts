@@ -35,6 +35,7 @@ export class RoomLockstep {
     private readonly publishSeats: () => void,
     private readonly turnTimeoutMs: number,
     private readonly desktop: boolean,
+    private readonly resignationEnabled: boolean,
   ) {}
 
   prepareStart(): void {
@@ -86,7 +87,19 @@ export class RoomLockstep {
     if (commands.some(command => command.playerId !== seatIndex)) {
       return { code: 'invalid_player_id', message: '指令玩家与发送席位不符。' };
     }
-    this.clearRestore(id);
+    // Resolve this against the opening roster, just as historical turn
+    // validation does. Being promoted when the primary drops does not grant
+    // a deputy permission to end the country, and room ownership is unrelated.
+    if (commands.some(command => command.type === 'resign') &&
+      (!this.desktop || !this.resignationEnabled || seat.clientId !== id ||
+        this.initialSeats.find(s => s.seatIndex === seatIndex)?.clientId !== id)) {
+      return { code: 'forbidden', message: '仅支持认输的桌面对局可由本席开局主控认输。' };
+    }
+    // A valid first batch also proves readiness for older clients.
+    if (this.restoring.has(id)) {
+      this.clearRestore(id);
+      this.syncOpeningPause();
+    }
     const attributed = this.state.config.allowCoRule || this.desktop;
     inputs.set(id, { seatIndex, commands: attributed ? commands.map(command => ({ ...command, clientId: id })) : commands });
     this.submissions.set(turn, inputs);
@@ -109,11 +122,13 @@ export class RoomLockstep {
   disconnect(player: Player, allowReconnectGrace = true): void {
     const { seat } = player;
     this.clearRestore(player.id);
+    if (!allowReconnectGrace && this.desktop) this.discardAuthor(player.id);
     if (this.state.phase !== 'playing' || this.finished.has(seat.seatIndex) || this.finishIfDone()) {
       this.publishSeats();
       return;
     }
     if (seat.connected) {
+      this.syncOpeningPause();
       this.publishSeats();
       this.advanceIfReady();
       return;
@@ -162,6 +177,10 @@ export class RoomLockstep {
     }
     this.clearGrace(seat.seatIndex);
     if (!wasConnected || !this.state.config.allowCoRule) this.discardInputs(seat.seatIndex);
+    // A co-ruler can keep the seat live while a second member reconnects.
+    // The replay includes only committed turns. Drop this member's old pending
+    // batches at that boundary, or fresh submissions would get duplicate_turn.
+    else if (this.desktop) this.discardAuthor(previousId);
     if (seat.aiReplaced) this.queueAutopilot(seat, false);
     seat.aiReplaced = false;
     seat.occupant = 'human';
@@ -178,6 +197,7 @@ export class RoomLockstep {
   openingReady(clientId: string): void {
     if (!this.restoring.has(clientId)) return;
     this.clearRestore(clientId);
+    this.syncOpeningPause();
     this.advanceIfReady();
   }
 
@@ -195,7 +215,10 @@ export class RoomLockstep {
     for (const [id, restore] of this.restoring) if (restore.player.seat === player.seat) this.clearRestore(id);
     this.discardInputs(seat);
     if (this.finishIfDone()) this.publishSeats();
-    else this.advanceIfReady();
+    else {
+      this.syncOpeningPause();
+      this.advanceIfReady();
+    }
   }
 
   hasFinished(seat: number): boolean { return this.finished.has(seat); }
@@ -229,6 +252,20 @@ export class RoomLockstep {
     }
   }
 
+  private discardAuthor(id: string): void {
+    for (const turn of this.submissions.values()) turn.delete(id);
+  }
+
+  revoke(ids: string[]): void {
+    for (const id of ids) {
+      this.clearRestore(id);
+      this.discardAuthor(id);
+    }
+    this.syncOpeningPause();
+    this.publishSeats();
+    this.advanceIfReady();
+  }
+
   private queueAutopilot(seat: NetSeatState, enabled: boolean): void {
     if (this.desktop) {
       const previouslyDelegated = this.delegated.get(seat.seatIndex);
@@ -248,11 +285,22 @@ export class RoomLockstep {
     this.grace.delete(seatIndex);
   }
 
+  private syncOpeningPause(): void {
+    if (!this.desktop || this.state.phase !== 'playing') return;
+    const previous = this.state.pauseReason;
+    this.refreshPauseRemaining();
+    if (previous !== this.state.pauseReason) this.sendControl();
+  }
+
   refreshPauseRemaining(): void {
-    const reason = this.hostPaused ? 'host' : this.grace.size ? 'reconnect' : undefined;
+    // Transport recovery is not simulation recovery. Until a player has
+    // replayed the missing seat's history, unpausing lets other clients fill
+    // their entire submission pipelines and stay several turns out of phase.
+    const syncing = this.desktop && this.restoring.size > 0 && this.waitingForOpening();
+    const reason = this.hostPaused ? 'host' : this.grace.size || syncing ? 'reconnect' : undefined;
     this.state.paused = reason !== undefined;
     this.state.pauseReason = reason;
-    if (reason === 'reconnect') {
+    if (reason === 'reconnect' && this.grace.size) {
       // The room resumes once the last missing seat is resolved.
       this.state.pauseRemainingMs = this.remainingGraceMs;
     } else {

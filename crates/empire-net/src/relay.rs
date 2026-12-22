@@ -27,6 +27,7 @@ pub(crate) struct Relay {
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
     io_timeout: Duration,
     wire: Wire,
+    pub(crate) field_revision: u8,
 }
 
 pub(crate) struct Packet {
@@ -55,6 +56,7 @@ impl Relay {
             socket,
             io_timeout,
             wire: Wire::Plain,
+            field_revision: 0,
         };
         let welcome = relay
             .receive(Instant::now() + io_timeout)
@@ -63,14 +65,29 @@ impl Relay {
         let ServerNetMessage::Welcome {
             client_id,
             protocol_version,
-            ..
+            server_version,
         } = welcome.message
         else {
             return Err(NetError::Protocol("expected relay welcome"));
         };
         if protocol_version.as_deref() != Some(LOCKSTEP_PROTOCOL_VERSION) {
-            return Err(NetError::Protocol("relay protocol version mismatch"));
+            return Err(NetError::Rejected {
+                code: "protocol_mismatch".into(),
+                message: "relay protocol version mismatch".into(),
+            });
         }
+        // A direct peer is reached through a local WS bridge. Only the
+        // end-to-end welcome can advertise private team-message semantics.
+        relay.field_revision = match server_version.strip_prefix(LOCKSTEP_PROTOCOL_VERSION) {
+            Some("+field1") => 1,
+            Some("+field2") => 2,
+            Some("+field3") => 3,
+            Some("+field4") => 4,
+            Some("+field5") => 5,
+            Some("+field6") => 6,
+            Some("+field7") => 7,
+            _ => 0,
+        };
         // Ordered, per-connection opt-in. Old servers and proxies which strip
         // the offer keep the legacy format in both directions.
         if response
@@ -239,9 +256,27 @@ mod tests {
         };
         let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("ws://{}", server.local_addr().unwrap());
-        for version in 0..=2 {
+        // The end-to-end field revision and the proxy's transport offer
+        // are independent. A future revision must still fail closed.
+        for (version, field, expected_revision) in [
+            (0, 0, 0),
+            (0, 7, 7),
+            (1, 1, 1),
+            (2, 0, 0),
+            (2, 2, 2),
+            (2, 3, 3),
+            (2, 4, 4),
+            (2, 5, 5),
+            (2, 6, 6),
+            (2, 7, 7),
+            (2, 8, 0),
+        ] {
             let peer = async {
                 let (stream, _) = server.accept().await.unwrap();
+                #[allow(
+                    clippy::result_large_err,
+                    reason = "Tungstenite's upgrade callback requires its concrete HTTP error response"
+                )]
                 let mut socket = accept_hdr_async(stream, |_: &Request, mut response: Response| {
                     if version > 0 {
                         response
@@ -257,7 +292,12 @@ mod tests {
                 })
                 .await
                 .unwrap();
-                let welcome = serde_json::json!({"type":"welcome","clientId":"p","serverVersion":"3","protocolVersion":LOCKSTEP_PROTOCOL_VERSION});
+                let server_version = if field > 0 {
+                    format!("{LOCKSTEP_PROTOCOL_VERSION}+field{field}")
+                } else {
+                    LOCKSTEP_PROTOCOL_VERSION.to_owned()
+                };
+                let welcome = serde_json::json!({"type":"welcome","clientId":"p","serverVersion":server_version,"protocolVersion":LOCKSTEP_PROTOCOL_VERSION});
                 socket
                     .send(Message::text(welcome.to_string()))
                     .await
@@ -273,6 +313,8 @@ mod tests {
             let client = async {
                 let limit = Duration::from_secs(2);
                 let (mut relay, _) = Relay::open(&endpoint, limit, limit).await.unwrap();
+                // The newest transport may still lead to an older game relay.
+                assert_eq!(relay.field_revision, expected_revision);
                 relay
                     .send(&ClientNetMessage::TurnCommands {
                         turn: 2,

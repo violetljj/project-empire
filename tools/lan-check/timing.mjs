@@ -2,23 +2,27 @@
 // room. Never put the invitation in an argument, in the result or in a log.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { randomUUID } from 'node:crypto';
+import { provenance, saveReport } from './evidence.mjs';
 import { queueJob } from '../job-lock/run.mjs';
 import { inheritedLease, requireLease } from '../job-lock/queue.mjs';
 import { summarize } from './metrics.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const exe = resolve(root, 'target/debug/examples/lan-latency.exe');
 const { values: flags, positionals } = parseArgs({ allowPositionals: true, options: {
-  built: { type: 'boolean' }, help: { type: 'boolean' },
+  built: { type: 'boolean' }, help: { type: 'boolean' }, 'audit-worlds': { type: 'boolean' },
+  'probe-bin': { type: 'string' },
   warm: { type: 'string' }, duration: { type: 'string' }, delay: { type: 'string' },
 } });
+// Prefer an explicitly pinned example when other builds share the target directory.
+const pinned = flags['probe-bin'];
+const exe = pinned === undefined ? resolve(root, 'target/debug/examples/lan-latency.exe') : resolve(pinned);
 const mode = positionals[0] ?? 'direct';
+const audit = !!flags['audit-worlds'];
 const online = ['public-direct', 'public-relay'].includes(mode);
 const direct = ['direct', 'cut', 'nat', 'mapped', 'public-direct'].includes(mode);
 const ms = Number(flags.duration ?? (online ? 42000 : mode === 'cut' ? 23000 : 16000));
@@ -62,6 +66,7 @@ async function measure(host, guest, fallback, cut) {
   const child = spawn(exe, [], { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
     timeout: warm + ms + 60000, env: {
       ...process.env, TIMING_A: host, TIMING_B: guest, TIMING_FALLBACK: fallback ?? '',
+      EMPIRE_LAN_AUDIT: audit ? '1' : '0',
       TIMING_MODE: direct ? 'direct' : online ? 'relay' : mode, TIMING_WARM_MS: String(warm),
       TIMING_DURATION_MS: String(ms),
     },
@@ -80,6 +85,9 @@ async function measure(host, guest, fallback, cut) {
     const [code] = await done;
     if (code !== 0) throw Error('对战探针未通过，不能把未完成的样本报为成功。');
     const summary = summarize(raw);
+    if (summary.hashKind !== (audit ? 'world' : 'checkpoint') || !summary.finalWorldHashes) {
+      throw Error('该探针未提供所需的世界校验，请不带 --built 重新构建。');
+    }
     if (direct && summary.routeChanges?.[0]?.[1] !== 'direct') throw Error('未走直连');
     if (mode === 'cut' && summary.guestRoute !== 'relay') throw Error('未完成回退');
     if (mode !== 'cut' && (summary.guest.disconnects || summary.host.disconnects)) throw Error('测量时发生断线');
@@ -89,6 +97,11 @@ async function measure(host, guest, fallback, cut) {
 
 async function run() {
   await requireLease();
+  const settings = {
+    template: 'blackwood_pass', seed: 1000, mapSize: 112, mode, warmMs: warm,
+    durationMs: ms, auditWorlds: audit, ...(mode === 'nat' ? { oneWayMs: delay } : {}),
+  };
+  const origin = await provenance(exe, settings);
   const cleanup = [];
   let result;
   try {
@@ -121,29 +134,32 @@ async function run() {
     }
     if (failures.length) throw Error('连接助手未正常清理');
   }
-  const folder = resolve(root, 'tmp/lan-latency');
-  mkdirSync(folder, { recursive: true });
-  const file = resolve(folder, mode + '-' + randomUUID() + '.json');
-  writeFileSync(file, JSON.stringify(result, null, 2), { flag: 'wx' });
-  console.log('Verified', result.summary.turns, 'turns; guest', JSON.stringify(result.summary.guest));
-  console.log(file);
+  console.log('Verified', result.summary.turns, 'turns;', result.summary.hashKind, 'hashes; guest',
+    JSON.stringify(result.summary.guest));
+  await saveReport('lan-latency', mode, { ...origin, settings, ...result });
 }
 
 async function main() {
   const usage = 'node tools/lan-check/timing.mjs [local|direct|cut|nat|jitter|mapped|public-direct|public-relay] ' +
-    '[--duration ms] [--warm ms] [--delay oneWayMs] [--built]\npublic-* 短暂开启 localhost.run；nat 本机模拟两个映射；mapped 强制 Cloudflare STUN 映射回流。';
+    '[--duration ms] [--warm ms] [--delay oneWayMs] [--audit-worlds] [--built | --probe-bin <lan-latency.exe>]\n' +
+    '--built 使用现有编译结果；--probe-bin 指定另存的延迟探针，两者均不重新编译。\n' +
+    '默认记录周期检查点，--audit-worlds 额外计算每一回合的世界校验，会增加开销。\n' +
+    'public-* 短暂开启 localhost.run；nat 本机模拟两个映射；mapped 强制 Cloudflare STUN 映射回流。';
   if (flags.help) return console.log(usage);
   if (positionals.length > 1 || !['local', 'jitter', 'nat', 'cut'].includes(mode) && !direct && !online
       || ![warm, ms, delay].every(Number.isSafeInteger) || warm < 0 || warm > 30000
       || ms < (mode === 'cut' ? 16000 : 6000) || ms > 180000 || delay < 0 || delay > 500) throw Error(usage);
+  if (pinned !== undefined && (flags.built || !statSync(exe, { throwIfNoEntry: false })?.isFile())) {
+    throw Error('请单独用 --probe-bin 指定已构建的 lan-latency 探针文件。');
+  }
   if (inheritedLease()) return run();
-  if (!flags.built) {
+  if (!flags.built && pinned === undefined) {
     const build = await queueJob('lan-timing:build', ['cargo', 'build', '--locked', '-p', 'empire-host',
       '--example', 'lan-latency', '--jobs', '8'], { cwd: root, resource: 'compile' });
     if (build) throw Error('延迟探针编译失败');
   }
   if (!existsSync(exe)) throw Error('请先构建 lan-latency');
   process.exitCode = await queueJob('lan-timing:' + mode, [process.execPath, ...process.argv.slice(1)],
-    { cwd: root, resource: 'sim', threads: 4 });
+    { cwd: root, resource: 'sim', threads: 2 });
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1; });

@@ -9,7 +9,7 @@ function stats(samples) {
     n, min: sorted[0],
     median: (sorted[Math.floor((n - 1) / 2)] + sorted[Math.floor(n / 2)]) / 2,
     mean: Number((sorted.reduce((sum, x) => sum + x, 0) / n).toFixed(1)),
-    p95: sorted[Math.ceil(n * 0.95) - 1], max: sorted[n - 1],
+    p95: sorted[Math.ceil(n * 0.95) - 1], p99: sorted[Math.ceil(n * 0.99) - 1], max: sorted[n - 1],
   };
 }
 
@@ -46,10 +46,12 @@ function seatMetrics(rows, seat, result) {
   const tailMs = Math.max(0, warm + intervalMs - times.at(-1));
   return {
     lastRTTChangesMs: rtt, heartbeatRTTms: stats(rtt), ackMs: stats(delays),
+    ackAbove500ms: delays.filter(ms => ms > 500).length,
+    ackAbove1000ms: delays.filter(ms => ms > 1000).length,
     wallMs, gameMs, speed: Number((gameMs / wallMs).toFixed(3)), gapMs: stats(gaps),
     above500ms: gaps.filter(gap => gap > 500).length,
     above1000ms: gaps.filter(gap => gap > 1000).length,
-    ticks: [ticks[0], ticks.at(-1)], headMs, tailMs,
+    ticks: [ticks[0], ticks.at(-1)], headMs, tailMs, longestGapMs: Math.max(headMs, tailMs, ...gaps),
     sent: submissions, acknowledged: delays.length, unacknowledged: pending.size,
     committed: committed?.[seat] ?? null, disconnects: result.disconnects?.[seat] ?? 0,
   };
@@ -61,11 +63,31 @@ export function summarize(raw, pingSamples = []) {
     throw Error('联机测量未完整结束');
   }
   const options = JSON.parse(raw[0].slice(6));
-  const result = { ...JSON.parse(raw.at(-1).slice(4)), ...options };
+  const result = { hashKind: 'checkpoint', ...JSON.parse(raw.at(-1).slice(4)), ...options };
   const { warmMs, intervalMs, turns, hash } = result;
   if (!Number.isSafeInteger(warmMs) || warmMs < 0 || !Number.isSafeInteger(intervalMs) || intervalMs <= 0
     || !Number.isSafeInteger(turns) || turns <= 0 || !Number.isSafeInteger(hash)) {
     throw Error('缺少测量窗口或共同回合校验');
+  }
+  if (!['world', 'checkpoint'].includes(result.hashKind)) throw Error('无法识别回合校验类型');
+  const { finalWorldHashes: worlds, finalTicks: ticks } = result;
+  if (worlds !== undefined || ticks !== undefined || result.hashKind === 'world') {
+    if ([ticks, worlds].some(pair => !Array.isArray(pair) || pair.length !== 2 ||
+      pair.some(n => !Number.isInteger(n) || n < 0 || n > 0xffffffff))) {
+      throw Error('缺少同版双端截止世界校验');
+    }
+    // The exports are sequential, so the faster peer may have stepped on.
+    // The shorter tape must still end on the last jointly verified turn.
+    const earlier = ticks[0] <= ticks[1] ? 0 : 1;
+    const simultaneous = ticks[0] === ticks[1];
+    if ((simultaneous && worlds[0] !== worlds[1]) ||
+        (result.hashKind === 'world' && worlds[earlier] !== hash)) {
+      throw Error('同一时刻世界校验不一致');
+    }
+    result.commonTick = ticks[earlier];
+    // A historical checkpoint alone is not evidence of either world's state
+    // at that tick. A pair of simultaneous full exports is sufficient.
+    result.commonWorldHash = result.hashKind === 'world' || simultaneous ? worlds[earlier] : null;
   }
   let lastMs = 0;
   const rows = raw.slice(1, -1).map(line => {

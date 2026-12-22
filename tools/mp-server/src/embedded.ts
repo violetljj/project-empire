@@ -38,22 +38,31 @@ function host() {
   const cancel = new AbortController();
   let discovery: Awaited<ReturnType<typeof advertise>>;
   let step = 'relay';
+  let closing = false;
 
   function send(message: object) {
     if (!cancel.signal.aborted) process.stdout.write(JSON.stringify(message) + '\n');
   }
 
-  function shutdown(failed = false) {
-    if (cancel.signal.aborted) return;
+  function shutdown(failed = false, ownerLeft = false) {
+    if (closing) return;
+    closing = true;
     if (failed) {
       send({ error: step });
       process.exitCode = 1;
     }
-    cancel.abort();
     discovery?.close();
     process.stdin.destroy();
-    direct?.close();
-    void server.close().finally(releaseRtc);
+    const closed = server.close(ownerLeft);
+    // Let the notice leave the direct channel / public tunnel before
+    // stopping its carrier. A crash or tunnel failure has no such notice.
+    function stop() {
+      cancel.abort();
+      direct?.close();
+      void closed.finally(releaseRtc);
+    }
+    if (ownerLeft && (quick || direct)) setTimeout(stop, 200);
+    else stop();
   }
 
   function lostTunnel() {
@@ -83,7 +92,11 @@ function host() {
     send({ port, ownerPath, discoverable: !!discovery, addresses, label, guestKey, ssh });
   }
 
-  process.stdin.on('end', () => shutdown()).on('error', () => shutdown()).resume();
+  // The private parent pipe is the sole authority for a voluntary shutdown.
+  // EOF alone includes crashes: never claim that a lost link was intentional.
+  let exit = '';
+  process.stdin.setEncoding('utf8').on('data', text => { exit = (exit + text).slice(0, 16); })
+    .on('end', () => shutdown(false, exit.trim() === 'owner-left')).on('error', () => shutdown()).resume();
   process.stdout.on('error', () => shutdown());
   process.once('SIGINT', () => shutdown());
   process.once('SIGTERM', () => shutdown());

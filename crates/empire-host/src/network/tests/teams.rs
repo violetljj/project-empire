@@ -1,8 +1,40 @@
 //! Two distinct players, two allied armies and two AI opponents. The same
 //! steps work in-process or with one test executable on each of two machines.
 
+mod field;
+
 use super::*;
 use empire_contracts::generated::{DiplomaticStance, MatchPauseReason, ReplayPlayerAiDifficulty};
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+#[test]
+fn legacy_tapes_do_not_claim_world_hashes() -> Result<(), Box<dyn std::error::Error>> {
+    let (host, _) = crate::scenarios::spawn(
+        "market_street",
+        TEST_REGISTRY,
+        crate::SimSpeed::Normal,
+        true,
+    )?;
+    let replay = host
+        .request_replay()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(3))?;
+    let mut raw = serde_json::to_value(&replay)?;
+    raw["turnHashes"] = json!([42, 42, 42]);
+    raw["lockstepTurns"] = json!([]);
+    let mut legacy: LanReplay = serde_json::from_value(raw)?;
+    assert_eq!(legacy.hash_kind, LanHashKind::Checkpoint);
+    assert_eq!(legacy.final_world_hash, None);
+    legacy.hash_kind = LanHashKind::World;
+    legacy.turn_hashes = vec![12, 23, 34];
+    legacy.final_world_hash = Some(34);
+    let packed = serde_json::to_value(legacy)?;
+    assert_eq!(packed["hashKind"], "world");
+    let current: LanReplay = serde_json::from_value(packed)?;
+    assert_eq!(current.final_world_hash, Some(34));
+    assert_eq!(current.hash_kind, LanHashKind::World);
+    Ok(())
+}
 
 fn create(endpoint: &str) -> io::Result<LanLobby> {
     let mut room = LanLobby::connect(endpoint.into(), TEST_REGISTRY)?;
@@ -110,9 +142,38 @@ fn audit(player: &Commander) -> LanReplay {
     );
     assert_eq!(recording.orders_by_client().len(), 2);
     assert_eq!(recording.lockstep_turns[29].start_tick, 87);
+    // A matching seed and world hash alone can come from *different* rooms.
+    // Correlate both random participant IDs without exporting them or a code,
+    // and compare the actual ordered inputs through the same checkpoint.
+    let mut session = DefaultHasher::new();
+    for id in recording.orders_by_client().keys() {
+        id.hash(&mut session);
+    }
+    let checkpoint = &recording.lockstep_turns[..30];
+    let mut orders = DefaultHasher::new();
+    serde_json::to_vec(checkpoint).unwrap().hash(&mut orders);
+    let mut counts = [0; 2];
+    for entry in checkpoint.iter().flat_map(|turn| &turn.commands) {
+        if entry.client_id.is_some() {
+            counts[entry.command.player_id() as usize] += 1;
+        }
+    }
+    assert_eq!(counts, [1, 1]);
+    // The engine's first periodic checkpoint would be repeated throughout
+    // this opening. Require actual snapshots of the thirty turn boundaries.
+    let worlds = &recording.turn_hashes[..30];
+    assert!(worlds.iter().any(|&hash| hash != worlds[0]));
+    let world_list = worlds
+        .iter()
+        .map(|hash| format!("{hash:08x}"))
+        .collect::<Vec<_>>()
+        .join(",");
     println!(
-        "LAN 2v2 seed=1000 teams=0,0,1,1 seat={} tick=90 hash={:08x}",
-        actor.owner_id, recording.turn_hashes[29]
+        "LAN 2v2 seed=1000 teams=0,0,1,1 seat={} tick=90 hash={:08x} tag={:016x} orders={:016x} counts=1,1 worlds={world_list}",
+        actor.owner_id,
+        recording.turn_hashes[29],
+        session.finish(),
+        orders.finish()
     );
     recording
 }
@@ -190,5 +251,138 @@ fn two_vs_two() -> io::Result<()> {
             cut_and_reclaim(&a.peer, &b, &control)?;
         }
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires the loopback relay and cut-control socket"]
+fn duel_finishes_after_reclaim() -> io::Result<()> {
+    finish_after_reclaim(false)
+}
+
+#[test]
+#[ignore = "requires the loopback relay and cut-control socket"]
+fn primary_resigns_after_reclaim() -> io::Result<()> {
+    finish_after_reclaim(true)
+}
+
+fn finish_after_reclaim(resign: bool) -> io::Result<()> {
+    use crate::runner::MatchResult;
+    use empire_contracts::generated::{NetRoomPhase, SimCommandProposeTermsKind};
+
+    let endpoint = env_value("EMPIRE_257_RELAY", "ws://127.0.0.1:8787/");
+    let proxy = env::var("EMPIRE_257_CUT_PROXY").unwrap();
+    let control = env::var("EMPIRE_257_CUT_CONTROL").unwrap();
+    let mut room = LanLobby::connect(endpoint, TEST_REGISTRY)?;
+    let config = serde_json::from_value(json!({
+        "templateId": "blackwood_pass", "mapSize": 88, "seed": 1000,
+        "diplomacyLocked": false, "adaptiveSync": false, "turnTicks": 3,
+    }))?;
+    room.create("A".into(), 2, 0, config)?;
+    lobby_event(&mut room, false);
+    let mut guest = join(&proxy, room.status().unwrap().room.room_code)?;
+    start(&mut room, false)?;
+    lobby_event(&mut room, true);
+    lobby_event(&mut guest, true);
+    let (a, map) = room.launch()?;
+    let (peer, _) = guest.launch()?;
+    let scout = map
+        .initial_entities
+        .iter()
+        .find(|e| e.owner_id == 1 && e.def_id == "scout_cavalry")
+        .unwrap();
+    let b = Commander {
+        peer,
+        unit: scout.id,
+        x: scout.position[0],
+    };
+    wait(Duration::from_secs(8), || {
+        b.peer.sample_view().current.tick >= 6
+    });
+    cut_and_reclaim(&a, &b, &control)?;
+    if resign {
+        let status = b.peer.lan_status().unwrap();
+        assert_ne!(status.you, status.room.host_client_id);
+        assert_eq!(live(&b.peer)["canResign"], true);
+        a.set_paused(true).unwrap();
+        wait(Duration::from_secs(4), || {
+            b.peer.sample_view().current.paused
+        });
+        assert!(crate::hud::apply_menu_action(
+            crate::hud::MenuAction::Surrender,
+            &b.peer
+        ));
+        wait(Duration::from_secs(3), || {
+            live(&b.peer)["delivery"]["pending"] == 1
+        });
+        assert!(a.sample_view().current.paused && b.peer.sample_view().current.paused);
+        a.set_paused(false).unwrap();
+    } else {
+        b.peer
+            .submit(SimCommand::ProposeTerms {
+                player_id: 1,
+                queued: None,
+                target_player_id: 0,
+                subject_id: 1,
+                kind: SimCommandProposeTermsKind::Surrender,
+            })
+            .unwrap();
+        let offer = || {
+            a.sample_view()
+                .current
+                .player_view
+                .as_ref()
+                .and_then(|view| view.incoming_offers.first().map(|terms| terms.id))
+        };
+        wait(Duration::from_secs(8), || offer().is_some());
+        a.submit(SimCommand::RespondTerms {
+            player_id: 0,
+            queued: None,
+            offer_id: offer().unwrap(),
+            accept: true,
+        })
+        .unwrap();
+    }
+    wait(Duration::from_secs(10), || {
+        [&a, &b.peer].iter().all(|host| {
+            host.lan_status().unwrap().room.phase == NetRoomPhase::Ended
+                && host.sample_view().current.outcome.is_some()
+        })
+    });
+    let (winner, loser) = (a.sample_view().current, b.peer.sample_view().current);
+    assert_eq!(
+        winner.outcome.as_ref().unwrap().result,
+        MatchResult::Victory
+    );
+    assert_eq!(loser.outcome.as_ref().unwrap().result, MatchResult::Defeat);
+    assert_eq!(winner.tick, loser.tick);
+    assert_eq!(winner.state_hash, loser.state_hash);
+    let (left, right) = (tape(&a), tape(&b.peer));
+    let turns = compare(&left, &right);
+    assert_eq!(left.lockstep_turns.len(), right.lockstep_turns.len());
+    assert_eq!(left.final_world_hash, right.final_world_hash);
+    let orders = if resign { 2 } else { 3 };
+    assert_eq!(left.orders_by_client().len(), if resign { 1 } else { 2 });
+    assert_eq!(
+        left.lockstep_turns
+            .iter()
+            .flat_map(|t| &t.commands)
+            .filter(|c| matches!(c.command, SimCommand::Resign { player_id: 1, .. }))
+            .count(),
+        usize::from(resign)
+    );
+    assert_eq!(
+        left.lockstep_turns
+            .iter()
+            .map(|t| t.commands.len())
+            .sum::<usize>(),
+        orders
+    );
+    println!(
+        "NETWORK PASS duel after reclaim resign={resign} tick={} world={:08x} checkpoint={:08x} orders={orders} turns={turns} victory and defeat",
+        winner.tick,
+        left.final_world_hash.unwrap(),
+        winner.state_hash
+    );
     Ok(())
 }
