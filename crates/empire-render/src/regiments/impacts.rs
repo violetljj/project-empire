@@ -1,6 +1,7 @@
 //! The host has already censored the mailbox to the viewing seat. Recheck
 //! *current* fog every frame: a contact cannot outlive sight of its tile.
 mod steel;
+mod melee;
 use super::{Frame, facing_dir, on_ground};
 use crate::battlefield::{deck_height, water_surface};
 use crate::plumes::Plumes;
@@ -61,7 +62,7 @@ fn injury(old: &EntityView, now: &EntityView) -> Option<Weight> {
     }
     Some(if now.hp_permille == 0 {
         Weight::Fall
-    } else if old.hp_permille - now.hp_permille >= 88 {
+    } else if crate::feedback::impact::steel(old.hp_permille, now.hp_permille) {
         Weight::Blow
     } else {
         Weight::Footing
@@ -105,11 +106,13 @@ pub(super) struct Impacts {
     hits: Vec<Hit>,
     dust: Vec<Dust>,
     filings: steel::Filings,
+    contacts: melee::Contacts,
 }
 
 impl Impacts {
     pub(super) fn clear(&mut self) {
         self.hits.clear();
+        self.contacts.clear();
         self.dust.clear();
     }
 
@@ -135,13 +138,18 @@ impl Impacts {
         }
     }
 
-    fn record(&mut self, frame: &Frame, born: f32, p: Vec2, weight: Weight, across: Vec2) {
+    pub(super) fn push(&self, id: u32) -> Option<Vec2> {
+        self.contacts.push(id)
+    }
+
+    /// True for an in-view contact, including a merged or budgeted hit.
+    fn record(&mut self, frame: &Frame, born: f32, p: Vec2, weight: Weight, across: Vec2) -> bool {
         if !(-0.25..weight.life()).contains(&(frame.now - born)) || !frame.visible(p) {
-            return;
+            return false;
         }
         let mut at = on_ground(frame.field, p);
         if !frame.in_shot(at, 1.6) {
-            return;
+            return false;
         }
         let map = &frame.field.document;
         let water = water_surface(map, p.x, p.y).filter(|_| deck_height(map, p.x, p.y).is_none());
@@ -155,6 +163,7 @@ impl Impacts {
             across,
             wet: water.is_some(),
         });
+        true
     }
 
     fn expire(&mut self, now: f32, seen: impl Fn(Vec3) -> bool) {
@@ -163,6 +172,7 @@ impl Impacts {
 
     pub(super) fn advance(&mut self, frame: &Frame, reports: &[TickEvents], previous: Option<&WorldView>) {
         self.dust.clear();
+        self.contacts.clear();
         self.expire(frame.now, |p| frame.visible(p.xz()) && frame.in_shot(p, 1.6));
         for batch in reports {
             let born = batch.tick as f32 / SIM_TPS as f32;
@@ -186,7 +196,9 @@ impl Impacts {
                     }
                     _ => Vec2::new(0.8, -0.6),
                 };
-                self.record(frame, born, p, weight, across);
+                if self.record(frame, born, p, weight, across) && weight == Weight::Stop {
+                    trace!(target: "empire_client::render::spacing", tick = batch.tick, "visible interception");
+                }
             }
         }
         // Only a loss between consecutive observed samples releases steel.
@@ -194,6 +206,7 @@ impl Impacts {
         if let Some(prev) = previous
             && (1..=4).contains(&frame.view.tick.saturating_sub(prev.tick))
         {
+            self.contacts.observe(frame, prev);
             for unit in &frame.view.entities {
                 if unit.hp_permille >= 1000 || unit.build_permille.is_some() {
                     continue;
@@ -215,19 +228,16 @@ impl Impacts {
                     continue;
                 }
                 let p = Vec2::new(unit.x as f32, unit.y as f32) / 1000.;
-                self.record(
-                    frame,
-                    frame.now,
-                    p,
-                    weight,
-                    facing_dir(unit.facing_milli_deg).perp(),
-                );
+                let push = self.push(unit.id);
+                let edge = push.map_or(p, |d| p - d * (unit.radius_milli as f32 * 0.00068));
+                let across = push.unwrap_or_else(|| facing_dir(unit.facing_milli_deg)).perp();
+                self.record(frame, frame.now, edge, weight, across);
             }
         }
         for hit in &self.hits {
             let age = frame.now - hit.born;
             if age >= 0. {
-                hit.paint(frame, age, &mut self.filings, &mut self.dust);
+                hit.paint(frame, age, hit.emphasis(&self.hits), &mut self.filings, &mut self.dust);
             }
         }
     }
@@ -258,18 +268,45 @@ pub(super) fn submit(
 }
 
 impl Hit {
+    /// The same wound is a focal point in a duel, a short glint in a volley.
+    /// Keep a local pocket of air around each impact so a falling first rank
+    /// doesn't become a solid curtain of orange. At most BUDGET² comparisons.
+    fn emphasis(&self, nearby: &[Hit]) -> f32 {
+        if self.weight >= Weight::Charge {
+            return 1.;
+        }
+        let neighbors: f32 = nearby.iter().filter(|h| !std::ptr::eq(self, *h)).map(|h| {
+            let interval = (h.born - self.born).abs();
+            let distance = h.at.distance_squared(self.at);
+            (1. - interval / 0.24).max(0.) * (1. - distance / 7.56).max(0.)
+        }).sum();
+        (1. + 0.39 * neighbors).recip().max(0.46)
+    }
+
     /// Rolling shoulders break away at boot height. The core hangs in the lee
     /// for a beat, rather than all the dust growing and disappearing in lockstep.
-    fn paint(&self, frame: &Frame, age: f32, filings: &mut steel::Filings, dust: &mut Vec<Dust>) {
-        let power = self.weight.strength();
+    fn paint(&self, frame: &Frame, age: f32, emphasis: f32, filings: &mut steel::Filings, dust: &mut Vec<Dust>) {
+        let power = self.weight.strength() * emphasis.sqrt();
         let side = Vec3::new(self.across.x, 0., self.across.y);
-        filings.cut(frame, self, age);
+        // A graze already catches light once in feedback::impact. In comfort
+        // mode where those fragments are suppressed, keep the muted stroke.
+        if self.weight != Weight::Footing || frame.reduced {
+            filings.cut(frame, self, age, emphasis);
+        }
         let t = age / self.weight.life();
         let base = self.at;
         let on_stone = deck_height(&frame.field.document, base.x, base.z).is_some();
         let toe = Vec3::new(0.33, 0., 0.12) * t;
         let energy = (1. - (1. - t).powi(3)) * power;
-        let count = if power > 0.65 { 7 } else { 4 };
+        let count = if frame.reduced || self.weight == Weight::Footing {
+            1
+        } else if self.weight == Weight::Blow {
+            3
+        } else if power > 0.65 {
+            7
+        } else {
+            4
+        };
         for i in 0..count {
             let n = i as f32;
             let (a, b) = (n * 2.4 + base.x * 5.7 + base.z * 0.37).sin_cos();
@@ -287,7 +324,7 @@ impl Hit {
             if on_stone && deck_height(&frame.field.document, at.x, at.z).is_none() {
                 continue;
             }
-            let fade = (1. - t).powf(1.32) * power * (0.18 + (7. * t).min(1.));
+            let fade = (1. - t).powf(1.32) * power * (0.18 + (7. * t).min(1.)) * emphasis;
             let width = (0.26 + 0.61 * t.sqrt()) * (0.49 + 0.70 * power) * (1. + 0.34 * b);
             let tint = if self.wet {
                 [0.56, 0.75, 0.83, 0.84 * fade]
@@ -341,6 +378,17 @@ mod tests {
             across: Vec2::Y,
             wet: false,
         }
+    }
+
+    #[test]
+    fn mass_casualties_leave_air_over_the_front_without_hiding_a_braced_stop() {
+        let row = [hit(0., Weight::Fall), hit(1., Weight::Fall), hit(2., Weight::Stop)];
+        assert_eq!(row[0].emphasis(&row[..1]), 1.);
+        assert!(row[1].emphasis(&row) < 0.65);
+        assert!(row[0].emphasis(&row) > row[1].emphasis(&row));
+        assert_eq!(row[2].emphasis(&row), 1.);
+        assert_eq!(hit(6., Weight::Blow).emphasis(&row), 1.);
+        assert_eq!(Hit { born: 3.3, ..hit(1., Weight::Blow) }.emphasis(&row), 1.);
     }
 
     #[test]

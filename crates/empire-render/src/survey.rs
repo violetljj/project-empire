@@ -34,6 +34,7 @@ pub(crate) struct Notes {
 
 mod cartway;
 mod lettering;
+mod ribbon;
 
 #[derive(Component)]
 struct Ribbon;
@@ -377,12 +378,18 @@ fn present(
     }
     let gap = project(at - height).map_or(32., |p| (p.y - pos.y).abs()) + 15.;
     let inset = last.half_width.min(size.x * 0.5);
-    let x = pos.x.clamp(inset, size.x - inset);
-    let y = if pos.y - gap < 95. {
-        pos.y + gap + 32.
-    } else {
-        pos.y - gap
-    };
+    let side =
+        project(at + Vec2::new(height.x, -height.y)).map_or(gap, |p| (p.x - pos.x).abs() + 6.);
+    let centres = sites
+        .iter()
+        .take(sites.len().saturating_sub(1))
+        .filter_map(|s| {
+            let p = s.site.tile;
+            let a = Vec2::new(p.x as f32, p.y as f32) + height;
+            let z = deck_height(doc, a.x, a.y).unwrap_or_else(|| ground_height(doc, a.x, a.y));
+            camera.world_to_viewport(view, Vec3::new(a.x, z, a.y)).ok()
+        });
+    let Vec2 { x, y } = ribbon::anchor(pos, size, inset, Vec2::new(side, gap), centres);
     let (left, top) = (px(x.round()), px(y.min(size.y - 5.).round()));
     if node.display == Display::None || node.left != left || node.top != top {
         node.left = left;

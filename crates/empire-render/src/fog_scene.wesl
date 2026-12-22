@@ -140,7 +140,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let shadow = 1.0 - smoothstep(0.045, 0.098, edge);
         let wash = smoothstep(0.18, 0.62, grain) * 0.28;
         let dye = mix(ink.rgb, vec3<f32>(0.19, 0.16, 0.12), 0.12);
-        let crest = fog.map.w * smoothstep(0.076, 0.103, t);
+        // Only a live contest takes the gold edge. A last-sighted
+        // boundary carries the old dye but no continuous survey line.
+        let archived = fog.map.w > 1.5;
+        let crest = select(fog.map.w, 0.0, archived) * smoothstep(0.076, 0.103, t);
         let base = mix(dye, vec3<f32>(0.94, 0.53, 0.17), crest * 0.80);
         let line = mix(base, vec3<f32>(0.023, 0.025, 0.031), (1.0 - cut) * shadow * 0.85);
         // An inlaid kite, not a sequence of dots. Short runs and junctions
@@ -151,7 +154,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let gilt = mix(vec3<f32>(0.024, 0.028, 0.035), vec3<f32>(0.97, 0.77, 0.42), leaf);
         let pigment = mix(line, gilt, nib);
         let strength = max(mix(0.38 * shadow + wash, 0.62 + 0.36 * tooth, cut), crest * 0.58);
-        let alpha = ink.a * mix(strength, 1.0, nib) * charted * smoothstep(0.42, 0.86, field.r)
+        let dash = smoothstep(0.24, 0.35, abs(fract(7.0 * chain.x) - 0.5));
+        let confidence = select(1.0, 0.70 - 0.64 * dash, archived);
+        let alpha = ink.a * mix(strength, 1.0, nib) * charted * confidence * smoothstep(0.42, 0.86, field.r)
                   * mix(0.39, 1.0, seen) * shade.z;
         var band: FragmentOutput;
         band.color = main_pass_post_lighting_processing(pbr_input, vec4<f32>(pigment, alpha));

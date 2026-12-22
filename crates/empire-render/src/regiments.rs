@@ -12,23 +12,27 @@
 //!   ground spot of every selected unit are drawn, laid out by the simulation's own drawn-line plan
 //!   (`nav::formation::plan_drawn_line_spaced`; regiment spacing and mixed ranks may shift a slot a little).
 use std::collections::HashMap;
-use std::f32::consts::FRAC_PI_2;
+
 
 use bevy::camera::primitives::{Frustum, Sphere};
 use bevy::prelude::*;
-use empire_client_core::{BattlefieldMap, HostRuntime, InputPresentation, InputPresentationReady};
-use empire_contracts::generated::{DiplomaticStance, RegimentArchetype, RegimentState, RegimentView, SIM_TPS};
+use empire_client_core::{BattlefieldMap, HostRuntime, InputPresentationReady};
+use empire_contracts::generated::{RegimentArchetype, RegimentState, RegimentView, SIM_TPS};
 use empire_host::{runner::WorldView, runtime::TickEvents};
 
 use super::actors::ActorMark;
 use super::battlefield::{deck_height, ground_height};
 use super::marks::Marks;
+use super::marks::Relation;
 
+mod breach;
 mod fronts;
 mod hoofbeats;
 mod impacts;
 mod kinetics;
+mod preview;
 mod projectiles;
+mod rally;
 mod standards;
 mod underpass;
 
@@ -60,18 +64,67 @@ struct Cues {
     standards: HashMap<i32, standards::Order>,
     trails: hoofbeats::Trails,
     impacts: impacts::Impacts,
+    breaches: breach::Breaches,
     last: Option<(i32, bool, u32)>,
 }
 
 /// The host mailbox is a queue, not a broadcast. Drain once, before Update,
 /// preserving *all* reports for other readers in this presentation frame.
 #[derive(Resource, Default)]
-pub(crate) struct BattleReports(pub Vec<TickEvents>);
+pub(crate) struct BattleReports {
+    pub batches: Vec<TickEvents>,
+    // Pin exactly one public pair through Update/PostUpdate. Poses, the
+    // visibility mask, ruins and arrow trails must use the same load branch.
+    pub sample: Option<empire_host::view::ViewSample>,
+    generation: Option<u64>,
+    pub reloaded: bool,
+}
+
+impl BattleReports {
+    fn begin(&mut self, generation: Option<u64>) {
+        self.batches.clear();
+        self.reloaded = self.generation.is_some() && self.generation != generation;
+        self.generation = generation;
+    }
+}
+
+/// Successful reloads replace the actors even if the map, tick, player
+/// and entity IDs are identical. Do not recycle an earlier combat pose.
+pub(crate) fn map_or_load_changed(
+    field: Option<Res<empire_client_core::BattlefieldMap>>,
+    reports: Res<BattleReports>,
+) -> bool {
+    reports.reloaded || field.is_some_and(|f| f.is_changed())
+}
 
 fn read_reports(runtime: Option<Res<HostRuntime>>, mut reports: ResMut<BattleReports>) {
-    reports.0.clear();
-    if let Some(runtime) = runtime {
-        runtime.drain_events(&mut reports.0);
+    let Some(runtime) = runtime else {
+        reports.begin(None);
+        return;
+    };
+    let (generation, sample) = runtime.sample_with_generation();
+    reports.begin(Some(generation));
+    reports.sample = Some(sample);
+    runtime.drain_events(&mut reports.batches);
+    // A load between the snapshot and the event drain may already have
+    // switched queues. No stale event belongs to either rendered branch.
+    if runtime.load_generation() != generation {
+        reports.batches.clear();
+    }
+}
+
+fn release_sample(mut reports: ResMut<BattleReports>) {
+    // The producer recycles published WorldView buffers. Do not pin a
+    // retired one through presentation waits or while the window sleeps.
+    reports.sample = None;
+}
+
+#[test]
+fn loading_the_same_tick_resets_once_not_on_every_frame() {
+    let mut reports = BattleReports::default();
+    for (generation, reset) in [(0, false), (0, false), (1, true), (1, false), (2, true)] {
+        reports.begin(Some(generation));
+        assert_eq!(reports.reloaded, reset);
     }
 }
 
@@ -86,10 +139,11 @@ impl Plugin for RegimentsPlugin {
         app.init_resource::<Cues>()
             .init_resource::<BattleReports>()
             .add_systems(PreUpdate, read_reports)
+            .add_systems(Last, release_sample)
             .init_gizmo_group::<RegimentGizmos>()
             .init_gizmo_group::<PreviewGizmos>()
             .add_systems(Startup, configure)
-            .add_systems(Update, (draw_regiments, draw_preview).after(InputPresentationReady).after(super::feedback::sink_corpses))
+            .add_systems(Update, (draw_regiments, preview::draw).after(InputPresentationReady).after(super::feedback::sink_corpses))
             .add_systems(Update, (standards::carry, hoofbeats::draw, impacts::submit).after(draw_regiments));
     }
 }
@@ -113,7 +167,10 @@ struct Frame<'a> {
     field: &'a BattlefieldMap,
     view: &'a WorldView,
     camera: &'a Frustum,
+    eye: Vec3,
+    right: Vec3,
     now: f32,
+    reduced: bool,
 }
 
 impl Frame<'_> {
@@ -195,6 +252,7 @@ impl Cues {
         self.standards.clear();
         self.trails.clear();
         self.impacts.clear();
+        self.breaches = default();
         self.last = None;
     }
 }
@@ -229,29 +287,37 @@ impl Ranks {
     }
 }
 
+type BattleLens<'w, 's> =
+    Query<'w, 's, (&'static Frustum, &'static GlobalTransform), With<Camera3d>>;
+
 fn draw_regiments(
     runtime: Option<Res<HostRuntime>>,
     field: Option<Res<BattlefieldMap>>,
-    (marks, reports): (Res<Marks>, Res<BattleReports>),
+    (marks, reports, reduced): (Res<Marks>, Res<BattleReports>, Res<crate::ReducedEffects>),
     actors: Query<(&ActorMark, &Transform, Option<&super::battlefield::settlement::Plot>)>,
     mut cues: ResMut<Cues>,
     mut ranks: Local<Ranks>,
-    (mut gizmos, cameras): (Gizmos<RegimentGizmos>, Query<&Frustum, With<Camera3d>>),
+    (mut gizmos, mut warnings, cameras): (
+        Gizmos<RegimentGizmos>, Gizmos<PreviewGizmos>, BattleLens,
+    ),
 ) {
-    let (Some(runtime), Some(field), Ok(camera)) = (runtime, field, cameras.single()) else {
+    let (Some(runtime), Some(field), Ok((camera, pose)), Some(sample)) =
+        (runtime, field, cameras.single(), reports.sample.as_ref()) else {
         cues.forget();
         return;
     };
-    let sample = runtime.sample_view();
     let view = &sample.current;
     let Some(player) = view.player_view.as_deref() else {
         cues.forget();
         return;
     };
     let now = (sample.previous.tick as f32).lerp(view.tick as f32, sample.alpha) / SIM_TPS as f32;
-    let frame = Frame { field: &field, view, camera, now };
+    let frame = Frame {
+        field: &field, view, camera, now, reduced: reduced.0,
+        eye: *pose.back(), right: *pose.right(),
+    };
     let viewer = (player.player_id, view.observing, view.tick);
-    let reset = field.is_changed() || runtime.is_added() || cues.last.is_none_or(|(seat, watching, tick)| {
+    let reset = reports.reloaded || field.is_changed() || runtime.is_added() || cues.last.is_none_or(|(seat, watching, tick)| {
         seat != viewer.0 || watching != viewer.1 || view.tick < tick || view.tick - tick > SIM_TPS
     });
     if reset {
@@ -262,11 +328,12 @@ fn draw_regiments(
     if !view.projectiles.is_empty() {
         projectiles::draw(&mut gizmos, &field, view, sample.alpha, camera);
     }
-    let Cues { companies, standards, trails, impacts, .. } = &mut *cues;
+    let Cues { companies, standards, trails, impacts, breaches, .. } = &mut *cues;
     standards.clear();
     if !reset {
         let previous = new_tick.then_some(sample.previous.as_ref());
-        impacts.advance(&frame, &reports.0, previous);
+        impacts.advance(&frame, &reports.batches, previous);
+        breaches.draw(&mut warnings, &frame, &reports.batches);
     }
     if player.regiments.is_empty() {
         companies.clear();
@@ -282,6 +349,7 @@ fn draw_regiments(
             ranks.streets.mark(transform);
         }
     }
+    let mut priority = rally::Priority::default();
     for regiment in &player.regiments {
         let old = companies.get(&regiment.id).map(|c| c.bearer);
         let centre = Vec2::new(regiment.center.x as f32, regiment.center.y as f32) / 1000.;
@@ -297,6 +365,12 @@ fn draw_regiments(
             }
         }
         let owner = view.entities[index].owner_id;
+        if owner == player.player_id && !view.observing && frame.in_shot(at.translation, 0.6)
+            && let Some(&cue) = view.withdrawal.get(&regiment.id)
+        {
+            let selected = regiment.members.iter().any(|&id| marks.selected.binary_search(&(id as u32)).is_ok());
+            priority.consider(regiment.id, at.translation.xz(), selected, cue);
+        }
         let cue = companies.entry(regiment.id).or_insert_with(|| Cue {
             signal: standards::Signal::new(regiment.state, now),
             trail: None,
@@ -309,23 +383,18 @@ fn draw_regiments(
             let forward = facing_dir(view.entities[index].facing_milli_deg);
             let raised = cue.signal.raise(regiment.state, forward, now);
             let rotation = ranks.streets.lower(at.translation.xz(), forward, raised, &mut cue.trail);
-            standards.insert(regiment.id, standards::order(regiment.archetype, seat.color_index, at, rotation));
+            standards.insert(regiment.id, standards::order(regiment.archetype, owner, seat.color_index, at, rotation));
         }
 
-        // A foreign owner is not necessarily hostile. Match the two-way stance in the diplomacy window.
-        let tint = if owner == player.player_id {
-            WARM
-        } else if player.other_players.iter().any(|seat| {
-            seat.player_id == owner && (seat.our_stance == DiplomaticStance::Enemy || seat.their_stance == DiplomaticStance::Enemy)
-        }) {
-            ENEMY
-        } else if player.allied_player_ids.contains(&owner) {
-            Color::srgb(0.47, 0.83, 0.76)
-        } else {
-            Color::srgb(0.90, 0.78, 0.55)
+        let tint = match Relation::of(view, owner) {
+            Relation::Own => WARM,
+            Relation::Hostile => ENEMY,
+            Relation::Allied => Color::srgb(0.47, 0.83, 0.76),
+            Relation::Neutral => Color::srgb(0.90, 0.78, 0.55),
         };
         draw_one(&mut gizmos, &frame, regiment, &ranks, &marks, at, tint);
     }
+    priority.draw(&mut warnings, &frame);
     companies.retain(|_, cue| std::mem::take(&mut cue.present));
     trails.finish_frame(now);
     trails.clip(&frame);
@@ -347,7 +416,8 @@ fn draw_one(
     }
     let selected = regiment.members.iter().any(|&id| marks.selected.binary_search(&(id as u32)).is_ok());
     let hovered = marks.hovered.is_some_and(|id| regiment.members.contains(&(id as i32)));
-    let notch = !matches!(regiment.state, RegimentState::Braced | RegimentState::Routing);
+    let notch = !matches!(regiment.state, RegimentState::Braced | RegimentState::Routing)
+        && !frame.view.withdrawal.contains_key(&regiment.id);
     // Overlapping company boxes read like a dashed route through the town.
     // In a mass selection retain the bracket only on the inspected company.
     let one = selected && marks.selected.len() <= regiment.members.len()
@@ -357,63 +427,6 @@ fn draw_one(
     }
     let strength = if selected || hovered { 0.92 } else { 0.67 };
     fronts::draw(gizmos, frame, regiment, ranks, &body, bearer, tint.with_alpha(strength));
-}
-
-/// Ground spots of a drawn formation line, as the simulation lays them out: one row along the line, more
-/// rows behind it at the same pitch, each row spread evenly between the line's ends.
-fn drawn_line_slots(start: Vec2, end: Vec2, count: usize, radius: f32) -> Vec<Vec2> {
-    let delta = end - start;
-    let length = delta.length();
-    if count == 0 || length < 1e-3 {
-        return Vec::new();
-    }
-    let behind = -Vec2::new(-delta.y, delta.x) / length;
-    let pitch = 1.0_f32.max(2.0 * radius + 0.3);
-    let columns = 1 + (length / pitch) as usize;
-    let rows = count.div_ceil(columns);
-    let mut slots = Vec::with_capacity(count);
-    for row in 0..rows {
-        let len = (row + 1) * count / rows - row * count / rows;
-        for i in 0..len {
-            let along = if len == 1 { 0.5 } else { i as f32 / (len - 1) as f32 };
-            slots.push(start + delta * along + behind * (pitch * row as f32));
-        }
-    }
-    slots
-}
-
-fn draw_preview(
-    presentation: Option<Res<InputPresentation>>,
-    field: Option<Res<BattlefieldMap>>,
-    actors: Query<&ActorMark>,
-    mut gizmos: Gizmos<PreviewGizmos>,
-) {
-    let (Some(input), Some(field)) = (presentation, field) else { return };
-    let Some((start, end)) = input.formation_line() else { return };
-    let selected = input.selected_ids();
-    let (mut count, mut radius) = (0, 0.0_f32);
-    for mark in &actors {
-        if mark.unit && selected.binary_search(&mark.id).is_ok() {
-            count += 1;
-            radius = radius.max(mark.radius);
-        }
-    }
-    let colour = WARM.with_alpha(0.85);
-    let steps = (start.distance(end) / 0.5).ceil().max(1.0) as usize;
-    gizmos.linestrip((0..=steps).map(|i| on_ground(&field, start.lerp(end, i as f32 / steps as f32))), colour);
-    // The facing arrow from the middle of the line.
-    let delta = end - start;
-    let forward = Vec2::new(-delta.y, delta.x).normalize_or_zero();
-    let mid = (start + end) * 0.5;
-    let tip = mid + forward * 1.1;
-    let side = Vec2::new(-forward.y, forward.x) * 0.3;
-    for from in [mid, tip - forward * 0.35 + side, tip - forward * 0.35 - side] {
-        gizmos.line(on_ground(&field, from), on_ground(&field, tip), colour);
-    }
-    let spot = Quat::from_rotation_x(FRAC_PI_2);
-    for slot in drawn_line_slots(start, end, count, radius) {
-        gizmos.circle(Isometry3d::new(on_ground(&field, slot), spot), radius.max(0.22), WARM.with_alpha(0.6)).resolution(12);
-    }
 }
 
 #[cfg(test)]
@@ -437,7 +450,7 @@ mod tests {
     #[test]
     fn drawn_line_rows_sit_behind_the_facing() {
         // A line drawn along +x faces +z (the simulation's left normal of the drag), so rows step to -z.
-        let slots = drawn_line_slots(Vec2::ZERO, Vec2::new(2.0, 0.0), 6, 0.3);
+        let slots = preview::drawn_line_slots(Vec2::ZERO, Vec2::new(2.0, 0.0), 6, 0.3);
         assert_eq!(slots.len(), 6);
         assert_eq!(slots[0], Vec2::ZERO);
         assert_eq!(slots[2], Vec2::new(2.0, 0.0));

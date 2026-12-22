@@ -91,6 +91,7 @@ pub(super) fn draw(
     mut commands: Commands,
     field: Option<Res<BattlefieldMap>>,
     cues: Res<Cues>,
+    reduced: Res<crate::ReducedEffects>,
     mut batch: Local<Plumes>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -99,7 +100,10 @@ pub(super) fn draw(
         for rider in cues.trails.riders.values() {
             for p in &rider.prints {
                 let t = (cues.trails.now - p.birth) / LIFE;
-                let power = if p.charge { 1. } else { 0.55 };
+                if reduced.0 && !p.charge {
+                    continue;
+                }
+                let power = if reduced.0 { 0.42 } else if p.charge { 1. } else { 0.55 };
                 let (x, z) = (p.at.x, p.at.z);
                 let deck = deck_height(&field.document, x, z);
                 if deck.is_none() && let Some(y) = water_surface(&field.document, x, z) {

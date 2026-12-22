@@ -2,8 +2,9 @@
 //! camera footprint and painted masks, but not on current illumination.
 //! Bake the entire visible heightfield (including ground under units).
 //! Replay only its intersection with this frame's depth at full resolution.
+use super::receipt::{Receipt, Verified};
 use super::{Cameras, Id, Surface, modified, surface};
-use crate::terrain::TerrainMaterial;
+use crate::{opening::Candidate, terrain::TerrainMaterial};
 use bevy::{
     core_pipeline::{Core3d, Core3dSystems, core_3d::Opaque3d},
     pbr::{
@@ -13,11 +14,12 @@ use bevy::{
     render::{
         Extract, ExtractSchedule, Render, RenderStartup, RenderSystems,
         render_phase::{
-            Draw, DrawError, DrawFunctions, RenderCommandState, TrackedRenderPass,
+            Draw, DrawError, DrawFunctions, PhaseItem, RenderCommandState, TrackedRenderPass,
             ViewBinnedRenderPhases,
         },
         render_resource::*,
         renderer::{RenderContext, RenderDevice, ViewQuery},
+        sync_world::MainEntity,
         view::ExtractedView,
     },
 };
@@ -30,9 +32,9 @@ pub(super) fn install(app: &mut SubApp) {
     if std::env::var("EMPIRE_GROUND_CACHE").as_deref() == Ok("0") {
         return;
     }
+    track_ground(app);
     app.init_resource::<Inputs>()
         .init_resource::<Ground>()
-        .add_systems(RenderStartup, wrap)
         .add_systems(ExtractSchedule, extract)
         .add_systems(Render, prepare.in_set(RenderSystems::PrepareBindGroups))
         .add_systems(
@@ -41,6 +43,15 @@ pub(super) fn install(app: &mut SubApp) {
                 .after(Core3dSystems::Prepass)
                 .before(Core3dSystems::MainPass),
         );
+}
+
+// The opening gate also needs the direct draw receipt on uncached cameras.
+// Register a single wrapper regardless of which plugin is installed first.
+pub(crate) fn track_ground(app: &mut SubApp) {
+    if !app.world().contains_resource::<Receipt<Opaque3d>>() {
+        app.init_resource::<Receipt<Opaque3d>>()
+            .add_systems(RenderStartup, wrap);
+    }
 }
 
 type Tile = (
@@ -150,7 +161,7 @@ fn prepare(
     functions: Res<DrawFunctions<Opaque3d>>,
     cache: Res<PipelineCache>,
     device: Res<RenderDevice>,
-    inputs: Res<Inputs>,
+    (inputs, opening): (Res<Inputs>, Option<Res<Candidate>>),
     mut state: ResMut<Ground>,
 ) {
     state.active = None;
@@ -210,6 +221,15 @@ fn prepare(
     if cache.get_render_pipeline(bake).is_none() || cache.get_render_pipeline(light).is_none() {
         return;
     }
+    // Queue the cache shaders in time, but keep the first actual terrain
+    // passes on the direct path. Its receipt cannot count a hidden cache pass.
+    if opening
+        .as_deref()
+        .and_then(Candidate::waiting_for)
+        .is_some()
+    {
+        return;
+    }
     state.key = Some(Key(
         entity,
         view.world_from_view,
@@ -229,6 +249,11 @@ fn prepare(
     if state.surface.as_ref().is_none_or(|s| s.size != size) {
         state.surface = Some(Surface::new(&device, &cache, size));
         state.valid.store(false, Relaxed);
+    }
+    // DrawMesh can legitimately skip while GPU preprocessing is still
+    // compiling. An empty draw is fine this frame, never as a cached bed.
+    if !state.valid.load(Relaxed) && cache.waiting_pipelines().next().is_some() {
+        return;
     }
     state.active = Some(entity);
     if state.valid.load(Relaxed) {
@@ -259,7 +284,7 @@ fn capture(
         return;
     };
     state.valid.store(
-        s.raster(world, &mut ctx, phase, entity, &state.baking),
+        s.raster(world, &mut ctx, phase, entity, &state.baking, 1),
         Relaxed,
     );
 }
@@ -272,22 +297,41 @@ type Views = (
 struct Paint {
     base: Box<dyn Draw<Opaque3d>>,
     views: RenderCommandState<Opaque3d, Views>,
+    checked: RenderCommandState<Opaque3d, Verified<DrawMaterial>>,
+    waiting: Option<MainEntity>,
 }
 
 fn wrap(world: &mut World) {
     let views = RenderCommandState::new(world);
+    let checked = RenderCommandState::new(world);
     let mut funcs = world.resource::<DrawFunctions<Opaque3d>>().write();
     let i = funcs.id::<DrawMaterial>().0 as usize;
     let base = funcs.draw_functions.remove(i);
-    funcs
-        .draw_functions
-        .insert(i, Box::new(Paint { base, views }));
+    funcs.draw_functions.insert(
+        i,
+        Box::new(Paint {
+            base,
+            views,
+            checked,
+            waiting: None,
+        }),
+    );
 }
 
 impl Draw<Opaque3d> for Paint {
     fn prepare(&mut self, world: &World) {
         self.base.prepare(world);
         self.views.prepare(world);
+        self.waiting = world
+            .get_resource::<Candidate>()
+            .and_then(Candidate::waiting_for);
+        if self.waiting.is_some()
+            || world
+                .get_resource::<Ground>()
+                .is_some_and(|g| g.baking.load(Relaxed))
+        {
+            self.checked.prepare(world);
+        }
     }
     fn draw<'w>(
         &mut self,
@@ -296,7 +340,12 @@ impl Draw<Opaque3d> for Paint {
         view: Entity,
         item: &Opaque3d,
     ) -> Result<(), DrawError> {
-        let g = world.resource::<Ground>();
+        if self.waiting == Some(item.main_entity()) {
+            return self.checked.draw(world, pass, view, item);
+        }
+        let Some(g) = world.get_resource::<Ground>() else {
+            return self.base.draw(world, pass, view, item);
+        };
         let id = item.batch_set_key.pipeline;
         let matches = g.active == Some(view) && g.key.as_ref().is_some_and(|k| k.5 == id);
         if g.baking.load(Relaxed) {
@@ -305,7 +354,7 @@ impl Draw<Opaque3d> for Paint {
             }
             let mut key = item.batch_set_key.clone();
             key.pipeline = g.pipelines[&id].0;
-            return self.base.draw(
+            return self.checked.draw(
                 world,
                 pass,
                 view,

@@ -1,13 +1,14 @@
 //! The same warm grid for every foundation. Open markets draw grids only
 //! on the two stalls; opposing, unjoined chevrons leave the road readable.
-use super::{ILLEGAL, PlacementGizmos, WARM, contact::Rim, edge, orders};
+use super::{ILLEGAL, PlacementGizmos, WARM, contact::Rim, edge, on_ground, orders};
 use bevy::prelude::*;
-use empire_client_core::{BattlefieldMap, HostRuntime, InputPresentation};
+use empire_client_core::{BattlefieldMap, InputPresentation};
+use empire_host::runner::WorldView;
 use empire_host::input::placement::{Arcade, Site};
 
 fn street(
     sites: &[(IVec2, IVec2, bool)],
-    runtime: Option<&HostRuntime>,
+    scene: Option<&WorldView>,
     input: Option<&InputPresentation>,
 ) -> Option<Arcade> {
     let &[(tile, size, _)] = sites else {
@@ -17,8 +18,7 @@ fn street(
         return None;
     }
     let id = input?.placement_def_id()?;
-    let sample = runtime?.sample_view();
-    let view = sample.current.player_view.as_ref()?;
+    let view = scene?.player_view.as_ref()?;
     Site::new(tile, size).arcade(&view.resolved_defs.get(id)?.footprint)
 }
 
@@ -26,11 +26,11 @@ pub(super) fn footprints(
     ink: &mut Gizmos<PlacementGizmos>,
     field: &BattlefieldMap,
     sites: &[(IVec2, IVec2, bool)],
-    runtime: Option<&HostRuntime>,
+    scene: Option<&WorldView>,
     input: Option<&InputPresentation>,
     rim: Rim,
 ) {
-    let arcade = street(sites, runtime, input);
+    let arcade = street(sites, scene, input);
     for &(tile, size, legal) in sites {
         let colour = if legal {
             WARM.with_alpha(0.85)
@@ -69,6 +69,21 @@ pub(super) fn footprints(
             // Colour alone is a poor warning against red roofs or dry earth.
             let centre = tile.as_vec2() + size.as_vec2() * 0.5;
             orders::blocked(ink, field, centre, rim);
+        } else if !legal {
+            // A wall stroke can contain legal cells and several blocked
+            // spans. Mark each failed cell, without overlapping full rings.
+            let point = tile.as_vec2() + size.as_vec2() * 0.5;
+            let centre = on_ground(field, point.x, point.y);
+            let near = Vec3::new(rim.near.x, 0., rim.near.y);
+            let right = Vec3::Y.cross(near);
+            let up = Vec3::Y * 0.8165 - near * 0.57735;
+            let half = (rim.width * 4.).clamp(0.14, 0.22);
+            for sign in [-1., 1.] {
+                let arm = (right + up * sign) * half;
+                let shadow = centre - up * rim.width;
+                ink.line(shadow - arm, shadow + arm, Color::srgb(0.045, 0.055, 0.07));
+                ink.line(centre - arm, centre + arm, WARM);
+            }
         }
     }
 }

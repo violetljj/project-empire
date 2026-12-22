@@ -37,19 +37,26 @@ impl Trail {
 
 pub(crate) fn road_dust(
     mut commands: Commands,
-    time: Res<Time>,
-    field: Option<Res<BattlefieldMap>>,
+    (time, playback, reduced): (Res<Time>, Res<crate::vat::Playback>, Res<crate::ReducedEffects>),
+    (field, reports): (Option<Res<BattlefieldMap>>, Res<crate::regiments::BattleReports>),
     mut carts: Query<&mut Cart, With<ActorMark>>,
     mut clouds: Local<Plumes>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let now = time.elapsed_secs();
+    let now = playback.elapsed(time.elapsed()).as_secs_f32();
+    let sight = reports.sample.as_ref().and_then(|s| s.current.player_view.as_deref());
+    let visible = |at: Vec3| sight.is_some_and(|v| v.is_visible(at.x.floor() as i32, at.z.floor() as i32));
     for mut cart in &mut carts {
         let trail = &mut cart.trail.points;
         while trail.front().is_some_and(|p| now - p.birth >= LIFE) {
             trail.pop_front();
         }
+        if reduced.0 || reports.reloaded {
+            trail.clear();
+            continue;
+        }
+        trail.retain(|p| visible(p.pos));
         for puff in trail.iter() {
             if field
                 .as_ref()
@@ -61,7 +68,9 @@ pub(crate) fn road_dust(
             let radius = 0.082 + age * 0.158;
             let drift = Vec3::new(0.087, 0.125 + puff.bias * 0.029, 0.058);
             let at = puff.pos + Vec3::Y * 0.057 + drift * age;
-            clouds.puff(at, radius, radius * 0.67, [0.425, 0.321, 0.197, 0.34 * (1. - age).powi(2)]);
+            if visible(at) {
+                clouds.puff(at, radius, radius * 0.67, [0.425, 0.321, 0.197, 0.34 * (1. - age).powi(2)]);
+            }
         }
     }
     clouds.submit(&mut commands, &mut meshes, &mut materials);

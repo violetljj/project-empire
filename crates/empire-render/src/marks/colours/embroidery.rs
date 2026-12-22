@@ -52,6 +52,36 @@ fn tower(p: Vec2) -> bool {
     }
 }
 
+fn livery(i: usize) -> Dye {
+    let seat = TEAM_COLOURS[i].to_srgba();
+    [seat.red, seat.green, seat.blue].map(|c| (c * 250.) as u8)
+}
+
+// The timer sits on the broad hoist. The entrant dyes only the two
+// streamers. On neutral ground neither player gets a tower or a seat there.
+fn raising(u: f32, v: f32, entrant: usize, control: Option<usize>) -> Dye {
+    let rim = v.min(1. - v).min(1.4 * u).min(1.4 * (1. - u));
+    let edge = if u > 0.38 { rim.min((v - 0.5).abs()).min((v - 0.6).abs()) } else { rim };
+    if edge < 0.018 {
+        return INK;
+    }
+    if edge < 0.047 {
+        return GOLD;
+    }
+    if u > 0.42 {
+        return livery(entrant);
+    }
+    if !(0.064..=0.37).contains(&u) {
+        return INK;
+    }
+    let x = (u - 0.215).abs();
+    let y = (v - 0.5).abs();
+    if y < 0.34 && x < 0.127 && (y > 0.24 || x < 0.45 * y + 0.03) {
+        return if y > 0.298 || x > 0.40 * y + 0.012 { INK } else { CREAM };
+    }
+    control.map(livery).unwrap_or([156, 92, 32])
+}
+
 fn stitch(silk: Silk, u: f32, v: f32) -> Dye {
     let p = Vec2::new((u - 0.377) * 1.39, v - 0.50);
     let hem = v.min(1. - v).min(u * 1.4).min((1. - u) * 1.4);
@@ -67,6 +97,7 @@ fn stitch(silk: Silk, u: f32, v: f32) -> Dye {
         return if u < 0.068 || u > 0.94 { dark } else { GOLD };
     }
     match silk {
+        Silk::Raising { entrant, control } => raising(u, v, entrant, control),
         Silk::CrossedSwords => {
             if let Some(thread) = sword(p, 1.).or_else(|| sword(p, -1.)) {
                 return thread;
@@ -84,8 +115,19 @@ fn stitch(silk: Silk, u: f32, v: f32) -> Dye {
                 [63, 60, 60]
             }
         }
+        Silk::Occupied { control, title, breach } => {
+            // One chevron is recognisable even for identical / desaturated
+            // dyes. Leave the tower and its broken-watch seam untouched.
+            let seam = u - 0.604 - 0.27 * p.y.abs();
+            if seam > 0.053 {
+                livery(title)
+            } else if seam >= 0. {
+                if (0.012..0.041).contains(&seam) { CREAM } else { INK }
+            } else {
+                stitch(if breach { Silk::BrokenWatch(control) } else { Silk::Castle(control) }, u, v)
+            }
+        }
         Silk::Castle(i) | Silk::BrokenWatch(i) => {
-            let seat = TEAM_COLOURS[i].to_srgba();
             let pale = matches!(i, 3 | 4 | 7);
             if let Silk::BrokenWatch(_) = silk {
                 // Amber, broken gate in the same livery: the watch has
@@ -101,7 +143,7 @@ fn stitch(silk: Silk, u: f32, v: f32) -> Dye {
             if tower(p) {
                 return if pale { INK } else { CREAM };
             }
-            [seat.red, seat.green, seat.blue].map(|c| (c * 250.) as u8)
+            livery(i)
         }
         Silk::Rally => {
             let x = u + (v - 0.5).abs() * 0.34;
@@ -151,5 +193,35 @@ fn a_broken_watch_keeps_its_seat_and_changes_its_charge() {
         assert_eq!(stitch(broken, 0.13, 0.50), stitch(held, 0.13, 0.50));
         assert_ne!(stitch(broken, 0.377, 0.50), stitch(held, 0.377, 0.50));
         assert_ne!(stitch(broken, 0.82, 0.50), stitch(held, 0.82, 0.50));
+    }
+}
+
+#[test]
+fn an_entrant_colours_neither_the_tower_nor_the_controller() {
+    for entrant in 0..TEAM_COLOURS.len() {
+        let holder = (entrant + 1) % TEAM_COLOURS.len();
+        let neutral = Silk::Raising { entrant, control: None };
+        let transfer = Silk::Raising { entrant, control: Some(holder) };
+        assert_ne!(neutral.cut(), Silk::Castle(entrant).cut());
+        assert_eq!(stitch(neutral, 0.12, 0.5), [156, 92, 32]);
+        assert_eq!(stitch(transfer, 0.12, 0.5), stitch(Silk::Castle(holder), 0.12, 0.5));
+        for tip in [0.22, 0.81] {
+            assert_eq!(stitch(transfer, 0.75, tip), stitch(Silk::Castle(entrant), 0.12, 0.5));
+            assert_eq!(stitch(transfer, 0.75, tip), stitch(neutral, 0.75, tip));
+        }
+    }
+}
+
+#[test]
+fn occupation_keeps_the_title_in_the_fly_and_control_in_the_tower() {
+    for control in 0..TEAM_COLOURS.len() {
+        let title = (control + 1) % TEAM_COLOURS.len();
+        let held = Silk::Occupied { control, title, breach: false };
+        let broken = Silk::Occupied { control, title, breach: true };
+        assert_eq!(stitch(held, 0.13, 0.5), stitch(Silk::Castle(control), 0.13, 0.5));
+        assert_eq!(stitch(held, 0.8, 0.5), stitch(Silk::Castle(title), 0.8, 0.5));
+        assert_eq!(stitch(broken, 0.8, 0.5), stitch(held, 0.8, 0.5));
+        assert_ne!(stitch(held, 0.377, 0.5), stitch(broken, 0.377, 0.5));
+        assert_eq!(stitch(held, 0.63, 0.5), CREAM);
     }
 }

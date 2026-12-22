@@ -48,8 +48,13 @@ mod wind;
 
 pub struct RenderPlugin;
 
+/// Dial back bright accents and transient particles without hiding alerts.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReducedEffects(pub bool);
+
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<ReducedEffects>();
         app.add_plugins((vat::VatPlugin, tilt_shift::TiltShiftPlugin, look::LookPlugin, terrain::TerrainPlugin, lab::LabPlugin, building_atlas::BuildingAtlasPlugin, slice::SlicePlugin, battlefield::BattlefieldPlugin, actors::ActorsPlugin, fog::FogPlugin, fog_material::FogMaterialPlugin, marks::MarksPlugin, regiments::RegimentsPlugin, mips::MipsPlugin, diagnostics::DiagnosticsPlugin));
         app.add_plugins((wind::WindPlugin, regions::RegionsPlugin, estates::EstatesPlugin, wards::WardsPlugin, mechanic_marks::MechanicMarksPlugin, quality::QualityPlugin));
         app.add_plugins((architecture::ArchitecturePlugin, life::LifePlugin));

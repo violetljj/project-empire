@@ -108,7 +108,7 @@ fn blocks() -> Kit {
 
 // One swing and two heel strikes per cycle. Baskets lag the hip, a shoulder
 // load is stiffer. Ease across work / gait changes, even at a loop boundary.
-pub(super) fn balance(pose: &mut Transform, load: ResourceType, activity: DesktopEntityActivity, phase: f32, dt: f32) {
+pub(super) fn balance(pose: &mut Transform, load: ResourceType, activity: DesktopEntityActivity, phase: f32, dt: f32, response: crate::vat::Response) {
     let t = phase * TAU;
     let (sway, bounce, nod) = match activity {
         DesktopEntityActivity::Move => (0.022 * t.sin(), 0.013 - 0.016 * (2. * t).cos(), 0.053 * (t - 0.38).cos()),
@@ -122,9 +122,45 @@ pub(super) fn balance(pose: &mut Transform, load: ResourceType, activity: Deskto
         ResourceType::Wood => 0.87,
         _ => 0.62,
     };
-    let ease = 1. - (-21. * dt).exp();
-    pose.translation = pose.translation.lerp(Vec3::new(sway * give, bounce, nod * 0.38), ease);
-    pose.rotation = pose.rotation.slerp(Quat::from_euler(EulerRot::YXZ, sway * 2., nod * give, -sway * give), ease);
+    if dt <= 0. {
+        return;
+    }
+    // Pivot about the strap, not the origin between the worker's boots.
+    // Match the upper-body pivot and sole correction in vat/pose.wesl.
+    let strap = match load {
+        ResourceType::Food => Vec3::new(0.166, 0.549, 0.026),
+        ResourceType::Gold => Vec3::new(0., 0.54, -0.085),
+        _ => Vec3::new(0.132, 0.62, -0.032),
+    };
+    let hip = Vec3::new(0., 0.31, -0.015);
+    let body = Quat::from_scaled_axis(Vec3::new(response.pitch, response.shoulder, response.shoulder * 0.34));
+    let step = Vec3::new(response.offset.x, -response.sink, response.offset.y);
+    let shift = Vec3::new(sway * give, bounce, nod * 0.38);
+    let cargo = Quat::from_euler(EulerRot::YXZ, sway * 2., nod * give, -sway * give);
+    let ease = 1. - (-31. * dt).exp();
+    pose.rotation = pose.rotation.slerp(body * cargo, ease);
+    pose.translation = hip + step + body * (strap - hip + shift) - pose.rotation * strap;
+}
+
+#[test]
+fn the_basket_stays_on_its_strap_even_during_a_reversal_and_pause() {
+    let mut pose = Transform::default();
+    let strap = Vec3::new(0.166, 0.549, 0.026);
+    let hip = Vec3::new(0., 0.31, -0.015);
+    let response = crate::vat::Response {
+        shoulder: 0.36,
+        pitch: 0.15,
+        sink: 0.025,
+        offset: Vec2::new(-0.03, 0.025),
+        ..default()
+    };
+    let body = Quat::from_scaled_axis(Vec3::new(0.15, 0.36, 0.36 * 0.34));
+    let expected = hip + Vec3::new(-0.03, -0.025, 0.025) + body * (strap - hip);
+    balance(&mut pose, ResourceType::Food, DesktopEntityActivity::Idle, 0., 0.033, response);
+    assert!(pose.transform_point(strap).distance(expected) < 0.005);
+    let paused = pose;
+    balance(&mut pose, ResourceType::Food, DesktopEntityActivity::Move, 0.5, 0., default());
+    assert_eq!(pose, paused);
 }
 
 #[derive(Component)]
@@ -145,9 +181,13 @@ type Parts = (Or<(With<MeshTag>, With<WorldAssetRoot>)>, Without<Cart>);
 
 pub(super) fn travel(
     time: Res<Time>,
+    playback: Res<crate::vat::Playback>,
     mut carts: Query<(&Transform, &Children, &mut Cart), With<ActorMark>>,
     mut parts: Query<&mut Transform, Parts>,
 ) {
+    if playback.paused() {
+        return;
+    }
     let dt = time.delta_secs().max(0.0001);
     for (root, children, mut cart) in &mut carts {
         let at = root.translation;
@@ -161,7 +201,7 @@ pub(super) fn travel(
             cart.moving += ((moved / dt).min(1.) - cart.moving) * (1. - (-8. * dt).exp());
             cart.phase = (cart.phase + moved * 7.9) % TAU;
             if moved > 0.0001 {
-                cart.trail.advance(at, delta, moved, time.elapsed_secs());
+                cart.trail.advance(at, delta, moved, playback.elapsed(time.elapsed()).as_secs_f32());
             }
         }
         let (s, c) = cart.phase.sin_cos();

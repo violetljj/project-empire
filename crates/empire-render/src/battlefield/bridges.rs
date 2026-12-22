@@ -7,6 +7,7 @@ use empire_contracts::map::{MapBridge, MapBridgeStyle, MapDocument};
 
 use super::{BattlefieldSurface, ground_height};
 
+mod planks;
 mod vault;
 
 /// Model path and its measured bounds: length along x, width across, height.
@@ -62,7 +63,12 @@ pub fn deck_height(map: &MapDocument, x: f32, z: f32) -> Option<f32> {
     map.bridges.iter().flatten().find_map(|b| {
         let s = span(b);
         let inside = x >= s.min.x as f32 && x < (s.max.x + 1) as f32 && z >= s.min.y as f32 && z < (s.max.y + 1) as f32;
-        inside.then(|| vault::Vault::fit(map, b, &s).map_or_else(|| deck(map, b, &s), |v| v.height(x, z)))
+        inside.then(|| {
+            if let Some(walk) = planks::Planks::fit(map, b, &s) {
+                return walk.height(x, z);
+            }
+            vault::Vault::fit(map, b, &s).map_or_else(|| deck(map, b, &s), |v| v.height(x, z))
+        })
     })
 }
 
@@ -72,6 +78,10 @@ pub(super) fn spawn(commands: &mut Commands, field: &BattlefieldMap, assets: &As
         let s = span(b);
         let (path, size) = model(&b.style);
         let scene = assets.load(GltfAssetLabel::Scene(0).from_asset(path));
+        if let Some(walk) = planks::Planks::fit(map, b, &s) {
+            walk.spawn(commands, WorldAssetRoot(scene));
+            continue;
+        }
         if let Some(vault) = vault::Vault::fit(map, b, &s) {
             vault.spawn(commands, WorldAssetRoot(scene));
             continue;

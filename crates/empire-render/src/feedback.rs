@@ -244,31 +244,74 @@ pub(super) fn spawn_load(commands: &mut Commands, kit: &FeedbackKit, unit: Entit
 /// A unit that died in view and has left the simulation's view: it lies, then sinks away.
 #[derive(Component)]
 pub(super) struct Corpse {
-    pub since: f32,
+    id: u32,
+    since: f32,
+    floor: f32,
+    until: Option<f32>,
 }
 
-const LIE: f32 = 8.0;
-const SINK: f32 = 3.0;
+impl Corpse {
+    pub(super) fn new(id: u32, since: f32, floor: f32) -> Self {
+        Self { id, since, floor, until: None }
+    }
+
+    /// Pick a short rest once, at the fall. Never move a body up again
+    /// when neighbouring casualties disappear, nor integrate frame time.
+    fn settle(&mut self, now: f32, crowd: usize) -> f32 {
+        let until = *self.until.get_or_insert_with(|| {
+            let stagger = (self.id.wrapping_mul(0x9e37_79b9) >> 24) as f32 / 255.;
+            let crowded = (crowd.saturating_sub(4) as f32 / 20.).min(1.);
+            self.since + 4.75 + 1.35 * stagger - 3.15 * crowded
+        });
+        let t = ((now - until) / 2.65).clamp(0., 1.);
+        t * t * (3. - 2. * t)
+    }
+}
 
 pub(super) fn sink_corpses(
     mut commands: Commands,
     time: Res<Time>,
     playback: Res<crate::vat::Playback>,
-    mut corpses: Query<(Entity, &Corpse, &mut Transform)>,
+    reports: Res<crate::regiments::BattleReports>,
+    map: Option<Res<empire_client_core::BattlefieldMap>>,
+    mut corpses: Query<(Entity, &mut Corpse, &mut Transform)>,
 ) {
-    if playback.paused() {
+    if corpses.is_empty() {
         return;
     }
+    let sight = reports.sample.as_ref().and_then(|sample| sample.current.player_view.as_deref());
+    let reset = reports.reloaded || map.as_ref().is_none_or(|map| map.is_changed());
     let now = playback.elapsed(time.elapsed()).as_secs_f32();
-    for (entity, corpse, mut transform) in &mut corpses {
-        let t = (now - corpse.since - LIE) / SINK;
-        if t >= 1.0 {
+    let crowd = corpses.iter().len();
+    for (entity, mut corpse, mut transform) in &mut corpses {
+        let tile = transform.translation.xz().floor().as_ivec2();
+        if reset || sight.is_none_or(|v| !v.is_visible(tile.x, tile.y)) {
             commands.entity(entity).despawn();
-        } else if t > 0.0 {
-            // Eased, and only a little per frame, so it settles rather than drops.
-            transform.translation.y -= 0.55 * time.delta_secs() / SINK * (1.0 + t);
+            continue;
+        }
+        if playback.paused() {
+            continue;
+        }
+        let t = corpse.settle(now, crowd);
+        if t >= 1. {
+            commands.entity(entity).despawn();
+        } else if t > 0. {
+            transform.translation.y = corpse.floor - 1.02 * t;
         }
     }
+}
+
+#[test]
+fn falls_thin_out_in_a_melee_without_popping_back_as_it_clears() {
+    let mut lone = Corpse::new(17, 0., 0.);
+    let mut siege = Corpse::new(17, 0., 0.);
+    assert_eq!(lone.settle(3.8, 1), 0.);
+    assert!(siege.settle(3.8, 40) > 0.);
+    let depth = siege.settle(3.9, 40);
+    assert_eq!(siege.settle(3.9, 1), depth);
+    assert!(siege.settle(4., 1) >= depth);
+    assert_eq!(siege.settle(6., 1), 1.);
+    assert_eq!(lone.settle(10., 1), 1.);
 }
 
 #[cfg(test)]
@@ -291,8 +334,8 @@ fn staging_never_closes_the_market_road_or_reuses_the_barracks_frame() {
         assert!(points.iter().all(|[x, _, z]| x.abs() <= 2. && z.abs() * 0.75 <= 1.5));
         // Testing vertices alone misses rails with one end on each side of the road.
         let mut overhead = false;
-        for face in indices.chunks_exact(3) {
-            let triangle = [face[0], face[1], face[2]].map(|i| points[i as usize]);
+        for face in indices.as_chunks::<3>().0 {
+            let triangle = face.map(|i| points[i as usize]);
             if triangle.iter().all(|p| p[0] >= 1.) || triangle.iter().all(|p| p[0] <= -1.) {
                 continue;
             }

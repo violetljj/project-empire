@@ -21,6 +21,8 @@ use bevy::{
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 mod draw;
 mod ground;
+pub(crate) mod receipt;
+pub(crate) use ground::track_ground;
 mod surface;
 use surface::{Pipelines, Surface};
 
@@ -37,6 +39,7 @@ pub(super) fn install(app: &mut App) {
     render
         .init_resource::<Forest>()
         .init_resource::<Grove>()
+        .init_resource::<receipt::Receipt<AlphaMask3dPrepass>>()
         .init_resource::<Pipelines>()
         .add_systems(RenderStartup, draw::install)
         .add_systems(ExtractSchedule, extract)
@@ -323,6 +326,11 @@ fn prepare(
     if state.frame.as_ref() != Some(&frame) {
         state.valid.store(false, Relaxed);
         state.frame = Some(frame);
+    }
+    // Like the ground, do not retain a skipped DrawMesh during startup.
+    if !state.valid.load(Relaxed) && cache.waiting_pipelines().next().is_some() {
+        state.active = None;
+        return;
     }
     if state.valid.load(Relaxed) {
         state.hits += 1;

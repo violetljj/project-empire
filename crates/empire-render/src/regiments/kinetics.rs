@@ -2,7 +2,11 @@
 //! clocks: the visible weapon's own wind-up, and a witnessed loss of HP.
 //! Neither supplies a target for the other.
 
+mod duel;
+mod spacing;
+
 use super::{ActorMark, BattlefieldMap, HostRuntime, RegimentArchetype, RegimentState};
+use crate::actors::Actor;
 use crate::vat::{Playback, PoseClock, VatMaterial};
 use bevy::camera::visibility::VisibilitySystems;
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
@@ -15,6 +19,7 @@ pub(super) fn install(app: &mut App) {
         PostUpdate,
         perform
             .after(TransformSystems::Propagate)
+            .before(crate::vat::MatchSilhouettes)
             .before(VisibilitySystems::CheckVisibility),
     );
 }
@@ -54,11 +59,41 @@ fn strike(t: f32, mounted: bool, ranged: bool) -> Vec3 {
     ) * heft
 }
 
+// A small personal shoulder set on the draw and recovery, not a random
+// delay. At release every weapon still reaches the same authored mark.
+fn accent(id: u32, t: f32, mounted: bool, ranged: bool) -> Vec3 {
+    let drive = strike(t, mounted, ranged);
+    let set = ((id.wrapping_mul(0x9e37_79b9) >> 16) as f32 / 32768.) - 1.;
+    let wind = rise(t, 0., 0.33) - rise(t, 0.39, 0.54);
+    let settle = rise(t, 0.66, 0.79) - rise(t, 0.79, 0.97);
+    let spread = set * (wind - 0.61 * settle);
+    drive + Vec3::new(0.026, 0.009, -0.018) * spread
+}
+
+// Keep a long point on the opponent's near shoulder; giving it the same
+// lunge as a short blade sends it through the next rank. The latter adds
+// a half-step in pose.wesl. This envelope shares the authored contact key.
+fn reach(t: f32, cut: bool, thrust: bool) -> Vec3 {
+    let shift = if cut {
+        Vec3::new(0.064, -0.006, 0.151)
+    } else if thrust {
+        Vec3::new(0.146, 0.006, -0.134)
+    } else {
+        return Vec3::ZERO;
+    };
+    shift * (rise(t, 0.38, 0.55) - rise(t, 0.65, 0.94))
+}
+
+fn commitment(t: f32) -> f32 {
+    rise(t, 0.36, 0.49) - rise(t, 0.67, 0.84)
+}
+
 #[derive(Default)]
 struct Balance {
     hp: i32,
     hit: f32,
     impulse: f32,
+    direction: Option<Vec2>,
     drive: Vec3,
     recoil: Option<u32>,
     seen: bool,
@@ -90,7 +125,7 @@ impl Balance {
         self.hp = hp;
     }
 
-    fn pose(&mut self, id: u32, now: f32, dt: f32, drive: Vec3) -> Vec3 {
+    fn pose(&mut self, id: u32, now: f32, dt: f32, drive: Vec3, committed: f32) -> Vec3 {
         // Short follow-through also when the action changes mid-swing.
         let blend = 1. - (-dt * 33.).exp();
         self.drive = self.drive.lerp(drive, blend);
@@ -109,14 +144,24 @@ impl Balance {
         } else {
             -1.
         };
-        // Recoil in the figure's own guard, not towards a guessed assailant.
-        // Briefly check the thrust so two opposing poses don't cancel out.
-        let reaction = Vec3::new(
-            side * (0.083 * back - 0.036 * catch),
-            0.066 * fold,
-            0.051 * catch - 0.217 * back,
+        // Let the knees and off shoulder take a blow during a committed
+        // cut. Stun and a stopped charge still own their entire clips.
+        let recoil = self.direction.map_or_else(
+            || {
+                Vec2::new(
+                    side * (0.083 * back - 0.036 * catch),
+                    0.051 * catch - 0.217 * back,
+                )
+            },
+            |push| push * (0.218 * back - 0.054 * catch),
         );
-        self.drive * (1. - back * self.impulse * 0.89) + reaction * self.impulse
+        let reaction = Vec3::new(
+            recoil.x * (1. - 0.46 * committed),
+            0.066 * fold,
+            recoil.y * (1. - 0.83 * committed),
+        );
+        self.drive * (1. - back * self.impulse * (0.89 - 0.82 * committed))
+            + reaction * self.impulse
     }
 }
 
@@ -134,6 +179,7 @@ fn planted(lean: Vec3) -> GlobalTransform {
 struct Company {
     units: EntityHashMap<Balance>,
     groups: HashMap<i32, (RegimentState, RegimentArchetype)>,
+    floor: duel::Floor,
     posed: EntityHashSet,
     expired: EntityHashSet,
     last: Option<(i32, bool, u32, f32)>,
@@ -167,16 +213,21 @@ type Part = (
 fn perform(
     runtime: Option<Res<HostRuntime>>,
     field: Option<Res<BattlefieldMap>>,
-    (time, playback): (Res<Time>, Res<Playback>),
-    actors: Query<(Entity, &ActorMark, &Children)>,
+    (time, playback, cues, reports): (
+        Res<Time>,
+        Res<Playback>,
+        Res<super::Cues>,
+        Res<super::BattleReports>,
+    ),
+    actors: Query<(Entity, &ActorMark, &Actor, &Children)>,
     roots: Query<&GlobalTransform, Without<MeshMaterial3d<VatMaterial>>>,
     (materials, mut parts): (Res<Assets<VatMaterial>>, Query<Part>),
     mut company: Local<Company>,
 ) {
     let state = &mut *company;
     std::mem::swap(&mut state.posed, &mut state.expired);
-    let sample = runtime.as_ref().map(|host| host.sample_view());
-    if let (Some(host), Some(field), Some(sample)) = (runtime.as_ref(), field, sample)
+    if let (Some(host), Some(field), Some(sample)) =
+        (runtime.as_ref(), field, reports.sample.as_ref())
         && let Some(player) = sample.current.player_view.as_deref()
     {
         let view = &sample.current;
@@ -189,13 +240,30 @@ fn perform(
             view.observing,
             view.tick,
             now,
-            field.is_changed() || host.is_added(),
+            reports.reloaded || field.is_changed() || host.is_added(),
         );
         state.groups.clear();
-        state
-            .groups
-            .extend(player.regiments.iter().map(|r| (r.id, (r.state, r.archetype))));
-        for (root, mark, children) in &actors {
+        state.groups.extend(
+            player
+                .regiments
+                .iter()
+                .map(|r| (r.id, (r.state, r.archetype))),
+        );
+        let mut place = |root, children: &Children, lean, parts: &mut Query<Part>| {
+            if lean == Vec3::ZERO {
+                return;
+            }
+            let Ok(base) = roots.get(root) else { return };
+            let weight = *base * planted(lean);
+            for &id in children {
+                if let Ok((_, local, _, _, mut world)) = parts.get_mut(id) {
+                    world.set_if_neq(weight.mul_transform(*local));
+                    state.posed.insert(id);
+                    state.expired.remove(&id);
+                }
+            }
+        };
+        for (root, mark, actor, children) in &actors {
             if !mark.unit || mark.hp <= 0 {
                 continue;
             }
@@ -208,14 +276,23 @@ fn perform(
             {
                 continue;
             }
-            let group = unit.regiment_id.and_then(|id| state.groups.get(&id).copied());
+            let group = unit
+                .regiment_id
+                .and_then(|id| state.groups.get(&id).copied());
             let order = group.map(|g| g.0);
             let braced = order == Some(RegimentState::Braced);
             let balance = state
                 .units
                 .entry(root)
                 .or_insert_with(|| Balance::standing(mark.hp));
+            if balance.hp > mark.hp && now - balance.hit >= 0.35 {
+                balance.direction = cues.impacts.push(mark.id).and_then(|direction| {
+                    let rotation = roots.get(root).ok()?.rotation().inverse();
+                    Some((rotation * Vec3::new(direction.x, 0., direction.y)).xz())
+                });
+            }
             balance.contact(mark.hp, now, braced);
+            let saddle = actor.saddle();
             let charging = order == Some(RegimentState::Charging) && unit.activity == Action::Move;
             let blocked = order == Some(RegimentState::ChargeBlocked);
             let attacking = unit.activity == Action::Attack && !blocked;
@@ -223,17 +300,19 @@ fn perform(
                 && !attacking
                 && !blocked
                 && !braced
+                && saddle == Vec3::ZERO
                 && balance.drive == Vec3::ZERO
                 && now - balance.hit >= 0.35
             {
                 continue;
             }
-            let Some((tag, params)) = children.into_iter().find_map(|&id| {
+            let Some((tag, material)) = children.into_iter().find_map(|&id| {
                 let (_, _, clock, slot, _) = parts.get(id).ok()?;
-                Some((clock.tag.value, &materials.get(slot.id())?.extension.params))
+                Some((clock.tag.value, &materials.get(slot.id())?.extension))
             }) else {
                 continue;
             };
+            let params = &material.params;
             if params.waist <= 0. {
                 continue;
             }
@@ -245,14 +324,24 @@ fn perform(
             } else if balance.recoil != Some(tag) {
                 balance.recoil = None;
             }
+            let mut contact = None;
+            let mut committed = 0.;
             let drive = if balance.recoil.is_some() {
                 Vec3::ZERO
             } else if attacking {
                 let ranged = group.is_some_and(|(_, kind)| kind == RegimentArchetype::Archer)
-                    || view
-                        .model_ids
-                        .get(unit.model_index as usize)
-                        .and_then(|name| player.resolved_defs.get(name.as_str()))
+                    // The art key is shared by melee and ranged variants.
+                    // Resolve only the actor that this seat presently sees.
+                    || [
+                        &player.own_entities,
+                        &player.visible_enemies,
+                        &player.allied_entities,
+                    ]
+                    .into_iter()
+                    .find_map(|units| {
+                        let i = units.binary_search_by_key(&mark.id, |e| e.id).ok()?;
+                        player.resolved_defs.get(&units[i].def_id)
+                    })
                         .and_then(|def| def.combat.as_ref())
                         .is_some_and(|combat| {
                             combat
@@ -261,27 +350,92 @@ fn perform(
                                 .any(|w| w.projectile_speed_milli_per_tick > 0)
                         });
                 let clip = params.clips[(tag & 7) as usize];
-                strike(progress(tag, clip, clock, wrap.as_secs_f32()), mounted, ranged)
+                let t = progress(tag, clip, clock, wrap.as_secs_f32());
+                committed = commitment(t);
+                let mut cut = accent(mark.id, t, mounted, ranged);
+                if !ranged && !mounted {
+                    let index = tag & 7;
+                    let blade = index == params.cut;
+                    let thrust = index == params.thrust;
+                    cut += reach(t, blade, thrust);
+                    if !view.observing
+                        && unit.owner_id != player.player_id
+                        && ((blade && (0.40..0.90).contains(&t))
+                            || (thrust && (0.095..1.).contains(&t)))
+                    {
+                        // Match only the displayed attack clock of a currently
+                        // visible enemy in the owner's contact below.
+                        contact = Some(duel::Contact::Counter {
+                            id: mark.id,
+                            blade,
+                            at: t,
+                        });
+                    } else if (blade || thrust)
+                        && (0.38..0.94).contains(&t)
+                        && let Some((lean, target)) = spacing::drive(view, unit, blade)
+                    {
+                        let adjust = spacing::shoulder(lean, material.tip_set)
+                            * (rise(t, 0.38, 0.55) - rise(t, 0.65, 0.94));
+                        cut.x += adjust.x;
+                        cut.z += adjust.y;
+                        contact = Some(duel::Contact::Own {
+                            id: mark.id,
+                            target,
+                            blade,
+                            tip_set: if thrust { material.tip_set } else { 0. },
+                            at: t,
+                        });
+                        trace!(target: "empire_client::render::spacing", tick = view.tick, actor = mark.id, blade, phase = t, transfer = adjust.y, shoulder = adjust.x, "contact pose");
+                    }
+                }
+                cut
             } else if charging && mounted {
-                Vec3::new(0., 0.025, 0.111)
+                saddle + Vec3::new(0., 0.025, 0.111)
+            } else if mounted {
+                saddle
             } else if braced && unit.activity == Action::Idle {
                 Vec3::new(0., 0.031, 0.064)
             } else {
                 Vec3::ZERO
             };
-            let lean = balance.pose(mark.id, now, dt, drive);
-            if lean == Vec3::ZERO {
+            if let Some(contact) = contact {
+                state.floor.add(
+                    duel::Pose {
+                        root,
+                        drive,
+                        committed,
+                    },
+                    contact,
+                );
+            } else {
+                place(
+                    root,
+                    children,
+                    balance.pose(mark.id, now, dt, drive, committed),
+                    &mut parts,
+                );
+            }
+        }
+        for duel::Pose {
+            root,
+            drive,
+            committed,
+        } in state
+            .floor
+            .arrange(view.tick, |id| roots.get(id).ok().copied())
+        {
+            let Ok((_, mark, _, children)) = actors.get(root) else {
                 continue;
-            }
-            let Ok(base) = roots.get(root) else { continue };
-            let weight = *base * planted(lean);
-            for &id in children {
-                if let Ok((_, local, _, _, mut world)) = parts.get_mut(id) {
-                    world.set_if_neq(weight.mul_transform(*local));
-                    state.posed.insert(id);
-                    state.expired.remove(&id);
-                }
-            }
+            };
+            let Some(balance) = state.units.get_mut(&root) else {
+                continue;
+            };
+            place(
+                root,
+                children,
+                balance.pose(mark.id, now, dt, drive, committed),
+                &mut parts,
+            );
         }
         state.units.retain(|_, b| std::mem::take(&mut b.seen));
     } else {
@@ -300,66 +454,4 @@ fn perform(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_written_contact_holds_for_two_frames_across_the_clock_wrap() {
-        let tag = crate::vat::vat_tag(3, 0, 3599.5).value;
-        let clip = Vec4::new(117., 34., 1.1, 0.);
-        let at = |time| strike(progress(tag, clip, time, 3600.), true, false);
-        assert!(at(3599.92).z < -0.06);
-        assert!(at(0.13).z > 0.12);
-        assert!((at(0.13) - at(0.20)).length() < 0.001);
-        assert_eq!(at(0.63), Vec3::ZERO);
-        assert_eq!(progress(tag, clip.with_w(1.), 0.13, 3600.), 1.);
-    }
-
-    #[test]
-    fn opposing_hooves_do_not_slide_even_at_full_extension() {
-        let root = Transform::from_xyz(1.3, 0.5, -2.7)
-            .with_rotation(Quat::from_rotation_y(0.92))
-            .with_scale(Vec3::splat(1.12));
-        let rest = GlobalTransform::from(root);
-        let driven = rest * planted(strike(0.6, true, false));
-        for x in [-0.15, 0.15] {
-            for z in [-0.55, 0.55] {
-                let foot = Vec3::new(x, 0., z);
-                assert!((rest.transform_point(foot) - driven.transform_point(foot)).length() < 1e-5);
-            }
-        }
-        let chest = Vec3::Y * 1.05;
-        let delta = driven.transform_point(chest) - rest.transform_point(chest);
-        assert!(delta.dot(root.rotation * Vec3::Z) > 0.12 && delta.y < 0.);
-    }
-
-    #[test]
-    fn first_sighting_is_not_a_hit_and_paused_volleys_do_not_retrigger() {
-        let mut b = Balance::standing(680);
-        let pose = |b: &mut Balance, t| b.pose(27, t, 0., Vec3::ZERO);
-        assert_eq!(pose(&mut b, 1.), Vec3::ZERO);
-        b.contact(450, 1., false);
-        let stagger = pose(&mut b, 1.08);
-        assert!(stagger.z < -0.19);
-        b.contact(422, 1.08, false);
-        assert_eq!(stagger, pose(&mut b, 1.08));
-        assert!(pose(&mut b, 1.26).z > 0.03);
-        assert_eq!(pose(&mut b, 1.37), Vec3::ZERO);
-        b.contact(600, 1.4, false);
-        assert_eq!(pose(&mut b, 1.47), Vec3::ZERO);
-    }
-
-    #[test]
-    fn switching_player_or_seeking_forgets_the_previous_front() {
-        let mut c = Company::default();
-        c.begin(0, false, 45, 0., true);
-        c.units.insert(Entity::PLACEHOLDER, Balance::standing(1000));
-        c.begin(0, false, 46, 0.05, false);
-        assert_eq!(c.units.len(), 1);
-        c.begin(1, false, 46, 0.06, false);
-        assert!(c.units.is_empty());
-        c.units.insert(Entity::PLACEHOLDER, Balance::standing(350));
-        c.begin(1, false, 40, 0.07, false);
-        assert!(c.units.is_empty());
-    }
-}
+mod tests;

@@ -180,6 +180,7 @@ pub(in crate::ruin) struct Firelight(u32);
 pub(in crate::ruin) fn firelight(
     mut commands: Commands,
     effects: Res<super::Effects>,
+    reduced: Res<crate::ReducedEffects>,
     mut lights: Query<(Entity, &Firelight, &mut Transform, &mut PointLight)>,
 ) {
     // Nearby plaster, roofs, ram shields and smoke catch the same pulses.
@@ -196,7 +197,8 @@ pub(in crate::ruin) fn firelight(
             let phase = s.clock + sample(site.id.wrapping_mul(747_796_405)) * 37.;
             let scale = site.radius().clamp(0.5, 2.6).sqrt();
             let at = seat(site, s.age.unwrap_or(0.), scale) + (FRONT * 0.33 + Vec3::Y * 0.24) * scale;
-            let flux = 31_000. * heat * (0.38 + 0.62 * gust(phase)) * scale * scale;
+            let energy = if reduced.0 { 0.34 } else { 0.38 + 0.62 * gust(phase) };
+            let flux = 31_000. * heat * energy * scale * scale;
             Some((site.id, at, flux, 2.32 * scale))
         })
         .take(12)

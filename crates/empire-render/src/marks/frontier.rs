@@ -3,14 +3,14 @@
 use std::sync::{Arc, Weak};
 
 use bevy::prelude::*;
-use empire_client_core::{BattlefieldMap, HostRuntime, InputPresentation};
+use empire_client_core::{BattlefieldMap, InputPresentation};
 use empire_contracts::generated::{InfluenceMechanicTerrainAnchorsTerrain as Water, TerrainType};
 use empire_host::{input::placement::BuildIssue, runner::WorldView};
 
 use super::{MarkGizmos, on_ground};
 
 pub(super) type Preview<'w, 's> = (
-    Option<Res<'w, HostRuntime>>,
+    Res<'w, crate::regiments::BattleReports>,
     Option<Res<'w, InputPresentation>>,
     Local<'s, Frontier>,
 );
@@ -33,7 +33,7 @@ impl Frontier {
         &mut self,
         ink: &mut Gizmos<MarkGizmos>,
         map: &BattlefieldMap,
-        host: &HostRuntime,
+        frame: &Arc<WorldView>,
         input: &InputPresentation,
     ) {
         let Some(id) = input.placement_def_id() else {
@@ -48,12 +48,11 @@ impl Frontier {
             IVec2::new(size.x, size.y),
             preview.issue,
         );
-        let frame = host.sample_view().current;
-        if self.view.as_ptr() != Arc::as_ptr(&frame) || self.plot != Some(plot) || self.anchor != id
+        if self.view.as_ptr() != Arc::as_ptr(frame) || self.plot != Some(plot) || self.anchor != id
         {
             self.lines.clear();
-            self.refresh(&frame, map, id, plot);
-            self.view = Arc::downgrade(&frame);
+            self.refresh(frame, map, id, plot);
+            self.view = Arc::downgrade(frame);
             self.plot = Some(plot);
             id.clone_into(&mut self.anchor);
         }

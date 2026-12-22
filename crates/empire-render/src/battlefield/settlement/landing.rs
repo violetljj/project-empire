@@ -335,7 +335,7 @@ mod tests {
         assert!(paint.texel(apron)[1] > 120);
         assert!(paint.texel(r.step)[2] > 60);
         assert_eq!(paint.texel(r.step + r.outward), &[0; 4]);
-        assert!(paint.pixels.chunks_exact(4).any(|px| px[3] > 70));
+        assert!(paint.pixels.as_chunks::<4>().0.iter().any(|px| px[3] > 70));
         let field = Plot::new("farm", 1, 2, 1.);
         let crop = Lot::new(
             Entity::PLACEHOLDER,

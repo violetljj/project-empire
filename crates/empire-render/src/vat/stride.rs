@@ -219,6 +219,10 @@ pub(super) struct Rig {
     pub masks: Vec<[u8; 4]>,
     pub anchor: Vec4,
     pub style: Style,
+    /// Vertical reach of the rigid right-hand group in bind pose.
+    pub grip: f32,
+    /// Extra forward set at the upper end of a polearm in the bind pose.
+    pub tip_set: f32,
 }
 
 impl Rig {
@@ -258,7 +262,7 @@ impl Rig {
                 "Arm" | "Fore" | "Hand" | "Fingers" | "Thumb" => {
                     Group::Arm(if side == "L" { 1. } else { -1. })
                 }
-                "WorkTool" => Group::Arm(-1.),
+                "WorkTool" | "Javelin" => Group::Arm(-1.),
                 "LowerLimb" | "UpperLimb" | "LowerString" | "UpperString" | "NockedArrow" => {
                     Group::Arm(1.)
                 }
@@ -286,6 +290,7 @@ impl Rig {
         let mut anchor = None;
         let mut closest = f32::INFINITY;
         let mut span = [Vec2::splat(f32::INFINITY); 3];
+        let mut tip = 0.0_f32;
         for ((joints, weights), &point) in indices.iter().zip(weights).zip(points) {
             let mut leg = Vec3::ZERO;
             let mut arm = 0.;
@@ -296,6 +301,11 @@ impl Rig {
                     && let Some(slot) = gear.iter().position(|&id| id == j as usize)
                 {
                     span[slot] = span[slot].min(Vec2::new(point[1], -point[1]));
+                    // Upper shaft, not the halberd's sideways axe blade
+                    // or the counterweight behind the hand.
+                    if slot == 1 && point[1] > 0.80 {
+                        tip = tip.max(point[2]);
+                    }
                 }
                 match *groups.get(j as usize)? {
                     Group::Thigh => leg.x += weight,
@@ -322,10 +332,17 @@ impl Rig {
             };
             masks.push([a, b, c, upper]);
         }
+        let gear = span.map(|s| (-s.element_sum()).max(0.));
         Some(Self {
             masks,
             anchor: anchor?,
-            style: Style::for_rig(gltf, span.map(|s| -s.element_sum())),
+            style: Style::for_rig(gltf, gear),
+            grip: gear[1],
+            tip_set: if gear[1] > 0.55 {
+                (tip - 0.07).clamp(0., 0.075)
+            } else {
+                0.
+            },
         })
     }
 }

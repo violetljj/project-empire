@@ -17,6 +17,8 @@ struct VatParams {
     hull: vec2<f32>,
     belt: vec4<f32>,
     gait: u32,
+    cut: u32,
+    thrust: u32,
 }
 
 struct Step {
@@ -255,6 +257,19 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
         let trail = 0.5 * (after - a.position) - line;
         let arc = pose.position + w * (1.0 - w) * mix(lead, -trail, w);
         pose.position = clamp(arc, min(a.position, b.position), max(a.position, b.position));
+    }
+    if index == vat.cut {
+        // The left foot already steps in on the short-blade rig. Increase
+        // that step while the sole is aloft, keep the other boot planted,
+        // and let the hips follow. Hands and weapon move as one rigid group.
+        let step_in = smoothstep(0.30, 0.53, phase) - smoothstep(0.63, 0.89, phase);
+        let feet = vec3<f32>(vertex.gait_mask.xyz) / 255.0;
+        let leg = min(1.0, feet.x + feet.y + feet.z);
+        let lead = smoothstep(-0.025, 0.025, vertex.position.x);
+        let weight = smoothstep(0.055, 0.31, vertex.position.y);
+        let shift = mix(lead * 0.10, 0.079, weight);
+        pose.position.z += step_in * mix(0.079, shift, leg);
+        pose.position.y += leg * lead * (1.0 - weight) * step_in * (1.0 - step_in) * 0.076;
     }
     return pose;
 }

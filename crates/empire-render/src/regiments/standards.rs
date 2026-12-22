@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use empire_client_core::BattlefieldMap;
+use empire_client_core::{BattlefieldMap, PlayerSettings};
 use empire_contracts::generated::{RegimentArchetype as Kind, RegimentState as State};
 
 use super::Cues;
@@ -17,7 +17,9 @@ use crate::life::{StreetMaterial, cloth_material};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Pattern {
     dye: usize,
+    emblem: u8,
     cut: Kind,
+    bold: bool,
 }
 
 pub(super) struct Order {
@@ -25,11 +27,11 @@ pub(super) struct Order {
     pose: Transform,
 }
 
-pub(super) fn order(kind: Kind, colour: i32, at: Transform, rotation: Quat) -> Order {
+pub(super) fn order(kind: Kind, owner: i32, colour: i32, at: Transform, rotation: Quat) -> Order {
     let mounted = matches!(kind, Kind::LightCavalry | Kind::HeavyCavalry);
     let socket = if mounted { Vec3::new(-0.105, 0.66, -0.13) } else { Vec3::new(-0.073, 0.29, -0.085) };
     let pose = Transform::from_translation(at.translation + at.rotation * socket).with_rotation(rotation);
-    let pattern = Pattern { dye: colour.max(0) as usize % TEAM_COLOURS.len(), cut: kind };
+    let pattern = Pattern { dye: colour.max(0) as usize % TEAM_COLOURS.len(), emblem: owner.rem_euclid(8) as u8, cut: kind, bold: false };
     Order { pattern, pose }
 }
 
@@ -92,22 +94,27 @@ pub(super) struct Standard {
     pattern: Pattern,
 }
 
-/// Up to four silhouettes per dye. Handles and uniforms are shared by the whole army.
+/// Up to four cuts per seat. Handles and uniforms are shared by the whole army.
 #[derive(Default)]
 pub(super) struct Wardrobe {
-    meshes: HashMap<(usize, u8), Handle<Mesh>>,
+    meshes: HashMap<(usize, u8, u8, bool), Handle<Mesh>>,
     material: Option<Handle<StreetMaterial>>,
 }
 
 pub(super) fn carry(
     mut commands: Commands,
     assets: Res<AssetServer>,
-    field: Option<Res<BattlefieldMap>>,
+    (field, settings): (Option<Res<BattlefieldMap>>, Option<Res<PlayerSettings>>),
     fog: Option<Res<FogImage>>,
     mut rack: Local<Wardrobe>,
     mut cues: ResMut<Cues>,
     mut existing: Query<(Entity, &Standard, &mut Transform)>,
 ) {
+    if settings.is_some_and(|s| s.high_contrast) {
+        for order in cues.standards.values_mut() {
+            order.pattern.bold = true;
+        }
+    }
     let reset = field.as_ref().is_none_or(|m| m.is_changed()) || fog.as_ref().is_none_or(|f| f.is_changed());
     for (entity, flag, mut pose) in &mut existing {
         if !reset
@@ -130,7 +137,7 @@ pub(super) fn carry(
     let Wardrobe { meshes, material } = &mut *rack;
     for (company, Order { pattern, pose }) in cues.standards.drain() {
         let material = material.get_or_insert_with(|| assets.add(cloth_material(&field, &fog)));
-        let mesh = meshes.entry((pattern.dye, pattern.cut as u8)).or_insert_with(|| assets.add(standard(pattern)));
+        let mesh = meshes.entry((pattern.dye, pattern.emblem, pattern.cut as u8, pattern.bold)).or_insert_with(|| assets.add(standard(pattern)));
         commands.spawn((Standard { company, pattern }, pose, Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
     }
 }
@@ -143,16 +150,32 @@ const ASH: Vec3 = Vec3::new(0.23, 0.105, 0.034);
 /// Dye-independent heraldry, distributed over a small grid in cloth coordinates.
 /// Pale seats use dark stitching; cutting into the cloth instead of overlaying it
 /// keeps the device attached through crests and troughs of the wave.
-fn embroidery(dye: usize, x: usize, y: usize) -> bool {
-    match dye {
-        0 => x == 3 || y == 2,
-        1 => x.abs_diff(3) == y.abs_diff(2),
-        2 => x.abs_diff(3) + y.abs_diff(2) <= 1,
-        3 => x == 2 || x == 4,
-        4 => y == 1 || y == 3,
-        5 => x + y == 5 || x + y == 6,
-        6 => x.abs_diff(3) + y.abs_diff(2) == 2,
-        _ => x.abs_diff(3) + 1 == y,
+fn embroidery(seat: u8, x: usize, y: usize, r: usize) -> bool {
+    // Match the minimap even when a lobby reassigns a player's dye.
+    // The second set of four seats repeats the device with a pierced heart.
+    let (u, v) = (x.abs_diff(r), y.abs_diff(r));
+    let motif = match seat % 4 {
+        0 => u * u + v * v <= r * r + 1, // roundel
+        1 => 2 * u <= y,         // mountain
+        2 => true,               // square
+        _ => u + v <= r,         // lozenge
+    };
+    motif && (seat < 4 || u + v > r - 2)
+}
+
+#[test]
+fn eight_heraldic_devices_remain_different_without_the_dye() {
+    for r in 2..=3 {
+        let mut badges = std::collections::BTreeSet::new();
+        for seat in 0..8 {
+            let mut stencil = 0u64;
+            for y in 0..=2 * r {
+                for x in 0..=2 * r {
+                    stencil = (stencil << 1) | u64::from(embroidery(seat, x, y, r));
+                }
+            }
+            assert!(badges.insert(stencil));
+        }
     }
 }
 
@@ -201,20 +224,32 @@ fn standard(pattern: Pattern) -> Mesh {
             Kind::LightCavalry => (1.08 * u, 0.47 * (v + (0.5 - v) * 0.89 * u)),
             Kind::HeavyCavalry => (0.95 * u - u.powi(2) * 0.32 * (1. - (2. * v - 1.).abs()), 0.54 * v),
         };
+        let (x, drop) = if pattern.bold { (1.18 * x, 1.18 * drop) } else { (x, drop) };
         let fold = u * (u * 8.3 + v * 0.6).sin();
-        Vec3::new(x, HEIGHT - 0.048 - drop - 0.09 * u, x * 0.09 + 0.034 * fold)
+        // The old fly hung towards the camera, across the opposing head
+        // and spear point. Trim the sail along the valley instead of lifting
+        // its pole. Keep x - z (screen width) and the wind weights intact.
+        Vec3::new(0.58 * x, HEIGHT - 0.048 - drop - 0.09 * u, -0.33 * x + 0.034 * fold)
     };
     let [r, g, b, _] = TEAM_COLOURS[pattern.dye].to_linear().to_f32_array();
     let dye = Vec3::new(r, g, b) * 1.26 + SILK * 0.023;
     let badge = if matches!(pattern.dye, 3 | 4 | 7) { Vec3::new(0.045, 0.028, 0.018) } else { SILK };
-    let rows = [0., 0.052, 0.208, 0.371, 0.531, 0.692, 0.847, 0.948, 1.];
-    for i in 0..11 {
-        let (u, w) = (i as f32 / 11., (i + 1) as f32 / 11.);
+    // A dark canton keeps a bright device legible against wheat and fire.
+    // The rest of the cloth, including the fly, still carries the seat dye.
+    let (rows, columns): (&[f32], usize) = if pattern.bold {
+        (&[0., 0.045, 0.115, 0.225, 0.335, 0.445, 0.555, 0.665, 0.775, 0.885, 0.955, 1.], 14)
+    } else {
+        (&[0., 0.052, 0.208, 0.371, 0.531, 0.692, 0.847, 0.948, 1.], 11)
+    };
+    for i in 0..columns {
+        let (u, w) = (i as f32 / columns as f32, (i + 1) as f32 / columns as f32);
         for (j, pair) in rows.windows(2).enumerate() {
             let (a, b) = (pair[0], pair[1]);
             let tint = match (i, j) {
-                (_, 0 | 7) => GOLD,
-                (1..=5, 1..=5) if embroidery(pattern.dye, i, j - 1) => badge,
+                _ if j == 0 || j + 2 == rows.len() => GOLD,
+                (1..=7, 2..=8) if pattern.bold && embroidery(pattern.emblem, i - 1, j - 2, 3) => SILK,
+                (0..=8, _) if pattern.bold => Vec3::new(0.018, 0.014, 0.01),
+                (1..=5, 1..=5) if embroidery(pattern.emblem, i - 1, j - 1, 2) => badge,
                 _ => dye,
             };
             face([cloth(u, a), cloth(u, b), cloth(w, b), cloth(w, a)], tint, [u, u, w, w]);
@@ -245,14 +280,46 @@ fn colours_distinguish_discipline_and_breaking_without_replaying_a_hidden_collis
 }
 
 #[test]
-fn all_four_cuts_keep_their_seams_wound_and_their_normals_finite() {
+fn the_fly_hangs_clear_of_the_contact_lane_at_rest() {
+    use bevy::mesh::VertexAttributeValues;
+
+    // Screen-space tiles above the pole socket at the regular play angle.
+    // This checks the sewn cut. Wind and a deliberate rout tilt are dynamic.
+    let up = Transform::from_translation(crate::look::CAMERA_OFFSET)
+        .looking_at(Vec3::ZERO, Vec3::Y)
+        .up()
+        .as_vec3();
     for cut in [Kind::Spear, Kind::Archer, Kind::LightCavalry, Kind::HeavyCavalry] {
-        let mesh = standard(Pattern { cut, dye: 1 });
+        for bold in [false, true] {
+            let mesh = standard(Pattern { cut, dye: 1, emblem: 1, bold });
+            let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+            let Some(VertexAttributeValues::Float32x2(motion)) = mesh.attribute(Mesh::ATTRIBUTE_UV_1)
+            else {
+                panic!("a standard must retain its wind weights");
+            };
+            let bottom = positions
+                .iter()
+                .zip(motion)
+                .filter(|(_, weight)| weight[0] > 0.)
+                .map(|(p, _)| up.dot(Vec3::from(*p)))
+                .reduce(f32::min)
+                .expect("a flag must have a free edge");
+            assert!(bottom >= if bold { 0.42 } else { 0.52 }, "{cut:?} {bold}: {bottom}");
+        }
+    }
+}
+
+#[test]
+fn all_four_cuts_keep_their_seams_wound_and_their_normals_finite() {
+    for (cut, bold) in [Kind::Spear, Kind::Archer, Kind::LightCavalry, Kind::HeavyCavalry]
+        .into_iter().flat_map(|cut| [(cut, true), (cut, false)])
+    {
+        let mesh = standard(Pattern { cut, dye: 1, emblem: 1, bold });
         let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
         let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap().as_float3().unwrap();
         assert!(normals.iter().all(|&n| Vec3::from(n).is_normalized()));
-        for quad in positions.chunks_exact(4) {
-            let [a, b, c, d] = [quad[0], quad[1], quad[2], quad[3]].map(Vec3::from);
+        for quad in positions.as_chunks::<4>().0 {
+            let [a, b, c, d] = quad.map(Vec3::from);
             assert!((b - a).cross(c - a).dot((c - a).cross(d - a)) > 0.);
         }
     }

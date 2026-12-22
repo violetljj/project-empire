@@ -26,8 +26,12 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
         // Two hand-keyed poses. UV0 holds lateral/reach offsets in world
         // space. The untextured fittings don't need those coordinates.
         let seconds = f32(mesh_functions::get_tag(vertex_in.instance_index)) / 256.0;
-        let beat = seconds * (1.73 + 0.37 * sin(phase)) + phase;
-        let pick = smoothstep(-0.78, 0.84, sin(beat) + 0.19 * sin(beat * 2.0));
+        // Lift, offer, set down, wait. Each counter has a different
+        // pause; do not pump the same parcel continuously in lockstep.
+        let cycle = seconds * (0.22 + 0.047 * sin(phase)) + phase;
+        let beat = fract(cycle);
+        let hold = 0.44 + 0.073 * sin(phase * 2.15 + floor(cycle) * 1.72);
+        let pick = smoothstep(0.035, 0.24, beat) * (1.0 - smoothstep(hold, hold + 0.18, beat));
         p = p + vec3<f32>(vertex.uv.x, w - 2.0, vertex.uv.y) * pick;
     } else if w < 0.0 {
         let seed = dot(p.xz, vec2<f32>(1.31, 0.73));

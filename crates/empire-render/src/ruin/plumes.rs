@@ -66,6 +66,7 @@ fn draw(
     mut commands: Commands,
     fog: Option<Res<FogImage>>,
     effects: Res<Effects>,
+    reduced: Res<crate::ReducedEffects>,
     mut meshes: ResMut<Assets<Mesh>>,
     assets: Res<AssetServer>,
     mut sheet: Local<Sheet>,
@@ -83,6 +84,16 @@ fn draw(
     stamps.clear();
     for source in &effects.sources {
         embers::emit(stamps, source);
+    }
+    if reduced.0 {
+        // Keep the fire warning and smoke column; discard the bright,
+        // short-lived sparks, not the building's damage state.
+        stamps.retain_mut(|s| {
+            if s.mode[0] == 1. {
+                s.tint.w *= 0.68;
+            }
+            s.mode[0] != 2.
+        });
     }
     let eye = crate::look::CAMERA_OFFSET.normalize();
     stamps.sort_by(|a, b| a.at.dot(eye).total_cmp(&b.at.dot(eye)));

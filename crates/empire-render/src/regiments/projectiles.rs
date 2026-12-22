@@ -5,12 +5,12 @@ use crate::battlefield::deck_height;
 use bevy::camera::primitives::{Frustum, Sphere};
 use bevy::prelude::*;
 use empire_client_core::BattlefieldMap;
-use empire_contracts::generated::{
-    DiplomaticStance, ProjectileRenderState as Shot, ProjectileRenderStateKind as Kind,
-};
+use empire_contracts::generated::{ProjectileRenderState as Shot, ProjectileRenderStateKind as Kind};
+use crate::marks::Relation;
 use empire_host::runner::WorldView;
 
 const MAX_VISIBLE: usize = 96;
+const WARM_EDGE: Color = Color::linear_rgb(1.52, 1.21, 0.78);
 
 fn sample(shot: &Shot, alpha: f32) -> (Vec3, Vec3) {
     let point = Vec3::new(shot.x as f32, shot.z as f32, shot.y as f32) / 1_000.;
@@ -28,12 +28,19 @@ fn shaft(
     visible: impl Fn(i32, i32) -> bool,
 ) -> Vec3 {
     let tail = head - direction * length;
-    let lo = tail.min(head).floor().as_ivec3();
-    let hi = tail.max(head).floor().as_ivec3();
-    if (lo.z..=hi.z).all(|z| (lo.x..=hi.x).all(|x| visible(x, z))) {
+    let clear = |p: Vec3| {
+        let lo = p.min(head).floor().as_ivec3();
+        let hi = p.max(head).floor().as_ivec3();
+        (lo.z..=hi.z).all(|z| (lo.x..=hi.x).all(|x| visible(x, z)))
+    };
+    // The prior sample was visible *then*. A closing fog edge may cover
+    // it now, or the interpolated head may cross an unseen corner.
+    if clear(tail) {
         tail
-    } else {
+    } else if clear(start) {
         start
+    } else {
+        head
     }
 }
 
@@ -82,11 +89,7 @@ pub(super) fn draw(
             * deck_height(&field.document, head.x, head.z)
                 .map_or(0., |deck| (deck + 0.38 - head.y.min(tail.y)).max(0.));
         let (tail, head) = (tail + lift, head + lift);
-        let hostile = player.other_players.iter().any(|seat| {
-            seat.player_id == shot.owner_id
-                && (seat.our_stance == DiplomaticStance::Enemy
-                    || seat.their_stance == DiplomaticStance::Enemy)
-        });
+        let hostile = Relation::of(view, shot.owner_id) == Relation::Hostile;
         paint(gizmos, shot.kind, tail, head, hostile);
         drawn += 1;
         if drawn == MAX_VISIBLE {
@@ -126,7 +129,15 @@ fn paint(gizmos: &mut Gizmos<RegimentGizmos>, kind: Kind, tail: Vec3, head: Vec3
         Kind::Arrow | Kind::Spear | Kind::Bolt => {
             let shoulder = tail.lerp(head, 0.59);
             gizmos.line_gradient(tail, shoulder, feather, timber);
-            gizmos.line_gradient(shoulder, head, timber, point);
+            // A glint travels with the head, not where a target might be.
+            // The short bevel stays strictly within the observed segment.
+            if head.distance_squared(tail) > 0.16 {
+                let edge = tail.lerp(head, 0.84);
+                gizmos.line_gradient(shoulder, edge, timber, point);
+                gizmos.line_gradient(edge, head, point, WARM_EDGE);
+            } else {
+                gizmos.line_gradient(shoulder, head, timber, point);
+            }
         }
     }
 }
@@ -157,4 +168,6 @@ fn a_long_shaft_cannot_poke_back_into_fog() {
     let tail = shaft(start, head, Vec3::X, 0.73, |x, _| x >= 2);
     assert_eq!(tail, start);
     assert!(shaft(start, head, Vec3::X, 0.73, |_, _| true).x < 2.);
+    assert_eq!(shaft(head - Vec3::X, head, Vec3::X, 0.73, |x, _| x >= 2), head);
+    assert_eq!(shaft(start, head, Vec3::X, 0.73, |x, _| x != 2), head);
 }

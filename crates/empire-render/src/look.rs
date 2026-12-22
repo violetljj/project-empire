@@ -144,6 +144,7 @@ fn look(preset: Preset) -> Look {
 }
 
 mod casters;
+mod climate;
 mod mist;
 
 pub struct LookPlugin;
@@ -152,6 +153,10 @@ impl Plugin for LookPlugin {
     fn build(&self, app: &mut App) {
         if super::scene() == super::Scene::Battlefield {
             mist::install(app);
+            app.add_systems(Update, (
+                climate::relight.run_if(resource_exists_and_changed::<empire_client_core::BattlefieldMap>),
+                climate::comfort.run_if(climate::comfort_changed),
+            ));
             if std::env::var("EMPIRE_FULL_SHADOW_BOX").as_deref() != Ok("1") {
                 casters::install(app);
             }
@@ -184,16 +189,34 @@ fn fit_mist(field: Res<empire_client_core::BattlefieldMap>, mut mist: Query<&mut
 pub struct CurrentPreset(pub Preset);
 
 /// `EMPIRE_LAB_FOCUS=x,z` points the camera at a world spot, for close review shots of one building.
-fn focus() -> Vec3 {
+fn focus() -> Option<Vec3> {
     let parsed = std::env::var("EMPIRE_LAB_FOCUS").ok().and_then(|v| {
         let (x, z) = v.split_once(',')?;
         Some(Vec3::new(x.trim().parse().ok()?, 0.0, z.trim().parse().ok()?))
     });
-    parsed.unwrap_or(Vec3::ZERO)
+    parsed.filter(|p| p.is_finite())
 }
 
 fn zoom() -> f32 {
-    std::env::var("EMPIRE_LAB_ZOOM").ok().and_then(|v| v.parse().ok()).unwrap_or(34.0)
+    std::env::var("EMPIRE_LAB_ZOOM").ok().and_then(|v| v.parse::<f32>().ok())
+        .filter(|height| height.is_finite() && *height > 0.).unwrap_or(34.0)
+}
+
+// Side review of a contact or planted foot. Only opt in for a bounded,
+// explicitly framed laboratory close-up. Keep the production diagonal,
+// lens and shadow focus distance, and never alter the player camera later.
+fn stage_pose(height: f32) -> Transform {
+    let target = focus();
+    let at = target.unwrap_or(Vec3::ZERO);
+    let side = std::env::var("EMPIRE_LAB_SIDE").as_deref() == Ok("1")
+        && target.is_some()
+        && (2.0..=12.0).contains(&height);
+    let offset = if side {
+        Vec3::new(1., 0.14, 1.).normalize() * CAMERA_OFFSET.length()
+    } else {
+        CAMERA_OFFSET
+    };
+    Transform::from_translation(at + offset).looking_at(at, Vec3::Y)
 }
 
 fn stage(
@@ -203,6 +226,7 @@ fn stage(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let l = look(preset.0);
+    let height = zoom();
     let camera = commands.spawn((
         (
             Camera3d::default(),
@@ -215,10 +239,10 @@ fn stage(
             // depth prepass pays for itself: without it the forest's main pass shades every hidden leaf.
             ScreenSpaceAmbientOcclusion::default(),
             Projection::from(OrthographicProjection {
-                scaling_mode: ScalingMode::FixedVertical { viewport_height: zoom() },
+                scaling_mode: ScalingMode::FixedVertical { viewport_height: height },
                 ..OrthographicProjection::default_3d()
             }),
-            Transform::from_translation(focus() + CAMERA_OFFSET).looking_at(focus(), Vec3::Y),
+            stage_pose(height),
         ),
         Exposure { ev100: l.ev100 },
         Tonemapping::AgX,

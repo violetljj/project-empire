@@ -1,0 +1,124 @@
+//! Mounted takes already contain four independent footfalls. Retain the
+//! authored saddle / rein / hoof poses; change their clock, not the skeleton.
+use super::{Actor, VatUnitKind};
+use bevy::prelude::*;
+
+#[derive(Default)]
+pub(in crate::actors) struct Ride {
+    rate: f32,
+    pace: f32,
+    cruise: f32,
+    lean: Vec3,
+}
+
+impl Actor {
+    pub(crate) fn saddle(&self) -> Vec3 {
+        self.ride.lean
+    }
+}
+
+impl Ride {
+    pub(super) fn turn(&mut self, from: Quat, goal: Quat, distance: f32, dt: f32) -> Quat {
+        if dt <= 0. {
+            return from;
+        }
+        let local = (from.inverse() * goal) * Vec3::Z;
+        let mut angle = local.x.atan2(local.z);
+        // Keep the same rein through a tight U turn, including the frame
+        // where the path alternates either side of 180 degrees.
+        if angle.abs() > 3. && self.rate.abs() > 1. {
+            angle = angle.abs().copysign(self.rate);
+        }
+        let speed = (distance / (dt * 3.2)).min(1.4);
+        let smooth = |k: f32| 1. - (-dt * k).exp();
+        self.pace = self.pace.lerp(speed, smooth(32.));
+        self.cruise = self.cruise.lerp(speed, smooth(7.));
+        // A mount can pivot in place. In full stride the forehand
+        // has to take weight on the outside leg before the next turn.
+        let limit = 13. - 5. * self.pace.min(1.);
+        let desired = (angle * 18.).clamp(-limit, limit);
+        self.rate = self.rate.lerp(desired, smooth(25.));
+        let step = self.rate * dt;
+        let rotation = if angle.abs() < 0.0005 || (step.abs() >= angle.abs() && step * angle >= 0.)
+        {
+            self.rate = 0.;
+            goal
+        } else {
+            (from * Quat::from_rotation_y(step)).normalize()
+        };
+
+        let bank = (self.rate / limit).clamp(-1., 1.) * self.pace.min(1.);
+        let push = (self.pace - self.cruise).clamp(-0.65, 0.65);
+        // Bend about the ground plane. The rider, horse and bridle share
+        // one basis, so the saddle never separates on a hard stop.
+        let target = Vec3::new(
+            bank * 0.105,
+            bank.abs() * 0.014 + (-push).max(0.) * 0.032,
+            push * 0.093,
+        );
+        self.lean = self.lean.lerp(target, smooth(26.));
+        if self.lean.length_squared() < 0.000001 {
+            self.lean = Vec3::ZERO;
+        }
+        rotation
+    }
+}
+
+/// Sole travel, in the unscaled model, per complete stance cycle.
+/// Fitted to the ground-contact vertices of the v2 saddle families;
+/// the couched lance uses the shorter box-canter take, not the open run.
+/// Use each take's actual duration (12/30 or 16/30 s), never a unit ID.
+pub(super) fn stride(kind: &VatUnitKind, clip: u32) -> Option<f32> {
+    let bake = &kind.bake;
+    if bake.params.waist <= 0.5 || !bake.clip_timing(clip).1 {
+        return None;
+    }
+    let speed = if bake.find("charge") == Some(clip) {
+        2.60
+    } else if bake.find("walk") != Some(clip) && bake.find("run") != Some(clip) {
+        return None;
+    } else if bake.params.waist > 0.8 {
+        3.12
+    } else if bake.find("charge").is_some() {
+        2.79
+    } else if bake
+        .find("run")
+        .is_some_and(|run| bake.clip_timing(run).0 > 0.5)
+    {
+        3.04
+    } else {
+        3.39
+    };
+    Some((speed * bake.clip_timing(clip).0).clamp(0.8, 2.1) * kind.figure_scale)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_stride_banks_into_the_bend_and_releases_at_the_halt() {
+        let mut ride = Ride::default();
+        let dt = 1. / 60.;
+        let pace = dt * 3.2;
+        for _ in 0..40 {
+            ride.turn(Quat::IDENTITY, Quat::IDENTITY, pace, dt);
+        }
+        let goal = Quat::from_rotation_y(2.2);
+        let mut yaw = Quat::IDENTITY;
+        for _ in 0..10 {
+            let next = ride.turn(yaw, goal, pace, dt);
+            assert!(yaw.angle_between(next) <= dt * 8.1);
+            yaw = next;
+        }
+        assert!(ride.lean.x > 0.08);
+        let frozen = ride.lean;
+        assert_eq!(ride.turn(yaw, goal, 0., 0.), yaw);
+        assert_eq!(ride.lean, frozen);
+        for _ in 0..90 {
+            yaw = ride.turn(yaw, goal, 0., dt);
+        }
+        assert_eq!(yaw, goal);
+        assert_eq!(ride.lean, Vec3::ZERO);
+    }
+}

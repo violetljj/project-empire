@@ -8,7 +8,7 @@ use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::AsBindGroup;
 use bevy::shader::ShaderRef;
-use empire_client_core::{BattlefieldMap, HostRuntime};
+use empire_client_core::BattlefieldMap;
 use empire_contracts::generated::SIM_TPS;
 use empire_host::runner::{ActorLook, EntityView};
 
@@ -204,8 +204,8 @@ fn present(entity: &EntityView) -> bool {
 fn dress_streets(
     mut commands: Commands,
     assets: Res<AssetServer>,
-    runtime: Option<Res<HostRuntime>>,
-    (field, fog): (Option<Res<BattlefieldMap>>, Option<Res<FogImage>>),
+    reports: Res<crate::regiments::BattleReports>,
+    (field, fog, reduced): (Option<Res<BattlefieldMap>>, Option<Res<FogImage>>, Res<crate::ReducedEffects>),
     buildings: Query<Building, Without<Construction>>,
     (time, mut tags): (Res<Time>, Query<&mut MeshTag, With<MeshMaterial3d<StreetMaterial>>>),
     mut streets: Local<Streets>,
@@ -213,15 +213,14 @@ fn dress_streets(
     let streets = &mut *streets;
     if field.as_ref().is_none_or(|map| map.is_changed())
         || fog.as_ref().is_none_or(|fog| fog.is_changed())
-        || runtime.is_none()
+        || reports.reloaded || reports.sample.is_none()
     {
         streets.fittings.clear(&mut commands);
         streets.smoke.clear(&mut commands);
         streets.traders = traders::Roster::default();
         streets.sampled = None;
     }
-    let (Some(runtime), Some(field), Some(fog)) = (runtime, field, fog) else { return };
-    let sample = runtime.sample_view();
+    let (Some(sample), Some(field), Some(fog)) = (reports.sample.as_ref(), field, fog) else { return };
     let view = &sample.current;
     // One interpolated clock for the entire opaque batch, not an entity per
     // assistant. A frozen tick also freezes a raised hand and its parcel.
@@ -233,7 +232,7 @@ fn dress_streets(
     }
     // GLBs can finish loading even while the simulation is paused.
     let now = time.elapsed_secs();
-    if streets.sampled.is_some_and(|(tick, when)| tick == view.tick && now - when < 0.18) {
+    if !reduced.is_changed() && streets.sampled.is_some_and(|(tick, when)| tick == view.tick && now - when < 0.18) {
         return;
     }
     streets.sampled = Some((view.tick, now));
@@ -301,7 +300,7 @@ fn dress_streets(
             let local = view.city_player.as_ref().filter(|_| ours.is_some());
             let evacuated = local.is_some_and(|p| {
                 let counts = &p.resident_counts;
-                counts.sheltered > 0 && counts.working + counts.hauling + counts.idle == 0
+                counts.working + counts.hauling + counts.idle == 0
             });
             let paid = day.paid(e.id);
             // The second gallery counter opens on a local receipt, not just
@@ -311,6 +310,19 @@ fn dress_streets(
             } else {
                 stock(stopped || evacuated, local.map(|p| p.prosperity), dispatching || paid)
             };
+            if fitted && market && passage.is_none() {
+                // These two narrow stone and slate exchanges read like the
+                // drill hall from the side. Hang the balance at the lintel,
+                // not on the passage, and keep its mark when a shop closes.
+                let hook = match style {
+                    "west_europe" => Some(Vec3::new(0.75, 1.53, 1.376)),
+                    "ironforge_guild" => Some(Vec3::new(0.76, 1.37, 1.272)),
+                    _ => None,
+                };
+                if let Some(anchor) = hook {
+                    fittings.put(root, anchor, Piece::Sign(signals::Sign::Scales));
+                }
+            }
             if stock == Stock::Closed {
                 fittings.threshold(root, half, jamb, signals::Sign::Boards, passage);
                 continue;
@@ -374,7 +386,7 @@ fn dress_streets(
             let front = Vec3::new(jamb + 0.186, 0.047, half - 0.092);
             fittings.delivery(root, front, e.id, view);
         }
-        if stopped || city.is_some_and(|c| c.residents == Some(0)) {
+        if stopped || day.boarded(e) || city.is_some_and(|c| c.residents == Some(0)) {
             continue;
         }
         let flue = if let Some(home) = house {
@@ -416,6 +428,10 @@ fn dress_streets(
     fittings.refresh(&mut commands, &assets, || cloth_material(&field, &fog));
     if existing.is_none() && traders.active > 0 && let Some(id) = fittings.entity {
         commands.entity(id).insert(MeshTag::new(clock));
+    }
+    if reduced.0 {
+        // Decorative chimney curls are optional. Damage smoke is owned by ruin.
+        smoke.next.clear();
     }
     smoke.refresh(&mut commands, &assets, || {
         let mut smoke = cloth_material(&field, &fog);

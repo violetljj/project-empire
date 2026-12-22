@@ -642,7 +642,7 @@ mod tests {
         let mut paint = Paint { cache: None, pixels, map: &map };
         let mut lot = Lot::new(Entity::PLACEHOLDER, &market, &Transform::from_xyz(8.0, 0.0, 6.0), false);
         paint.yard(lot);
-        assert!(paint.pixels.chunks_exact(4).all(|p| p[1] == 0));
+        assert!(paint.pixels.as_chunks::<4>().0.iter().all(|p| p[1] == 0));
         lot.complete = true;
         paint.yard(lot);
         assert!(paint.texel(Vec2::new(8.0, 8.0))[1] > 180);
@@ -678,7 +678,7 @@ mod tests {
             let pixels = mask.data.as_mut().unwrap();
             streets(&mut Paint { cache: None, pixels, map }, &lots, &[]);
             let x = 8 * DENSITY as usize;
-            pixels.chunks_exact(16 * DENSITY as usize * 4).any(|r| r[x * 4] > 128)
+            pixels.as_chunks::<{ 16 * DENSITY as usize * 4 }>().0.iter().any(|r| r[x * 4] > 128)
         };
         assert!(crossing(&map, 0));
         assert!(!crossing(&map, 1));

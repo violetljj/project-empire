@@ -10,7 +10,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::shader::load_shader_library;
 
-use empire_client_core::HostRuntime;
+use crate::regiments::BattleReports;
 
 /// The fog texture `battlefield.rs` created for the ground material.
 #[derive(Resource)]
@@ -55,20 +55,19 @@ const LEVELS: [f32; 3] = [0.0, 0.5, 1.0];
 const RATE: f32 = 15.0;
 
 fn ease_fog(
-    runtime: Option<Res<HostRuntime>>,
+    reports: Res<BattleReports>,
     fog: Option<Res<FogImage>>,
     time: Res<Time>,
     mut images: ResMut<Assets<Image>>,
     mut frontier: Local<Frontier>,
     mut clear: Local<Option<bool>>,
 ) {
-    let (Some(runtime), Some(fog)) = (runtime, fog) else { return };
-    let sample = runtime.sample_view();
+    let (Some(sample), Some(fog)) = (reports.sample.as_ref(), fog) else { return };
     let Some(view) = sample.current.player_view.as_ref() else { return };
     // `EMPIRE_LOOKDEV_FOG=clear` shades every tile as in view (look-dev of scenery; units stay filtered).
     let clear = *clear.get_or_insert_with(|| std::env::var("EMPIRE_LOOKDEV_FOG").is_ok_and(|v| v == "clear"));
     let cells = view.fog.as_slice();
-    let reset = fog.is_changed() || frontier.level.len() != cells.len();
+    let reset = reports.reloaded || fog.is_changed() || frontier.level.len() != cells.len();
     let k = 1.0 - (-RATE * time.delta_secs()).exp();
     if !reset && (clear || !frontier.advance(cells, k)) {
         return;
@@ -254,7 +253,7 @@ fn fog_filters_keep_unknown_cells_unmarked_and_sight_inside_exploration() {
     let mut pixels = [71; 100];
     let mut level = [1.; 25];
     pack(&mut pixels, 5, &level);
-    assert!(pixels.chunks_exact(4).all(|p| p == [255, 255, 71, 71]));
+    assert!(pixels.as_chunks::<4>().0.iter().all(|p| *p == [255, 255, 71, 71]));
     level[12] = 0.;
     pack(&mut pixels, 5, &level);
     assert!(pixels[48] < 128);
@@ -264,10 +263,10 @@ fn fog_filters_keep_unknown_cells_unmarked_and_sight_inside_exploration() {
     level[12] = 0.5;
     pack(&mut pixels, 5, &level);
     assert!(pixels[48] >= 128);
-    assert!(pixels.chunks_exact(4).all(|p| p[1] == 0));
+    assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[1] == 0));
     level[11] = 1.;
     level[13] = 0.72;
     pack(&mut pixels, 5, &level);
-    assert!(pixels.chunks_exact(4).all(|p| p[0] >= p[1] && p[2..] == [71, 71]));
+    assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[0] >= p[1] && p[2..] == [71, 71]));
     assert!(pixels[53] > 0 && pixels[53] < pixels[45]);
 }

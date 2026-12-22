@@ -95,6 +95,7 @@ impl Surface {
         phase: &BinnedRenderPhase<P>,
         entity: Entity,
         baking: &AtomicBool,
+        expected: usize,
     ) -> bool {
         let colours = self.colours.each_ref().map(|tex| {
             Some(RenderPassColorAttachment {
@@ -120,10 +121,19 @@ impl Surface {
             }),
             ..default()
         });
+        let receipt = world.resource::<super::receipt::Receipt<P>>();
+        receipt.begin(true);
         baking.store(true, Relaxed);
         let result = phase.render(&mut pass, world, entity);
         baking.store(false, Relaxed);
-        result.is_ok()
+        let complete = result.is_ok() && receipt.complete(expected);
+        if !complete {
+            debug_once!(
+                "Skipping incomplete static surface: {}",
+                std::any::type_name::<P>()
+            );
+        }
+        complete
     }
 
     pub fn new(device: &RenderDevice, cache: &PipelineCache, size: UVec2) -> Self {

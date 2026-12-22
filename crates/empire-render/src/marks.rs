@@ -10,8 +10,12 @@
 //! `EMPIRE_MARKS_DEMO=1` instead marks the local town and its people, for look review without a mouse;
 //! `EMPIRE_MARKS_DEMO=rally` selects its buildings too, to show their rally points.
 mod arcade;
+mod beacon;
 pub(crate) mod colours;
 mod contact;
+mod dispatch;
+mod relation;
+pub(crate) use relation::Relation;
 mod frontier;
 mod sightline;
 mod orders;
@@ -71,12 +75,15 @@ impl Plugin for MarksPlugin {
         colours::install(app);
         sightline::install(app);
         app.init_resource::<Marks>()
+            .init_resource::<empire_client_core::presentation::MapLocator>()
+            .add_systems(Update, beacon::draw.after(empire_client_core::InputPresentationReady))
             .init_gizmo_group::<MarkGizmos>()
             .init_gizmo_group::<contact::Footmarks>()
             .init_gizmo_group::<PlacementGizmos>()
             .init_gizmo_group::<BarGizmos>()
             .add_systems(Startup, configure)
-            .add_systems(Update, (draw_marks, draw_bars.after(super::feedback::sink_corpses), draw_unpacking));
+            .add_systems(Update, (draw_marks, dispatch::draw.after(draw_marks),
+                draw_bars.after(super::feedback::sink_corpses), draw_unpacking));
         if std::env::var("EMPIRE_MARKS_DEMO").is_ok_and(|v| v == "1" || v == "rally") {
             app.add_systems(Update, demo_marks.before(draw_marks));
         } else {
@@ -113,14 +120,13 @@ const CAMP_TRACK: Color = Color::srgba(0.953, 0.937, 0.902, 0.28);
 /// A camp coming off its wagon (TASK-249): a thin ring on the ground round the halted cart closes, from
 /// the far side clockwise, as the sim counts the unpacking up, so the cart reads as busy rather than stuck.
 fn draw_unpacking(
-    runtime: Option<Res<empire_client_core::HostRuntime>>,
+    reports: Res<crate::regiments::BattleReports>,
     field: Option<Res<BattlefieldMap>>,
     actors: Query<(&ActorMark, &GlobalTransform)>,
     mut gizmos: Gizmos<MarkGizmos>,
 ) {
     const STEPS: usize = 48;
-    let (Some(runtime), Some(field)) = (runtime, field) else { return };
-    let sample = runtime.sample_view();
+    let (Some(sample), Some(field)) = (reports.sample.as_ref(), field) else { return };
     let camps = &sample.current.camps;
     if !camps.values().any(|camp| camp.phase == DesktopCampStatePhase::Unpacking) {
         return;
@@ -148,18 +154,20 @@ const HURT_FADE: f32 = 1.0;
 /// A thin health bar over anything hurt that is selected, hovered or was just hit. Full health shows
 /// nothing; the bar turns amber below half and red below a quarter.
 fn draw_bars(
-    marks: Res<Marks>,
-    time: Res<Time>,
-    runtime: Option<Res<empire_client_core::HostRuntime>>,
+    (marks, time): (Res<Marks>, Res<Time>),
+    reports: Res<crate::regiments::BattleReports>,
+    (settings, reduced): (Option<Res<empire_client_core::PlayerSettings>>, Res<crate::ReducedEffects>),
     actors: Query<(Entity, &ActorMark, &Transform)>,
-    camera: Query<&GlobalTransform, With<Camera3d>>,
+    camera: Query<(&GlobalTransform, &Camera, &Projection), With<Camera3d>>,
     (mut bars, mut contacts): (Gizmos<BarGizmos>, Gizmos<MarkGizmos>),
     mut wounds: Local<EntityHashMap<Impact>>,
 ) {
-    let Ok(view) = camera.single() else { return };
+    let Ok(lens) = camera.single() else { return };
+    let cap = relation::Cap::new(lens, settings.is_some_and(|s| s.high_contrast));
+    let view = lens.0;
     let right = view.right().as_vec3();
     let now = time.elapsed_secs();
-    let sample = runtime.as_ref().map(|rt| rt.sample_view());
+    let sample = &reports.sample;
     wounds.retain(|id, _| actors.contains(*id));
     for (id, mark, transform) in &actors {
         if !mark.unit && !mark.building {
@@ -176,7 +184,7 @@ fn draw_bars(
         let hit = wounds.entry(id).or_insert_with(|| Impact::initial(mark.hp));
         let at = transform.translation + Vec3::Y * (mark.height * 0.67).min(1.06);
         hit.observe(mark.hp, mark.hurt_at, at);
-        if mark.unit && !mark.building {
+        if mark.unit && !mark.building && !reduced.0 {
             hit.glints(mark.id, now, view, |a, b, c, d| {
                 // A moving unit can leave a fleck behind on a newly fogged
                 // tile. Clip both ends against the player's current sight.
@@ -215,6 +223,12 @@ fn draw_bars(
         let tail = (hit.tail(now) / 1000.).min(1.);
         let echo = if !marks.demo_hurt && tail - health > 0.006 { tail } else { health };
         let end = a.lerp(b, echo);
+        if let Some(sample) = sample.as_ref() {
+            let scene = sample.current.as_ref();
+            if let Ok(idx) = scene.entities.binary_search_by_key(&mark.id, |e| e.id) {
+                Relation::of(scene, scene.entities[idx].owner_id).cap(&mut bars, a, cap, strength);
+            }
+        }
         bars.line(a, edge, fill.with_alpha(strength));
         if echo > health {
             bars.line(edge, end, Color::srgba(0.98, 0.47, 0.21, 0.94 * strength));
@@ -254,19 +268,20 @@ fn draw_marks(
     field: Option<Res<BattlefieldMap>>,
     time: Res<Time>,
     actors: Query<(&ActorMark, &GlobalTransform, Option<&Plot>)>,
-    ((camera, mut rallies), mut flags): (contact::RallyView, ResMut<colours::Requests>),
+    ((camera, mut rallies, mut exits), mut flags): (contact::RallyView, ResMut<colours::Requests>),
     (mut gizmos, mut placement, mut feet): (Gizmos<MarkGizmos>, Gizmos<PlacementGizmos>, Gizmos<contact::Footmarks>),
-    (runtime, input, mut frontier): frontier::Preview,
+    (reports, input, mut frontier): frontier::Preview,
 ) {
     let Some(field) = field else { return };
     if marks.selected.is_empty() && marks.hovered.is_none() && marks.placement.is_empty() && marks.pings.is_empty() {
         return;
     }
-    if let (Some(host), Some(input)) = (runtime.as_deref(), input.as_deref()) {
-        frontier.draw(&mut gizmos, &field, host, input);
+    let scene = reports.sample.as_ref().map(|s| &s.current);
+    if let (Some(scene), Some(input)) = (scene, input.as_deref()) {
+        frontier.draw(&mut gizmos, &field, scene, input);
     }
     let now = time.elapsed_secs();
-    let sample = runtime.as_ref().filter(|_| !marks.selected.is_empty()).map(|host| host.sample_view());
+    let sample = &reports.sample;
     rallies.clear();
     let camera = camera.single().ok();
     let rim = contact::Rim::new(camera);
@@ -277,6 +292,10 @@ fn draw_marks(
         }
     }
     for (mark, transform, plot) in &actors {
+        if mark.unit && mark.hp <= 0 {
+            // A command echo must not put a selection back on a fallen man.
+            continue;
+        }
         let extent = |pad: f32| {
             let half = plot.filter(|p| p.court()).map_or(Vec2::splat(mark.radius), |p| world_half(p.half, transform));
             half + Vec2::splat(pad)
@@ -306,7 +325,7 @@ fn draw_marks(
         let at = transform.translation();
         if mark.building {
             corners(&mut gizmos, &field, at, extent(0.15 + 0.4 * open), colour);
-            if selected && let Some(view) = &sample {
+            if selected && let Some(view) = sample {
                 contact::collect_flag(&view.current, mark.id, &mut rallies);
             }
         } else if selected && mark.unit {
@@ -322,15 +341,18 @@ fn draw_marks(
             gizmos.circle(ring, radius, colour).resolution(24);
         }
     }
-    for &(from, radius, point) in rallies.iter() {
-        let strength = contact::trail(marks.rally_cue, point, now);
-        if strength > 0.0 {
-            contact::leader(&mut feet, &field, from, radius, point, strength);
+    if let Some(view) = sample.as_ref().filter(|_| !rallies.is_empty()) {
+        for &contact::Rally { from, half, flag, .. } in rallies.iter() {
+            let strength = contact::trail(marks.rally_cue, flag, now);
+            if strength > 0.0 {
+                contact::leader(&mut feet, &field, from, half.max_element(), flag, strength);
+            }
+            flags.plant(&field, flag, colours::Silk::Rally, 0.69);
+            orders::socket(&mut placement, &field, flag, rim);
         }
-        flags.plant(&field, point, colours::Silk::Rally, 0.69);
-        orders::socket(&mut placement, &field, point, rim);
+        exits.draw(&mut placement, &field, &view.current, &rallies, rim);
     }
-    arcade::footprints(&mut placement, &field, &marks.placement, runtime.as_deref(), input.as_deref(), rim);
+    arcade::footprints(&mut placement, &field, &marks.placement, scene.map(|s| s.as_ref()), input.as_deref(), rim);
 }
 
 /// A straight edge laid over the ground in short steps, so it follows slopes instead of cutting through them.
@@ -350,15 +372,19 @@ fn from_input(
     time: Res<Time>,
     mut marks: ResMut<Marks>,
     mut last_order: Local<Option<u32>>,
+    reports: Res<crate::regiments::BattleReports>,
 ) {
     let now = time.elapsed_secs();
-    if field.is_some_and(|map| map.is_changed()) {
+    if reports.reloaded || field.is_some_and(|map| map.is_changed()) {
         // A new sheet can inherit input history. Do not replay the last
         // eight orders from the previous view as fresh movement.
         *last_order = presentation.as_ref().and_then(|p| p.order_echoes().last()).map(|e| e.seq);
         marks.pings.clear();
         marks.rally_cue = None;
         marks.selected_at.clear();
+        marks.selected.clear();
+        marks.hovered = None;
+        marks.placement.clear();
     }
     marks.pings.retain(|ping| now - ping.3 < PING);
     let Some(input) = presentation else { return };

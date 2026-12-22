@@ -24,6 +24,13 @@ pub(super) enum Sign {
     Gantry,
     Stores(MarketReceiptBenefit),
     Bunting(usize),
+    Scales,
+}
+
+/// A receipt can stay in the ledger after the delivery crew has left.
+/// The destination stores and the source counter keep the same hours.
+fn unloading(now: u32, received: u32) -> bool {
+    now.checked_sub(received).is_some_and(|age| age < 24 * SIM_TPS)
 }
 
 impl Day {
@@ -47,7 +54,7 @@ impl Day {
         // The source market is busy only while a recent waybill can be
         // identified at a household. An assigned route alone earns nothing.
         for item in view.city_entities.values() {
-            if let Some(r) = item.market_receipt.as_ref() {
+            if let Some(r) = item.market_receipt.as_ref().filter(|r| unloading(view.tick, r.tick)) {
                 self.receipts.push(r.building_id);
             }
         }
@@ -164,7 +171,7 @@ impl Street {
         else {
             return;
         };
-        if view.tick.saturating_sub(receipt.tick) < 24 * SIM_TPS {
+        if unloading(view.tick, receipt.tick) {
             self.put(root, front, Piece::Sign(Sign::Stores(receipt.benefit)));
         }
     }
@@ -315,6 +322,14 @@ mod tests {
         for &[x, _, z] in points {
             assert!(x.abs() < 1.5 && (1.006..2.).contains(&z.abs()));
         }
+    }
+
+    #[test]
+    fn a_saved_receipt_is_not_permanent_market_activity() {
+        assert!(unloading(800, 800));
+        assert!(unloading(800 + 24 * SIM_TPS - 1, 800));
+        assert!(!unloading(800 + 24 * SIM_TPS, 800));
+        assert!(!unloading(799, 800));
     }
 
     #[test]

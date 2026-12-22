@@ -221,6 +221,10 @@ fn spawn_ground(
         return;
     }
     let bc = formats.is_some_and(|f| f.0.contains(CompressedImageFormats::BC));
+    // Exercise the real PNG path on a BC-capable QA machine. Nothing on
+    // disk is removed, and this override does not exist in release builds.
+    #[cfg(debug_assertions)]
+    let bc = bc && std::env::var("EMPIRE_TEST_GROUND_PNG").as_deref() != Ok("1");
     // Do not request every terrain set (or even the temperate one) while
     // the battlefield is still assembling. Studio planes get a dummy array.
     let blank = Image::new(
@@ -265,6 +269,9 @@ fn build_mips(mut events: MessageReader<AssetEvent<Image>>, tracked: Res<Terrain
         }
         if let Some(mut image) = images.get_mut(*id) {
             add_mip_chain(&mut image);
+            // Once mipmapped, fallback material maps are as immutable as
+            // the native compressed set. Do not keep twelve CPU copies.
+            image.asset_usage = RenderAssetUsages::RENDER_WORLD;
         }
     }
 }
@@ -274,14 +281,29 @@ pub fn add_mip_chain(image: &mut Image) {
     if image.texture_descriptor.mip_level_count > 1 || image.texture_descriptor.format.block_copy_size(None) != Some(4) {
         return;
     }
-    let Some(base) = image.data.as_ref() else { return };
     let (mut w, mut h) = (image.width() as usize, image.height() as usize);
-    let mut chain = base.clone();
-    let mut level = base.clone();
+    let Some(chain) = image.data.as_mut() else { return };
+    if w == 0 || h == 0 || chain.len() != w * h * 4 {
+        return;
+    }
+    // Reserve once and read each preceding level in place. Cloning the
+    // base image twice was expensive precisely on adapters without BC.
+    let mut extra = 0;
+    let (mut x, mut y) = (w, h);
+    while x > 1 || y > 1 {
+        (x, y) = ((x / 2).max(1), (y / 2).max(1));
+        extra += x * y * 4;
+    }
+    chain.reserve_exact(extra);
+    let mut start = 0;
     let mut levels = 1;
     while w > 1 || h > 1 {
         let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
-        let mut next = vec![0u8; nw * nh * 4];
+        let end = chain.len();
+        chain.resize(end + nw * nh * 4, 0);
+        let (completed, next) = chain.split_at_mut(end);
+        let level = &completed[start..];
+        start = end;
         for y in 0..nh {
             for x in 0..nw {
                 for c in 0..4 {
@@ -291,11 +313,23 @@ pub fn add_mip_chain(image: &mut Image) {
                 }
             }
         }
-        chain.extend_from_slice(&next);
-        level = next;
         (w, h) = (nw, nh);
         levels += 1;
     }
-    image.data = Some(chain);
     image.texture_descriptor.mip_level_count = levels;
+}
+
+#[test]
+fn fallback_preserves_rgba_and_mips_very_narrow_textures_once() {
+    let mut image = Image::new(
+        Extent3d { width: 1, height: 4, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        vec![4, 8, 12, 4, 8, 12, 16, 4, 16, 32, 48, 3, 32, 48, 64, 3],
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    add_mip_chain(&mut image);
+    add_mip_chain(&mut image);
+    assert_eq!(image.texture_descriptor.mip_level_count, 3);
+    assert_eq!(&image.data.as_ref().unwrap()[16..], &[6, 10, 14, 4, 24, 40, 56, 3, 15, 25, 35, 4]);
 }

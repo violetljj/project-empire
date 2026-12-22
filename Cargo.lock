@@ -2585,6 +2585,7 @@ dependencies = [
  "empire-contracts",
  "empire-host",
  "serde_json",
+ "wgpu-types",
 ]
 
 [[package]]

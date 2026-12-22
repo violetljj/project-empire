@@ -9,7 +9,9 @@ use bevy::light::{DirectionalLightShadowMap, VolumetricFog, VolumetricLight};
 use bevy::core_pipeline::prepass::{DepthPrepass, NormalPrepass};
 use bevy::pbr::{ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel};
 use bevy::prelude::*;
+use bevy::render::renderer::RenderAdapterInfo;
 use empire_client_core::GraphicsQuality;
+use wgpu_types::DeviceType;
 
 use super::look::{shadow_cascades, volumetric_fog};
 
@@ -17,9 +19,23 @@ pub struct QualityPlugin;
 
 impl Plugin for QualityPlugin {
     fn build(&self, app: &mut App) {
-        let quality = GraphicsQuality::saved().unwrap_or_default();
-        app.insert_resource(quality).add_systems(Update, apply.run_if(resource_changed::<GraphicsQuality>));
+        app.add_systems(Update, apply.run_if(resource_changed::<GraphicsQuality>));
     }
+
+    fn finish(&self, app: &mut App) {
+        // RenderPlugin has now resolved the real adapter, even after fallback.
+        // This is an initial choice only: never overwrite a saved preference.
+        let adapter = app.world().get_resource::<RenderAdapterInfo>().map(|a| a.device_type);
+        let selected = initial_quality(GraphicsQuality::saved(), adapter);
+        app.insert_resource(selected);
+    }
+}
+
+fn initial_quality(saved: Option<GraphicsQuality>, adapter: Option<DeviceType>) -> GraphicsQuality {
+    saved.unwrap_or(match adapter {
+        Some(DeviceType::IntegratedGpu | DeviceType::Cpu) => GraphicsQuality::Low,
+        _ => GraphicsQuality::default(),
+    })
 }
 
 struct Setting {
@@ -68,4 +84,18 @@ fn apply(
     }
     commands.insert_resource(DirectionalLightShadowMap { size: s.shadow_map });
     info!(target: "empire_client::render::quality", "graphics quality: {}", quality.id());
+}
+
+
+#[test]
+fn automatic_quality_is_only_a_starting_point_for_shared_memory_devices() {
+    use GraphicsQuality::{High, Low, Medium};
+    use DeviceType::{Cpu, DiscreteGpu, IntegratedGpu};
+    assert_eq!(initial_quality(None, Some(IntegratedGpu)), Low);
+    assert_eq!(initial_quality(None, Some(Cpu)), Low);
+    assert_eq!(initial_quality(None, Some(DiscreteGpu)), High);
+    assert_eq!(initial_quality(None, None), High);
+    assert_eq!(initial_quality(Some(High), Some(IntegratedGpu)), High);
+    assert_eq!(initial_quality(Some(Medium), Some(Cpu)), Medium);
+    assert_eq!(initial_quality(Some(Low), Some(DiscreteGpu)), Low);
 }

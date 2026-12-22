@@ -14,7 +14,17 @@ use std::collections::HashMap;
 pub(crate) enum Silk {
     Open,
     Castle(usize),
+    Raising {
+        entrant: usize,
+        control: Option<usize>,
+    },
     BrokenWatch(usize),
+    /// The controller holds the tower; a split fly retains the title's livery.
+    Occupied {
+        control: usize,
+        title: usize,
+        breach: bool,
+    },
     CrossedSwords,
     Rally,
 }
@@ -23,6 +33,7 @@ pub(crate) enum Silk {
 enum Cut {
     Fork,
     War,
+    Streamers,
     Pennon,
 }
 
@@ -30,6 +41,7 @@ impl Silk {
     fn cut(self) -> Cut {
         match self {
             Self::CrossedSwords => Cut::War,
+            Self::Raising { .. } => Cut::Streamers,
             Self::Rally => Cut::Pennon,
             _ => Cut::Fork,
         }
@@ -91,7 +103,8 @@ fn a_rally_on_the_claim_plants_one_standard_in_either_order() {
 
 #[derive(Default)]
 struct Locker {
-    staff: Option<(Handle<Mesh>, Handle<FoggedMaterial>)>,
+    staff: [Option<Handle<Mesh>>; 2],
+    metal: Option<Handle<FoggedMaterial>>,
     cloth: HashMap<Cut, Handle<Mesh>>,
     dyes: HashMap<Silk, Handle<FoggedMaterial>>,
     frame: Option<u64>,
@@ -111,7 +124,7 @@ fn fly(
         *locker = Locker::default();
     }
     let pending = &mut requests.0;
-    let mut active = [false; 3];
+    let mut active = [false; 4];
     for post in pending.iter() {
         active[post.silk.cut() as usize] = true;
     }
@@ -138,11 +151,13 @@ fn fly(
     };
     let now = time.elapsed_secs();
     for post in pending.drain(..) {
-        let (staff, metal) = locker
-            .staff
+        let rally = post.silk == Silk::Rally;
+        let staff = locker.staff[usize::from(rally)].get_or_insert_with(|| assets.add(tailor::staff(rally))).clone();
+        let metal = locker
+            .metal
             .get_or_insert_with(|| {
                 let finish = StandardMaterial { perceptual_roughness: 0.48, metallic: 0.28, ..default() };
-                (assets.add(tailor::staff()), assets.add(wrap(finish)))
+                assets.add(wrap(finish))
             })
             .clone();
         let cut = post.silk.cut();
@@ -157,14 +172,17 @@ fn fly(
                 ..default()
             }))
         });
+        // The socket stays on the capture tile. Change just the silk on
+        // handoff, never shorten the post when the clock becomes a tower.
+        let (scale, fastening) = tailor::fastening(rally, post.scale);
         let pose = Transform::from_translation(post.foot)
             .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_4))
-            .with_scale(Vec3::splat(post.scale));
+            .with_scale(Vec3::splat(scale));
         let root = commands.spawn((post, pose, Mesh3d(staff), MeshMaterial3d(metal))).id();
-        commands.spawn((ChildOf(root), Mesh3d(cloth), MeshMaterial3d(dye.clone())));
+        commands.spawn((ChildOf(root), fastening, Mesh3d(cloth), MeshMaterial3d(dye.clone())));
     }
 
-    // At most three small grids, independent of seat, progress or post count.
+    // At most four small grids, independent of seat, progress or post count.
     // The ordinary depth, lighting and sun passes all see the same moving hem.
     let frame = (time.elapsed_secs_f64() * 60.) as u64;
     if locker.frame != Some(frame) {

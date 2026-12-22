@@ -1,6 +1,6 @@
 use super::{
     AlphaMask3d, AlphaMask3dPrepass, ExtractedView, Grove, Pipelines, Relaxed,
-    ViewBinnedRenderPhases,
+    ViewBinnedRenderPhases, receipt::Verified,
 };
 use bevy::{
     pbr::{
@@ -26,12 +26,13 @@ pub(super) fn install(world: &mut World) {
         .draw_functions
         .insert(i, Box::new(Colour { base, views }));
     drop(funcs);
+    let bake = RenderCommandState::new(world);
     let mut funcs = world
         .resource::<DrawFunctions<AlphaMask3dPrepass>>()
         .write();
     let i = funcs.id::<DrawPrepass>().0 as usize;
     let base = funcs.draw_functions.remove(i);
-    funcs.draw_functions.insert(i, Box::new(Depth(base)));
+    funcs.draw_functions.insert(i, Box::new(Depth(base, bake)));
 }
 
 pub(super) fn capture(
@@ -51,17 +52,24 @@ pub(super) fn capture(
     let Some(s) = &grove.surface else {
         return;
     };
+    let expected = grove.frame.as_ref().map_or(0, |frame| frame.visible.len());
     grove.valid.store(
-        s.raster(world, &mut ctx, phase, entity, &grove.baking),
+        s.raster(world, &mut ctx, phase, entity, &grove.baking, expected),
         Relaxed,
     );
 }
 
-struct Depth(Box<dyn Draw<AlphaMask3dPrepass>>);
+struct Depth(
+    Box<dyn Draw<AlphaMask3dPrepass>>,
+    RenderCommandState<AlphaMask3dPrepass, Verified<DrawPrepass>>,
+);
 
 impl Draw<AlphaMask3dPrepass> for Depth {
     fn prepare(&mut self, world: &World) {
         self.0.prepare(world);
+        if world.resource::<Grove>().baking.load(Relaxed) {
+            self.1.prepare(world);
+        }
     }
     fn draw<'w>(
         &mut self,
@@ -86,7 +94,7 @@ impl Draw<AlphaMask3dPrepass> for Depth {
                 batch_range: item.batch_range.clone(),
                 extra_index: item.extra_index.clone(),
             };
-            return self.0.draw(world, pass, view, &baked);
+            return self.1.draw(world, pass, view, &baked);
         }
         if !matches || !g.valid.load(Relaxed) {
             return self.0.draw(world, pass, view, item);

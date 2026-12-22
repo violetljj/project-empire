@@ -23,7 +23,7 @@ use super::feedback::{self, BuildingModel, Construction, Corpse, FeedbackKit};
 use super::lab::{asset_root, Team, TEAM_COLOURS};
 use super::vat::{self, VatBake, VatMaterial, VatUnitKind};
 use empire_host::runner::{ActorLook, EntityView, RememberedView};
-use empire_client_core::{BattlefieldMap, HostRuntime};
+use empire_client_core::BattlefieldMap;
 use empire_contracts::generated::{DesktopCampStatePhase, DesktopEntityActivity, RegimentState, ResourceType};
 
 mod epoch;
@@ -52,7 +52,8 @@ impl Plugin for ActorsPlugin {
                 .add_systems(Startup, (feedback::make_kit, placeholder::make_kit, afloat::make_kit))
                 .add_systems(
                     Update,
-                    (reset_map_actors.run_if(resource_exists_and_changed::<BattlefieldMap>), canopy::rebuild.run_if(resource_exists_and_changed::<BattlefieldMap>), load_unit_kinds, sync_actors, traffic::travel, traffic::road_dust, afloat::float_hulls, afloat::draw_wakes, canopy::shade_interior, houses::retier, houses::advance_halls, state_models::restate, feedback::measure_buildings, feedback::raise_buildings, feedback::sink_corpses).chain(),
+                    (reset_map_actors.run_if(crate::regiments::map_or_load_changed),
+                     canopy::rebuild.run_if(crate::regiments::map_or_load_changed), load_unit_kinds, sync_actors, traffic::travel, traffic::road_dust, afloat::float_hulls, afloat::draw_wakes, canopy::shade_interior, houses::retier, houses::advance_halls, state_models::restate, feedback::measure_buildings, feedback::raise_buildings, feedback::sink_corpses).chain(),
                 );
         }
     }
@@ -173,7 +174,7 @@ impl ActorMark {
 /// A spawned actor; for units, the clip its VAT parts play and when it started (wrapped app seconds),
 /// whether it was last seen dying, and the load it carries.
 #[derive(Component, Default)]
-struct Actor {
+pub(super) struct Actor {
     unit: bool,
     clip: u32,
     start: f32,
@@ -186,6 +187,8 @@ struct Actor {
     pending: Option<(u32, f32)>,
     feet: vat::Footfalls,
     momentum: motion::Momentum,
+    release: motion::Release,
+    ride: motion::Ride,
 }
 
 impl Actor {
@@ -409,6 +412,7 @@ fn unit_look(name: String, grazer: bool, library: &mut UnitLibrary, assets: &Ass
 #[allow(clippy::too_many_arguments)] // each argument is a distinct asset store the VAT kind needs
 fn load_unit_kinds(
     mut library: ResMut<UnitLibrary>,
+    mut formation: ResMut<vat::formation::Formation>,
     assets: Res<AssetServer>,
     mut actors: ResMut<Actors>,
     gltfs: Res<Assets<Gltf>>,
@@ -437,7 +441,10 @@ fn load_unit_kinds(
         let (handle, textures) = (handle.clone(), textures.clone());
         let KindState::Loading { bake, .. } = std::mem::replace(state, KindState::Failed) else { continue };
         *state = match vat::build_unit_kind(bake, gltf, &skins, &gltf_meshes, &gltf_materials, &mut meshes, &mut materials, textures.clone(), &TEAM_COLOURS) {
-            Ok(kind) => KindState::Ready(kind),
+            Ok(kind) => {
+                formation.register(name, &kind, gltf, &gltf_meshes, &meshes);
+                KindState::Ready(kind)
+            }
             // Meshes or materials inside the glTF still loading: try again next frame.
             Err(bake) => KindState::Loading { gltf: handle, textures, bake: *bake },
         };
@@ -478,7 +485,7 @@ type Spawned = (
 #[allow(clippy::too_many_arguments)] // the per-frame sync touches each of these once
 fn sync_actors(
     mut commands: Commands,
-    runtime: Option<Res<HostRuntime>>,
+    reports: Res<crate::regiments::BattleReports>,
     field: Option<Res<BattlefieldMap>>,
     assets: Res<AssetServer>,
     kit: Option<Res<FeedbackKit>>,
@@ -494,8 +501,7 @@ fn sync_actors(
     placeholders: Option<Res<PlaceholderKit>>,
     mut changes: MessageWriter<ResourceChange>,
 ) {
-    let (Some(runtime), Some(field), Some(kit)) = (runtime, field, kit) else { return };
-    let sample = runtime.sample_view();
+    let (Some(sample), Some(field), Some(kit)) = (reports.sample.as_ref(), field, kit) else { return };
     let (previous, current) = (&sample.previous, &sample.current);
     if playback.paused() != current.paused {
         playback.switch(time.elapsed());
@@ -524,11 +530,11 @@ fn sync_actors(
         }
         let Some(Instance { root: entity, .. }) = actors.by_id.remove(&id) else { continue };
         match spawned.get_mut(entity) {
-            Ok((mut actor, ..)) if actor.dying => {
+            Ok((mut actor, _, pose, ..)) if actor.dying => {
                 if let Some((_, load)) = actor.load.take() {
                     commands.entity(load).despawn();
                 }
-                commands.entity(entity).remove::<ActorMark>().insert(Corpse { since: now_s });
+                commands.entity(entity).remove::<ActorMark>().insert(Corpse::new(id, now_s, pose.translation.y));
             }
             // Keep the last dressed mesh only until ruin::gather has sampled it this frame.
             Ok((_, mark, ..)) if mark.building && current.building_losses.iter().any(|loss| loss.id == id) => {
@@ -564,7 +570,7 @@ fn sync_actors(
         })
     };
     let live = actors.epoch.count(current);
-    let motion = motion::Frame::new(&time, clock, now_s, current.paused);
+    let motion = motion::Frame::new(&time, clock, now_s, previous, current, sample.alpha);
     for row in 0..live + actors.pending_memory.len() {
         let remembered;
         let (e, observed) = if row < live {
@@ -603,7 +609,11 @@ fn sync_actors(
             let Ok((mut actor, mut mark, mut transform, children, construction)) = spawned.get_mut(entity) else { continue };
             if e.hp_permille != mark.hp {
                 if e.hp_permille < mark.hp {
-                    mark.hurt_at = time.elapsed_secs();
+                    // First work replaces provisional foundation HP with
+                    // the fraction actually built. No combat took place.
+                    let foundation = construction.as_ref().is_some_and(|s| s.permille == 0)
+                        && e.build_permille.is_some();
+                    mark.hurt_at = if foundation { f32::NEG_INFINITY } else { time.elapsed_secs() };
                 }
                 mark.hp = e.hp_permille;
             }
@@ -623,7 +633,7 @@ fn sync_actors(
             let translation = interpolate(&mut actors.epoch, e, memory, None);
             let kind = actors_kind(actors, &library, e);
             let rig = kind.and_then(|(k, _)| match k {
-                KindState::Ready(k) if k.bake.params.gait != u32::MAX => Some(k),
+                KindState::Ready(k) if k.bake.params.gait != u32::MAX || k.bake.params.waist > 0.5 => Some(k),
                 _ => None,
             });
             let distance = actor.place(&motion, &mut transform, translation, e, rig);
@@ -643,7 +653,10 @@ fn sync_actors(
                 && let Some(pose_clock) = children.into_iter().flatten().find_map(|&child| tags.get(child).ok())
             {
                 let phase = kind.bake.phase(&pose_clock.tag, clock, time.wrap_period().as_secs_f32());
-                traffic::balance(&mut pose, load, e.activity, phase, motion.dt);
+                let activity = if e.activity == DesktopEntityActivity::Move && actor.clip == kind.bake.params.idle_clip {
+                    DesktopEntityActivity::Idle
+                } else { e.activity };
+                traffic::balance(&mut pose, load, activity, phase, motion.dt, pose_clock.response);
             }
             continue;
         }

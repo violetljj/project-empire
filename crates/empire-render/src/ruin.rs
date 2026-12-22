@@ -2,7 +2,7 @@
 //! its last dressed triangles fall for one second, then the ground holds a scar.
 //! All clocks here run on presentation time, never in the simulation.
 use bevy::prelude::*;
-use empire_client_core::{BattlefieldMap, HostRuntime};
+use empire_client_core::BattlefieldMap;
 use empire_host::runner::WorldView;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -140,18 +140,17 @@ fn fabric(view: &WorldView, field: &BattlefieldMap, plot: &Plot) -> Fabric {
 
 fn gather(
     mut commands: Commands,
-    runtime: Option<Res<HostRuntime>>,
     map: Option<Res<BattlefieldMap>>,
     time: Res<Time>,
-    playback: Res<Playback>,
+    (playback, reports): (Res<Playback>, Res<crate::regiments::BattleReports>),
     buildings: Query<Building>,
     mut effects: ResMut<Effects>,
 ) {
     let fx = &mut *effects;
-    if map.as_ref().is_none_or(|field| field.is_changed()) || runtime.is_none() {
+    if reports.reloaded || map.as_ref().is_none_or(|field| field.is_changed()) || reports.sample.is_none() {
         *fx = default();
     }
-    let (Some(runtime), Some(field)) = (runtime, map) else {
+    let (Some(sample), Some(field)) = (reports.sample.as_ref(), map) else {
         for (root, .., dying) in &buildings {
             if dying {
                 commands.entity(root).despawn();
@@ -159,7 +158,6 @@ fn gather(
         }
         return;
     };
-    let sample = runtime.sample_view();
     let view = &sample.current;
     let clock = playback.elapsed(time.elapsed()).as_secs_f32();
     let dt = (clock - fx.clock).max(0.);

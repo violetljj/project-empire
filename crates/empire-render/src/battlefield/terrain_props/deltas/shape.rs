@@ -221,10 +221,8 @@ fn rocky_lip_leans_back_from_the_lane_and_foam_stays_in_its_reach() {
                     let p = Vec2::new(x, z);
                     (0.0..1.2).contains(&p.dot(inward)) && p.dot(along).abs() < 0.5
                 }));
-                for t in art.spray.points.chunks_exact(3) {
-                    let a = Vec3::from_array(t[0]);
-                    let b = Vec3::from_array(t[1]);
-                    let c = Vec3::from_array(t[2]);
+                for t in art.spray.points.as_chunks::<3>().0 {
+                    let [a, b, c] = t.map(Vec3::from_array);
                     assert!((b - a).cross(c - a).y > 0.);
                 }
             }

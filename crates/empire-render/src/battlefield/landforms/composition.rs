@@ -59,6 +59,14 @@ struct Site {
     road: f32,
 }
 impl Site {
+    // Only colour a shoulder that actually borders a road. A carving
+    // cannot manufacture a path, ford, mineral vein or obstacle.
+    fn verge(&self, feature: f32) -> f32 {
+        let fibre = (self.p.x * 1.13 - self.p.y * 0.71 + self.season).sin();
+        let margin = band(self.road - 1.07 + 0.18 * fibre, 0.84);
+        margin * (1. - slope(0.75, 4.8, feature))
+    }
+
     // Dark enclosing pine slopes. Two long shafts of overhead daylight cut
     // diagonally through the saddle rather than lighting every trail equally.
     fn pass(&self) -> Vec3 {
@@ -75,7 +83,9 @@ impl Site {
         let light = fern.lerp(moss, sun.powi(2) * open);
         let apron = slope(0.3, 4.3, self.rock + 0.38 * (y + x).sin());
         let clear = shade.lerp(light, (0.35 * hill + 0.65 * sun) * open);
+        // Pale grit ground from the pass, where the old road skirts a cliff.
         clear.lerp(Vec3::new(0.224, 0.313, 0.37), 0.78 * (1. - apron))
+            .lerp(Vec3::new(0.95, 0.92, 0.67), self.verge(self.rock) * 0.55)
     }
 
     // Two old streams meander along the interfluve. The inside of each
@@ -93,8 +103,10 @@ impl Site {
         let grass = Vec3::new(0.14, 0.49, 0.55).lerp(Vec3::new(0.48, 0.84, 0.67), crown);
         let sedge = grass.lerp(Vec3::new(0.069, 0.275, 0.36), swale.max(marsh));
         let sand = band(shore - 1.43, 1.34) * slope(-0.66, 0.52, curl);
-        sedge.lerp(Vec3::new(1.29, 1.01, 0.64), sand.max(0.78 * high).max(strand))
-            * (1. - 0.17 * band(bar - 1.47, 0.66))
+        let strand = sedge.lerp(Vec3::new(1.29, 1.01, 0.64), sand.max(0.78 * high).max(strand))
+            * (1. - 0.17 * band(bar - 1.47, 0.66));
+        // Shell and silt churned into the dry apron of an actual ford.
+        strand.lerp(Vec3::new(1.22, 1.10, 0.87), self.verge(self.water) * 0.55)
     }
 
     // A dry lake, not concentric outlines. Tilt the floor into the sun and
@@ -117,7 +129,8 @@ impl Site {
         let sand = bowl.lerp(apron, slope(0.22, 6.3, line));
         let salt = band(line + 2., 1.17).max(band(line - 2.34, 0.7) * 0.48);
         let step = band(line - 0.17, 0.81) * 0.22 + band(line - 5., 1.4) * 0.14;
-        sand.lerp(Vec3::new(1.53, 1.42, 1.22), salt * 0.88) * (1. - step)
+        let scree = sand.lerp(Vec3::new(1.53, 1.42, 1.22), salt * 0.88) * (1. - step);
+        scree.lerp(Vec3::new(0.69, 0.295, 0.124), self.verge(self.rock) * 0.53)
     }
 
     // Long asymmetric wind fronts wrap the water holes, part at each
@@ -142,6 +155,7 @@ impl Site {
         let lee_bank = water + 1.52 * (lane * 0.49).sin() + 0.94 * (self.p.x * 0.37).cos();
         let bank = (1. - slope(0.78, 5.6, lee_bank)) * (0.52 + 0.38 * sun);
         lee.lerp(Vec3::new(0.094, 0.482, 0.451), bank)
+            .lerp(Vec3::new(0.38, 0.83, 0.59), self.verge(self.water) * 0.44)
     }
 
     // Longwater is cultivated. The narrow strips on either side of the royal
@@ -168,8 +182,10 @@ impl Site {
         let shore = self.water + 0.49 * (u * 0.68 + v * 0.23).cos() + 0.34 * (x + y * 0.544).sin();
         let marsh = Vec3::new(0.086, 0.371, 0.32).lerp(hay, slope(0.48, 6.7, shore));
         let open = slope(0.6, 4.41, self.trees) * slope(0.72, 3., self.road) * slope(2.19, 5.53, shore);
-        marsh.lerp(farm, open * (0.69 + 0.17 * (v * 0.27 + u * 0.25).cos()))
-            * (1. - 0.19 * band(shore - 2.4, 0.78))
+        let strips = marsh.lerp(farm, open * (0.69 + 0.17 * (v * 0.27 + u * 0.25).cos()))
+            * (1. - 0.19 * band(shore - 2.4, 0.78));
+        // Reddish brick chips end at the bridge road, not the entire river.
+        strips.lerp(Vec3::new(0.99, 0.61, 0.39), self.verge(self.water) * 0.53)
     }
 }
 
@@ -214,6 +230,11 @@ fn the_land_tells_wet_ground_from_high_ground() {
         rock: 7.,
         road: 3.,
     };
+    assert_eq!(site.verge(0.), 0.);
+    site.road = 1.;
+    assert!(site.verge(0.) > 0.8);
+    assert_eq!(site.verge(9.), 0.);
+    site.road = 3.;
     let spring = site.downs();
     let marsh = site.demesne();
     site.water = 18.;

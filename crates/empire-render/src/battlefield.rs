@@ -101,7 +101,7 @@ fn tile_height(map: &MapDocument, tile: usize) -> f32 {
     }
 }
 
-/// Ground height at any world point, bilinear over tile centres (for placing props and units).
+/// Surface of the actual half-tile triangles, for planted feet, roads and marks.
 pub fn ground_height(map: &MapDocument, x: f32, z: f32) -> f32 {
     let (w, h) = (map.width as usize, map.height as usize);
     let fx = (x - 0.5).clamp(0.0, (w - 1) as f32);
@@ -110,9 +110,47 @@ pub fn ground_height(map: &MapDocument, x: f32, z: f32) -> f32 {
     let (x1, z1) = ((x0 + 1).min(w - 1), (z0 + 1).min(h - 1));
     let (tx, tz) = (fx - x0 as f32, fz - z0 as f32);
     let at = |x: usize, z: usize| tile_height(map, z * w + x);
-    let top = at(x0, z0) * (1.0 - tx) + at(x1, z0) * tx;
-    let bottom = at(x0, z1) * (1.0 - tx) + at(x1, z1) * tx;
-    top * (1.0 - tz) + bottom * tz
+    face_height([at(x0, z0), at(x1, z0), at(x0, z1), at(x1, z1)], tx, tz)
+}
+
+// The grid vertices lie exactly on the bilinear patch through these four
+// tile centres. The two faces inside each half-step cell do not: subtract
+// its mixed term measured from the nearest NW or SE corner. This is the
+// same face as ground_mesh, without a second set of height-filter taps.
+fn face_height([a, b, c, d]: [f32; 4], x: f32, z: f32) -> f32 {
+    let top = a + (b - a) * x;
+    let bottom = c + (d - c) * x;
+    let patch = top + (bottom - top) * z;
+    let (u, v) = ((2. * x).fract(), (2. * z).fract());
+    let area = (u * v).min((1. - u) * (1. - v));
+    patch - area * 0.25 * ((a - b) + (d - c))
+}
+
+#[test]
+fn every_quarter_and_both_sides_of_the_diagonal_match_the_actual_ground_mesh() {
+    // Independent barycentric oracle on the 3x3 vertex lattice. Include a
+    // saddle and a submerged corner where a bilinear sole would visibly float.
+    for heights in [[1., 0., 0., 1.], [0.75, 1.5, 0.75, -0.19], [1.; 4]] {
+        let [a, b, c, d] = heights;
+        let rows = [
+            [a, (a + b) / 2., b],
+            [(a + c) / 2., (a + b + c + d) / 4., (b + d) / 2.],
+            [c, (c + d) / 2., d],
+        ];
+        for u in 0..=28 {
+            for v in 0..=28 {
+                let (x, z) = (u as f32 / 28., v as f32 / 28.);
+                let (i, j) = ((u / 14).min(1), (v / 14).min(1));
+                let (s, t) = (x * 2. - i as f32, z * 2. - j as f32);
+                let expected = if s + t <= 1. {
+                    rows[j][i] * (1. - s - t) + rows[j][i + 1] * s + rows[j + 1][i] * t
+                } else {
+                    rows[j + 1][i + 1] * (s + t - 1.) + rows[j][i + 1] * (1. - t) + rows[j + 1][i] * (1. - s)
+                };
+                assert!((face_height(heights, x, z) - expected).abs() < 1e-5);
+            }
+        }
+    }
 }
 
 /// Half-tile grid: odd indices are tile centres (that tile's height), even ones are tile edges and
@@ -320,11 +358,14 @@ fn build_battlefield(
         let centre = Vec2::new(map.width as f32, map.height as f32) * 0.5;
         let seat = runtime.as_ref().and_then(|host| host.sample_view().current.player_view.as_ref().map(|p| p.player_id));
         let preferred = seat.and_then(|id| map.player_starts.iter().find(|s| s.player_index == id));
+        let drill = framing::river_drill(&map.template_id, map.width, map.height, map.player_starts.is_empty());
         let focus = if let Some(start) = preferred.or_else(|| map.player_starts.first()) {
             let town = Vec2::new(start.tile_x as f32 + 0.5, start.tile_y as f32 + 0.5);
             town + (centre - town).clamp_length_max(3.0)
+        } else if let Some((crossing, _)) = drill {
+            crossing
         } else if map.template_id == "regiment_clash" {
-            // The two showcase encounters occupy the NW quarter, with no towns.
+            // The smaller showcase occupies the NW quarter, with no towns.
             Vec2::splat(10.5)
         } else {
             centre
@@ -334,6 +375,7 @@ fn build_battlefield(
         info!(target: "empire_client::render::battlefield", "battlefield: camera on {x:.1}, {z:.1}");
         let height = if std::env::var_os("EMPIRE_LAB_ZOOM").is_none() {
             preferred.map(|start| framing::height(&field, start.player_index, focus))
+                .or_else(|| drill.map(|(_, height)| height))
         } else { None };
         for (mut transform, mut projection) in &mut cameras {
             *transform = Transform::from_translation(target + CAMERA_OFFSET).looking_at(target, Vec3::Y);

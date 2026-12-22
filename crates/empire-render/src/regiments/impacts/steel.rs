@@ -63,9 +63,6 @@ impl Batch {
     }
 }
 
-// Camera never rolls. Bias a catch towards the viewer along the view ray, not
-// vertically (a vertical offset would sit over a different fighter on a ramp).
-const EYE: Vec3 = Vec3::splat(0.57735026);
 const IVORY: Vec3 = Vec3::new(4.95, 3.24, 1.49);
 const AMBER: Vec3 = Vec3::new(2.29, 0.56, 0.056);
 
@@ -76,7 +73,7 @@ fn phase(hit: &Hit) -> f32 {
 
 impl Filings {
     fn ribbon(&mut self, frame: &Frame, a: Vec3, b: Vec3, span: Vec2, start: Vec4, end: Vec4) {
-        let Some(side) = (b - a).cross(EYE).try_normalize() else {
+        let Some(side) = (b - a).cross(frame.eye).try_normalize() else {
             return;
         };
         let first = self.positions.len() as u32;
@@ -98,25 +95,37 @@ impl Filings {
 
     /// First the edge rolls off the light, then a few angular splinters follow
     /// their own ballistic paths. Widths are in tiles, not pixels.
-    pub(super) fn cut(&mut self, frame: &Frame, hit: &Hit, age: f32) {
+    pub(super) fn cut(&mut self, frame: &Frame, hit: &Hit, age: f32, emphasis: f32) {
         if age > 0.55 || hit.weight == Weight::Charge {
             return;
         }
         let p = phase(hit);
-        let strength = hit.weight.strength();
-        let scale = 0.53 + 0.6 * strength;
+        let strength = hit.weight.strength() * emphasis.sqrt();
+        // An ordinary weapon hits the neighbouring shoulder, not the next
+        // rank. Reserve the broader silhouette for a stopped charge or fall.
+        let scale = (0.53 + 0.6 * strength) * match hit.weight {
+            Weight::Footing | Weight::Blow => 0.48,
+            Weight::Fall | Weight::Counter => 0.73,
+            _ => 1.,
+        };
         let side = Vec3::new(hit.across.x, 0., hit.across.y);
-        let anchor = hit.at + Vec3::Y * (0.66 + 0.18 * p);
-        let pin = anchor + EYE * 0.74;
+        let height = match hit.weight {
+            Weight::Footing | Weight::Blow => 0.49 + 0.075 * p,
+            _ => 0.66 + 0.18 * p,
+        };
+        let anchor = hit.at + Vec3::Y * height;
+        // Offset only along the live orthographic ray. At a low pitch the
+        // default diagonal would lift the flash above the fighter's head.
+        let offset = frame.eye * 0.74;
+        let pin = anchor + offset;
         let hot = matches!(hit.weight, Weight::Brace | Weight::Stop);
         let edge = if hot { Vec3::new(3.3, 4.8, 6.8) } else { IVORY };
         let duration = 0.116 + 0.076 * strength;
         if age < duration {
             let t = age / duration;
             let turn = if p > 0.5 { 1. } else { -1. };
-            let swath =
-                (Vec3::new(0.707, 0., -0.707) * turn + side * 0.34 + Vec3::Y * (0.31 + p * 0.91)).normalize();
-            let normal = EYE.cross(swath).normalize_or_zero();
+            let swath = (frame.right * turn + side * 0.34 + Vec3::Y * (0.31 + p * 0.91)).normalize();
+            let normal = frame.eye.cross(swath).normalize_or_zero();
             let end = 1.0 - (1.0 - t).powi(3);
             let start = (t * t * 1.1).min(1.);
             let point = |k: f32| pin + scale * (swath * (k - 0.42) * 1.46 + normal * (k - 0.42).powi(2) * 1.07);
@@ -128,14 +137,19 @@ impl Filings {
                 let pos = point(start + (0.21 + 0.79 * end - start) * u);
                 let envelope = (std::f32::consts::PI * u).sin().max(0.) * (1. - t * t);
                 let w = scale * envelope * 0.039;
-                let c = AMBER.lerp(edge, u.sqrt()).extend(envelope.sqrt());
+                let lit = AMBER.lerp(edge, u.sqrt()) * emphasis;
+                let c = if frame.reduced {
+                    (lit * 0.22).extend(0.72 * envelope.sqrt())
+                } else {
+                    lit.extend(envelope.sqrt())
+                };
                 self.ribbon(frame, prev, pos, Vec2::new(width, w), hue, c);
                 prev = pos;
                 width = w;
                 hue = c;
             }
             // A brief reflected edge on the opposing face, never a full ring.
-            if (hot || hit.weight == Weight::Fall) && t < 0.55 {
+            if !frame.reduced && (hot || hit.weight == Weight::Fall && emphasis > 0.74) && t < 0.55 {
                 let span = normal * scale * (0.16 + 0.23 * t);
                 let white = edge.extend((1. - t / 0.65).max(0.));
                 self.ribbon(
@@ -157,12 +171,15 @@ impl Filings {
             }
         }
 
-        let count = if strength > 0.7 { 11 } else { 5 };
+        if frame.reduced {
+            return;
+        }
+        let count = if scale < 0.52 { 4 } else if strength > 0.7 { 11 } else { 5 };
         for i in 0..count {
             let k = i as f32 * 2.4 + p * std::f32::consts::TAU;
             // Cool chips lifted off the road travel low and tumble back onto
             // it; a smaller hot spray starts higher, where the blades meet.
-            if i < 6 && !hit.wet && strength > 0.65 {
+            if i < 6 && !hit.wet && strength > 0.65 && scale >= 0.52 {
                 let (s, c) = (k * 2.7).sin_cos();
                 let up = strength * (3.27 + 1.57 * c);
                 let lift = age * (up - 9.6 * age);
@@ -188,19 +205,20 @@ impl Filings {
             let spray = side * (1.5 - 3. * p);
             let v =
                 (Vec3::new(c * (2.25 + 1.29 * p), 1.05 + (k * 3.41).cos() * 2.81, s * 3.23) + spray) * scale;
-            let loc = |u: f32| pin + v * u - Vec3::Y * (9.3 * u * u);
+            // Ground contact is a world-space test, before the depth bias.
+            let loc = |u: f32| anchor + v * u - Vec3::Y * (9.3 * u * u);
             let u = age / life;
             let tail = loc((age - 0.075).max(0.));
             let tip = loc(age + 0.027);
             if tip.y < hit.at.y + 0.03 {
                 continue;
             }
-            let fade = 1. - u * u;
+            let fade = (1. - u * u) * emphasis;
             let half = (0.015 + 0.008 * c.abs()) * scale * fade;
             self.ribbon(
                 frame,
-                tail,
-                tip,
+                tail + offset,
+                tip + offset,
                 Vec2::new(0., half),
                 AMBER.extend(0.08 * fade),
                 edge.lerp(AMBER, u).extend(0.96 * fade),

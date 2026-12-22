@@ -20,6 +20,7 @@ const UNHELD: Color = Color::srgba(0.953, 0.918, 0.835, 0.35);
 struct Ink {
     seat: Option<i32>,
     warning: bool,
+    unconfirmed: bool,
 }
 
 fn ink(report: Option<&RegionView>, title: bool) -> Option<Ink> {
@@ -31,7 +32,7 @@ fn ink(report: Option<&RegionView>, title: bool) -> Option<Ink> {
     };
     // The capture report is withheld when a participant is out of sight.
     let warning = title && region.capture.as_ref().is_some_and(|c| c.contested);
-    Some(Ink { seat, warning })
+    Some(Ink { seat, warning, unconfirmed: region.capture.is_none() })
 }
 
 #[derive(Component)]
@@ -145,7 +146,9 @@ fn tint_bands(
             .map_or(UNHELD, |s| {
                 TEAM_COLOURS[s.color_index.max(0) as usize % TEAM_COLOURS.len()]
             });
-        material.extension.params.map.w = f32::from(value.warning);
+        // A report can withhold capture even when one portion of the
+        // boundary is visible. A broken stroke means no current confirmation.
+        material.extension.params.map.w = if value.unconfirmed { 2. } else { f32::from(value.warning) };
         *visible = Visibility::Inherited;
         band.shown = next;
     }
@@ -170,14 +173,16 @@ fn missing_intelligence_does_not_paint_a_neutral_or_contested_border() {
         ink(Some(&report), false),
         Some(Ink {
             seat: Some(2),
-            warning: false
+            warning: false,
+            unconfirmed: true,
         })
     );
     assert_eq!(
         ink(Some(&report), true),
         Some(Ink {
             seat: Some(1),
-            warning: false
+            warning: false,
+            unconfirmed: true,
         })
     );
     report.capture = Some(RegionViewCapture {
@@ -186,6 +191,7 @@ fn missing_intelligence_does_not_paint_a_neutral_or_contested_border() {
         contested: true,
         trade_guarded: None,
     });
+    assert!(!ink(Some(&report), true).unwrap().unconfirmed);
     assert!(ink(Some(&report), true).unwrap().warning);
     assert!(!ink(Some(&report), false).unwrap().warning);
 }

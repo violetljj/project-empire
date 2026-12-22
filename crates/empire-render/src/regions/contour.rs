@@ -117,26 +117,29 @@ fn smooth(raw: &[Vec2], closed: bool) -> Vec<Vec2> {
     p
 }
 
-// The mesh splits half-tile quads on the SW–NE diagonal. A bilinear
-// interior can dip behind that face on a steep river lip. Do the extra
-// three-point drape once, at map setup, not in the frame loop.
+// Share the half-tile triangle sample with the units instead of draping
+// each boundary station three more times.
 fn drape(map: &MapDocument, p: Vec2) -> (f32, f32) {
-    let mut corner = (p * 2.).floor() * 0.5;
-    let mut uv = (p - corner) * 2.;
-    let mut step = 0.5;
-    if uv.x + uv.y > 1. {
-        corner += Vec2::splat(0.5);
-        uv = Vec2::ONE - uv;
-        step = -0.5;
+    let ground = ground_height(map, p.x, p.y);
+    // A seam often sits exactly on a bank. Sampling only the containing
+    // tile pulled one half of the stroke down to the bed and left the
+    // other on the water, making a vertical wall of team colour. Keep
+    // the thin core together and ease the dry feather down by the next
+    // tile centre. This changes neither the water nor the walkable bank.
+    let corner = p.round();
+    let mut surface = ground;
+    for y in [corner.y - 0.5, corner.y + 0.5] {
+        for x in [corner.x - 0.5, corner.x + 0.5] {
+            let Some(level) = water_surface(map, x, y) else {
+                continue;
+            };
+            let outside = ((p - Vec2::new(x, y)).abs() - Vec2::splat(0.5)).max(Vec2::ZERO);
+            let t = ((0.5 - outside.length()) / 0.4).clamp(0., 1.);
+            surface = surface.max(ground + (level - ground) * t * t * (3. - 2. * t));
+        }
     }
-    let a = ground_height(map, corner.x, corner.y);
-    let b = ground_height(map, corner.x + step, corner.y);
-    let c = ground_height(map, corner.x, corner.y + step);
-    let ground = a + (b - a) * uv.x + (c - a) * uv.y;
-    // A bridge still occludes the quieter line on the water below its deck.
-    let water = water_surface(map, p.x, p.y).unwrap_or(ground);
-    let wet = ((water - ground) * 5.).clamp(0., 1.);
-    (ground.max(water) + 0.045, 1. - wet * 0.30)
+    let wet = ((surface - ground) * 5.).clamp(0., 1.);
+    (surface + 0.045, 1. - wet * 0.30)
 }
 
 #[derive(Default)]
@@ -211,7 +214,11 @@ pub(super) fn bands(map: &MapDocument, cells: &[i32], count: usize) -> Vec<Optio
             // One shared survey chain for both inks. Place the lozenges by
             // arc length, never on a joint or twice on a closed seam.
             let span: f32 = p.windows(2).map(|s| s[0].distance(s[1])).sum();
-            let rate = if span >= 5. { (span / 7.6).round() / span } else { 0. };
+            let rate = if span >= 5. {
+                (span / 7.6).round() / span
+            } else {
+                0.
+            };
             let mut station = 0.;
             let tangent = |i| {
                 let (a, b) = neighbours(i, n, closed);
@@ -227,7 +234,11 @@ pub(super) fn bands(map: &MapDocument, cells: &[i32], count: usize) -> Vec<Optio
                 let next = station + a.distance(b) * rate;
                 let samples = [
                     (a, u.perp(), station),
-                    (centre, (b - a).normalize_or_zero().perp(), (station + next) * 0.5),
+                    (
+                        centre,
+                        (b - a).normalize_or_zero().perp(),
+                        (station + next) * 0.5,
+                    ),
                     (b, v.perp(), next),
                 ];
                 station = next;
@@ -267,10 +278,9 @@ mod tests {
         assert_eq!(runs, 1);
     }
 
-    #[test]
-    fn water_carries_a_dimmer_stroke_above_the_bed() {
+    fn bank() -> MapDocument {
         use empire_contracts::map::TerrainType;
-        let mut map = MapDocument {
+        MapDocument {
             format_version: 1,
             id: "bank".into(),
             name: String::new(),
@@ -285,7 +295,13 @@ mod tests {
             bridges: None,
             territory: None,
             triggers: vec![],
-        };
+        }
+    }
+
+    #[test]
+    fn water_carries_a_dimmer_stroke_above_the_bed() {
+        use empire_contracts::map::TerrainType;
+        let mut map = bank();
         let (land, dry) = drape(&map, Vec2::splat(0.75));
         assert!((land - 0.795).abs() < 1e-5);
         map.elevation.fill(0);
@@ -294,6 +310,38 @@ mod tests {
         let (surface, wet) = drape(&map, p);
         assert!(surface > water_surface(&map, p.x, p.y).unwrap());
         assert!(wet < dry);
+    }
+
+    #[test]
+    fn a_ford_on_the_boundary_does_not_turn_the_ink_into_a_wall() {
+        use empire_contracts::map::TerrainType::{Grass as G, ShallowWater as W};
+        let mut map = bank();
+        map.elevation.fill(0);
+        for row in [
+            [W, G, W, G],
+            [G, W, G, W],
+            [W, W, G, G],
+            [G, G, W, W],
+            [W, G, G, G],
+        ] {
+            map.terrain = row.to_vec();
+            let centre = drape(&map, Vec2::ONE);
+            for offset in [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y, Vec2::ONE.normalize()] {
+                for (depth, _) in CONTROL {
+                    let at = drape(&map, Vec2::ONE + offset * depth);
+                    assert!((at.0 - centre.0).abs() < 0.001);
+                    assert!((at.1 - centre.1).abs() < 0.001);
+                }
+            }
+            for (i, tile) in row.iter().enumerate() {
+                if *tile == G {
+                    let p = Vec2::new((i % 2) as f32 + 0.5, (i / 2) as f32 + 0.5);
+                    assert!(
+                        (drape(&map, p).0 - ground_height(&map, p.x, p.y) - 0.045).abs() < 0.001
+                    );
+                }
+            }
+        }
     }
 
     #[test]

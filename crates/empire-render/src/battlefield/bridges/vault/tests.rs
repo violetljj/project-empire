@@ -64,6 +64,28 @@ fn two_wide_archways_and_no_step_at_either_bank() {
     }
 }
 
+#[test]
+fn level_bank_approaches_clear_the_water_without_lifting_the_ends() {
+    for x_span in [false, true] {
+        for style in [MapBridgeStyle::Wood, MapBridgeStyle::EastAsia] {
+            let mut map = crossing(x_span, 3, style);
+            map.elevation.fill(0);
+            map.bridges.as_mut().unwrap()[0].deck_height_offset = 0.15;
+            let sample = |along: f32| {
+                if x_span {
+                    deck_height(&map, along, 6.5).unwrap()
+                } else {
+                    deck_height(&map, 6.5, along).unwrap()
+                }
+            };
+            assert!(sample(2.).abs() < 0.001 && sample(10.999).abs() < 0.001);
+            for i in 0..=70 {
+                assert!(sample(3. + i as f32 * 0.1) > 0.39);
+            }
+        }
+    }
+}
+
 // The royal causeway has just three quads, the older arched paving has twenty.
 fn pavers(source: courses::Profile) -> Mesh {
     let mut points = vec![];

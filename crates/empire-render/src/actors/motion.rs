@@ -5,19 +5,28 @@ use super::{
 };
 use bevy::{mesh::MeshTag, prelude::*};
 mod momentum;
+mod release;
+mod ride;
+pub(super) use ride::Ride;
+use empire_host::runner::WorldView;
 pub(super) use momentum::Momentum;
+pub(super) use release::Release;
 
-pub(super) struct Frame {
+pub(super) struct Frame<'a> {
     clock: f32,
     now_s: f32,
     pub dt: f32,
     paused: bool,
     turn: f32,
     wrap: f32,
+    previous: &'a WorldView,
+    current: &'a WorldView,
+    alpha: f32,
 }
 
-impl Frame {
-    pub fn new(time: &Time, clock: f32, now_s: f32, paused: bool) -> Self {
+impl<'a> Frame<'a> {
+    pub fn new(time: &Time, clock: f32, now_s: f32, previous: &'a WorldView, current: &'a WorldView, alpha: f32) -> Self {
+        let paused = current.paused;
         let dt = if paused { 0. } else { time.delta_secs() };
         Self {
             clock,
@@ -26,6 +35,9 @@ impl Frame {
             paused,
             turn: 1.0 - (-TURN_RATE * dt).exp(),
             wrap: time.wrap_period().as_secs_f32(),
+            previous,
+            current,
+            alpha,
         }
     }
 }
@@ -46,14 +58,23 @@ impl Actor {
             if frame.paused {
                 return 0.;
             }
-            let stepping =
-                self.clip == kind.bake.params.gait || e.activity == DesktopEntityActivity::Move;
+            let mounted = kind.bake.params.waist > 0.5;
+            let stepping = self.clip == kind.bake.params.gait
+                || ride::stride(kind, self.clip).is_some()
+                || e.activity == DesktopEntityActivity::Move;
             // Filter publication jitter up to and including the last partial stride.
             // Never drag a teleport or a restored save across the map.
             let delta = translation - transform.translation;
             if delta.length_squared() >= 0.25 || frame.dt > 0.2 {
                 self.momentum.clear();
+                self.ride = Ride::default();
                 rotation = target;
+            } else if mounted {
+                if stepping {
+                    translation -= delta * (0.026 / (0.026 + frame.dt));
+                }
+                distance = (translation - transform.translation).xz().length();
+                rotation = self.ride.turn(transform.rotation, target, distance, frame.dt);
             } else if stepping
                 || self.momentum.active()
                 || (!self.dying && transform.rotation.dot(target).abs() < 0.99)
@@ -132,35 +153,59 @@ impl Actor {
         // A path order can outlive actual motion at a congested gate. Let
         // the foot settle instead of balancing indefinitely on one leg.
         let gait = kind.bake.params.gait;
-        let clip = if clip == gait && distance < frame.dt * 0.025 {
+        let clip = if (clip == gait || ride::stride(kind, clip).is_some())
+            && distance < frame.dt * 0.025
+        {
             kind.bake.clip("idle")
         } else {
             clip
         };
         let (duration, looping) = kind.bake.clip_timing(clip);
+        let aligned = !looping && !blocked && e.activity == DesktopEntityActivity::Attack
+            && kind.bake.find("attack") == Some(clip) && kind.bake.params.waist > 0.;
+        if aligned && let Some(start) = self.release.start(frame, e.id, duration) {
+            // The owner's reload edge is authoritative. Do not invent a
+            // second strike because the authored clip finished earlier.
+            self.clip = clip;
+            self.start = start;
+            self.pending = None;
+            parts.update(self.momentum.output, |tag| {
+                vat::vat_tag(clip, ((tag.value >> 3) & 7) as usize, start)
+            });
+            self.momentum.reset = false;
+            return;
+        }
+        if !aligned { self.release = Release::default(); }
         // Attack is a one-shot swing: swing again once the last one finished, while still attacking.
         // The clock wraps (an hour by default): time since the swing is taken around the wrap.
         let since = (clock - self.start).rem_euclid(frame.wrap);
         let swing_again =
             !looping && e.activity == DesktopEntityActivity::Attack && since > duration + 0.15;
+        let mounted_stride = ride::stride(kind, self.clip);
         let settling =
-            clip != self.clip && clip != gait && looping && kind.bake.clip_timing(self.clip).1 && {
+            clip != self.clip && clip != gait && ride::stride(kind, clip).is_none()
+            && looping && kind.bake.clip_timing(self.clip).1 && {
                 let since = match self.pending {
                     Some((pending, at)) if pending == clip => at,
                     _ => self.pending.insert((clip, now_s)).1,
                 };
-                now_s - since < if self.clip == gait { 0.055 } else { 0.12 }
+                now_s - since < if self.clip == gait || mounted_stride.is_some() { 0.055 } else { 0.12 }
             };
         let change = (clip != self.clip && !settling) || swing_again;
         if change {
-            self.start = clip_start(looping && clip != gait && self.clip != gait, e.id, clock);
+            let free_loop = looping && clip != gait && self.clip != gait
+                && mounted_stride.is_none() && ride::stride(kind, clip).is_none();
+            self.start = clip_start(free_loop, e.id, clock);
             self.clip = clip;
             self.pending = None;
         } else if clip == self.clip {
             self.pending = None;
         }
-        let walking = self.clip == gait;
-        if walking && change {
+        let mounted_stride = if change { ride::stride(kind, self.clip) } else { mounted_stride };
+        let walking = self.clip == gait || mounted_stride.is_some();
+        if let Some(stride) = mounted_stride {
+            self.feet.advance(distance, stride, frame.dt);
+        } else if walking && change {
             self.feet
                 .advance(distance, kind.figure_scale * kind.style.travel, frame.dt);
         }

@@ -102,10 +102,17 @@ pub(super) fn ring(
 }
 
 /// Origin, plot radius and flag, in tiles.
-pub(super) type Rally = (Vec2, f32, Vec2);
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Rally {
+    pub from: Vec2,
+    pub half: Vec2,
+    pub flag: Vec2,
+    pub ground: bool,
+}
 pub(super) type RallyView<'w, 's> = (
     Query<'w, 's, (&'static GlobalTransform, &'static Camera, &'static Projection), With<Camera3d>>,
     Local<'s, Vec<Rally>>,
+    Local<'s, super::dispatch::Exits>,
 );
 
 /// Called only for selected buildings. An army selection never scans
@@ -118,15 +125,19 @@ pub(super) fn collect_flag(view: &empire_host::runner::WorldView, id: u32, ralli
     let e = &player.own_entities[i];
     let Some(point) = &e.rally_point else { return };
     let tiles = |x: i32, y: i32| Vec2::new(x as f32, y as f32) / 1000.0;
-    let radius = e.footprint_tiles_x.unwrap_or(1).max(e.footprint_tiles_y.unwrap_or(1)) as f32 / 2.;
-    add_destination(rallies, tiles(e.x, e.y), radius, tiles(point.x, point.y));
+    let half = Vec2::new(e.footprint_tiles_x.unwrap_or(1) as f32, e.footprint_tiles_y.unwrap_or(1) as f32) / 2.;
+    add_destination(rallies, Rally {
+        from: tiles(e.x, e.y),
+        half,
+        flag: tiles(point.x, point.y),
+        ground: e.rally_target_entity_id.is_none(),
+    });
 }
 
 /// Several buildings may share a flag. Draw one thread from the closest.
-fn add_destination(rallies: &mut Vec<Rally>, from: Vec2, radius: f32, dest: Vec2) {
-    let next = (from, radius, dest);
-    if let Some(item) = rallies.iter_mut().find(|r| r.2 == dest) {
-        if from.distance_squared(dest) < item.0.distance_squared(dest) {
+fn add_destination(rallies: &mut Vec<Rally>, next: Rally) {
+    if let Some(item) = rallies.iter_mut().find(|r| r.flag == next.flag) {
+        if next.from.distance_squared(next.flag) < item.from.distance_squared(item.flag) {
             *item = next;
         }
     } else {
@@ -179,12 +190,13 @@ mod tests {
     #[test]
     fn shared_flag_keeps_one_leader_nearest_the_target() {
         let mut points = Vec::new();
+        let post = |from, flag| Rally { from, half: Vec2::ONE, flag, ground: true };
         for x in [12., 6., 11.] {
-            add_destination(&mut points, Vec2::new(x, 0.), 1., Vec2::ZERO);
+            add_destination(&mut points, post(Vec2::new(x, 0.), Vec2::ZERO));
         }
-        add_destination(&mut points, Vec2::X, 1., Vec2::Y);
+        add_destination(&mut points, post(Vec2::X, Vec2::Y));
         assert_eq!(points.len(), 2);
-        assert_eq!(points[0].0.x, 6.);
+        assert_eq!(points[0].from.x, 6.);
     }
 
     #[test]

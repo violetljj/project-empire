@@ -389,7 +389,7 @@ mod tests {
         assert!(batch.positions.iter().all(|v| Vec3::from(*v).distance(Vec3::new(9.77, 1.975, 2.26)) < 0.0001));
         let mut phases = batch
             .motion
-            .chunks_exact(4)
+            .as_chunks::<4>().0.iter()
             .map(|q| {
                 assert!(q.iter().all(|m| *m == q[0] && m[0] < 0.));
                 q[0][0]

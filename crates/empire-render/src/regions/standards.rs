@@ -44,7 +44,10 @@ fn state(held: bool, report: Option<&RegionViewCapture>) -> Option<Claim> {
 
 // The viewer must have an explicit warning. Ownership alone says nothing
 // about a trade watch, and absent intelligence must not look like a breach.
-fn held_standard(dye: usize, guarded: Option<bool>) -> (Silk, f32) {
+fn held_standard(dye: usize, title: Option<usize>, guarded: Option<bool>) -> (Silk, f32) {
+    if let Some(title) = title {
+        return (Silk::Occupied { control: dye, title, breach: guarded == Some(false) }, 0.89);
+    }
     match guarded {
         Some(false) => (Silk::BrokenWatch(dye), 0.87),
         _ => (Silk::Castle(dye), 0.73),
@@ -75,12 +78,16 @@ fn draw(
             Claim::Open => (Silk::Open, 0.81),
             Claim::Held => {
                 let Some(dye) = owner.and_then(team) else { continue };
-                held_standard(dye, report.and_then(|c| c.trade_guarded))
+                let title = region.owner_player_id.filter(|&id| owner != Some(id)).and_then(team);
+                held_standard(dye, title, report.and_then(|c| c.trade_guarded))
             }
             Claim::Advancing(id, progress) => {
                 let Some(dye) = team(id) else { continue };
                 gauge(&mut ink, &field, point, progress);
-                (Silk::Castle(dye), 1.)
+                // A colour on the tips is the entrant, never an early grant
+                // of the tower. Keep the previous controller at the pole.
+                let control = region.controller_player_id.and_then(team);
+                (Silk::Raising { entrant: dye, control }, 0.98)
             }
         };
         flags.plant(&field, point, silk, scale);
@@ -113,9 +120,15 @@ mod tests {
 
     #[test]
     fn only_an_explicit_warning_breaks_the_gate() {
-        assert_eq!(held_standard(2, None), held_standard(2, Some(true)));
-        assert_eq!(held_standard(2, None).0, Silk::Castle(2));
-        assert_eq!(held_standard(2, Some(false)).0, Silk::BrokenWatch(2));
+        assert_eq!(held_standard(2, None, None), held_standard(2, None, Some(true)));
+        assert_eq!(held_standard(2, None, None).0, Silk::Castle(2));
+        assert_eq!(held_standard(2, None, Some(false)).0, Silk::BrokenWatch(2));
+        for guard in [None, Some(true), Some(false)] {
+            assert_eq!(
+                held_standard(2, Some(1), guard).0,
+                Silk::Occupied { control: 2, title: 1, breach: guard == Some(false) }
+            );
+        }
     }
 
     #[test]

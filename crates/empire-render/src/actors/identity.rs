@@ -77,6 +77,15 @@ fn reverse(bay: i32, row: i32) -> bool {
     (bay + row + row.div_euclid(3)).rem_euclid(2) != 0
 }
 
+/// Prefer a real open hall even if a specific gallery is absent. Never put
+/// the solid, compact shop in the gap of a neighbour's modular hall.
+pub(super) fn crossing(style: Option<&str>) -> Option<String> {
+    [style.unwrap_or("west_europe"), "west_europe", "east_asia"]
+        .iter()
+        .map(|id| format!("models/v2/v2_market_{id}_through.glb"))
+        .find(|path| super::v2_exists(path))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,13 +126,4 @@ mod tests {
             matches!(official(&[glb, vat]), Some(Look::Unit(name, false)) if name == "v2_ward_official_east_asia")
         );
     }
-}
-
-/// Prefer a real open hall even if a specific gallery is absent. Never put
-/// the solid, compact shop in the gap of a neighbour's modular hall.
-pub(super) fn crossing(style: Option<&str>) -> Option<String> {
-    [style.unwrap_or("west_europe"), "west_europe", "east_asia"]
-        .iter()
-        .map(|id| format!("models/v2/v2_market_{id}_through.glb"))
-        .find(|path| super::v2_exists(path))
 }

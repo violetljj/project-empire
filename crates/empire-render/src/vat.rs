@@ -18,8 +18,11 @@ use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, Shade
 use bevy::shader::{ShaderRef, load_shader_library};
 
 mod clock;
+pub(crate) mod formation;
 mod playback;
 mod response;
+mod reveal;
+pub(crate) use reveal::MatchSilhouettes;
 pub(crate) mod stride;
 pub(crate) use response::{PoseClock, Response};
 pub use clock::{retag, vat_tag};
@@ -62,9 +65,14 @@ pub struct VatParams {
     /// Belt reference point and VAT index, only on the shared walking rig.
     pub belt: Vec4,
     pub gait: u32,
+    /// Non-looping attack clip for this grip. Absent on mounted, ranged,
+    /// unarmed and unrecognised rigs. Both fit in the final uniform row.
+    pub cut: u32,
+    pub thrust: u32,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+#[bind_group_data(VatPass)]
 pub struct VatExtension {
     #[uniform(100)]
     pub params: VatParams,
@@ -76,6 +84,18 @@ pub struct VatExtension {
     pub stride: stride::Stride,
     #[storage(104, read_only)]
     pub reactions: Handle<bevy::render::storage::ShaderBuffer>,
+    /// CPU only; the visible duel controls the existing lean matrix.
+    pub(crate) tip_set: f32,
+    behind: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct VatPass(bool);
+
+impl From<&VatExtension> for VatPass {
+    fn from(ext: &VatExtension) -> Self {
+        Self(ext.behind)
+    }
 }
 
 impl MaterialExtension for VatExtension {
@@ -92,7 +112,7 @@ impl MaterialExtension for VatExtension {
         _pipeline: &MaterialExtensionPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialExtensionKey<Self>,
+        key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         let mut attributes = vec![
             Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
@@ -108,6 +128,9 @@ impl MaterialExtension for VatExtension {
         }
         let vertex_layout = layout.0.get_layout(&attributes)?;
         descriptor.vertex.buffers = vec![vertex_layout];
+        if key.bind_group_data.0 {
+            reveal::specialize(descriptor);
+        }
         Ok(())
     }
 }
@@ -163,6 +186,8 @@ impl VatBake {
                 hull: Vec2::ZERO,
                 belt: Vec4::ZERO,
                 gait: u32::MAX,
+                cut: u32::MAX,
+                thrust: u32::MAX,
             },
             clip_names,
             primitives,
@@ -195,6 +220,10 @@ impl Plugin for VatPlugin {
             .init_resource::<Playback>()
             .add_systems(Startup, response::setup)
             .add_systems(PostUpdate, (playback::synchronize, response::publish));
+        if crate::scene() == crate::Scene::Battlefield {
+            app.init_resource::<formation::Formation>();
+            reveal::install(app);
+        }
     }
 }
 
@@ -368,6 +397,7 @@ pub fn build_unit_kind(
     };
     let mut rig = None;
     let mut style = stride::Style::default();
+    let mut tip_set = 0.;
     if bake.params.waist == 0.34
         && let Some(walk) = bake.find("walk")
         && let Some(skin) = gltf.skins.first()
@@ -379,6 +409,20 @@ pub fn build_unit_kind(
         if let Some(body) = stride::Rig::read(gltf, skin, source, *offset) {
             bake.params.gait = walk;
             bake.params.belt = body.anchor;
+            if let Some(index) = bake.find("attack")
+                && !bake.clip_timing(index).1
+            {
+                // The authored v2 companions carry short blades/axes in a
+                // 0.23–0.31 m group, whereas lances span at least 0.75 m.
+                if (0.17..0.38).contains(&body.grip) {
+                    bake.params.cut = index;
+                } else if body.grip > 0.55 || gltf.named_nodes.contains_key("Javelin") {
+                    // A short spear may use a distinct grip bone. The
+                    // ranged check in kinetics excludes actual throwers.
+                    bake.params.thrust = index;
+                    tip_set = body.tip_set;
+                }
+            }
             style = body.style;
             rig = Some(body.masks);
             // The new shoulder arc can carry long weapons past the baked bounds.
@@ -398,7 +442,7 @@ pub fn build_unit_kind(
     }
     let extension = VatExtension {
         params, positions: textures.0, normals: textures.1,
-        stride: stride::Stride::new(style), reactions: response::BUFFER,
+        stride: stride::Stride::new(style), reactions: response::BUFFER, tip_set, behind: false,
     };
     // Every part keeps its own material (body, heraldry decal, equipment); parts sharing one share it.
     // The eight civilian models have a named asset root, even where the mesh

@@ -5,8 +5,62 @@ use crate::life::signals::Sign;
 use empire_contracts::generated::MarketReceiptBenefit;
 
 impl Batch {
+    // A brass beam and hanging pans on a dark enamel board. Anchor the
+    // two return brackets *behind* the top rail in the masonry. A shop's
+    // opening hours are shown separately by the threshold and vendors.
+    fn scales(&mut self) {
+        let brass = BRASS * 1.27 + FLAX * 0.25;
+        let enamel = Vec3::new(0.023, 0.061, 0.082);
+        self.block(
+            Vec3::new(0., -0.206, 0.),
+            Vec3::new(0.91, 0.438, 0.055),
+            enamel,
+        );
+        self.block(Vec3::new(0., 0.03, 0.), Vec3::new(1.02, 0.068, 0.083), ASH);
+        self.block(
+            Vec3::new(0., -0.419, 0.),
+            Vec3::new(0.91, 0.034, 0.062),
+            BRASS,
+        );
+        self.block(
+            Vec3::new(0., -0.19, 0.036),
+            Vec3::new(0.051, 0.35, 0.022),
+            brass,
+        );
+        self.block(
+            Vec3::new(0., -0.094, 0.036),
+            Vec3::new(0.68, 0.05, 0.022),
+            brass,
+        );
+        for sign in [-1., 1.] {
+            self.block(
+                Vec3::new(sign * 0.375, 0.037, -0.142),
+                Vec3::new(0.053, 0.055, 0.32),
+                TIMBER,
+            );
+            let x = sign * 0.266;
+            self.block(
+                Vec3::new(x, -0.18, 0.036),
+                Vec3::new(0.028, 0.17, 0.018),
+                brass,
+            );
+            let point = |dx, y| Vec3::new(x + dx, y, 0.042);
+            self.panel(
+                [
+                    point(-0.124, -0.244),
+                    point(-0.068, -0.327),
+                    point(0.068, -0.327),
+                    point(0.124, -0.244),
+                ],
+                brass,
+                [0.; 4],
+            );
+        }
+    }
+
     pub(super) fn sign(&mut self, sign: Sign) {
         match sign {
+            Sign::Scales => self.scales(),
             Sign::Gantry | Sign::Boards => {
                 let repair = sign == Sign::Gantry;
                 let h = if repair { 1.33 } else { 0.62 };
