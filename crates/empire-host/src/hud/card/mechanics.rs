@@ -44,6 +44,7 @@ impl CommandCard<'_> {
             return;
         }
         if entity.is_complete {
+            self.timber_order(entity);
             self.exchange_offers(entity);
             self.mercenary_offers(entity);
             self.tribute_actions(entity);
@@ -80,6 +81,36 @@ impl CommandCard<'_> {
                 );
             }
         }
+    }
+
+    fn timber_order(&mut self, building: &VisibleEntityView) {
+        let Some(city) = self.frame.city_player.as_ref() else {
+            return;
+        };
+        let Some(price) = city.relief_wood_gold else {
+            return;
+        };
+        let Some(def) = self.view.resolved_defs.get(&building.def_id) else {
+            return;
+        };
+        if !def.tags.contains(&city.housing_tags.center) {
+            return;
+        }
+        let cost = gold_price(price);
+        self.offer(
+            "relief/wood".into(),
+            DesktopHudActionKind::Target,
+            "应急购木 · 100 木",
+            super::affordable(&self.view.resources, Some(&cost)),
+            Some(&cost),
+            HudAction::Command(SimCommand::MarketTrade {
+                player_id: self.view.player_id,
+                action: SimCommandMarketTradeAction::Buy,
+                resource: ResourceType::Wood,
+                amount: 100,
+                queued: None,
+            }),
+        );
     }
 
     fn exchange_offers(&mut self, building: &VisibleEntityView) {

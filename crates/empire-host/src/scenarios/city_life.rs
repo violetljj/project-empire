@@ -99,8 +99,7 @@ fn ground(home: Home, x: i32, y: i32) -> Vec2i {
     }
 }
 
-pub(super) fn install(runner: &mut EngineRunner, home: Home) -> io::Result<()> {
-    let world = runner.engine().world();
+pub(super) fn construction(world: &World, home: Home) -> io::Result<Vec<SimCommand>> {
     let mut opening = Vec::new();
     for (id, x, y) in SITES {
         opening.push(SimCommand::Build {
@@ -114,6 +113,12 @@ pub(super) fn install(runner: &mut EngineRunner, home: Home) -> io::Result<()> {
             footprint_tiles_y: None,
         });
     }
+    Ok(opening)
+}
+
+pub(super) fn install(runner: &mut EngineRunner, home: Home) -> io::Result<()> {
+    let world = runner.engine().world();
+    let mut opening = construction(world, home)?;
     let regiments = world
         .regiments
         .as_ref()

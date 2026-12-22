@@ -17,6 +17,60 @@ use crate::{EngineRunner, runner::SimRunner};
 use super::{MAGIC, SaveStore, read_header};
 
 mod benchmark;
+mod compatibility;
+mod recovery;
+
+#[test]
+fn practice_quickload_keeps_both_the_last_step_and_the_source_match() {
+    use crate::{
+        SimSpeed,
+        runtime::{HostRuntime, ReviewAction},
+    };
+    use recovery::wait;
+
+    let dir = TempDirectory::new().unwrap();
+    let runner = recovery::game();
+    let replay = runner.engine().export_replay().unwrap();
+    let host = HostRuntime::spawn(runner, replay, SimSpeed::Double, true).unwrap();
+    host.set_save_directory(dir.path().to_owned()).unwrap();
+    host.save_game("quick".into(), None).unwrap();
+    wait(|| host.archive_status().write.is_some());
+    host.step().unwrap();
+    wait(|| host.sample_view().current.tick == 1);
+    host.review_action(ReviewAction::Practice {
+        slot: "quick".into(),
+    })
+    .unwrap();
+    wait(|| host.archive_status().practice);
+    host.set_speed(SimSpeed::Quadruple).unwrap();
+    host.save_game("quick".into(), None).unwrap();
+    let step = || {
+        host.step().unwrap();
+        host.step().unwrap();
+        wait(|| host.sample_view().current.tick == 2);
+        host.load_game("practice-quick".into()).unwrap();
+        wait(|| host.sample_view().current.tick == 0);
+    };
+    step();
+    host.set_speed(SimSpeed::Normal).unwrap();
+    host.load_game("before-load".into()).unwrap();
+    wait(|| host.sample_view().current.tick == 2);
+    assert!(host.archive_status().practice);
+    assert!(host.archive_status().can_undo);
+    assert_eq!(host.sample_view().current.speed, SimSpeed::Quadruple);
+    host.load_game("practice-quick".into()).unwrap();
+    wait(|| host.sample_view().current.tick == 0);
+    step();
+    host.set_speed(SimSpeed::Octuple).unwrap();
+    host.set_paused(false).unwrap();
+    wait(|| host.sample_view().current.tick > 3);
+    host.review_action(ReviewAction::Undo).unwrap();
+    wait(|| host.sample_view().current.tick == 1);
+    assert!(host.sample_view().current.paused);
+    assert_eq!(host.sample_view().current.speed, SimSpeed::Double);
+    assert!(!host.archive_status().practice);
+    assert!(!host.archive_status().can_undo);
+}
 
 pub(crate) struct TempDirectory(PathBuf);
 
@@ -133,23 +187,28 @@ pub(crate) fn verify_continuation(
 
 #[test]
 fn audit_ii_p0_3_save_reader_has_a_bounded_inflated_stream() {
+    use flate2::{Compression, write::ZlibEncoder};
+    use std::io::Write;
     let data = b"saved turn";
     let limit = data.len() as u64;
+    let mut stream = ZlibEncoder::new(Vec::new(), Compression::fast());
+    stream.write_all(data).unwrap();
+    let mut bytes = stream.finish().unwrap();
+    assert_eq!(super::read_save_payload(&bytes, limit).unwrap(), data);
     assert_eq!(
-        super::read_save_payload(data.as_slice(), limit).unwrap(),
-        data
-    );
-    assert_eq!(
-        super::read_save_payload(data.as_slice(), limit - 1)
+        super::read_save_payload(&bytes, limit - 1)
             .unwrap_err()
             .kind(),
         std::io::ErrorKind::InvalidData
     );
+    assert!(super::read_save_payload(&bytes[..bytes.len() - 1], limit).is_err());
+    bytes.push(0);
+    assert!(super::read_save_payload(&bytes, limit).is_err());
 }
 
 #[test]
 fn oversized_compressible_save_preserves_the_previous_slot() -> io::Result<()> {
-    use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
+    use flate2::{Compression, write::ZlibEncoder};
     use std::io::Write;
 
     let directory = TempDirectory::new()?;
@@ -170,8 +229,8 @@ fn oversized_compressible_save_preserves_the_previous_slot() -> io::Result<()> {
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     let current = std::fs::read(&path)?;
     assert_eq!(current, previous);
-    let decoder = ZlibDecoder::new(&current[MAGIC.len()..]);
-    assert_eq!(super::read_save_payload(decoder, limit)?, original);
+    let compressed = &super::checked_body(&current)?[MAGIC.len()..];
+    assert_eq!(super::read_save_payload(compressed, limit)?, original);
     Ok(())
 }
 

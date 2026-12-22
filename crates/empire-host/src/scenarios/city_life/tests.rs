@@ -14,6 +14,7 @@ use crate::{
 };
 
 mod birth_pacing;
+mod settlement;
 
 fn scene() -> EngineRunner {
     let (registry, config) = blackwood::opening(blackwood::TEST_REGISTRY).unwrap();

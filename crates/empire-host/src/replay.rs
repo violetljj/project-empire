@@ -1,3 +1,5 @@
+pub(crate) mod review;
+
 use std::{
     fs::{self, OpenOptions},
     io::{self, Write},

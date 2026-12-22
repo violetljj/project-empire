@@ -70,6 +70,14 @@ impl Actor<'_> {
         .unwrap_or(true)
     }
 
+    /// Mirrors the two resident identities in the desktop economy. Before
+    /// the first roster entry, the ruleset definition is already sufficient.
+    pub(super) fn managed_resident(self) -> bool {
+        matches!(self.state, Some(ActorState::Native(actor, frame))
+            if frame.resident_def_id.as_deref() == Some(self.def_id)
+                || frame.city_entities.get(&actor.id).is_some_and(|e| e.resident_state.is_some()))
+    }
+
     pub fn damaged(self) -> bool {
         self.value(
             |entity| entity.hp < entity.max_hp,

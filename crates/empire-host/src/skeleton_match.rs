@@ -4,7 +4,8 @@ use empire_contracts::generated::{
     AIDifficulty, MapSkeletonDef, ReplayPlayer, ReplayPlayerAiDifficulty, RulesetId,
 };
 use empire_sim::{
-    content::ContentRegistry, engine::MatchConfig, mapgen::skeleton, math::SeededRng,
+    content::ContentRegistry, desktop_ai::Persona, engine::MatchConfig, mapgen::skeleton,
+    math::SeededRng,
 };
 
 use crate::{
@@ -13,7 +14,12 @@ use crate::{
 
 pub const PACKAGED_CATALOG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/map-skeletons.json"));
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+mod rematch;
+pub use rematch::{Rematch, spawn_reversed};
+mod variations;
+pub(crate) use variations::Variations;
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct SkeletonMatch {
     pub skeleton: String,
     pub seed: i64,
@@ -25,6 +31,9 @@ pub struct SkeletonMatch {
     /// AI seats only, starting with seat 1. Empty keeps Standard for every AI.
     #[serde(default)]
     pub difficulties: Vec<AIDifficulty>,
+    /// Local AI priorities only. No change to the map, troops or budget.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub personas: Vec<Persona>,
 }
 
 impl Default for SkeletonMatch {
@@ -36,6 +45,7 @@ impl Default for SkeletonMatch {
             competitive: false,
             civs: Vec::new(),
             difficulties: Vec::new(),
+            personas: Vec::new(),
         }
     }
 }
@@ -103,6 +113,9 @@ impl SkeletonMatch {
 
     fn validate_roster_lengths(&self) -> io::Result<()> {
         let seats = usize::try_from(self.seats);
+        if !self.personas.is_empty() && seats != Ok(self.personas.len() + 1) {
+            return Err(invalid("每名电脑需要且仅需一个打法选项"));
+        }
         if !self.civs.is_empty() && seats != Ok(self.civs.len()) {
             return Err(invalid(format!(
                 "expected {} civilization choices (one per seat), got {}",
@@ -306,9 +319,37 @@ pub fn spawn(
     } else {
         "legacy"
     };
-    spawn_engine(registry, config, speed, paused).inspect(|_| {
+    spawn_local(registry, config, settings, speed, paused).inspect(|_| {
         tracing::info!(ruleset, "Opening skirmish ruleset");
     })
+}
+
+fn spawn_local(
+    registry: ContentRegistry,
+    config: MatchConfig,
+    settings: &SkeletonMatch,
+    speed: SimSpeed,
+    paused: bool,
+) -> io::Result<(HostRuntime, BattlefieldMap)> {
+    use crate::{
+        engine_runner::EngineRunner,
+        match_files::{create_engine, spawn_runner},
+    };
+    let custom: Vec<_> = settings
+        .personas
+        .iter()
+        .enumerate()
+        .filter(|(_, role)| **role != Persona::Native)
+        .map(|(i, role)| ((i + 1) as i32, *role))
+        .collect();
+    if custom.is_empty() {
+        return spawn_engine(registry, config, speed, paused);
+    }
+    let (mut engine, viewer) = create_engine(registry, config)?;
+    engine
+        .set_desktop_ai_personas(&custom)
+        .map_err(io::Error::other)?;
+    spawn_runner(EngineRunner::new(engine, viewer), speed, paused)
 }
 
 #[cfg(test)]

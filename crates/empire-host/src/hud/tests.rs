@@ -12,9 +12,9 @@ use super::*;
 use crate::input::{BattlefieldContext, Selection, frame::Frame};
 
 mod camp_controls;
+mod fourth_pair;
 mod second_pair;
 mod third_pair;
-mod fourth_pair;
 
 #[test]
 fn only_the_action_id_is_accepted_from_the_command_card() {
@@ -145,6 +145,125 @@ fn regiment_showcase_has_population_room_without_a_city_advisor() {
             assert!(wire.get(key).is_none(), "unexpected advisor field {key}");
         }
     }
+}
+
+#[test]
+fn a_remembered_tree_keeps_its_name_but_not_a_live_remaining_yield() {
+    let (host, _) = crate::blackwood::spawn(
+        crate::blackwood::TEST_REGISTRY,
+        crate::SimSpeed::Normal,
+        true,
+    )
+    .expect("built-in Blackwood host");
+    let opening = host.sample_view().current;
+    let mut frame = WorldView {
+        tick: opening.tick,
+        entities: opening.entities.clone(),
+        model_ids: opening.model_ids.clone(),
+        player_view: opening.player_view.clone(),
+        ..WorldView::default()
+    };
+    let seat = Arc::make_mut(frame.player_view.as_mut().expect("local seat"));
+    let tree = seat
+        .discovered_resources
+        .iter_mut()
+        .find(|e| {
+            seat.resolved_defs[&e.def_id]
+                .tags
+                .iter()
+                .any(|t| t == "tree")
+        })
+        .expect("known tree");
+    let (id, key) = (tree.id, tree.def_id.clone());
+    tree.resource_remaining = Some(37);
+    seat.fog = vec![2; seat.fog.len()].into();
+    let inspect = |f: &WorldView| {
+        HudState::for_frame(f, &[id], None)
+            .expect("HUD")
+            .state
+            .selection
+    };
+    let visible = inspect(&frame);
+    let stock = visible[0].stock.as_ref().expect("visible yield");
+    assert_eq!(
+        stock.resource,
+        empire_contracts::generated::ResourceType::Wood
+    );
+    assert_eq!(stock.remaining, 37);
+    assert!(stock.max_gatherers > 0);
+    // With managed residents the tree is terrain, not a harvest order.
+    let mut city = WorldView {
+        tick: frame.tick,
+        player_view: frame.player_view.clone(),
+        resident_def_id: Some(Arc::from("villager")),
+        ..WorldView::default()
+    };
+    let managed = inspect(&city);
+    assert!(managed[0].stock.is_none());
+    let ground = managed[0].ground.as_ref().unwrap();
+    assert!(ground.blocks_movement);
+    assert_eq!(
+        ground.region_id.is_some(),
+        ground.flag_distance_milli.is_some()
+    );
+    for (def, rate, direct) in [
+        ("rich_gold_mine", Some(180), false),
+        ("stone_mine", None, false),
+        ("shore_fish", None, true),
+    ] {
+        let local = Arc::make_mut(city.player_view.as_mut().unwrap());
+        local
+            .discovered_resources
+            .iter_mut()
+            .find(|e| e.id == id)
+            .unwrap()
+            .def_id = def.into();
+        let hud = inspect(&city);
+        let supply = hud[0].stock.as_ref().unwrap();
+        assert_eq!(supply.deposit_rate_pct, rate);
+        assert_eq!(supply.remaining, 37);
+        assert_eq!(supply.max_gatherers > 0, direct);
+    }
+    let local = Arc::make_mut(city.player_view.as_mut().unwrap());
+    local.fog = vec![1; local.fog.len()].into();
+    let hidden = inspect(&city);
+    assert!(hidden[0].ground.is_none() && hidden[0].stock.is_none());
+    let seat = Arc::make_mut(frame.player_view.as_mut().expect("local seat"));
+    seat.fog = vec![1; seat.fog.len()].into();
+    let remembered = inspect(&frame);
+    assert_eq!(remembered[0].def_id, key);
+    assert!(remembered[0].stock.is_none());
+
+    // Reuse that tile with a live boar. Anger is an observation, not a
+    // permanent property of a remembered food source or of the carcass.
+    let seat = Arc::make_mut(frame.player_view.as_mut().expect("local seat"));
+    let animal = seat
+        .discovered_resources
+        .iter_mut()
+        .find(|e| e.id == id)
+        .unwrap();
+    animal.def_id = "wild_boar".into();
+    animal.wildlife_enraged = true;
+    animal.resource_felled = false;
+    let hidden = inspect(&frame);
+    assert!(hidden[0].wildlife.is_none() && hidden[0].wildlife_enraged.is_none());
+    let seat = Arc::make_mut(frame.player_view.as_mut().expect("local seat"));
+    seat.fog = vec![2; seat.fog.len()].into();
+    let live = inspect(&frame);
+    assert!(live[0].wildlife.is_some());
+    assert_eq!(live[0].wildlife_enraged, Some(true));
+    city.player_view = frame.player_view.clone();
+    let hunt = inspect(&city);
+    assert!(hunt[0].stock.is_none() && hunt[0].wildlife.is_some());
+    let seat = Arc::make_mut(frame.player_view.as_mut().expect("local seat"));
+    seat.discovered_resources
+        .iter_mut()
+        .find(|e| e.id == id)
+        .unwrap()
+        .resource_felled = true;
+    let fallen = inspect(&frame);
+    assert!(fallen[0].wildlife.is_none() && fallen[0].wildlife_enraged.is_none());
+    assert_eq!(fallen[0].stock.as_ref().unwrap().remaining, 37);
 }
 
 #[test]

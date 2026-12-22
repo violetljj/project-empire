@@ -1,5 +1,6 @@
 //! Local, non-authoritative harvest readout. Sample deliveries on the simulation
 //! clock, never wallet deltas or the renderer's (possibly skipped) frames.
+mod statement;
 use std::collections::{BTreeMap, VecDeque};
 
 use empire_contracts::generated::{
@@ -22,6 +23,18 @@ pub struct Harvest {
     observed_ms: u32,
     /// Assigned posts include workers on delivery and temporarily reserved posts.
     workers: ResourceBundle,
+    /// A paid foundation is not in the completed workplace table yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wood_foundation: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    flow: Option<statement::Statement>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    sales: Vec<statement::Receipt>,
+    crossings: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_trip: Option<empire_sim::economy::PaidTrip>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_crossing: Option<empire_sim::economy::PaidTrip>,
 }
 
 /// One runner owns one seat. A load/restart creates a fresh baseline, even when
@@ -30,12 +43,14 @@ pub(crate) struct HarvestWindow {
     viewer: i32,
     samples: VecDeque<(u32, ResourceBundle)>,
     workplaces: BTreeMap<String, ResourceType>,
+    ledger: statement::Window,
 }
 
 impl HarvestWindow {
     pub(crate) fn new(world: &World, viewer: i32) -> Self {
         Self {
             viewer,
+            ledger: statement::Window::default(),
             // Both boundaries: at tick 1200 we still need the tick-0 total.
             samples: VecDeque::with_capacity(WINDOW_TICKS + 1),
             workplaces: if world.residents.is_some() {
@@ -53,8 +68,10 @@ impl HarvestWindow {
             .and_then(|t| t.seat_totals(self.viewer))
         else {
             self.samples.clear();
+            self.ledger = statement::Window::default();
             return;
         };
+        self.ledger.observe(world, self.viewer);
         self.record(world.tick, &seat.resources_collected);
     }
 
@@ -98,11 +115,16 @@ impl HarvestWindow {
             gold: 0,
             stone: 0,
         };
+        let mut wood_foundation = None;
         for actor in &view.own_entities {
             if actor.hp <= 0 || actor.action == Action::Dead || actor.owner_id != view.player_id {
                 continue;
             }
-            let (kind, count) = if let Some(&kind) = self.workplaces.get(&actor.def_id)
+            let workplace = self.workplaces.get(&actor.def_id);
+            if !actor.is_complete && workplace == Some(&ResourceType::Wood) {
+                wood_foundation = Some(actor.id);
+            }
+            let (kind, count) = if let Some(&kind) = workplace
                 && let Some(staff) = frame
                     .city_entities
                     .get(&actor.id)
@@ -124,6 +146,12 @@ impl HarvestWindow {
             }
         }
         Some(Harvest {
+            wood_foundation,
+            flow: last_minute.as_ref().and_then(|v| self.ledger.statement(v)),
+            sales: self.ledger.receipts(),
+            crossings: self.ledger.crossings,
+            last_trip: self.ledger.last_trip,
+            last_crossing: self.ledger.last_crossing,
             last_minute,
             observed_ms: observed_ms.unwrap_or_default(),
             workers,
@@ -222,6 +250,7 @@ mod tests {
     fn exact_window_expires_deliveries_and_never_extrapolates_after_a_load() {
         let mut history = HarvestWindow {
             viewer: 0,
+            ledger: statement::Window::default(),
             samples: VecDeque::with_capacity(WINDOW_TICKS + 1),
             workplaces: BTreeMap::new(),
         };
@@ -294,7 +323,64 @@ mod tests {
                 wire["harvest"]["lastMinute"],
                 serde_json::json!({"food":14, "wood":0, "gold":0, "stone":0})
             );
+            let flow = &wire["harvest"]["flow"];
+            assert_eq!(flow["stone"]["net"], 200);
+            assert_eq!(flow["gold"]["net"], -40);
+            assert_eq!(flow["gold"]["other"], -40);
+            assert_eq!(flow["wood"]["net"], 0);
+            assert!(wire["harvest"].get("sales").is_none());
         }
+    }
+
+    #[test]
+    fn cashbook_records_two_fills_without_opening_a_market_on_the_hud() {
+        use crate::{SimSpeed, scenarios};
+        use empire_contracts::generated::{SimCommand, SimCommandMarketTradeAction as Side};
+        use std::time::Duration;
+
+        let (host, _) = scenarios::spawn(
+            "mercenary_market",
+            blackwood::TEST_REGISTRY,
+            SimSpeed::Normal,
+            true,
+        )
+        .unwrap();
+        let frames = host.subscribe_views().unwrap();
+        let next = || frames.recv_timeout(Duration::from_secs(3)).unwrap();
+        let first = next();
+        let (ask, _) = first.market_quotes.as_ref().unwrap();
+        let player_id = first.player_view.as_ref().unwrap().player_id;
+        for action in [Side::Buy, Side::Sell] {
+            host.submit(SimCommand::MarketTrade {
+                player_id,
+                action,
+                resource: ResourceType::Stone,
+                amount: 100,
+                queued: None,
+            })
+            .unwrap();
+        }
+        host.step().unwrap();
+        let after = next();
+        let wire: Value =
+            serde_json::from_str(&HudState::for_frame(&after, &[], None).unwrap().wire()).unwrap();
+        let ledger = &wire["harvest"];
+        let fills = ledger["sales"].as_array().unwrap();
+        assert_eq!(fills.len(), 2);
+        assert_eq!(fills[0]["gold"], -ask.stone);
+        assert_eq!(fills[1]["units"], -100);
+        assert!(fills[0]["id"] != fills[1]["id"]);
+        assert_eq!(ledger["flow"]["stone"]["spot"], 0);
+        assert_eq!(ledger["flow"]["stone"]["spotIn"], 100);
+        assert_eq!(ledger["flow"]["stone"]["spotOut"], -100);
+        assert_eq!(
+            ledger["flow"]["gold"]["spot"],
+            fills[1]["gold"].as_i64().unwrap() - i64::from(ask.stone)
+        );
+        assert_eq!(
+            wire["settlement"]["tps"],
+            empire_contracts::generated::SIM_TPS
+        );
     }
 
     #[test]

@@ -9,11 +9,43 @@ use super::{
     HudAction, Kind, SimCommand, TargetOrder, VisibleEntityView, tagged,
 };
 
+pub(super) fn refill_note(
+    view: &empire_sim::engine::PlayerView,
+    hint: &empire_sim::regiments::ReinforcementHint,
+) -> String {
+    use empire_sim::regiments::RefillBlock as Block;
+    let reason = match hint.blocked {
+        None => return format!("立即补入 {} 人", hint.count),
+        Some(Block::Unavailable) => "暂不可补员",
+        Some(Block::Refit) => "改装后暂不可补员",
+        Some(Block::Population) => "人口已满，先增建住宅",
+        Some(Block::Arms) => "军备不足，先恢复加工",
+        Some(Block::Stock) => "库存不足以补入一人",
+        Some(Block::Livestock) => "可用牲畜不足",
+        Some(Block::Camp) => "尚无可供本队补员的营地",
+        Some(Block::CheckFlag) => "先侦察营地所属地区的旗位",
+        Some(Block::Occupation) => "地区须归我且由我方控制",
+        Some(Block::Outside) => "整队靠近营地",
+        Some(Block::Scattered) => "仍有队员在营地范围外",
+        Some(Block::Sheltered) => "先让驻入建筑的队员出营",
+        Some(Block::NoSpace) => "营地周围无补员空位",
+    };
+    let camp = hint
+        .camp
+        .and_then(|id| view.own_entities.iter().find(|e| e.id == id));
+    let name = camp
+        .and_then(|e| view.resolved_defs.get(&e.def_id))
+        .map(|def| &def.display_name);
+    name.map_or_else(|| reason.to_owned(), |name| format!("{reason} · {name}"))
+}
+
 impl CommandCard<'_> {
     pub(super) fn field_orders(&mut self, selected: &[&VisibleEntityView]) {
         let view = self.view;
         let player_id = view.player_id;
         let mut armed = false;
+        let mut ground_weapon = false;
+        let mut patrol = false;
         let mut soldiers = Vec::new();
         let mut companies = BTreeSet::new();
         let mut affected = Vec::new();
@@ -29,6 +61,8 @@ impl CommandCard<'_> {
                 continue;
             }
             armed = true;
+            ground_weapon |= crate::input::orders::ground_weapon(def);
+            patrol |= def.locomotion.is_some() && tagged(def, "military");
             if !tagged(def, "military") {
                 continue;
             }
@@ -47,6 +81,26 @@ impl CommandCard<'_> {
                 true,
                 None,
                 HudAction::Target(TargetOrder::AttackMove.into()),
+            );
+        }
+        if ground_weapon {
+            self.offer(
+                "target/attack_ground".into(),
+                Kind::Target,
+                "轰击地面",
+                true,
+                None,
+                HudAction::Target(TargetOrder::AttackGround.into()),
+            );
+        }
+        if patrol {
+            self.offer(
+                "target/patrol".into(),
+                Kind::Target,
+                "巡逻往返",
+                true,
+                None,
+                HudAction::Target(TargetOrder::Patrol.into()),
             );
         }
         if soldiers.is_empty() {
@@ -139,6 +193,25 @@ impl CommandCard<'_> {
             .collect();
         if mobile.is_empty() {
             return;
+        }
+        if affected
+            .iter()
+            .filter(|e| {
+                view.resolved_defs.get(&e.def_id).is_some_and(|d| {
+                    d.footprint.passability_mask & 1 != 0 && !tagged(d, "villager")
+                })
+            })
+            .nth(1)
+            .is_some()
+        {
+            self.offer(
+                "target/deploy_line".into(),
+                Kind::Target,
+                "两点布阵",
+                true,
+                None,
+                HudAction::Target(TargetOrder::DeployLine.into()),
+            );
         }
         // Q/W/E and S are editable native shortcuts, not host-owned card
         // bindings. Do not claim keys or advertise potentially stale defaults.
@@ -323,7 +396,14 @@ mod tests {
         let field_button = |a: &&DesktopHudAction| {
             a.id.starts_with("formation/")
                 || a.id.starts_with("stance/")
-                || matches!(a.id.as_str(), "order/stop" | "target/attack_move")
+                || matches!(
+                    a.id.as_str(),
+                    "order/stop"
+                        | "target/attack_move"
+                        | "target/patrol"
+                        | "target/attack_ground"
+                        | "target/deploy_line"
+                )
         };
         let invalid = HudState::for_frame(&army, &[enemy, ids[0]], None).unwrap();
         assert_eq!(
@@ -343,7 +423,7 @@ mod tests {
             .iter()
             .filter(field_button)
             .collect();
-        assert_eq!(buttons.len(), 10);
+        assert_eq!(buttons.len(), 12);
         assert!(buttons.iter().all(|a| !a.enabled));
         assert!(order(&watching, "formation/staggered").is_none());
         assert!(watching.resolve_hotkey("D").is_none());

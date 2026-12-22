@@ -9,6 +9,7 @@ pub mod picking;
 pub mod placement;
 mod placement_grid;
 mod placement_shapes;
+pub mod routes;
 pub mod selection;
 pub mod selection_orders;
 pub mod targeting;

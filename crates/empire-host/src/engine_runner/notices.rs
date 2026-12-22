@@ -109,7 +109,15 @@ impl Notices {
         };
         self.next_id = next;
         if self.recent.len() == LIMIT {
-            self.recent.remove(0);
+            // A simultaneous block of house completions can otherwise bury a
+            // refusal or raid before the next WebView publication. Retire old
+            // news eventually even in a town that only builds.
+            let retire = if kind == Kind::Built && id - self.recent[0].id < (LIMIT * 2) as i32 {
+                self.recent.iter().position(|row| row.kind == Kind::Built).unwrap_or(0)
+            } else {
+                0
+            };
+            self.recent.remove(retire);
         }
         self.recent.push(DesktopHudNotice { id, kind, text, at });
     }
@@ -245,4 +253,10 @@ fn notices_localize_local_events_and_keep_only_the_last_five() {
         [2, 3, 4, 5, 6]
     );
     assert_eq!(notices.last_under_attack, Some(Vec2i { x: 900, y: 1700 }));
+    for _ in 0..7 {
+        notices.push(Kind::Built, "民居已建成".into(), None);
+    }
+    assert!(notices.recent.iter().any(|row| row.id==6 && row.kind==Kind::Rejected));
+    assert!(notices.recent.windows(2).all(|pair|pair[0].id<pair[1].id));
+    assert_eq!(notices.recent.last().unwrap().id,13);
 }

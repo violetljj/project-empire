@@ -33,7 +33,9 @@ impl Default for BattlefieldContext {
             // A box over a town often crosses work sites. Match the normal
             // military priority instead of marching the haulers into battle.
             prefer_military: true,
-            prefer_formation_drag: false,
+            // The desktop help and formation preview promise right-drag for
+            // armies. Civilians and an empty selection still pan the camera.
+            prefer_formation_drag: true,
             map: None,
             definitions: BTreeMap::new(),
             civilizations: BTreeMap::new(),
@@ -274,6 +276,18 @@ impl<'a> Frame<'a> {
         };
         tile_index(x, y, snapshot.map_width, snapshot.map_height)
             .is_some_and(|tile| snapshot.fog_grid.get(tile) == Some(&2))
+    }
+
+    /// A beast is not a permanent property of its district. A player who
+    /// merely remembers the animal cannot tell if it still bars the flag.
+    pub fn wild_guard(&self, id: u32) -> bool {
+        self.view.region_blockers.contains(&id)
+            && self.by_id(id).is_some_and(|a| {
+                a.view.owner_id < 0
+                    && a.live()
+                    && a.tags("wildlife")
+                    && self.is_visible(a.view.x.div_euclid(1000), a.view.y.div_euclid(1000))
+            })
     }
 
     pub fn is_landing_ground(&self, x: i32, y: i32, allow_shallows: bool) -> bool {

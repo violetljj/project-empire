@@ -5,12 +5,15 @@ mod city_life;
 mod economy;
 mod fog;
 mod fourth_pair;
+mod hearthford;
 mod hegemony;
+pub use hearthford::{challenge_catalog, spawn_challenge};
 mod market_street;
 mod naval_review;
 pub mod regiment_clash;
 mod second_pair;
 mod slice_match;
+mod street_story;
 mod third_pair;
 mod town;
 mod two_civs;
@@ -32,15 +35,23 @@ pub fn spawn(
     speed: SimSpeed,
     paused: bool,
 ) -> io::Result<(HostRuntime, BattlefieldMap)> {
+    if name.starts_with("hearthford_") {
+        return spawn_challenge(name, registry, speed, paused);
+    }
     if let Some(scene) = hegemony::Scene::named(name) {
         let runner = scene.showcase(registry)?;
         return match_files::spawn_runner(runner, speed, paused);
     }
-    if matches!(name, "regiment_clash" | "regiment_recovery" | "market_street" | "oath_street") {
+    if matches!(
+        name,
+        "regiment_clash" | "regiment_recovery" | "market_street" | "oath_street"
+    ) {
         let registry = ContentRegistry::from_json(registry).map_err(io::Error::other)?;
         let registry = std::sync::Arc::new(registry);
         let runner = match name {
-            "market_street" | "oath_street" => market_street::showcase(registry, name == "oath_street"),
+            "market_street" | "oath_street" => {
+                market_street::showcase(registry, name == "oath_street")
+            }
             "regiment_recovery" => regiment_clash::recovery(registry),
             _ => regiment_clash::showcase(registry),
         }?;
@@ -65,8 +76,11 @@ fn create_runner(
     registry: ContentRegistry,
     mut config: MatchConfig,
 ) -> io::Result<EngineRunner> {
-    if name == "border_war" {
-        return border_war::showcase(registry, config);
+    if name == "street_story" {
+        return street_story::showcase(registry, config);
+    }
+    if matches!(name, "border_war" | "border_exchange") {
+        return border_war::showcase(registry, config, name == "border_exchange");
     }
     if name == "naval_review" {
         return naval_review::showcase(registry, config);

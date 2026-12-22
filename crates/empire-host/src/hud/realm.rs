@@ -2,6 +2,8 @@
 //! civilisation's mechanic rules (bonuses, rank names, solar phases, recipes), where each building or
 //! unit the mechanics name stands so a row can jump the camera to it, and the display names of the
 //! units those rows mention. Only the local seat's own entities are placed.
+mod settlement;
+pub(super) use settlement::Settlement;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -13,20 +15,22 @@ use empire_sim::engine::PlayerView;
 #[derive(Clone, Debug)]
 pub(super) struct Realm {
     civilization: Option<Arc<CivilizationDef>>,
+    pub(super) settlement: Option<Settlement>,
     /// Entity id → its tile position, for the mechanic rows that name a building or a unit.
     places: BTreeMap<u32, [f32; 2]>,
 }
 
 impl Realm {
     pub(super) fn new(
-        civilization: Option<&Arc<CivilizationDef>>,
-        mechanics: Option<&DesktopHudMechanics>,
+        frame: &crate::runner::WorldView,
         view: &PlayerView,
+        selected: &[u32],
     ) -> Self {
         let mut ids = Vec::new();
-        if let Some(m) = mechanics {
+        if let Some(m) = &frame.mechanics {
             ids.extend(m.officials.iter().flatten().map(|o| o.entity_id));
             ids.extend(m.temples.iter().flatten().map(|t| t.entity_id));
+            ids.extend(m.captives.iter().flatten().filter_map(|c| c.target_entity_id));
             ids.extend(m.districts.iter().flatten().map(|d| d.entity_id));
             ids.extend(m.rails.iter().flatten().map(|r| r.building_id));
             ids.extend(m.networks.iter().flatten().filter_map(|n| n.entity_ids.first().copied()));
@@ -43,7 +47,11 @@ impl Realm {
             .filter(|e| ids.binary_search(&e.id).is_ok())
             .map(|e| (e.id, [e.x as f32 / 1000.0, e.y as f32 / 1000.0]))
             .collect();
-        Self { civilization: civilization.cloned(), places }
+        Self {
+            civilization: frame.local_civilization.clone(),
+            settlement: Settlement::new(frame, view, selected),
+            places,
+        }
     }
 
     pub(super) fn rules(&self) -> Option<&CivMechanics> {
@@ -86,7 +94,8 @@ impl Realm {
                 .filter(|stage| pending.is_some_and(|p| p.target_age == stage.target_age))
                 .flat_map(|stage| &stage.choices)
                 .flat_map(|choice| &choice.unlock_entity_def_ids);
-            for id in recipes.chain(rules.fame.as_ref().map(|f| &f.hero_def_id)).chain(unlocks) {
+            let hunters = rules.capture.iter().flat_map(|c| &c.captor_def_ids);
+            for id in recipes.chain(rules.fame.as_ref().map(|f| &f.hero_def_id)).chain(unlocks).chain(hunters) {
                 if let Some(def) = view.resolved_defs.get(id) {
                     names.entry(id.clone()).or_insert_with(|| def.display_name.clone());
                 }

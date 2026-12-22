@@ -26,15 +26,31 @@ pub struct Modifiers {
 pub struct Selection {
     pub ids: BTreeSet<u32>,
     pub subgroup_model: Option<u32>,
+    // Preserve the original army across Tab, not a second set of recipients.
+    // Selection rings, command cards and actual orders always read `ids`.
+    cycle_pool: BTreeSet<u32>,
     groups: [BTreeSet<u32>; 9],
     last_click: Option<(u32, f64)>,
     last_recall: Option<(usize, f64)>,
 }
 
 impl Selection {
-    pub fn clear(&mut self) {
+    fn end_cycle(&mut self) {
         self.subgroup_model = None;
+        self.cycle_pool.clear();
+    }
+
+    pub fn clear(&mut self) {
+        self.end_cycle();
         self.ids.clear();
+        self.end_gesture();
+    }
+
+    /// A press after returning to the window is never the second half of
+    /// an earlier double-click or camera recall. Keep selected units & groups.
+    pub fn end_gesture(&mut self) {
+        self.last_click = None;
+        self.last_recall = None;
     }
 
     /// A roster row is anchored to one currently selected actor. Never let a
@@ -50,7 +66,9 @@ impl Selection {
                     && actor.live()
             })
         };
-        let Some(row) = own_unit(anchor) else { return false };
+        let Some(row) = own_unit(anchor) else {
+            return false;
+        };
         let group = row.view.regiment_id;
         if group.is_none() && row.def_id.is_empty() {
             return false;
@@ -64,7 +82,7 @@ impl Selection {
         if self.ids.len() == before && self.subgroup_model.is_none() {
             return false;
         }
-        self.subgroup_model = None;
+        self.end_cycle();
         self.last_click = None;
         self.last_recall = None;
         true
@@ -74,14 +92,20 @@ impl Selection {
         self.ids
             .retain(|id| frame.by_id(*id).is_some_and(Actor::live));
         self.expand_regiments(frame);
-        if self.subgroup_model.is_some_and(|model| {
-            !self
-                .ids
-                .iter()
-                .filter_map(|id| frame.by_id(*id))
-                .any(|e| e.view.model_index == model)
-        }) {
-            self.subgroup_model = None;
+        if let Some(model) = self.subgroup_model {
+            self.cycle_pool.retain(|id| {
+                frame
+                    .by_id(*id)
+                    .is_some_and(|actor| actor.live() && actor.view.owner_id == frame.local_id())
+            });
+            self.cycle_pool.extend(self.ids.iter().copied());
+            // Death of the chosen type must not silently transfer the next
+            // order to another company. The player's numbered groups survive.
+            if self.cycle_pool.len() <= self.ids.len()
+                || !self.actors(frame).any(|a| a.view.model_index == model)
+            {
+                self.end_cycle();
+            }
         }
     }
 
@@ -119,7 +143,8 @@ impl Selection {
         modifiers: Modifiers,
         time: f64,
     ) {
-        self.subgroup_model = None;
+        self.end_cycle();
+        self.last_recall = None;
         if !modifiers.shift {
             self.ids.clear();
         }
@@ -175,6 +200,15 @@ impl Selection {
         rect: ScreenRect,
         modifiers: Modifiers,
     ) {
+        // Pointer capture can deliver a corner well outside the client area.
+        // A projection alone does not reject an off-screen world point.
+        let rect = ScreenRect {
+            min: rect.min.max(projection.viewport.min),
+            max: rect.max.min(projection.viewport.max),
+        };
+        if rect.min.cmpge(rect.max).any() {
+            return;
+        }
         let mut boxed = Vec::new();
         for (entity, point) in positions(sample) {
             if entity.owner_id != frame.local_id()
@@ -218,7 +252,8 @@ impl Selection {
             return;
         }
         self.last_click = None;
-        self.subgroup_model = None;
+        self.end_cycle();
+        self.last_recall = None;
         if !modifiers.shift {
             self.ids.clear();
         }
@@ -246,7 +281,8 @@ impl Selection {
             if !group.is_empty() {
                 self.ids.clone_from(group);
                 self.expand_regiments(frame);
-                self.subgroup_model = None;
+                self.end_cycle();
+                self.last_click = None;
                 let center = self
                     .last_recall
                     .is_some_and(|(last, at)| last == index && time - at < DOUBLE_GROUP_SECONDS);
@@ -257,19 +293,40 @@ impl Selection {
         false
     }
 
-    pub fn cycle_subgroup(&mut self, frame: &Frame<'_>) {
-        let models: BTreeSet<_> = self
-            .actors(frame)
-            .map(|actor| actor.view.model_index)
-            .collect();
-        self.subgroup_model = if models.len() < 2 {
-            None
+    pub fn can_cycle(&self, frame: &Frame<'_>) -> bool {
+        let mut actors = self.actors(frame);
+        self.subgroup_model.is_some()
+            || actors
+                .next()
+                .is_some_and(|first| actors.any(|a| a.view.model_index != first.view.model_index))
+    }
+
+    pub fn cycle_subgroup(&mut self, frame: &Frame<'_>) -> bool {
+        if !self.can_cycle(frame) {
+            return false;
+        }
+        if self.subgroup_model.is_none() {
+            self.cycle_pool = self.actors(frame).map(|a| a.view.id).collect();
+        }
+        let pool = || self.cycle_pool.iter().filter_map(|&id| frame.by_id(id));
+        let next = pool()
+            .map(|a| a.view.model_index)
+            .filter(|&model| self.subgroup_model.is_none_or(|m| model > m))
+            .min();
+        if let Some(model) = next {
+            self.ids = pool()
+                .filter(|a| a.view.model_index == model)
+                .map(|a| a.view.id)
+                .collect();
+            self.subgroup_model = Some(model);
         } else {
-            match self.subgroup_model {
-                Some(active) => models.into_iter().find(|model| *model > active),
-                None => models.into_iter().next(),
-            }
+            self.ids = std::mem::take(&mut self.cycle_pool);
+            self.end_cycle();
         };
+        self.expand_regiments(frame);
+        self.last_click = None;
+        self.last_recall = None;
+        true
     }
 
     pub fn select_all(&mut self, frame: &Frame<'_>, matches: impl Fn(Actor<'_>) -> bool) {
@@ -281,7 +338,9 @@ impl Selection {
         if !ids.is_empty() {
             self.ids = ids;
             self.expand_regiments(frame);
-            self.subgroup_model = None;
+            self.end_cycle();
+            self.last_recall = None;
+            self.last_click = None;
         }
     }
 

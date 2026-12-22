@@ -2,13 +2,15 @@
 //! stance, war weariness and power, and the terms sent to this seat with their regional stakes. The
 //! buttons themselves stay in the command card's `terms/...` actions, so the host validates them as before.
 
-use empire_contracts::generated::{CivilizationDef, DiplomaticStance, TermsKind, SIM_TPS};
+use empire_contracts::generated::{CivilizationDef, DiplomaticStance, TermsKind};
 use empire_sim::engine::PlayerView;
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Roster {
+    #[serde(flatten)]
+    brief: empire_sim::rules::TreatyBrief,
     weariness: i32,
     power: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -56,6 +58,8 @@ struct Offer {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tribute: Vec<Tribute>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    one_off_gold: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     rate_pct: Option<i32>,
     expires_tick: i32,
 }
@@ -65,10 +69,14 @@ struct Offer {
 struct Tribute {
     region_id: String,
     gold: i32,
-    seconds: i32,
+    ticks: i32,
 }
 
-pub(super) fn roster(view: &PlayerView, civs: &[CivilizationDef]) -> Roster {
+pub(super) fn roster(
+    view: &PlayerView,
+    civs: &[CivilizationDef],
+    brief: &empire_sim::rules::TreatyBrief,
+) -> Roster {
     let name = |civ_id: &str| {
         civs.iter()
             .find(|civ| civ.id == civ_id)
@@ -76,7 +84,10 @@ pub(super) fn roster(view: &PlayerView, civs: &[CivilizationDef]) -> Roster {
     };
     let me = view.player_id;
     let power = |id: i32| view.power_ratings.get(&id).map_or(0, |p| p.total);
-    let mut seats = vec![Seat { player_id: me, civ: name(&view.civ_id) }];
+    let mut seats = vec![Seat {
+        player_id: me,
+        civ: name(&view.civ_id),
+    }];
     seats.extend(view.other_players.iter().map(|seat| Seat {
         player_id: seat.player_id,
         civ: name(&seat.civ_id),
@@ -114,7 +125,9 @@ pub(super) fn roster(view: &PlayerView, civs: &[CivilizationDef]) -> Roster {
     let offers = view
         .incoming_offers
         .iter()
-        .filter(|offer| offer.to_player_id == me && i64::from(offer.expires_tick) > i64::from(view.tick))
+        .filter(|offer| {
+            offer.to_player_id == me && i64::from(offer.expires_tick) > i64::from(view.tick)
+        })
         .map(|offer| {
             let regional = offer.regional_terms.as_ref();
             Offer {
@@ -142,17 +155,19 @@ pub(super) fn roster(view: &PlayerView, civs: &[CivilizationDef]) -> Roster {
                             .map(|p| Tribute {
                                 region_id: p.region_id.clone(),
                                 gold: p.gold,
-                                seconds: p.interval_ticks / i32::try_from(SIM_TPS).unwrap_or(20),
+                                ticks: p.interval_ticks,
                             })
                             .collect()
                     })
                     .unwrap_or_default(),
+                one_off_gold: offer.tribute.as_ref().and_then(|gift| gift.gold),
                 rate_pct: offer.tribute_rate_pct,
                 expires_tick: offer.expires_tick,
             }
         })
         .collect();
     Roster {
+        brief: brief.clone(),
         weariness: view.war_weariness,
         power: power(me),
         overlord_id: view.overlord_id,

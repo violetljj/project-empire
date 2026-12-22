@@ -182,8 +182,8 @@ impl PickItem {
     }
 }
 
-/// Selection can see a friendly unit through a building's box. Commands
-/// still target the original surface (e.g. depositing food at a granary).
+/// Selection can see a friendly unit through a roof or tree. Commands
+/// still target the surface (e.g. depositing food or attacking a wall).
 #[derive(Clone, Copy)]
 pub struct PickHit {
     pub target: u32,
@@ -255,10 +255,21 @@ impl PickGrid {
         let (target, body) = self.trace(ray, alpha, Some(frame))?;
         let local = frame.local_id();
         let selection = body.filter(|unit| {
-            target.shape.kind == EntityKind::Building
-                && unit.owner == local
+            if unit.owner != local {
+                return false;
+            }
+            // Reveal only changes a direct left-click on a friendly body.
+            // Keep the tree as a harvest target, and grazes on the scenery.
+            let roof = target.shape.kind == EntityKind::Building;
+            let canopy = target.shape.kind == EntityKind::Resource
+                && frame.by_id(target.id).is_some_and(|a| a.tags("tree"));
+            (roof
                 && frame.stance(local, target.owner) == DiplomaticStance::Ally
-                && frame.stance(target.owner, local) == DiplomaticStance::Ally
+                && frame.stance(target.owner, local) == DiplomaticStance::Ally)
+                || (roof || canopy)
+                    && frame.by_id(unit.id).is_some_and(|actor| {
+                        actor.live() && (actor.tags("military") || actor.tags("siege"))
+                    })
         });
         Some(PickHit {
             target: target.id,

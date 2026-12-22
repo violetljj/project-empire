@@ -5,6 +5,8 @@ use empire_contracts::generated::{
 };
 use empire_sim::rules::{SightSeat, SightSource};
 
+mod observed_names;
+
 fn opening() -> EngineRunner {
     let (registry, mut config) = blackwood::opening(blackwood::TEST_REGISTRY).unwrap();
     config.reveal_mode = Some(RevealMode::Normal);

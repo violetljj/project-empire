@@ -9,7 +9,8 @@ pub(super) struct SeatEndgame {
     pub outcome: Option<MatchOutcome>,
     pub summary: Option<PostMatchSummary>,
     last_opponent_defeat: Option<(u32, Defeat)>,
-    buildings_built: u32,
+    pub buildings_built: u32,
+    pub journal: super::journal::Journal,
 }
 
 impl SeatEndgame {
@@ -20,12 +21,10 @@ impl SeatEndgame {
         events: &[SimEvent],
         trained: &AtomicU32,
     ) {
-        let Some(seat) = world.players.get(&viewer) else {
-            return;
-        };
-        if self.outcome.is_some() {
+        if self.outcome.is_some() || !world.players.contains_key(&viewer) {
             return;
         }
+        self.journal.observe(world, viewer, events);
         let mut local_defeat = None;
         for event in events {
             if matches!(event, SimEvent::BuildingCompleted { owner_id, .. } if *owner_id == viewer)
@@ -53,27 +52,27 @@ impl SeatEndgame {
                 winner_team,
                 reason,
             }) => {
+                let won = world.is_winning_seat(viewer, *winner_team);
                 let reason = match reason.as_str() {
                     // A capitulation can occur after the victory phase, at the next tick boundary.
-                    "conquest" if self.last_opponent_defeat == Some((*tick, Defeat::Surrender)) => {
+                    // A surviving subject did not surrender merely because a third seat did.
+                    "conquest"
+                        if won && self.last_opponent_defeat == Some((*tick, Defeat::Surrender)) =>
+                    {
                         Reason::Surrender
                     }
+                    "conquest" if world.united_with_subjects(*winner_team) => Reason::Vassalage,
                     "conquest" => Reason::Conquest,
                     "economic_hegemony" => Reason::EconomicHegemony,
                     "diplomatic_hegemony" => Reason::DiplomaticHegemony,
+                    "challenge" => Reason::Challenge,
+                    "challenge_timeout" => Reason::ChallengeTimeout,
                     "regicide" => Reason::Regicide,
                     "wonder" => Reason::Wonder,
                     "relics" => Reason::Relic,
                     "sacred_sites" => Reason::SacredSites,
                     _ => return,
                 };
-                let won = !seat.defeated
-                    && (seat.team == *winner_team
-                        || world.players.values().any(|p| {
-                            !p.defeated
-                                && p.team == *winner_team
-                                && world.mutually_allied(viewer, p.player_id)
-                        }));
                 Some(MatchOutcome {
                     result: if won {
                         MatchResult::Victory
@@ -117,6 +116,118 @@ impl SeatEndgame {
                 buildings_lost: stats.buildings_lost,
                 resources_collected: stats.resources_collected.clone(),
             });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{blackwood, engine_runner::EngineRunner, runner::SimRunner};
+    use empire_contracts::generated::{RulesetId, SimCommand};
+    use empire_sim::engine::Engine;
+    use std::sync::Arc;
+
+    #[test]
+    fn signing_the_last_fealty_gives_one_winner_and_both_sides_see_the_consequences() {
+        use crate::runner::{MatchResult, OutcomeReason};
+        use empire_contracts::generated::{
+            DiplomaticStance, SimCommandProposeTermsKind, TermsKind,
+        };
+        for subject in [0, 1] {
+            let lord = 1 - subject;
+            let mut hashes = Vec::new();
+            for viewer in [lord, subject] {
+                let (registry, mut config) = crate::skeleton_match::opening_with_ruleset(
+                    blackwood::TEST_REGISTRY,
+                    crate::skeleton_match::PACKAGED_CATALOG,
+                    &Default::default(),
+                    Some(RulesetId::DesktopV1),
+                )
+                .unwrap();
+                config.ruleset = Some(RulesetId::DesktopV1);
+                config.diplomacy_locked = Some(false);
+                for p in &mut config.players {
+                    p.is_ai = false;
+                    p.ai_difficulty = None;
+                }
+                let engine = Engine::new_live(Arc::new(registry), config).unwrap();
+                let mut runner = EngineRunner::new(engine, viewer);
+                runner.tick(&[0, 1].map(|id| SimCommand::SetDiplomacy {
+                    player_id: id,
+                    target_player_id: 1 - id,
+                    stance: DiplomaticStance::Enemy,
+                    queued: None,
+                }));
+                runner.tick(&[SimCommand::ProposeTerms {
+                    player_id: 0,
+                    target_player_id: 1,
+                    kind: SimCommandProposeTermsKind::Vassalage,
+                    subject_id: subject,
+                    queued: None,
+                }]);
+                let w = runner.engine().world();
+                let offer = w.terms_offers.values().next().unwrap();
+                assert_eq!(offer.kind, TermsKind::Vassalage);
+                let offer_id = offer.id;
+                let brief = serde_json::to_value(w.treaty_brief(viewer)).unwrap();
+                let key = if viewer == lord {
+                    "uniteIfAccepted"
+                } else {
+                    "concedeIfAccepted"
+                };
+                assert_eq!(brief[key], serde_json::json!([1 - viewer]));
+                runner.tick(&[SimCommand::RespondTerms {
+                    player_id: 1,
+                    offer_id,
+                    accept: true,
+                    queued: None,
+                }]);
+                let w = runner.engine().world();
+                assert!(w.mutually_allied(lord, subject));
+                assert_eq!(w.players[&subject].overlord_id, Some(lord));
+                assert!(!w.players[&subject].defeated);
+                let result = runner.endgame.outcome.as_ref().unwrap();
+                assert_eq!(result.reason, OutcomeReason::Vassalage);
+                assert_eq!(
+                    result.result,
+                    if viewer == lord {
+                        MatchResult::Victory
+                    } else {
+                        MatchResult::Defeat
+                    }
+                );
+                hashes.push(runner.engine().state_hash());
+            }
+            assert_eq!(hashes[0], hashes[1]);
+        }
+    }
+
+    #[test]
+    fn conceding_does_not_invent_sacked_towns_or_casualties() {
+        for actual_loss in [false, true] {
+            let (registry, mut config) = blackwood::opening(blackwood::TEST_REGISTRY).unwrap();
+            config.ruleset = Some(RulesetId::DesktopV1);
+            config.retain_history = Some(true);
+            let mut engine = Engine::new_live(Arc::new(registry), config).unwrap();
+            if actual_loss {
+                let id = engine
+                    .world()
+                    .entities
+                    .iter()
+                    .find(|e| e.owner_id == 0 && e.def_id == "villager")
+                    .unwrap()
+                    .id;
+                engine.world_mut().kill_entity(id);
+            }
+            let mut runner = EngineRunner::new(engine, 0);
+            runner.tick(&[SimCommand::Resign {
+                player_id: 0,
+                queued: None,
+            }]);
+            let result = runner.endgame.summary.as_ref().unwrap();
+            assert_eq!(result.units_lost, i32::from(actual_loss));
+            assert_eq!(result.buildings_lost, 0);
+            assert!(runner.endgame.journal.entries.is_empty());
         }
     }
 }

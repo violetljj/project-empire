@@ -187,7 +187,10 @@ fn shelters(frame: &Frame<'_>, selected: &[Actor<'_>]) -> Vec<SimCommand> {
 }
 
 #[derive(Default)]
-pub struct PendingRemoval(Option<(BTreeSet<u32>, f64)>);
+pub struct PendingRemoval {
+    armed: Option<(BTreeSet<u32>, f64)>,
+    dismissed: bool,
+}
 
 pub enum RemovalIntent {
     None,
@@ -197,7 +200,22 @@ pub enum RemovalIntent {
 
 impl PendingRemoval {
     pub fn clear(&mut self) {
-        self.0 = None;
+        self.dismissed |= self.armed.take().is_some();
+    }
+
+    fn matches(&self, selection: &Selection, now: f64) -> bool {
+        self.armed
+            .as_ref()
+            .is_some_and(|(ids, at)| ids == &selection.ids && now - at < 3.5)
+    }
+
+    /// Leave a selection and return to it: Delete must arm afresh, not
+    /// consume an old confirmation that the player can no longer see.
+    pub fn take_dismissal(&mut self, selection: &Selection, now: f64) -> bool {
+        if self.armed.is_some() && !self.matches(selection, now) {
+            self.clear();
+        }
+        std::mem::take(&mut self.dismissed)
     }
 
     pub fn request(&mut self, frame: &Frame<'_>, selection: &Selection, now: f64) -> RemovalIntent {
@@ -215,11 +233,7 @@ impl PendingRemoval {
             self.clear();
             return RemovalIntent::None;
         }
-        if self
-            .0
-            .as_ref()
-            .is_some_and(|(ids, at)| ids == &selection.ids && now - at < 3.5)
-        {
+        if self.matches(selection, now) {
             self.clear();
             RemovalIntent::Command(SimCommand::DeleteEntity {
                 player_id: frame.local_id(),
@@ -227,7 +241,8 @@ impl PendingRemoval {
                 entity_ids: selection.ids.iter().copied().collect(),
             })
         } else {
-            self.0 = Some((selection.ids.clone(), now));
+            self.armed = Some((selection.ids.clone(), now));
+            self.dismissed = false;
             RemovalIntent::Confirm
         }
     }

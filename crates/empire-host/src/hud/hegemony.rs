@@ -2,7 +2,7 @@
 //! civilization and placed relative to this seat. Clocks are public rules (TASK-256); the seat's own
 //! standing travels separately in `hegemonyProgress`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use empire_contracts::generated::{CivilizationDef, EntityKind};
 use empire_sim::{engine::PlayerView, rules::HegemonyTargets};
@@ -14,6 +14,12 @@ pub(super) struct Ledger {
     clocks: Vec<Clock>,
     #[serde(rename = "canTrade", skip_serializing_if = "Option::is_none")]
     can_trade: Option<bool>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    march: BTreeMap<String, [u64; 2]>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    contacts: BTreeMap<i32, Contact>,
+    #[serde(rename = "exposedPosts", skip_serializing_if = "Vec::is_empty")]
+    exposed_posts: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -45,6 +51,17 @@ struct Clock {
     economy: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     diplomacy: Option<i32>,
+}
+
+/// One currently visible trader per public economic contender. This is a
+/// location report, not a peek at their cargo, orders or route eligibility.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct Contact {
+    id: u32,
+    x: i32,
+    y: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    march: Option<[u64; 2]>,
 }
 
 /// Roster access, not today's production queue, age, population or treasury.
@@ -128,6 +145,9 @@ pub(super) fn ledger(
         })
         .collect();
     Some(Ledger {
+        march: BTreeMap::new(),
+        contacts: BTreeMap::new(),
+        exposed_posts: Vec::new(),
         targets: Targets {
             routes: t.guarded_trade_routes,
             wealth: t.wealth,
@@ -144,10 +164,171 @@ pub(super) fn ledger(
     })
 }
 
+impl Ledger {
+    /// The spread of direct travel times, not a path estimate. Do not inspect
+    /// obstacles, targets or movements in fog, or use a rival unit as the origin.
+    pub(super) fn with_march(
+        mut self,
+        view: &PlayerView,
+        selected: &BTreeSet<u32>,
+        flag_guards: &BTreeMap<String, Vec<u32>>,
+    ) -> Self {
+        if !self.clocks.iter().any(|c| c.relation == "enemy") {
+            return self;
+        }
+        if self.targets.routes.is_some_and(|n| n > 0) {
+            for clock in &self.clocks {
+                if clock.relation != "enemy" || clock.economy.is_none() {
+                    continue;
+                }
+                // Stable id, not nearest-to-destination: that could reveal
+                // a hidden itinerary. Never fall back to a remembered actor.
+                let next = view
+                    .visible_enemies
+                    .iter()
+                    .filter(|e| {
+                        e.owner_id == clock.player_id && e.hp > 0 && e.garrisoned_in_id.is_none()
+                    })
+                    .filter(|e| view.is_visible(e.x.div_euclid(1000), e.y.div_euclid(1000)))
+                    .filter(|e| {
+                        view.resolved_defs.get(&e.def_id).is_some_and(|d| {
+                            d.kind == EntityKind::Unit && d.tags.iter().any(|t| t == "trade")
+                        })
+                    })
+                    .min_by_key(|e| e.id);
+                if let Some(cart) = next {
+                    self.contacts.insert(
+                        clock.player_id,
+                        Contact {
+                            id: cart.id,
+                            x: cart.x,
+                            y: cart.y,
+                            march: None,
+                        },
+                    );
+                }
+            }
+        }
+        if selected.is_empty() {
+            return self;
+        }
+        for (key, ids) in flag_guards {
+            if !ids.is_empty() && ids.iter().all(|id| selected.contains(id)) {
+                self.exposed_posts.push(key.clone());
+            }
+        }
+        for unit in view
+            .own_entities
+            .iter()
+            .filter(|u| u.hp > 0 && u.garrisoned_in_id.is_none() && selected.contains(&u.id))
+        {
+            let Some(def) = view.resolved_defs.get(&unit.def_id) else {
+                continue;
+            };
+            if !def.tags.iter().any(|t| t == "military") {
+                continue;
+            }
+            let Some(speed) = def
+                .locomotion
+                .as_ref()
+                .map(|m| m.speed_milli_per_tick)
+                .filter(|&s| s > 0)
+            else {
+                continue;
+            };
+            let seconds = |x: i64, y: i64| {
+                let dx = x - i64::from(unit.x);
+                let dy = y - i64::from(unit.y);
+                (dx * dx + dy * dy)
+                    .unsigned_abs()
+                    .isqrt()
+                    .div_ceil(speed as u64 * u64::from(empire_contracts::generated::SIM_TPS))
+            };
+            for contact in self.contacts.values_mut() {
+                let time = seconds(i64::from(contact.x), i64::from(contact.y));
+                let pair = contact.march.get_or_insert([time; 2]);
+                pair[0] = pair[0].min(time);
+                pair[1] = pair[1].max(time);
+            }
+            for flag in view.regions.iter().flatten() {
+                let time = seconds(
+                    i64::from(flag.capture_tile.x) * 1000 + 500,
+                    i64::from(flag.capture_tile.y) * 1000 + 500,
+                );
+                let pair = self.march.entry(flag.id.clone()).or_insert([time; 2]);
+                pair[0] = pair[0].min(time);
+                pair[1] = pair[1].max(time);
+            }
+        }
+        self
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{SimSpeed, blackwood::TEST_REGISTRY, scenarios};
+
+    #[test]
+    fn intercept_names_a_visible_trader_but_never_follows_its_memory() {
+        let (host, _) =
+            scenarios::spawn("hegemony_economy", TEST_REGISTRY, SimSpeed::Normal, true).unwrap();
+        let frame = host.sample_view().current;
+        let mut view = frame.player_view.as_deref().unwrap().clone();
+        let mut cart = view
+            .own_entities
+            .iter()
+            .find(|e| e.def_id == "trade_cart")
+            .unwrap()
+            .clone();
+        cart.id += 50000;
+        cart.owner_id = 1;
+        let id = cart.id;
+        let guards: Vec<u32> = view
+            .own_entities
+            .iter()
+            .filter(|e| e.def_id == "spearman")
+            .map(|e| e.id)
+            .collect();
+        let pick = BTreeSet::from([guards[0]]);
+        let posts = BTreeMap::from([
+            ("east".into(), vec![guards[0]]),
+            ("west".into(), vec![guards[0], id + 10]),
+        ]);
+        let signal = |view: &PlayerView, selected: &BTreeSet<u32>, rival| {
+            let mut ledger = ledger(
+                frame.hegemony_targets,
+                view,
+                &frame.civilization_defs,
+                &frame.mechanic_blocked_entities,
+            )
+            .unwrap();
+            ledger.clocks = vec![Clock {
+                player_id: 1,
+                civ: "rival".into(),
+                relation: if rival { "enemy" } else { "ally" },
+                economy: Some(300),
+                diplomacy: None,
+            }];
+            ledger.with_march(view, selected, &posts)
+        };
+        view.visible_enemies = vec![cart.clone()];
+        let q = signal(&view, &pick, true);
+        assert_eq!(q.contacts[&1].id, id);
+        assert!(q.contacts[&1].march.is_some());
+        assert_eq!(q.exposed_posts, ["east"]);
+        let q = signal(&view, &BTreeSet::new(), true);
+        assert!(q.contacts[&1].march.is_none());
+        assert!(q.exposed_posts.is_empty());
+        assert!(signal(&view, &pick, false).contacts.is_empty());
+        view.visible_enemies[0].garrisoned_in_id = Some(1);
+        assert!(signal(&view, &pick, true).contacts.is_empty());
+        view.visible_enemies[0] = cart;
+        view.visible_enemies[0].x = -1000;
+        assert!(signal(&view, &pick, true).contacts.is_empty());
+        view.visible_enemies.clear();
+        assert!(signal(&view, &pick, true).contacts.is_empty());
+    }
 
     #[test]
     fn a_granted_cart_keeps_the_route_playable_even_if_recruitment_is_blocked() {

@@ -55,10 +55,40 @@ pub fn spawn(
                 "Trailing lab data",
             ));
         }
-        return inspect_image(registry, image, speed);
+        let view = env::var_os("EMPIRE_LAB_PLAYER");
+        return inspect_image(registry, image, speed, view.as_deref());
     }
     let config = read_json(config_path, |bytes| serde_json::from_slice(bytes))?;
     spawn_engine(registry, config, speed, paused)
+}
+
+fn lab_viewer(config: &MatchConfig, requested: Option<&std::ffi::OsStr>) -> io::Result<i32> {
+    let Some(value) = requested else {
+        return config
+            .players
+            .first()
+            .map(|seat| seat.player_id)
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "No viewing seat in lab image")
+            });
+    };
+    // A viewpoint, not a controller. Never hand a human commands for another seat.
+    if !config.players.iter().all(|seat| seat.is_ai) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "EMPIRE_LAB_PLAYER requires an all-AI offline lab image",
+        ));
+    }
+    value
+        .to_str()
+        .and_then(|s| s.parse().ok())
+        .filter(|id| config.players.iter().any(|p| p.player_id == *id))
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Unknown EMPIRE_LAB_PLAYER in offline lab image",
+            )
+        })
 }
 
 /// Enter an opt-in offline experiment on the exact completed tick, paused.
@@ -66,13 +96,9 @@ fn inspect_image(
     registry: ContentRegistry,
     image: empire_sim::engine::EngineSave,
     speed: SimSpeed,
+    requested: Option<&std::ffi::OsStr>,
 ) -> io::Result<(HostRuntime, BattlefieldMap)> {
-    let viewer = image
-        .config()
-        .players
-        .first()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "No viewing seat in lab image"))?
-        .player_id;
+    let viewer = lab_viewer(image.config(), requested)?;
     let observing = image.config().players.iter().all(|seat| seat.is_ai);
     let tick = image.tick();
     let digest = image.state_hash();
@@ -173,6 +199,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn offline_view_must_be_an_actual_observer_seat() {
+        let (_, mut config) = crate::blackwood::opening(crate::blackwood::TEST_REGISTRY).unwrap();
+        for p in &mut config.players {
+            p.is_ai = true;
+        }
+        let view = Some(std::ffi::OsStr::new("17"));
+        config.players[1].player_id = 17;
+        assert_eq!(
+            lab_viewer(&config, None).unwrap(),
+            config.players[0].player_id
+        );
+        assert_eq!(lab_viewer(&config, view).unwrap(), 17);
+        for bad in ["1", "02x", "", "-1", "2147483648"] {
+            assert!(lab_viewer(&config, Some(std::ffi::OsStr::new(bad))).is_err());
+        }
+        config.players[0].is_ai = false;
+        assert!(lab_viewer(&config, view).is_err());
+        assert_eq!(
+            lab_viewer(&config, None).unwrap(),
+            config.players[0].player_id
+        );
+    }
+
+    #[test]
     fn lab_image_preserves_tick_and_tape_across_manual_step() {
         let (registry, mut config) =
             crate::blackwood::opening(crate::blackwood::TEST_REGISTRY).unwrap();
@@ -187,7 +237,7 @@ mod tests {
         let before = image.replay().checksums.clone();
         assert_eq!(before.len(), 2);
         let (registry, _) = crate::blackwood::opening(crate::blackwood::TEST_REGISTRY).unwrap();
-        let (host, _) = inspect_image(registry, image, SimSpeed::Normal).unwrap();
+        let (host, _) = inspect_image(registry, image, SimSpeed::Normal, None).unwrap();
         let views = host.subscribe_views().unwrap();
         let next = || views.recv_timeout(Duration::from_secs(2)).unwrap();
         assert_eq!(next().tick, 101);

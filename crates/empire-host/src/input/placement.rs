@@ -119,6 +119,19 @@ impl Placement {
         self.drag = None;
     }
 
+    pub fn can_rotate(&self, frame: &Frame<'_>) -> bool {
+        if matches!(self.request, Some(BuildRequest::UnpackCamp { .. })) {
+            return false;
+        }
+        self.request
+            .as_ref()
+            .and_then(|r| frame.definition(r.def_id()))
+            .is_some_and(|def| {
+                let mut plan = self.plan;
+                plan.rotate(&def.footprint) || gate(def)
+            })
+    }
+
     pub fn rotate(&mut self, frame: &Frame<'_>) -> bool {
         if matches!(self.request, Some(BuildRequest::UnpackCamp { .. })) {
             return false;

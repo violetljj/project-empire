@@ -23,6 +23,7 @@ struct Interpolation {
 }
 
 struct PublishedViews {
+    generation: u64,
     previous: Arc<WorldView>,
     current: Arc<WorldView>,
     interpolation: Option<Interpolation>,
@@ -35,12 +36,17 @@ pub(super) struct ViewExchange {
 
 impl ViewExchange {
     pub(super) fn sample(&self, now: Instant) -> ViewSample {
-        let (previous, current, timing) = {
+        self.sample_with_generation(now).1
+    }
+
+    pub(super) fn sample_with_generation(&self, now: Instant) -> (u64, ViewSample) {
+        let (generation, previous, current, timing) = {
             let views = self.views.read().unwrap_or_else(PoisonError::into_inner);
             if views.current.speed == crate::SimSpeed::Octuple && !views.current.paused {
                 self.requested.store(true, Ordering::Relaxed);
             }
             (
+                views.generation,
                 Arc::clone(&views.previous),
                 Arc::clone(&views.current),
                 views
@@ -53,11 +59,14 @@ impl ViewExchange {
             (now.saturating_duration_since(published_at).as_secs_f32() / period.as_secs_f32())
                 .min(1.0)
         });
-        ViewSample {
-            previous,
-            current,
-            alpha,
-        }
+        (
+            generation,
+            ViewSample {
+                previous,
+                current,
+                alpha,
+            },
+        )
     }
 }
 
@@ -85,6 +94,7 @@ impl ViewWriter {
         let initial = Arc::new(initial);
         let exchange = Arc::new(ViewExchange {
             views: RwLock::new(PublishedViews {
+                generation: 0,
                 previous: Arc::clone(&initial),
                 current: initial,
                 interpolation: None,
@@ -212,7 +222,14 @@ impl ViewWriter {
         Arc::clone(&views.current)
     }
 
-    pub(super) fn reset(&mut self, runner: &impl SimRunner, tick: u32, hash: u32) {
+    pub(super) fn reset(
+        &mut self,
+        runner: &impl SimRunner,
+        tick: u32,
+        hash: u32,
+        generation: u64,
+        published: impl FnOnce(),
+    ) {
         *self
             .save_list
             .lock()
@@ -233,6 +250,7 @@ impl ViewWriter {
             .views
             .write()
             .unwrap_or_else(PoisonError::into_inner);
+        views.generation = generation;
         views.previous = Arc::clone(&frame);
         views.current = frame;
         views.interpolation = None;
@@ -240,6 +258,9 @@ impl ViewWriter {
         self.exchange.requested.store(false, Ordering::Relaxed);
         self.staging = WorldView::default();
         self.deferred = None;
+        // Publish archive flags, map and event epoch before another reader
+        // can acquire this view. The callback must not sample views itself.
+        published();
     }
 
     pub(super) fn publish_clock_change(&mut self) -> Arc<WorldView> {

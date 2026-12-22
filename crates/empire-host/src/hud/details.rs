@@ -1,6 +1,6 @@
 use empire_contracts::generated::{
-    DesktopHudCarry, DesktopHudIdle, DesktopHudInspect, DesktopHudTask, EngagementForecast,
-    EntityActionState, EntityKind,
+    DesktopHudCarry, DesktopHudGround, DesktopHudIdle, DesktopHudInspect, DesktopHudStock,
+    DesktopHudTask, EngagementForecast, EntityActionState, EntityDef, EntityKind, ResourceType,
 };
 use empire_sim::engine::{PlayerView, VisibleEntityView};
 
@@ -8,6 +8,55 @@ use crate::{
     input::{BattlefieldContext, frame::Frame},
     runner::WorldView,
 };
+
+/// A remembered marker is not current intelligence. Residents work at posts:
+/// the raw gathering slots on a wild boar or an oak are not their job slots.
+pub(super) fn survey_node(
+    view: &PlayerView,
+    entity: &VisibleEntityView,
+    def: &EntityDef,
+    managed: bool,
+) -> (Option<DesktopHudStock>, Option<DesktopHudGround>) {
+    let (x, y) = (entity.x.div_euclid(1000), entity.y.div_euclid(1000));
+    if def.kind != EntityKind::Resource || !view.is_visible(x, y) {
+        return (None, None);
+    }
+    let ground = managed.then(|| {
+        let district = view
+            .known_region_id_at(x, y)
+            .and_then(|id| view.regions.as_ref()?.iter().find(|r| r.id == id));
+        DesktopHudGround {
+            blocks_movement: def.footprint.blocks_movement,
+            region_id: district.map(|r| r.id.clone()),
+            flag_distance_milli: district.and_then(|r| {
+                let tile = &r.capture_tile;
+                i32::try_from(empire_sim::math::dist_milli(
+                    entity.x,
+                    entity.y,
+                    tile.x * 1000 + 500,
+                    tile.y * 1000 + 500,
+                ))
+                .ok()
+            }),
+        }
+    });
+    let stock = def.resource_node.as_ref().and_then(|node| {
+        let direct = !managed || def.tags.iter().any(|t| t == "fish");
+        if !direct && !matches!(node.resource_type, ResourceType::Gold | ResourceType::Stone) {
+            return None;
+        }
+        let remaining = entity.resource_remaining?.max(0);
+        Some(DesktopHudStock {
+            resource: node.resource_type,
+            remaining,
+            max_gatherers: if direct { node.max_gatherers } else { 0 },
+            deposit_rate_pct: def
+                .gather_rate_multiplier_pct
+                .filter(|&n| !direct && remaining > 0 && n > 100),
+        })
+    });
+    (stock, ground)
+}
 
 pub(super) fn has_town_center(view: &PlayerView) -> bool {
     view.own_entities.iter().any(|entity| {

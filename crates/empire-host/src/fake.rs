@@ -217,12 +217,17 @@ impl SimRunner for FakeSim {
             out.remembered = Arc::default();
         }
         out.city_entities.clear();
+        out.observed_names.clear();
         out.city_player = None;
         out.regions = None;
         out.hegemony_progress = None;
         out.hegemony_targets = None;
         out.region_blockers.clear();
         out.reinforcement_costs.clear();
+        out.reinforcement_hints.clear();
+        out.flag_guards.clear();
+        out.flag_guard_ids.clear();
+        out.routes.clear();
         out.regiment_rules = None;
     }
 

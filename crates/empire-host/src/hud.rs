@@ -12,9 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use empire_contracts::generated::{
     AgeBranchMechanic, AgeId, DesktopHudAction, DesktopHudActionKind, DesktopHudActionRequest,
-    DesktopHudSaveSlot, DesktopHudSelectionItem, DesktopHudState, DiplomaticStance,
-    EntityActionState, EntityKind, MarketPrices, ProductionQueueItemViewKind as QueueKind, SimCommand,
-    SimCommandProposeTermsKind, TermsKind, Vec2i,
+    DesktopHudSaveSlot, DesktopHudSelectionItem, DesktopHudState, EntityActionState, EntityKind,
+    MarketPrices, ProductionQueueItemViewKind as QueueKind, SimCommand, Vec2i,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -46,9 +45,13 @@ pub fn decode_action(message: &str) -> Option<DesktopHudActionRequest> {
         return None;
     }
     let request: DesktopHudActionRequest = serde_json::from_value(data).ok()?;
-    let needs_slot = matches!(request.action_id.as_str(), "save_game" | "load_game" | "delete_save");
+    let needs_slot = matches!(
+        request.action_id.as_str(),
+        "save_game" | "load_game" | "delete_save"
+    );
     (needs_slot == request.slot.is_some()
-        && (request.name.is_none() || request.action_id == "save_game")).then_some(request)
+        && (request.name.is_none() || request.action_id == "save_game"))
+        .then_some(request)
 }
 
 /// Clock and end-screen buttons also work for spectators without a command card.
@@ -58,15 +61,28 @@ pub fn apply_match_action(
 ) -> Option<bool> {
     match request.action_id.as_str() {
         "save_game" => {
-            return Some(request.slot.clone().is_some_and(|slot| {
-                host.save_game(slot, request.name.clone()).is_ok()
-            }));
+            return Some(
+                request
+                    .slot
+                    .clone()
+                    .is_some_and(|slot| host.save_game(slot, request.name.clone()).is_ok()),
+            );
         }
         "load_game" => {
-            return Some(request.slot.clone().is_some_and(|slot| host.load_game(slot).is_ok()));
+            return Some(
+                request
+                    .slot
+                    .clone()
+                    .is_some_and(|slot| host.load_game(slot).is_ok()),
+            );
         }
         "delete_save" => {
-            return Some(request.slot.clone().is_some_and(|slot| host.delete_save(slot).is_ok()));
+            return Some(
+                request
+                    .slot
+                    .clone()
+                    .is_some_and(|slot| host.delete_save(slot).is_ok()),
+            );
         }
         "list_saves" => return Some(host.list_saves().is_ok()),
         _ => {}
@@ -75,6 +91,8 @@ pub fn apply_match_action(
     Some(match action {
         "pause" => host.toggle_pause().is_ok(),
         "exit" => host.request_lobby(),
+        "again" | "swap" | "reroll" | "chapter" => host.request_rematch(action),
+        s if s.starts_with("map/") || s.starts_with("civ/") => host.request_rematch(s),
         _ => action
             .strip_prefix("speed/")
             .and_then(crate::SimSpeed::parse_multiplier)
@@ -100,35 +118,19 @@ pub fn apply_menu_action(action: MenuAction, host: &crate::runtime::HostRuntime)
         }
         MenuAction::Surrender => {
             let frame = host.sample_view().current;
-            let Some(view) = frame.player_view.as_deref() else { return false };
-            if frame.observing || view.defeated || view.match_ended {
+            let Some(view) = frame.player_view.as_deref() else {
+                return false;
+            };
+            if !frame.can_resign || frame.observing || view.defeated || view.match_ended {
                 return false;
             }
-            let Some(command) = surrender_order(view) else { return false };
+            let command = SimCommand::Resign {
+                player_id: view.player_id,
+                queued: None,
+            };
             host.submit(command).is_ok() && host.set_paused(false).is_ok()
         }
     }
-}
-
-fn surrender_order(view: &empire_sim::engine::PlayerView) -> Option<SimCommand> {
-    let player_id = view.player_id;
-    if let Some(offer) = view.incoming_offers.iter().find(|offer| {
-        offer.kind == TermsKind::Surrender && offer.subject_id == player_id
-    }) {
-        return Some(SimCommand::RespondTerms { player_id, offer_id: offer.id, accept: true, queued: None });
-    }
-    let rival = view.other_players.iter().find(|rival| {
-        rival.player_id != player_id && !rival.defeated
-            && (rival.our_stance == DiplomaticStance::Enemy || rival.their_stance == DiplomaticStance::Enemy)
-            && !view.incoming_offers.iter().any(|offer| offer.from_player_id == rival.player_id)
-    })?;
-    Some(SimCommand::ProposeTerms {
-        player_id,
-        target_player_id: rival.player_id,
-        subject_id: player_id,
-        kind: SimCommandProposeTermsKind::Surrender,
-        queued: None,
-    })
 }
 
 pub struct HudState {
@@ -150,6 +152,14 @@ pub struct HudState {
     // Only selected orders with a non-wallet blocker. Never used to resolve an action.
     order_notes: BTreeMap<String, String>,
     hegemony: Option<hegemony::Ledger>,
+    race_reading: Option<empire_sim::rules::RaceReading>,
+    flag_guards: BTreeMap<String, usize>,
+    journal: std::sync::Arc<Vec<crate::runner::Moment>>,
+    trial: Option<std::sync::Arc<empire_sim::rules::TrialReading>>,
+    watch: Option<crate::runner::WatchScore>,
+    can_resign: bool,
+    rematch: bool,
+    variations: Option<crate::skeleton_match::Variations>,
     diplomacy: diplomacy::Roster,
     realm: realm::Realm,
     /// Civilization names for the save list, sent alongside it.
@@ -251,9 +261,22 @@ impl HudState {
             .iter()
             .filter_map(|e| {
                 let def = view.resolved_defs.get(&e.def_id)?;
-                names
-                    .entry(e.def_id.clone())
-                    .or_insert_with(|| def.display_name.clone());
+                if e.owner_id >= 0 && e.owner_id != view.player_id && def.kind == EntityKind::Unit {
+                    // Distinct seats can upgrade the very same base unit.
+                    // Keep our production and roster labels separate.
+                    names
+                        .entry(format!("seen/{}/{}", e.owner_id, e.def_id))
+                        .or_insert_with(|| {
+                            frame
+                                .observed_unit_name(e.id)
+                                .unwrap_or("他国部队")
+                                .to_owned()
+                        });
+                } else {
+                    names
+                        .entry(e.def_id.clone())
+                        .or_insert_with(|| def.display_name.clone());
+                }
                 // A camp on the move is named for the building it carries (TASK-249).
                 if let Some(camp) = frame.camps.get(&e.id)
                     && let Some(building) = view.resolved_defs.get(&camp.building_def_id)
@@ -264,7 +287,18 @@ impl HudState {
                 }
                 let kind = def.kind;
                 let city = frame.city_entities.get(&e.id).cloned().unwrap_or_default();
+                let wildlife = def.wildlife_behavior.as_ref().filter(|_| {
+                    e.owner_id == -1
+                        && !e.resource_felled
+                        && view.is_visible(e.x.div_euclid(1000), e.y.div_euclid(1000))
+                });
+                let (stock, ground) =
+                    details::survey_node(view, e, def, frame.resident_def_id.is_some());
                 Some(DesktopHudSelectionItem {
+                    stock,
+                    ground,
+                    wildlife: wildlife.cloned(),
+                    wildlife_enraged: wildlife.and(e.wildlife_enraged.then_some(true)),
                     regiment_id: e.regiment_id,
                     workers: city.workers,
                     output: city.output,
@@ -291,7 +325,9 @@ impl HudState {
         let inspect = details::inspect(frame, view, &selected);
         let engagement_forecast = details::engagement_forecast(frame, view, &selected, hovered_id);
         let idle = details::idle_counts(frame, view);
-        let alive = |e: &&empire_sim::engine::VisibleEntityView| e.hp > 0 && e.action != EntityActionState::Dead;
+        let alive = |e: &&empire_sim::engine::VisibleEntityView| {
+            e.hp > 0 && e.action != EntityActionState::Dead
+        };
         // Another seat's entity gets no orders, only what can be offered for it (a subversion quote).
         let foreign = selected
             .iter()
@@ -335,7 +371,7 @@ impl HudState {
             }
         }
 
-        let realm = realm::Realm::new(frame.local_civilization.as_ref(), frame.mechanics.as_ref(), view);
+        let realm = realm::Realm::new(frame, view, selected_ids);
         realm.unit_names(frame.mechanics.as_ref(), view, &mut names);
 
         let center = view
@@ -408,13 +444,26 @@ impl HudState {
             harvest: frame.harvest.clone(),
             market_bid,
             order_notes: card.order_notes,
+            race_reading: frame.race_reading,
+            flag_guards: frame.flag_guards.clone(),
+            journal: std::sync::Arc::clone(&frame.journal),
+            trial: frame.trial.clone(),
+            watch: frame.watch,
+            can_resign: frame.can_resign && !frame.observing,
+            rematch: frame.rematch.is_some() && !frame.observing,
+            variations: frame
+                .rematch
+                .as_ref()
+                .filter(|_| !frame.observing && frame.outcome.is_some())
+                .map(|plan| plan.variations(&frame.civilization_defs)),
             hegemony: hegemony::ledger(
                 frame.hegemony_targets,
                 view,
                 &frame.civilization_defs,
                 &frame.mechanic_blocked_entities,
-            ),
-            diplomacy: diplomacy::roster(view, &frame.civilization_defs),
+            )
+            .map(|ledger| ledger.with_march(view, &ids, &frame.flag_guard_ids)),
+            diplomacy: diplomacy::roster(view, &frame.civilization_defs, &frame.treaty_brief),
             realm,
             civilizations: std::sync::Arc::clone(&frame.civilization_defs),
             effects: card.effects,
@@ -429,6 +478,7 @@ impl HudState {
             kind: &'static str,
             #[serde(flatten)]
             state: &'a DesktopHudState,
+            tps: u32,
             #[serde(skip_serializing_if = "Option::is_none")]
             saves: Option<Vec<DesktopHudSaveSlot>>,
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -444,7 +494,27 @@ impl HudState {
             order_notes: &'a BTreeMap<String, String>,
             #[serde(skip_serializing_if = "Option::is_none")]
             hegemony: Option<&'a hegemony::Ledger>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            race_reading: Option<empire_sim::rules::RaceReading>,
+            #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+            flag_guards: &'a BTreeMap<String, usize>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            journal: Option<&'a [crate::runner::Moment]>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            trial: Option<&'a empire_sim::rules::TrialReading>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            trial_hold: Option<bool>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            watch: Option<crate::runner::WatchScore>,
+            can_resign: bool,
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            bulletins: Vec<&'a crate::runner::Moment>,
+            rematch: bool,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            variations: Option<&'a crate::skeleton_match::Variations>,
             diplomacy: &'a diplomacy::Roster,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            settlement: Option<&'a realm::Settlement>,
             #[serde(skip_serializing_if = "Option::is_none")]
             civ_mechanics: Option<&'a empire_contracts::generated::CivMechanics>,
             #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -468,6 +538,7 @@ impl HudState {
         serde_json::to_string(&Wire {
             kind: "state",
             state: &self.state,
+            tps: empire_contracts::generated::SIM_TPS,
             saves,
             civ_names,
             names: &self.names,
@@ -476,7 +547,24 @@ impl HudState {
             market_bid: self.market_bid.as_ref(),
             order_notes: &self.order_notes,
             hegemony: self.hegemony.as_ref(),
+            race_reading: self.race_reading,
+            flag_guards: &self.flag_guards,
+            journal: self.state.outcome.as_ref().map(|_| self.journal.as_slice()),
+            trial: self.trial.as_deref(),
+            trial_hold: self.trial.as_ref().map(|_| self.trial_hold().is_some()),
+            watch: self.watch,
+            can_resign: self.can_resign,
+            bulletins: self
+                .journal
+                .iter()
+                .rev()
+                .filter(|entry| entry.bulletin())
+                .take(6)
+                .collect(),
+            rematch: self.rematch,
+            variations: self.variations.as_ref(),
             diplomacy: &self.diplomacy,
+            settlement: self.realm.settlement.as_ref(),
             civ_mechanics: self.realm.rules(),
             places: self.realm.places(),
             town_center: self.town_center,
@@ -521,6 +609,15 @@ impl HudState {
         &self.state
     }
 
+    fn trial_hold(&self) -> Option<&HudAction> {
+        let trial = self.trial.as_deref()?;
+        let action = self.effect(|button| button.id == "stance/stand_ground")?;
+        let HudAction::Command(SimCommand::SetStance { entity_ids, .. }) = action else {
+            return None;
+        };
+        trial.can_offer_hold(entity_ids).then_some(action)
+    }
+
     pub fn resolve_hotkey(&self, hotkey: &str) -> Option<&HudAction> {
         self.effect(|button| {
             matches!(
@@ -540,6 +637,11 @@ impl HudState {
         request: &DesktopHudActionRequest,
         cancellations: &mut CancelGate,
     ) -> Option<&HudAction> {
+        // Recheck the current recipients, not just the card that was on
+        // screen when the pointer went down. D is still a normal order.
+        if request.action_id == "trial/hold" {
+            return self.trial_hold();
+        }
         let action = self.effect(|button| button.id == request.action_id)?;
         if let HudAction::Command(SimCommand::CancelTrain { building_id, .. }) = action
             && !cancellations.claim(self.tick, *building_id)

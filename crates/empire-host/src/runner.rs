@@ -21,6 +21,12 @@ use empire_sim::{
     engine::World,
 };
 
+pub use crate::engine_runner::{Moment, WatchScore};
+pub use empire_sim::regiments::Withdrawal;
+
+mod observed_names;
+pub use observed_names::ObservedNames;
+
 pub type PendingSaveList = Arc<Mutex<Option<Vec<DesktopHudSaveSlot>>>>;
 
 /// Appearance of an observed actor; never part of authoritative simulation state.
@@ -164,9 +170,21 @@ pub struct WorldView {
     /// Consecutive views share the immutable slice until a memory enters or leaves it.
     pub remembered: Arc<[RememberedView]>,
     pub player_view: Option<Arc<empire_sim::engine::PlayerView>>,
+    /// Current, visible unit titles only; never a rival's research or statistics.
+    pub observed_names: ObservedNames,
     pub regions: Option<Vec<RegionView>>,
     pub hegemony_progress: Option<HegemonyProgress>,
     pub hegemony_targets: Option<empire_sim::rules::HegemonyTargets>,
+    pub treaty_brief: empire_sim::rules::TreatyBrief,
+    pub race_reading: Option<empire_sim::rules::RaceReading>,
+    pub flag_guards: BTreeMap<String, usize>,
+    /// Non-moving participants on visible flags. Own seat only.
+    pub flag_guard_ids: BTreeMap<String, Vec<u32>>,
+    pub journal: Arc<Vec<Moment>>,
+    pub trial: Option<Arc<empire_sim::rules::TrialReading>>,
+    pub watch: Option<WatchScore>,
+    pub can_resign: bool,
+    pub rematch: Option<crate::skeleton_match::Rematch>,
     pub region_blockers: BTreeSet<u32>,
     /// City details for this seat's homes, workplaces and residents, including its sheltered residents.
     pub city_entities: BTreeMap<u32, CityEntityView>,
@@ -194,6 +212,11 @@ pub struct WorldView {
     pub last_under_attack: Option<Vec2i>,
     /// Current quotes for this seat's eligible regiments, calculated by the simulation.
     pub reinforcement_costs: BTreeMap<i32, ResourceBundle>,
+    pub reinforcement_hints: BTreeMap<i32, empire_sim::regiments::ReinforcementHint>,
+    /// Direction and timing for the viewing player's shaken regiments only.
+    pub withdrawal: BTreeMap<i32, Withdrawal>,
+    /// This seat's own pending movement orders, never an enemy path or nav mesh.
+    pub routes: BTreeMap<u32, crate::input::routes::UnitRoute>,
     pub regiment_rules: Option<Arc<empire_sim::regiments::config::RegimentRules>>,
     /// Number of live entities in the authoritative world, including neutral and hidden entities.
     pub total_entities: usize,
@@ -211,7 +234,7 @@ impl WorldView {
             self.resident_def_id = None;
             return;
         };
-        self.city_player = Some(city.player_view(seat.player_id));
+        self.city_player = Some(city.local_view(world, seat.player_id));
         let resident = city.resident_def_id();
         if self.resident_def_id.as_deref() != Some(resident) {
             self.resident_def_id = Some(Arc::from(resident));

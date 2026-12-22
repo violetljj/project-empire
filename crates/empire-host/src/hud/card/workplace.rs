@@ -15,6 +15,8 @@ impl CommandCard<'_> {
             return;
         };
         let slots = workers.slots;
+        let priority = workers.priority;
+        let recipe = city.defaults;
         let mut offer = |suffix: String, label: &str, command| {
             self.offer(
                 format!("workers/{building_id}/{suffix}"),
@@ -63,6 +65,39 @@ impl CommandCard<'_> {
                     priority,
                     queued: None,
                 },
+            );
+        }
+        let Some(defaults) = recipe else { return };
+        let mut orders = Vec::new();
+        if priority != defaults.priority {
+            orders.push(SimCommand::SetWorkPriority {
+                player_id,
+                building_id,
+                priority: defaults.priority,
+                queued: None,
+            });
+        }
+        if slots != defaults.slots {
+            orders.push(SimCommand::SetWorkerSlots {
+                player_id,
+                building_id,
+                slots: defaults.slots,
+                queued: None,
+            });
+            // Release surplus posts before raising their priority; restore
+            // normal priority before reopening a formerly preferred site.
+            if slots > defaults.slots {
+                orders.reverse();
+            }
+        }
+        if !orders.is_empty() {
+            self.offer(
+                format!("workers/{building_id}/defaults"),
+                DesktopHudActionKind::Workplace,
+                "恢复默认工位与优先级",
+                true,
+                None,
+                HudAction::Commands(orders),
             );
         }
     }
@@ -185,5 +220,24 @@ mod tests {
                 );
             }
         }
+        let restore = DesktopHudActionRequest {
+            action_id: format!("workers/{farm}/defaults"),
+            slot: None,
+            name: None,
+        };
+        let resolve_default = |f: &WorldView| {
+            let hud = HudState::for_frame(f, &[farm], None).unwrap();
+            hud.resolve(&restore, &mut CancelGate::default()).cloned()
+        };
+        assert!(resolve_default(&initial).is_none());
+        let Some(HudAction::Commands(orders)) = resolve_default(&frame(&runner)) else {
+            panic!("changed site can restore its own recipe")
+        };
+        runner.tick(&orders);
+        let restored = frame(&runner);
+        let updated = restored.city_entities[&farm].workers.as_ref().unwrap();
+        let old = initial.city_entities[&farm].workers.as_ref().unwrap();
+        assert_eq!((updated.slots, updated.priority), (old.slots, old.priority));
+        assert!(resolve_default(&restored).is_none());
     }
 }

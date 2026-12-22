@@ -68,6 +68,11 @@ pub struct FormationLine {
     end: Vec3,
 }
 
+pub(super) fn line_angle(delta: Vec2) -> i32 {
+    let facing = (delta.x.atan2(-delta.y).to_degrees() * 1_000.0 + 0.5).floor() as i32;
+    facing.rem_euclid(360_000)
+}
+
 impl FormationLine {
     pub fn from_drag(frame: &Frame<'_>, start: Vec3, end: Vec3) -> Option<Self> {
         let line = Self { start, end };
@@ -84,8 +89,6 @@ impl FormationLine {
 
     pub fn order(&self, player_id: i32, ids: Vec<u32>, attack: bool, queued: bool) -> SimCommand {
         let (start, end) = self.endpoints();
-        let delta = end - start;
-        let facing = (delta.x.atan2(-delta.y).to_degrees() * 1_000.0 + 0.5).floor() as i32;
         move_order(
             player_id,
             ids,
@@ -93,7 +96,7 @@ impl FormationLine {
             attack,
             queued,
             Some(milli(self.end)),
-            Some(facing.rem_euclid(360_000)),
+            Some(line_angle(end - start)),
         )
     }
 }
@@ -199,7 +202,7 @@ pub fn target_orders(
         return Vec::new();
     };
     match mode {
-        TargetOrder::Context | TargetOrder::Rally => Vec::new(),
+        TargetOrder::Context | TargetOrder::Rally | TargetOrder::DeployLine => Vec::new(),
         TargetOrder::AttackMove => {
             let entities: Vec<_> = selected
                 .iter()

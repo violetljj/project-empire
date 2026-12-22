@@ -1,18 +1,23 @@
+mod review;
+mod state;
+mod worker;
+
+pub(super) use state::{Archive, SharedArchive};
+pub use state::{ArchiveStatus, ReviewAction};
+use state::{Mode, PRACTICE, SaveTimings, UNDO};
 use std::{
     io,
     path::PathBuf,
     sync::{
         Arc, PoisonError,
-        atomic::Ordering,
+        atomic::{AtomicBool, AtomicU64},
         mpsc::{self, Receiver, Sender},
     },
     thread::{self, JoinHandle},
     time::Instant,
 };
 
-use empire_contracts::generated::{
-    DesktopHudNoticeKind, DesktopHudSaveSlot, ReplayDocument, SIM_TPS,
-};
+use empire_contracts::generated::{DesktopHudNoticeKind, DesktopHudSaveSlot, SIM_TPS};
 use empire_sim::content::ContentRegistry;
 
 use crate::{
@@ -20,15 +25,19 @@ use crate::{
     battlefield::BattlefieldMap,
     clock::TickClock,
     engine_runner::SavedMatch,
-    replay::{ReplayRecorder, SavedReplay},
+    replay::{
+        ReplayRecorder, SavedReplay,
+        review::{Recording, ReviewInfo},
+    },
     runner::SimRunner,
-    saves::SaveStore,
+    saves::{SaveStore, UNAVAILABLE},
 };
 
 use super::{HostRuntime, HostStopped, Request, Session};
 
 const AUTOSAVE_INTERVAL: u32 = 5 * 60 * SIM_TPS;
 const AUTOSAVE_SLOTS: [&str; 3] = ["auto-1", "auto-2", "auto-3"];
+static NEXT_LOAD: AtomicU64 = AtomicU64::new(1);
 
 pub(super) enum SaveRequest {
     Configure(PathBuf),
@@ -36,6 +45,7 @@ pub(super) enum SaveRequest {
     Read(String),
     Delete(String),
     List,
+    Review(ReviewAction),
     Export(String, Sender<io::Result<SavedReplay>>),
     Completed(IoResult),
 }
@@ -46,8 +56,17 @@ enum IoRequest {
         name: Option<String>,
         autosave: bool,
         image: Box<SavedMatch>,
+        captured_at: Instant,
+        queued: Instant,
     },
-    Read(String, Arc<ContentRegistry>),
+    Read(String, Arc<ContentRegistry>, bool),
+    CompleteFilm(Box<Recording>),
+    Film {
+        action: ReviewAction,
+        registry: Arc<ContentRegistry>,
+        cancel: Arc<AtomicBool>,
+        progress: state::SharedArchive,
+    },
     Delete(String),
     List,
     Export(String, Sender<io::Result<SavedReplay>>),
@@ -55,14 +74,22 @@ enum IoRequest {
 
 pub(super) enum IoResult {
     Notice(DesktopHudNoticeKind, String),
+    Written(String, SaveTimings),
+    RestoreFailed(String),
+    Film(ReviewInfo),
     List(Vec<DesktopHudSaveSlot>),
     Loaded(Box<LoadedMatch>),
 }
 
 pub(super) struct LoadedMatch {
     runner: EngineRunner,
+    migrated: bool,
+    // The first frame suppresses historical HUD notices. Identify this
+    // particular hand-off separately, without echoing a player-supplied name.
+    receipt: &'static str,
     map: BattlefieldMap,
-    replay: ReplayDocument,
+    replay: ReplayRecorder,
+    mode: Mode,
     name: String,
 }
 
@@ -79,7 +106,7 @@ impl SaveWorker {
             .spawn(move || {
                 let storage = SaveStore::new(directory);
                 for job in receive {
-                    if let Some(result) = perform(&storage, job) {
+                    if let Some(result) = worker::perform(&storage, job) {
                         let _ = reply.send(Request::Save(SaveRequest::Completed(result)));
                     }
                 }
@@ -106,74 +133,45 @@ impl Drop for SaveWorker {
     }
 }
 
+fn failure_reason(error: io::Error) -> String {
+    match error.kind() {
+        io::ErrorKind::NotFound => "该槽位没有存档，原文件可能已移动".into(),
+        io::ErrorKind::PermissionDenied => "无法访问存档，请检查文件权限".into(),
+        io::ErrorKind::ReadOnlyFilesystem => "存档位置只读，请恢复写入权限后重试".into(),
+        io::ErrorKind::AlreadyExists
+        | io::ErrorKind::NotADirectory
+        | io::ErrorKind::IsADirectory => "存档路径有同名文件或目录，请先备份再改名".into(),
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
+            "空间不足，原档已保留；腾出空间后重试".into()
+        }
+        io::ErrorKind::WriteZero | io::ErrorKind::FileTooLarge => {
+            "写入不完整，原档已保留；请检查可用空间和文件大小限制".into()
+        }
+        io::ErrorKind::UnexpectedEof => "存档不完整，原件已保留".into(),
+        _ if error.raw_os_error().is_some() => "文件暂时不可用，请检查占用和读写权限".into(),
+        _ => {
+            let text = error.to_string();
+            if text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+                && !text.contains(['\\', '/'])
+            {
+                text
+            } else {
+                "文件损坏或暂时不可用，请换一份存档".into()
+            }
+        }
+    }
+}
+
 fn failed(action: &str, error: io::Error) -> IoResult {
-    let detail = if error.kind() == io::ErrorKind::NotFound {
-        "该槽位没有存档".into()
+    let detail = if action == "存档" && error.kind() == io::ErrorKind::PermissionDenied {
+        "文件只读或无写入权限，可尝试新建存档".into()
     } else {
-        error.to_string()
+        failure_reason(error)
     };
     IoResult::Notice(
         DesktopHudNoticeKind::Rejected,
         format!("{action}失败（{detail}）"),
     )
-}
-
-fn perform(storage: &SaveStore, job: IoRequest) -> Option<IoResult> {
-    let result = match job {
-        IoRequest::Write {
-            slot,
-            name,
-            autosave,
-            image,
-        } => match storage.write(slot, name, autosave, &image) {
-            Ok(header) => {
-                let action = if autosave {
-                    "已自动存档"
-                } else {
-                    "已存档"
-                };
-                IoResult::Notice(
-                    DesktopHudNoticeKind::SaveDone,
-                    format!("{action} · {}", header.name),
-                )
-            }
-            Err(error) => failed("存档", error),
-        },
-        IoRequest::Read(slot, registry) => {
-            let restore = || {
-                let (header, image) = storage.read(&slot)?;
-                let replay = image.engine.replay().clone();
-                let runner = EngineRunner::from_save(registry, image).map_err(io::Error::other)?;
-                let map = BattlefieldMap::from_opening(runner.engine().world());
-                Ok(LoadedMatch {
-                    runner,
-                    map,
-                    replay,
-                    name: header.summary.name,
-                })
-            };
-            match restore() {
-                Ok(loaded) => IoResult::Loaded(Box::new(loaded)),
-                Err(error) => failed("读档", error),
-            }
-        }
-        IoRequest::Delete(slot) => match storage.delete(&slot) {
-            Ok(()) => IoResult::Notice(DesktopHudNoticeKind::SaveDone, "已删除存档".into()),
-            Err(error) => failed("删除存档", error),
-        },
-        IoRequest::List => match storage.list() {
-            Ok(slots) => IoResult::List(slots),
-            Err(error) => failed("读取存档列表", error),
-        },
-        IoRequest::Export(slot, reply) => {
-            let _ = reply.send(storage.read(&slot).map(|(_, match_save)| {
-                let (document, map) = match_save.engine.into_replay();
-                SavedReplay { document, map }
-            }));
-            return None;
-        }
-    };
-    Some(result)
 }
 
 impl HostRuntime {
@@ -222,20 +220,42 @@ impl<R: SimRunner> Session<R> {
                     return;
                 }
                 match SaveWorker::start(path, self.requests.clone()) {
-                    Ok(worker) => self.saves = Some(worker),
+                    Ok(worker) => {
+                        self.saves = Some(worker);
+                        if !self.ended
+                            && let Some(runner) = self.runner.save_engine()
+                        {
+                            self.archive.mode = Mode::playing(runner);
+                        }
+                    }
                     Err(error) => self.save_result(failed("初始化存档目录", error)),
                 }
             }
-            SaveRequest::Write(slot, name) => self.capture(slot, name, false),
-            SaveRequest::Read(slot) => {
-                if let Some(runner) = self.runner.save_engine() {
-                    let registry = Arc::clone(&runner.engine().world().registry);
-                    self.queue_save(IoRequest::Read(slot, registry));
+            SaveRequest::Review(action) => self.review_request(action),
+            SaveRequest::Write(slot, name) => {
+                let key = slot.strip_prefix(PRACTICE).unwrap_or(&slot);
+                if self.archive.mode.review()
+                    || slot == UNDO
+                    || AUTOSAVE_SLOTS.contains(&key)
+                    || slot.starts_with(UNAVAILABLE)
+                {
+                    self.save_notice(DesktopHudNoticeKind::Rejected, "此处不能覆盖原记录".into());
                 } else {
-                    self.save_notice(DesktopHudNoticeKind::Rejected, "当前对局无法读档".into());
+                    self.capture(slot, name, false);
                 }
             }
-            SaveRequest::Delete(slot) => self.queue_save(IoRequest::Delete(slot)),
+            SaveRequest::Read(slot) => self.read(slot, false),
+            SaveRequest::Delete(slot) => {
+                if slot == UNDO
+                    || self.archive.mode.review()
+                    || slot.starts_with(UNAVAILABLE)
+                    || self.archive.mode.practice() && !slot.starts_with(PRACTICE)
+                {
+                    self.save_notice(DesktopHudNoticeKind::Rejected, "此处不能删除原记录".into());
+                } else {
+                    self.queue_save(IoRequest::Delete(slot));
+                }
+            }
             SaveRequest::List => self.queue_save(IoRequest::List),
             SaveRequest::Export(slot, send) => {
                 if let Some(worker) = &self.saves {
@@ -250,6 +270,7 @@ impl<R: SimRunner> Session<R> {
 
     pub(super) fn autosave(&mut self) {
         if !self.ended
+            && !self.archive.mode.review()
             && self.saves.is_some()
             && let Some(slot) = autosave_slot(self.tick)
         {
@@ -266,11 +287,14 @@ impl<R: SimRunner> Session<R> {
             self.save_notice(DesktopHudNoticeKind::Rejected, "当前对局无法存档".into());
             return;
         };
+        let started = Instant::now();
         match runner.capture_save() {
             Ok(image) => self.queue_save(IoRequest::Write {
-                slot,
+                slot: self.archive.mode.slot(slot),
                 name,
                 autosave,
+                captured_at: started,
+                queued: Instant::now(),
                 image: Box::new(image),
             }),
             Err(error) => self.save_result(failed("存档", io::Error::other(error))),
@@ -283,48 +307,31 @@ impl<R: SimRunner> Session<R> {
             .as_ref()
             .is_some_and(|worker| worker.queue(request))
         {
-            self.save_notice(DesktopHudNoticeKind::Rejected, "存档服务尚未就绪".into());
+            self.archive_error("存档服务尚未就绪");
         }
     }
 
     fn save_result(&mut self, result: IoResult) {
         match result {
             IoResult::Notice(kind, text) => self.save_notice(kind, text),
-            IoResult::List(slots) => {
+            IoResult::Written(text, stats) => {
+                self.archive.ui.update(|s| s.write = Some(stats));
+                self.save_notice(DesktopHudNoticeKind::SaveDone, text);
+            }
+            IoResult::RestoreFailed(text) => self.archive_error(&text),
+            IoResult::Film(info) => {
+                self.archive.ui.update(|s| s.recent = Some(info));
+                self.archive.complete(None);
+            }
+            IoResult::List(mut slots) => {
+                if let Some(previous) = &self.archive.previous {
+                    slots.insert(0, previous.summary.clone());
+                }
                 self.views.publish_saves(slots);
                 let view = self.ensure_current_view();
                 self.notify_view(view);
             }
-            IoResult::Loaded(loaded) => {
-                let LoadedMatch {
-                    mut runner,
-                    map,
-                    replay,
-                    name,
-                } = *loaded;
-                let Some(current) = self.runner.save_engine() else {
-                    return;
-                };
-                let tick = runner.engine().world().tick;
-                let checkpoint = runner.state_hash();
-                runner.continue_notice_ids_from(current);
-                runner.push_notice(DesktopHudNoticeKind::SaveDone, format!("已读档 · {name}"));
-                *current = runner;
-                self.tick = tick;
-                self.ended = self.runner.match_ended();
-                let (speed, paused) = (self.clock.speed(), self.clock.is_paused() || self.ended);
-                self.clock = TickClock::new(Instant::now(), speed, paused);
-                self.pending.clear();
-                self.replay = ReplayRecorder::resume(replay);
-                self.event_generation.fetch_add(1, Ordering::AcqRel);
-                self.views.set_clock(speed, paused);
-                self.views.reset(&self.runner, tick, checkpoint);
-                self.view_subscriber = None;
-                *self
-                    .loaded_map
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = Some(map);
-            }
+            IoResult::Loaded(loaded) => self.install(loaded, None),
         }
     }
 
@@ -356,4 +363,23 @@ fn automatic_saves_use_three_slots_on_exact_boundaries() {
     assert_eq!(autosave_slot(AUTOSAVE_INTERVAL * 2), Some("auto-2"));
     assert_eq!(autosave_slot(AUTOSAVE_INTERVAL * 3), Some("auto-3"));
     assert_eq!(autosave_slot(AUTOSAVE_INTERVAL * 4), Some("auto-1"));
+}
+
+#[test]
+fn save_errors_explain_recovery_without_system_paths_or_os_codes() {
+    use io::ErrorKind;
+    for (kind, advice) in [
+        (ErrorKind::AlreadyExists, "同名文件"),
+        (ErrorKind::NotADirectory, "同名文件"),
+        (ErrorKind::StorageFull, "原档已保留"),
+        (ErrorKind::QuotaExceeded, "原档已保留"),
+        (ErrorKind::WriteZero, "写入不完整"),
+        (ErrorKind::PermissionDenied, "新建存档"),
+    ] {
+        let error = io::Error::new(kind, "个人路径/不可外显 (os error 183)");
+        let IoResult::Notice(DesktopHudNoticeKind::Rejected, line) = failed("存档", error) else {
+            panic!("save failure was not reported");
+        };
+        assert!(line.contains(advice) && !line.contains("不可外显") && !line.contains("os error"));
+    }
 }

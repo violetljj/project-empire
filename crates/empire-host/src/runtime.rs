@@ -1,8 +1,8 @@
 use std::{
-    fmt, io, mem,
+    fmt, io,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender},
     },
     thread::{self, JoinHandle},
@@ -10,10 +10,18 @@ use std::{
 };
 
 mod save_requests;
-use save_requests::{SaveRequest, SaveWorker};
+pub use save_requests::{ArchiveStatus, ReviewAction};
+use save_requests::{Archive, SaveRequest, SaveWorker, SharedArchive};
 
 const HUD_VIEW_BACKLOG: usize = 16;
 const EVENT_BACKLOG: usize = 256;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum NextSession {
+    Lobby,
+    Rematch(crate::skeleton_match::Rematch),
+    Chapter(String),
+}
 
 use empire_contracts::generated::{NetHudFields, ReplayDocument, SimCommand, SimEvent};
 
@@ -64,7 +72,9 @@ impl fmt::Display for HostStopped {
 impl std::error::Error for HostStopped {}
 
 pub(super) enum Request {
-    Command(SimCommand),
+    Command(SimCommand, Option<Instant>),
+    TeamSignal(super::network::TeamSignal),
+    EndCoRule,
     Speed(SimSpeed),
     Pause(bool),
     TogglePause,
@@ -86,6 +96,7 @@ pub(super) trait SessionDriver: Send + 'static {
 }
 
 pub(super) struct SessionChannels {
+    archive_ui: SharedArchive,
     pub(super) views: ViewWriter,
     pub(super) emit: EventWriter,
     event_generation: Arc<AtomicU64>,
@@ -95,7 +106,8 @@ pub(super) struct SessionChannels {
 
 /// Session service shared by the rendering, input, and HUD systems.
 pub struct HostRuntime {
-    lobby_requested: AtomicBool,
+    archive_ui: SharedArchive,
+    lobby_requested: Mutex<Option<NextSession>>,
     requests: Sender<Request>,
     events: Mutex<Receiver<(u64, TickEvents)>>,
     views: Arc<ViewExchange>,
@@ -197,6 +209,7 @@ impl HostRuntime {
                 loaded_map: channels.loaded_map,
                 requests: channels.requests,
                 saves: None,
+                archive: Archive::new(channels.archive_ui),
             };
             if freeze_at == Some(0) {
                 // ViewWriter::new has already published the opening boundary.
@@ -224,7 +237,9 @@ impl HostRuntime {
         };
         let event_generation = Arc::new(AtomicU64::new(0));
         let loaded_map = Arc::new(Mutex::new(None));
+        let archive_ui = SharedArchive::default();
         let channels = SessionChannels {
+            archive_ui: archive_ui.clone(),
             views: writer,
             emit,
             event_generation: Arc::clone(&event_generation),
@@ -235,7 +250,8 @@ impl HostRuntime {
             .name(name.into())
             .spawn(move || build(channels).run(inbox))?;
         Ok(Self {
-            lobby_requested: AtomicBool::new(false),
+            archive_ui,
+            lobby_requested: Mutex::default(),
             requests,
             events: Mutex::new(events),
             views,
@@ -247,7 +263,34 @@ impl HostRuntime {
     }
 
     pub fn submit(&self, command: SimCommand) -> Result<(), HostStopped> {
-        self.send(Request::Command(command))
+        if let SimCommand::Resign { player_id, .. } = &command
+            && self.lan.as_ref().is_some_and(|lan| !lan.can_resign(*player_id))
+        {
+            return Err(HostStopped);
+        }
+        if self.archive_ui.reviewing() {
+            return Err(HostStopped);
+        }
+        self.send(Request::Command(
+            command,
+            self.lan.as_ref().map(|_| Instant::now()),
+        ))
+    }
+
+    pub fn send_team_signal(&self, signal: super::network::TeamSignal) -> Result<(), HostStopped> {
+        self.lan.as_ref().ok_or(HostStopped)?;
+        self.send(Request::TeamSignal(signal))
+    }
+
+    pub fn end_co_rule(&self) -> Result<(), HostStopped> {
+        self.lan.as_ref().ok_or(HostStopped)?;
+        self.send(Request::EndCoRule)
+    }
+
+    pub fn lan_hud_painted(&self, confirmed: u64) {
+        if let Some(status) = &self.lan {
+            status.painted(confirmed);
+        }
     }
 
     pub fn set_speed(&self, speed: SimSpeed) -> Result<(), HostStopped> {
@@ -271,11 +314,34 @@ impl HostRuntime {
     }
 
     pub(crate) fn leave_for_lobby(&self) {
-        self.lobby_requested.store(true, Ordering::Relaxed);
+        self.lobby_requested.lock().unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert(NextSession::Lobby);
+    }
+
+    pub(crate) fn request_rematch(&self, mode: &str) -> bool {
+        let frame = self.sample_view().current;
+        if self.lan.is_some() || frame.observing || frame.outcome.is_none() {
+            return false;
+        }
+        let Some(next) = (match mode {
+            "chapter" => frame.trial.as_ref().map(|t| NextSession::Chapter(t.id.clone())),
+            _ => frame.rematch.as_ref()
+                .and_then(|s| s.choose(mode, &frame.civilization_defs))
+                .map(NextSession::Rematch),
+        }) else {
+            return false;
+        };
+        self.lobby_requested.lock().unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert(next);
+        true
+    }
+
+    pub fn take_next_session(&self) -> Option<NextSession> {
+        self.lobby_requested.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
 
     pub fn take_lobby_request(&self) -> bool {
-        self.lobby_requested.swap(false, Ordering::Relaxed)
+        self.take_next_session().is_some()
     }
 
     pub fn adjust_speed(&self, faster: bool) -> Result<(), HostStopped> {
@@ -289,6 +355,18 @@ impl HostRuntime {
 
     pub fn sample_view(&self) -> ViewSample {
         self.views.sample(Instant::now())
+    }
+
+    /// Read the load boundary and both views from the same publication.
+    /// A background load must never pair a prior frame with a new generation.
+    pub fn sample_with_generation(&self) -> (u64, ViewSample) {
+        self.views.sample_with_generation(Instant::now())
+    }
+
+    /// Process-local successful load boundary. Neither simulation time nor a
+    /// saved value: even reloading the exact same tick invalidates UI state.
+    pub fn load_generation(&self) -> u64 {
+        self.event_generation.load(Ordering::Acquire)
     }
 
     /// Subscribe the HUD to one publication per tick, with the current boundary first.
@@ -322,6 +400,11 @@ impl HostRuntime {
         self.lan.as_ref().map(SharedLanStatus::snapshot)
     }
 
+    /// Fast change check for the HUD. Never clone a whole room per rendered frame.
+    pub fn lan_revision(&self) -> Option<u64> {
+        self.lan.as_ref().map(SharedLanStatus::revision)
+    }
+
     pub fn network_hud(&self) -> NetHudFields {
         NetHudFields {
             co_rule: self.lan_status().and_then(|status| status.co_rule()),
@@ -341,7 +424,9 @@ impl HostRuntime {
         if let Some(status) = &self.lan
             && matches!(
                 request,
-                Request::Command(_)
+                Request::Command(..)
+                    | Request::TeamSignal(_)
+                    | Request::EndCoRule
                     | Request::Pause(_)
                     | Request::TogglePause
                     | Request::Speed(_)
@@ -380,6 +465,7 @@ struct Session<R> {
     loaded_map: Arc<Mutex<Option<BattlefieldMap>>>,
     requests: Sender<Request>,
     saves: Option<SaveWorker>,
+    archive: Archive,
 }
 
 impl<R: SimRunner> SessionDriver for Session<R> {
@@ -422,10 +508,10 @@ impl<R: SimRunner> SessionDriver for Session<R> {
 impl<R: SimRunner> Session<R> {
     fn handle(&mut self, request: Request) -> bool {
         match request {
-            Request::Command(command) if !self.observing && !self.ended => {
+            Request::Command(command, _) if !self.observing && !self.ended && !self.archive.mode.review() => {
                 self.pending.push(command)
             }
-            Request::Command(_) => {}
+            Request::Command(..) | Request::TeamSignal(_) | Request::EndCoRule => {}
             Request::TogglePause => return self.handle(Request::Pause(!self.clock.is_paused())),
             Request::AdjustSpeed(faster) => {
                 let current = self.clock.speed();
@@ -441,11 +527,11 @@ impl<R: SimRunner> Session<R> {
                 }
             }
             Request::Pause(paused) => {
-                if !self.ended && self.clock.set_paused(Instant::now(), paused) {
+                if !self.ended && !self.archive.blocked(self.tick) && self.clock.set_paused(Instant::now(), paused) {
                     self.publish_clock_change();
                 }
             }
-            Request::Step if self.clock.is_paused() && !self.ended => self.advance(),
+            Request::Step if self.clock.is_paused() && !self.ended && !self.archive.blocked(self.tick) => self.advance(),
             Request::Step => {}
             Request::Replay(reply) => {
                 let _ = reply.send(self.replay.snapshot());
@@ -458,7 +544,10 @@ impl<R: SimRunner> Session<R> {
                 self.view_subscriber = sender.try_send(current).ok().map(|_| sender);
             }
             Request::Save(request) => self.save_request(request),
-            Request::Shutdown => return false,
+            Request::Shutdown => {
+                self.archive.cancel();
+                return false;
+            }
         }
         true
     }
@@ -497,7 +586,7 @@ impl<R: SimRunner> Session<R> {
     }
 
     fn advance(&mut self) {
-        let commands = mem::take(&mut self.pending);
+        let commands = self.archive_input();
         self.runner.tick(&commands);
         let hash = self.runner.state_hash();
         let commands = self.runner.take_replay_commands(commands);
@@ -507,14 +596,15 @@ impl<R: SimRunner> Session<R> {
 
         let freeze = self.freeze_at == Some(self.tick);
         self.ended = self.runner.match_ended();
-        if freeze || self.ended {
+        let clip_end = self.record_boundary(processed_tick, hash);
+        if freeze || self.ended || clip_end {
             // Even in a catch-up burst, publish the exact boundary with interpolation held.
             self.clock.set_paused(Instant::now(), true);
             self.views.set_clock(self.clock.speed(), true);
         }
         if self
             .views
-            .needs_tick(freeze || self.ended || self.view_subscriber.is_some())
+            .needs_tick(freeze || self.ended || clip_end || self.view_subscriber.is_some())
         {
             let view = self.views.publish(
                 &self.runner,

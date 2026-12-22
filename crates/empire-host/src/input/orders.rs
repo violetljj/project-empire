@@ -1,4 +1,6 @@
-use empire_contracts::generated::{DiplomaticStance, EntityKind, ResourceType, SimCommand, Vec2i};
+use empire_contracts::generated::{
+    DiplomaticStance, EntityDef, EntityKind, ResourceType, SimCommand, Vec2i,
+};
 
 use super::{
     context_target::{Action, Prayer, Target, Work, adjacent_wall_seats, economic, monk},
@@ -42,6 +44,7 @@ pub enum TargetOrder {
     AttackMove,
     AttackGround,
     Patrol,
+    DeployLine,
     Rally,
     LandTransport,
     Flare,
@@ -58,16 +61,17 @@ pub fn rally_capable(actor: Actor<'_>) -> bool {
 }
 
 pub fn attack_ground_capable(actor: Actor<'_>) -> bool {
-    actor.kind() == EntityKind::Unit
-        && actor.tags("siege")
-        && actor
-            .def
-            .and_then(|def| def.combat.as_ref())
-            .is_some_and(|combat| {
-                combat.weapons.iter().any(|weapon| {
-                    weapon.splash_radius_milli > 0 && weapon.projectile_speed_milli_per_tick > 0
-                })
+    actor.def.is_some_and(ground_weapon)
+}
+
+pub(crate) fn ground_weapon(def: &EntityDef) -> bool {
+    def.kind == EntityKind::Unit
+        && def.tags.iter().any(|tag| tag == "siege")
+        && def.combat.as_ref().is_some_and(|combat| {
+            combat.weapons.iter().any(|weapon| {
+                weapon.splash_radius_milli > 0 && weapon.projectile_speed_milli_per_tick > 0
             })
+        })
 }
 
 pub fn loaded_transport(actor: Actor<'_>) -> bool {
@@ -135,6 +139,7 @@ pub fn cursor(
             return C::Attack;
         }
         TargetOrder::Rally => return C::Rally,
+        TargetOrder::DeployLine => return C::Move,
         TargetOrder::Flare => return C::Flare,
         _ => {}
     }
@@ -179,6 +184,16 @@ pub fn cursor(
             }
         }
         Action::Work(Work::Build) => C::Build,
+        // A complete target rejects direct resident gathering / delivery.
+        // Other selected actors can still work (e.g. a fishing boat). Keep
+        // submission intact so an attempted click gets the simulation reason.
+        Action::Work(Work::Gather | Work::Deposit)
+            if !units
+                .iter()
+                .any(|unit| !unit.managed_resident() && economic(*unit, hit).is_some()) =>
+        {
+            C::Invalid
+        }
         Action::Work(Work::Deposit) => C::Deposit,
         Action::Work(Work::Gather) => {
             if hit.tags("fish") {

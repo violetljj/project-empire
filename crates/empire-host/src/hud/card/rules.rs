@@ -16,23 +16,23 @@ impl CommandCard<'_> {
             offer.to_player_id == player_id && i64::from(offer.expires_tick) > i64::from(view.tick)
         };
         for offer in view.incoming_offers.iter().filter(active) {
-            let kind = match offer.kind {
-                TermsKind::Peace => "议和",
-                TermsKind::Vassalage => "称臣",
-                TermsKind::Surrender => "投降",
-            };
-            let sender = self.seat_label(offer.from_player_id);
             let subject = if offer.subject_id == player_id {
                 "我方"
             } else {
                 "对方"
             };
+            let kind = match offer.kind {
+                TermsKind::Peace => "双方议和".to_owned(),
+                TermsKind::Vassalage => format!("{subject}称臣"),
+                TermsKind::Surrender => format!("{subject}投降"),
+            };
+            let sender = self.seat_label(offer.from_player_id);
             let terms = regional_terms(self.frame, offer);
             for (accept, verb) in [(true, "接受"), (false, "拒绝")] {
                 self.offer(
                     format!("terms/{}/{accept}", offer.id),
                     Kind::Terms,
-                    format!("{verb}{sender}的条款（{subject}{kind}{terms}）"),
+                    format!("{verb}{sender}的条款（{kind}{terms}）"),
                     true,
                     None,
                     HudAction::Command(SimCommand::RespondTerms {
@@ -153,21 +153,47 @@ fn regional_terms(frame: &WorldView, offer: &DiplomaticOffer) -> String {
     let Some(regional) = &offer.regional_terms else {
         return String::new();
     };
-    let regions = frame
-        .native_map
-        .as_ref()
-        .and_then(|map| map.territory.as_ref());
-    let name = |id: &str| {
-        regions
-            .and_then(|territory| territory.regions.iter().find(|region| region.id == id))
-            .map_or("地区", |region| region.name.as_str())
-    };
+    // A peace can transfer land both ways. The subject pays tribute but
+    // is not necessarily the one giving away each occupied province.
+    let regions = frame.regions.as_deref().unwrap_or_default();
+    let find = |id: &str| regions.iter().find(|region| region.id == id);
+    let name = |id: &str| find(id).map_or_else(|| format!("地区（{id}）"), |r| r.name.clone());
+    let us = offer.to_player_id;
+    let them = offer.from_player_id;
     let mut label = String::new();
     if let Some(ids) = &regional.cede_region_ids {
-        let names = ids.iter().map(|id| name(id)).collect::<Vec<_>>();
-        label.push_str(&format!("，割让{}", names.join("、")));
+        let mut groups: [Vec<String>; 3] = Default::default();
+        for id in ids {
+            let direction = find(id).filter(|r| r.capture.is_some()).and_then(|r| {
+                let owner = r.owner_player_id?;
+                if owner != us && owner != them {
+                    return None;
+                }
+                if offer.kind != TermsKind::Peace && owner != offer.subject_id {
+                    return None;
+                }
+                let recipient = if owner == us { them } else { us };
+                // Surrender hands over even unoccupied provinces.
+                (offer.kind == TermsKind::Surrender || r.controller_player_id == Some(recipient))
+                    .then_some(usize::from(owner != us))
+            });
+            groups[direction.unwrap_or(2)].push(name(id));
+        }
+        for (group, prefix) in groups.iter().zip(["我方割让", "对方割让", "归属待核："])
+        {
+            if !group.is_empty() {
+                label.push_str(&format!("，{prefix}{}", group.join("、")));
+            }
+        }
     }
-    if let Some(payments) = &regional.tribute_by_region {
+    if let Some(payments) = &regional.tribute_by_region
+        && !payments.is_empty()
+    {
+        let payer = if offer.subject_id == us {
+            "我方"
+        } else {
+            "对方"
+        };
         let summaries = payments
             .iter()
             .map(|payment| {
@@ -180,9 +206,69 @@ fn regional_terms(frame: &WorldView, offer: &DiplomaticOffer) -> String {
                 )
             })
             .collect::<Vec<_>>();
-        label.push_str(&format!("，纳贡{}", summaries.join("、")));
+        label.push_str(&format!("，{payer}纳贡{}", summaries.join("、")));
     }
     label
+}
+
+#[cfg(test)]
+#[test]
+fn transfers_use_current_title_and_control_not_the_tribute_payer() {
+    let mut offer: DiplomaticOffer = serde_json::from_value(serde_json::json!({
+        "id":1, "fromPlayerId":1, "toPlayerId":0, "subjectId":0,
+        "kind":"peace", "expiresTick":200, "regionalTerms":{
+            "cedeRegionIds":["west","east","ford","third","fog","lost"],
+            "tributeByRegion":[{"regionId":"home","gold":11,"intervalTicks":40}]
+        }
+    }))
+    .unwrap();
+    let region = |id: &str, name: &str, owner: i32, controller: i32, visible: bool| {
+        serde_json::from_value(serde_json::json!({
+            "id":id, "name":name, "captureTile":{"x":2,"y":2}, "values":[],
+            "ownerPlayerId":owner, "controllerPlayerId":controller,
+            "capture":visible.then(|| serde_json::json!({"progressPermille":0, "contested":false}))
+        }))
+        .unwrap()
+    };
+    let frame = WorldView {
+        regions: Some(vec![
+            region("west", "西岸", 0, 1, true),
+            region("east", "东岸", 1, 0, true),
+            region("ford", "古渡", 0, 1, true),
+            region("third", "北林", 2, 0, true),
+            region("fog", "南山", 0, 1, false),
+            region("lost", "旧港", 1, 1, true),
+            region("home", "本土", 0, 0, true),
+        ]),
+        ..WorldView::default()
+    };
+    for (from, to) in [(0, 1), (1, 0)] {
+        offer.from_player_id = from;
+        offer.to_player_id = to;
+        for subject in [0, 1] {
+            offer.subject_id = subject;
+            let side = if subject == to { "我方" } else { "对方" };
+            let transfer = if to == 0 {
+                "，我方割让西岸、古渡，对方割让东岸"
+            } else {
+                "，我方割让东岸，对方割让西岸、古渡"
+            };
+            assert_eq!(
+                regional_terms(&frame, &offer),
+                format!("{transfer}，归属待核：北林、南山、旧港，{side}纳贡本土每2秒11金")
+            );
+        }
+    }
+    offer.kind = TermsKind::Vassalage;
+    assert!(
+        regional_terms(&frame, &offer)
+            .starts_with("，对方割让东岸，归属待核：西岸、古渡、北林、南山、旧港")
+    );
+    offer.kind = TermsKind::Surrender;
+    assert!(
+        regional_terms(&frame, &offer)
+            .starts_with("，对方割让东岸、旧港，归属待核：西岸、古渡、北林、南山")
+    );
 }
 
 pub(super) fn research_factor(frame: &WorldView, view: &PlayerView) -> i64 {

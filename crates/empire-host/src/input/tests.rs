@@ -107,6 +107,7 @@ fn a_fight_across_a_work_site_does_not_conscript_the_workers() {
             entity(1, 1, 0, -500, 0),
             entity(2, 1, 1, 500, 0),
             entity(3, 2, 1, -500, 0),
+            entity(4, 1, 1, 1500, 0), // projects beyond the right edge
         ],
         ..WorldView::default()
     });
@@ -136,6 +137,71 @@ fn a_fight_across_a_work_site_does_not_conscript_the_workers() {
     assert_eq!(drag(full, true, true), [2].into());
     assert_eq!(drag(workers, false, false), [1].into());
     assert!(drag(workers, true, true).is_empty());
+    let beyond = ScreenRect::from_corners(Vec2::splat(-50.), Vec2::splat(150.));
+    assert_eq!(drag(beyond, true, false), [1, 2].into());
+    let mut selection = Selection::default();
+    for time in [0.0, 0.2] {
+        selection.click(
+            Some(2),
+            &frame,
+            &sample,
+            &projection,
+            Modifiers::default(),
+            time,
+        );
+    }
+    assert_eq!(selection.ids, [2].into());
+}
+
+#[test]
+fn tab_projects_only_the_actual_recipients_and_wraps_back_to_the_army() {
+    let mut view = WorldView {
+        model_ids: vec!["villager".into(), "spearman".into(), "scout_cavalry".into()].into(),
+        entities: vec![
+            entity(1, 1, 0, 0, 0),
+            entity(2, 1, 1, 0, 0),
+            entity(3, 1, 1, 0, 0),
+            entity(4, 1, 2, 0, 0),
+        ],
+        map_width_tiles: 20,
+        map_height_tiles: 20,
+        ..Default::default()
+    };
+    let ctx = BattlefieldContext::default();
+    let frame = Frame::new(&view, &ctx);
+    let mut selection = Selection::default();
+    selection.ids.extend(1..=4);
+    selection.group(
+        0,
+        Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+        0.,
+        &frame,
+    );
+    for expected in [vec![1], vec![2, 3], vec![4], vec![1, 2, 3, 4]] {
+        assert!(selection.cycle_subgroup(&frame));
+        let command =
+            super::targeting::minimap_move(&frame, &selection, Vec2::splat(8.), false).unwrap();
+        let SimCommand::Move { entity_ids, .. } = command else {
+            panic!("expected a move")
+        };
+        assert_eq!(entity_ids, expected);
+        assert_eq!(selection.ids.iter().copied().collect::<Vec<_>>(), expected);
+    }
+    assert!(selection.cycle_subgroup(&frame));
+    view.entities[0].death_tick = Some(2);
+    let frame = Frame::new(&view, &ctx);
+    selection.retain_live(&frame);
+    assert!(selection.ids.is_empty());
+    assert!(!selection.cycle_subgroup(&frame));
+    selection.group(0, Modifiers::default(), 1., &frame);
+    assert_eq!(selection.ids, [2, 3, 4].into());
+    assert!(selection.cycle_subgroup(&frame));
+    assert_eq!(selection.ids, [2, 3].into());
+    selection.clear();
+    assert!(!selection.cycle_subgroup(&frame));
 }
 
 #[test]
@@ -214,6 +280,14 @@ fn angled_pick_selects_the_worker_in_a_one_tile_lane_but_still_deposits_at_the_g
             entity(5, 2, 0, 5_500, 5_280),
             entity(6, 1, 0, 8_500, 6_000),
             entity(7, 2, 1, 10_000, 6_000),
+            entity(8, 1, 0, 8_500, 3_000),
+            entity(9, 2, 1, 10_000, 3_000),
+            entity(10, 1, 0, 2_000, 2_000),
+            entity(11, -1, 2, 2_420, 2_420),
+            entity(12, 1, 0, 4_000, 2_000),
+            entity(13, -1, 2, 4_420, 2_420),
+            entity(14, 2, 0, 6_000, 2_000),
+            entity(15, -1, 2, 6_420, 2_420),
         ],
         ..WorldView::default()
     });
@@ -226,6 +300,14 @@ fn angled_pick_selects_the_worker_in_a_one_tile_lane_but_still_deposits_at_the_g
     context.set_definitions(
         [
             def("worker", "unit", &["villager"], json!({})),
+            def("ram", "unit", &["military", "siege"], json!({})),
+            def("oak", "resource", &["tree", "wood"], json!({})),
+            def(
+                "wall",
+                "building",
+                &["wall"],
+                json!({"footprint":{"shape":"grid","tilesX":2,"tilesY":2,"passabilityMask":1}}),
+            ),
             def(
                 "granary",
                 "building",
@@ -249,6 +331,14 @@ fn angled_pick_selects_the_worker_in_a_one_tile_lane_but_still_deposits_at_the_g
                 entity_state(5,2,"worker","unit",100,json!({})),
                 entity_state(6,1,"worker","unit",100,json!({})),
                 entity_state(7,2,"granary","building",100,json!({})),
+                entity_state(8,1,"ram","unit",100,json!({})),
+                entity_state(9,2,"wall","building",100,json!({})),
+                entity_state(10,1,"ram","unit",100,json!({})),
+                entity_state(11,-1,"oak","resource",100,json!({})),
+                entity_state(12,1,"worker","unit",100,json!({})),
+                entity_state(13,-1,"oak","resource",100,json!({})),
+                entity_state(14,2,"ram","unit",100,json!({})),
+                entity_state(15,-1,"oak","resource",100,json!({})),
             ]
         }))
         .expect("wire snapshot"),
@@ -271,6 +361,15 @@ fn angled_pick_selects_the_worker_in_a_one_tile_lane_but_still_deposits_at_the_g
     assert_eq!(pick(7.0, 6.0).selection, 4);
     assert_eq!(pick(5.5, 5.28).selection, 4); // other player's unit
     assert_eq!(pick(8.5, 6.0).selection, 7); // other player's granary
+    let siege = pick(8.5, 3.0);
+    assert_eq!((siege.selection, siege.target), (8, 9));
+    assert_eq!(pick(8.32, 3.18).selection, 9); // grazing the ram
+    let woods = pick(2., 2.);
+    assert_eq!((woods.selection, woods.target), (10, 11));
+    assert_eq!(grid.cast(ray(2., 2.), sample.alpha), Some(11));
+    assert_eq!(pick(2.18, 1.82).selection, 11); // grazing the soldier
+    assert_eq!(pick(4., 2.).selection, 13); // no outline for a forester
+    assert_eq!(pick(6., 2.).selection, 15); // never expose a hostile patrol
     assert!(grid.pick(ray(1.0, 1.0), sample.alpha, &frame).is_none());
 
     let worker = [frame.by_id(1).expect("worker")];
@@ -332,8 +431,11 @@ fn context_orders_preserve_target_precedence_and_command_wire_shape() {
             entity(8, -1, 7, 1000, 1000),
             entity(9, 1, 6, 1000, 1000),
             entity(10, 2, 6, 1000, 1000),
+            entity(11, -1, 8, 1000, 1000),
+            entity(12, -1, 8, 1000, 1000),
+            entity(13, -1, 8, 2000, 2000),
         ],
-        region_blockers: [8].into(),
+        region_blockers: [8, 11, 13].into(),
         ..WorldView::default()
     };
     let mut context = BattlefieldContext::default();
@@ -358,6 +460,7 @@ fn context_orders_preserve_target_precedence_and_command_wire_shape() {
             def("priest", "unit", &["monk"], json!({})),
             def("station", "building", &["neutral_market"], json!({})),
             def("camp", "building", &[], json!({})),
+            def("beast", "resource", &["wildlife"], json!({})),
         ],
         [],
     );
@@ -367,7 +470,7 @@ fn context_orders_preserve_target_precedence_and_command_wire_shape() {
         "researchedTechIds":[], "score":0, "defeated":false })
     };
     let fog_grid = (0..16)
-        .map(|index| (index.to_string(), json!(2)))
+        .map(|index| (index.to_string(), json!(if index == 10 { 1 } else { 2 })))
         .collect::<serde_json::Map<_, _>>();
     context.publish_snapshot(serde_json::from_value(json!({ "tick":9, "stateHash":0, "mapWidth":4, "mapHeight":4,
         "viewerPlayerId":1, "players":[player(1),player(2)], "entities":[
@@ -378,8 +481,15 @@ fn context_orders_preserve_target_precedence_and_command_wire_shape() {
             entity_state(8,-1,"camp","building",100,json!({})),
             entity_state(9,1,"station","building",100,json!({})),
             entity_state(10,2,"station","building",100,json!({})),
+            entity_state(11,-1,"beast","resource",100,json!({})),
+            entity_state(12,-1,"beast","resource",100,json!({})),
+            entity_state(13,-1,"beast","resource",100,json!({"x":2000,"y":2000})),
         ], "projectiles":[],"fogGrid": fog_grid,"events":[] })).expect("wire snapshot"));
     let frame = Frame::new(&view, &context);
+    assert!(!frame.wild_guard(8), "a fixed camp is not wildlife");
+    assert!(frame.wild_guard(11));
+    assert!(!frame.wild_guard(12), "visible, not guarding");
+    assert!(!frame.wild_guard(13), "remembered only");
     let at = || Some(Vec2i { x: 1000, y: 1000 });
     let play = |ids: &[u32], target: u32, shift| {
         let selected = ids

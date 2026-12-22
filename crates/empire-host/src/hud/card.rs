@@ -103,6 +103,12 @@ impl CommandCard<'_> {
             {
                 continue;
             }
+            if let Some(hint) = self.frame.reinforcement_hints.get(&regiment_id) {
+                self.order_notes.insert(
+                    format!("reinforce/{regiment_id}"),
+                    orders::refill_note(self.view, hint),
+                );
+            }
             self.offer(
                 format!("reinforce/{regiment_id}"),
                 Kind::Train,
@@ -130,6 +136,7 @@ impl CommandCard<'_> {
         // Unmodified desktop bindings for the target modes advertised by this card.
         let hotkey = match &effect {
             HudAction::Target(HudTarget::Order(TargetOrder::AttackMove)) => Some("A".to_owned()),
+            HudAction::Target(HudTarget::Order(TargetOrder::AttackGround)) => Some("T".to_owned()),
             HudAction::Target(HudTarget::Order(TargetOrder::Rally)) => Some("G".to_owned()),
             _ => None,
         };
@@ -229,8 +236,16 @@ impl CommandCard<'_> {
                 );
             }
             let production = def.production.as_ref();
-            if self.frame.mechanics.as_ref().and_then(|hud| hud.temples.as_deref())
-                .is_some_and(|temples| temples.iter().any(|t| t.entity_id == building_id && t.target_age.is_some()))
+            if self
+                .frame
+                .mechanics
+                .as_ref()
+                .and_then(|hud| hud.temples.as_deref())
+                .is_some_and(|temples| {
+                    temples
+                        .iter()
+                        .any(|t| t.entity_id == building_id && t.target_age.is_some())
+                })
             {
                 continue;
             }
@@ -274,9 +289,10 @@ impl CommandCard<'_> {
                     .and_then(|_| empire_sim::regiments::regiment_cost(unit));
                 let cost = regiment_cost.as_ref().or(unit.cost.as_ref());
                 let hero = self.hero_price(id);
-                let label = hero.map_or_else(|| unit.display_name.clone(), |(price, _)| {
-                    format!("{}（{} 名望）", unit.display_name, price)
-                });
+                let label = hero.map_or_else(
+                    || unit.display_name.clone(),
+                    |(price, _)| format!("{}（{} 名望）", unit.display_name, price),
+                );
                 let (label, stocked) = self.arms_price(id, false, label);
                 let action = format!("train/{building_id}/{id}");
                 let room = building.production_queue.len() < 15;
@@ -399,7 +415,12 @@ impl CommandCard<'_> {
 
     fn ages(&mut self, building_id: u32, selected: &[&VisibleEntityView]) {
         // These seats advance by funding a particular temple layer, never at a town centre.
-        if self.frame.mechanics.as_ref().is_some_and(|hud| hud.temples.is_some()) {
+        if self
+            .frame
+            .mechanics
+            .as_ref()
+            .is_some_and(|hud| hud.temples.is_some())
+        {
             return;
         }
         let view = self.view;
@@ -414,15 +435,23 @@ impl CommandCard<'_> {
         if let Some(mechanics) = &self.frame.mechanics
             && let Some(progress) = &mechanics.age_progress
         {
-            let cost = self.frame.local_civilization.as_deref()
+            let cost = self
+                .frame
+                .local_civilization
+                .as_deref()
                 .and_then(|civ| civ.mechanics.as_ref()?.age_progress.as_ref())
-                .and_then(|rules| rules.transitions.iter().find(|stage| {
-                    stage.target_age == progress.target_age
-                }))
+                .and_then(|rules| {
+                    rules
+                        .transitions
+                        .iter()
+                        .find(|stage| stage.target_age == progress.target_age)
+                })
                 .and_then(|stage| stage.gold_cost)
                 .map(mechanics::gold_price);
             let ready = progress.current >= progress.threshold
-                && cost.as_ref().is_none_or(|price| view.resources.gold >= price.gold);
+                && cost
+                    .as_ref()
+                    .is_none_or(|price| view.resources.gold >= price.gold);
             let choices = mechanics
                 .pending_age_branch
                 .as_ref()

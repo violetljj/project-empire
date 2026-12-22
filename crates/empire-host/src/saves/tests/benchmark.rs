@@ -2,6 +2,8 @@ use std::{error::Error, io, sync::Arc, thread, time::Instant};
 
 use empire_contracts::generated::{AgeId, RulesetId, SIM_TPS, SimCommand, Vec2i};
 use empire_sim::engine::Engine;
+use flate2::{Compression, write::ZlibEncoder};
+use serde::Serialize;
 
 use crate::{
     EngineRunner,
@@ -12,6 +14,65 @@ use crate::{
 };
 
 use super::{SaveStore, TempDirectory};
+
+// Separate a complete world scan from reading the cached checkpoint. This
+// is the extra per-turn cost of the optional LAN evidence mode, not save I/O.
+fn measure_world_scan(game: &EngineRunner) {
+    use std::hint::black_box;
+    let samples = 101;
+    let expected = game.engine().state_hash();
+    let mut times = Vec::with_capacity(samples);
+    for _ in 0..samples {
+        let start = Instant::now();
+        let hash = black_box(game.engine()).state_hash();
+        times.push(start.elapsed().as_secs_f64() * 1_000_000.0);
+        assert_eq!(hash, expected);
+    }
+    times.sort_by(f64::total_cmp);
+    eprintln!(
+        "lan_world_scan tick={} entities={} samples={samples} median_us={:.1} p95_us={:.1} max_us={:.1}",
+        game.engine().world().tick,
+        game.engine().world().entities.iter().count(),
+        times[50],
+        times[95],
+        times[100]
+    );
+}
+
+// Keep this after *all* budget timings. An uncached rulebook rebuilds the
+// digest but not the process-wide trigger cache. The same runner then mimics
+// subsequent saves once the recording has taken its opening snapshot.
+fn measure_capture_parts(game: &EngineRunner) -> Result<(), Box<dyn Error>> {
+    use crate::saves::identity::Rulebook;
+    use std::hint::black_box;
+
+    let engine = game.engine();
+    let expected = Rulebook::default().stamp(engine);
+    let mut rules = [0.0; 21];
+    let mut warm = [0.0; 21];
+    for (rebuild, capture) in rules.iter_mut().zip(&mut warm) {
+        let book = Rulebook::default();
+        let start = Instant::now();
+        let stamp = book.stamp(black_box(engine));
+        *rebuild = start.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(stamp, expected);
+        let start = Instant::now();
+        let image = black_box(game.capture_save()?);
+        *capture = start.elapsed().as_secs_f64() * 1000.0;
+        assert!(image.same_rules());
+    }
+    for (part, mut values) in [("rebuild_rulebook", rules), ("cached_capture", warm)] {
+        values.sort_by(f64::total_cmp);
+        eprintln!(
+            "capture_parts part={part} samples={} median_ms={:.3} p95_ms={:.3} max_ms={:.3}",
+            values.len(),
+            values[10],
+            values[19],
+            values[20],
+        );
+    }
+    Ok(())
+}
 
 #[test]
 #[ignore = "30-minute 2v2 with more than 700 late-game population and real archive I/O"]
@@ -44,6 +105,7 @@ fn late_2v2_save_budget() -> Result<(), Box<dyn Error>> {
 
     let registry = Arc::new(registry);
     let mut live = EngineRunner::new(Engine::new_live(Arc::clone(&registry), config)?, 0);
+    measure_world_scan(&live);
     let muster_at = BENCHMARK_TICK - 40 * SIM_TPS;
     while live.engine().world().tick < muster_at {
         live.tick(&[]);
@@ -109,6 +171,7 @@ fn late_2v2_save_budget() -> Result<(), Box<dyn Error>> {
     );
     let entities = world.entities.iter().count();
     let hash = live.engine().state_hash();
+    measure_world_scan(&live);
     let directory = TempDirectory::new()?;
     let copy_started = Instant::now();
     let image = live.capture_save()?;
@@ -126,6 +189,26 @@ fn late_2v2_save_budget() -> Result<(), Box<dyn Error>> {
         let runner = EngineRunner::from_save(registry, restored).map_err(io::Error::other)?;
         let _map = BattlefieldMap::from_opening(runner.engine().world());
         let read_ms = started.elapsed().as_secs_f64() * 1000.0;
+        // Compare both write paths on one immutable checkpoint in this
+        // process. A zlib stream need not be byte-identical; its *payload* must.
+        let started = Instant::now();
+        let mut previous = ZlibEncoder::new(Vec::new(), Compression::fast());
+        image
+            .serialize(&mut rmp_serde::Serializer::new(&mut previous).with_struct_map())
+            .map_err(io::Error::other)?;
+        let previous = previous.finish()?;
+        let direct_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let started = Instant::now();
+        let current = super::super::compressed_image(Vec::new(), &image)?.finish()?;
+        let buffered_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let inflate = |bytes: &[u8]| {
+            super::super::read_save_payload(bytes, super::super::MAX_INFLATED_SAVE_BYTES)
+        };
+        assert!(inflate(&previous)? == inflate(&current)?);
+        eprintln!(
+            "late_2v2 payload_equal=true direct_ms={direct_ms:.3} buffered_ms={buffered_ms:.3} compressed_bytes={} -> {}",
+            previous.len(), current.len()
+        );
         Ok((size, write_ms, read_ms, runner.engine().state_hash()))
     })
     .join()
@@ -134,6 +217,7 @@ fn late_2v2_save_budget() -> Result<(), Box<dyn Error>> {
         "late_2v2 tick={BENCHMARK_TICK} population={population:?} entities={entities} hash={hash:08x} bytes={size} copy_ms={copy_ms:.3} write_ms={write_ms:.3} read_ms={read_ms:.3}"
     );
     assert_eq!(load_hash, hash);
+    measure_capture_parts(&live)?;
     assert!(size <= 20_000_000, "archive exceeds 20 MB");
     assert!(copy_ms <= 20.0, "capture exceeds 20 ms");
     assert!(read_ms <= 3000.0, "load exceeds 3 s");

@@ -19,6 +19,10 @@ use std::{collections::BTreeMap, sync::Arc};
 
 mod endgame;
 mod events;
+mod journal;
+pub use journal::Moment;
+mod watch;
+pub use watch::WatchScore;
 mod notices;
 mod projectiles;
 #[cfg(test)]
@@ -30,6 +34,7 @@ mod training;
 /// Owns one real headless engine on the host thread. A negative viewer selects the observer.
 pub struct EngineRunner {
     engine: Engine,
+    rules: crate::saves::identity::Rulebook,
     viewer: i32,
     models: Arc<[String]>,
     model_index: BTreeMap<String, u32>,
@@ -56,26 +61,70 @@ pub struct EngineRunner {
 #[derive(serde::Deserialize, serde::Serialize)]
 pub(crate) struct SavedMatch {
     pub(crate) engine: EngineSave,
+    // Only a migrated world needs a second version. Never relabel the
+    // engine's old command prefix as a recording made by the current game.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    captured_with: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rule_stamp: Option<crate::saves::identity::Stamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rule_revision: Option<u16>,
     viewer: i32,
     last_seen: LastSeen,
     scheduled_commands: BTreeMap<u32, Vec<SimCommand>>,
     trained: u32,
+    #[serde(default)]
+    buildings_built: u32,
+    #[serde(default)]
+    journal: Vec<Moment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    watch: Option<watch::Watch>,
 }
 
 impl SavedMatch {
+    pub(crate) fn rule_revision(&self) -> Option<u16> {
+        self.rule_revision
+    }
+
+    pub(crate) fn same_rules(&self) -> bool {
+        self.rule_revision == Some(crate::saves::identity::RULE_REVISION)
+            && self.rule_stamp.is_some()
+            && self.capture_version() == Some(crate::saves::identity::active_version(&self.engine))
+    }
+
+    pub(crate) fn capture_version(&self) -> Option<&str> {
+        self.captured_with
+            .as_deref()
+            .or(self.engine.replay().simulation_version.as_deref())
+    }
+
+    pub(crate) fn viewer(&self) -> i32 {
+        self.viewer
+    }
+
     // No invented visibility memory, training notices or pending commands.
     pub(super) fn lab_image(engine: EngineSave, viewer: i32) -> Self {
         Self {
             engine,
+            captured_with: None,
+            rule_stamp: None,
+            rule_revision: None,
             viewer,
             last_seen: LastSeen::default(),
             scheduled_commands: BTreeMap::new(),
             trained: 0,
+            buildings_built: 0,
+            journal: Vec::new(),
+            watch: None,
         }
     }
 }
 
 impl EngineRunner {
+    pub(crate) fn recorded_moments(&self) -> &[Moment] {
+        &self.endgame.journal.entries
+    }
+
     pub fn new(mut engine: Engine, viewer_player_id: i32) -> Self {
         let trained = training::attach(&mut engine, viewer_player_id);
         let models: Arc<[String]> = engine
@@ -115,6 +164,7 @@ impl EngineRunner {
                 Arc::new(civilization)
             });
         let mut runner = Self {
+            rules: Default::default(),
             notices: notices::Notices::new(world, viewer_player_id),
             harvest: crate::hud::HarvestWindow::new(world, viewer_player_id),
             engine,
@@ -158,12 +208,21 @@ impl EngineRunner {
     }
 
     pub(crate) fn capture_save(&self) -> Result<SavedMatch, EngineError> {
+        let engine = self.engine.capture_save()?;
+        let version = crate::saves::identity::active_version(&engine);
         Ok(SavedMatch {
-            engine: self.engine.capture_save()?,
+            captured_with: (engine.replay().simulation_version.as_deref() != Some(version))
+                .then(|| version.to_owned()),
+            engine,
+            rule_stamp: Some(self.rules.stamp(&self.engine)),
+            rule_revision: Some(crate::saves::identity::RULE_REVISION),
             viewer: self.viewer,
             last_seen: self.last_seen.clone(),
             scheduled_commands: self.scheduled_commands.clone(),
             trained: self.trained.load(std::sync::atomic::Ordering::Relaxed),
+            buildings_built: self.endgame.buildings_built,
+            journal: self.endgame.journal.entries.as_ref().clone(),
+            watch: self.endgame.journal.watch,
         })
     }
 
@@ -171,11 +230,40 @@ impl EngineRunner {
         registry: Arc<ContentRegistry>,
         saved: SavedMatch,
     ) -> Result<Self, EngineError> {
+        if saved
+            .rule_revision
+            .is_some_and(|v| !crate::saves::identity::resumable(v))
+        {
+            return Err(EngineError(
+                "玩法版本不兼容，请使用存档时的游戏包。原件已保留".into(),
+            ));
+        }
+        if saved
+            .captured_with
+            .as_deref()
+            .is_some_and(|v| v != crate::saves::identity::active_version(&saved.engine))
+        {
+            return Err(EngineError(
+                "存档快照的模拟版本不同，请使用保存时的游戏包。原件已保留".into(),
+            ));
+        }
+        let expected = saved.rule_stamp;
         let engine = Engine::from_save(registry, saved.engine)?;
         let mut runner = Self::new(engine, saved.viewer);
+        if expected.is_some_and(|stamp| stamp != runner.rules.stamp(&runner.engine)) {
+            return Err(EngineError(
+                "存档的玩法数据与当前内容包不一致，请使用存档时的游戏包。原件已保留".into(),
+            ));
+        }
         runner.last_seen = saved.last_seen;
         runner.last_seen.restore_plots(runner.engine.world());
         runner.scheduled_commands = saved.scheduled_commands;
+        runner.endgame.buildings_built = saved.buildings_built;
+        runner
+            .endgame
+            .journal
+            .restore(saved.journal, runner.engine.world().tick);
+        runner.endgame.journal.watch = saved.watch;
         runner
             .trained
             .store(saved.trained, std::sync::atomic::Ordering::Relaxed);
@@ -322,6 +410,18 @@ impl SimRunner for EngineRunner {
         out.building_losses.clone_from(&self.building_losses);
         out.outcome.clone_from(&self.endgame.outcome);
         out.summary.clone_from(&self.endgame.summary);
+        out.journal.clone_from(&self.endgame.journal.entries);
+        out.trial = w.trial_reading(self.viewer).map(Arc::new);
+        out.can_resign = w.can_resign(self.viewer);
+        out.watch = self
+            .endgame
+            .outcome
+            .as_ref()
+            .and_then(|_| self.endgame.journal.watch.map(|v| v.score));
+        out.rematch =
+            self.endgame.outcome.as_ref().and_then(|_| {
+                crate::skeleton_match::Rematch::from_engine(&self.engine, self.viewer)
+            });
         out.notices.clone_from(&self.notices.recent);
         out.last_under_attack
             .clone_from(&self.notices.last_under_attack);
@@ -341,6 +441,7 @@ impl SimRunner for EngineRunner {
             last_seen::hide_unseen_objectives(w, &mut player);
             Arc::new(player)
         });
+        out.observed_names.project(w, out.player_view.as_deref());
         out.regions = match out.player_view.as_deref() {
             Some(player) => player.regions.clone(),
             None => w.region_views(self.viewer),
@@ -350,6 +451,21 @@ impl SimRunner for EngineRunner {
             None => w.hegemony_progress(self.viewer),
         };
         out.hegemony_targets = w.hegemony_targets();
+        out.treaty_brief = w.treaty_brief(self.viewer);
+        out.flag_guard_ids = out
+            .player_view
+            .as_deref()
+            .map(|view| w.flag_guard_ids(view))
+            .unwrap_or_default();
+        out.flag_guards = out
+            .flag_guard_ids
+            .iter()
+            .map(|(id, guards)| (id.clone(), guards.len()))
+            .collect();
+        out.race_reading = out
+            .player_view
+            .as_deref()
+            .and_then(|view| w.race_reading(view));
         out.region_blockers.clear();
         out.region_blockers
             .extend(w.visible_region_blockers(self.viewer));
@@ -362,17 +478,28 @@ impl SimRunner for EngineRunner {
             out.mechanic_blocked_technologies,
         ) = empire_sim::mechanics::unavailable_content(w, self.viewer);
         out.reinforcement_costs.clear();
+        out.reinforcement_hints.clear();
+        out.withdrawal.clear();
+        crate::input::routes::project(w, out.player_view.as_deref(), &mut out.routes);
         out.regiment_rules = w
             .regiments
             .as_ref()
             .map(|regiments| Arc::clone(&regiments.rules));
         if let Some((regiments, player)) = w.regiments.as_ref().zip(out.player_view.as_deref()) {
             for regiment in &player.regiments {
+                if let Ok(id) = u32::try_from(regiment.id)
+                    && let Some(cue) = regiments.withdrawal(w, player.player_id, id)
+                {
+                    out.withdrawal.insert(regiment.id, cue);
+                }
                 if regiment.members.len() < regiment.size as usize
                     && let Ok(id) = u32::try_from(regiment.id)
-                    && let Some(cost) = regiments.reinforce_cost(w, player.player_id, id)
+                    && let Some(hint) = regiments.reinforcement_hint(w, player, id)
                 {
-                    out.reinforcement_costs.insert(regiment.id, cost);
+                    if let Some(cost) = &hint.cost {
+                        out.reinforcement_costs.insert(regiment.id, cost.clone());
+                    }
+                    out.reinforcement_hints.insert(regiment.id, hint);
                 }
             }
         }

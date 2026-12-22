@@ -208,6 +208,10 @@ fn real_capitulation_freezes_the_seat_outcome_and_counts_only_completed_producti
         wire["outcome"],
         serde_json::json!({"result":"victory","reason":"surrender","tick":1})
     );
+    let entries = wire["journal"].as_array().unwrap();
+    assert!(entries.iter().any(|e| e["kind"] == "home" && e["tick"] == 0));
+    assert!(entries.iter().any(|e| e["kind"] == "accord" && e["tick"] == 1));
+    assert_eq!(wire["diplomacy"]["receipts"][0]["decision"], "accepted");
     assert_eq!(
         wire["summary"],
         serde_json::json!({
@@ -218,6 +222,7 @@ fn real_capitulation_freezes_the_seat_outcome_and_counts_only_completed_producti
     runner.take_events(&mut Vec::new());
     runner.tick(&[]);
     assert_eq!(runner.endgame.summary, frame.summary);
+    assert_eq!(runner.endgame.journal.entries, frame.journal);
 }
 
 #[test]
