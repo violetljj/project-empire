@@ -25,7 +25,7 @@ pub type SiteMaterial = ExtendedMaterial<StandardMaterial, FogExtension<true>>;
 
 #[derive(Clone, Copy, Debug, ShaderType, Reflect)]
 pub struct FogParams {
-    /// x, y map size in tiles; z: 1 water, -1 street batches, SILK thin flags, -0.25 atlas, -0.375 ore/stone, 0 ordinary scenery.
+    /// x, y map size in tiles; z: 1 water, -1 street batches, SILK thin flags, -0.125 Ford, -0.25 atlas, -0.375 ore/stone, 0 ordinary scenery.
     pub map: Vec4,
     /// A building under construction (`feedback.rs`): x the world height it has reached, y 1 to cut
     /// everything above it, z its base height. Intact leaf cards use -Y; an aperture
@@ -211,6 +211,7 @@ pub(crate) fn fog_scenery<const STUDIO: bool>(
 // Stay clear of the road, water and flag tags and of the damage mask.
 fn surface_tag(slot: &str) -> f32 {
     match slot {
+        "MAT_FORD" => -0.125,
         "MAT_BUILDING_ATLAS" => -0.25,
         "Littoral limestone" | "Sun bleached limestone" | "Limestone bedding"
         | "Native gold - broken faces" | "Native gold ore"
@@ -247,6 +248,10 @@ mod tests {
 
     #[test]
     fn calibration_preserves_cutouts_and_never_retints_unrelated_slots() {
+        assert_eq!(surface_tag("MAT_FORD"), -0.125);
+        for slot in ["MAT_TEAM_COLOR", "MAT_FORD_LEAVES", "MAT_FORD_MOORED"] {
+            assert_eq!(surface_tag(slot), 0.);
+        }
         let initial = Color::linear_rgba(0.75, 0.5, 0.25, 0.68);
         let mut surface = StandardMaterial { base_color: initial, ..default() };
         weather("banner", &mut surface);

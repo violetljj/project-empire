@@ -78,3 +78,72 @@ fn weathered(unworn: PbrInput, tangent: vec4<f32>, relative: vec3<f32>,
     p.N = normalize(p.N + build * (cut + ridge));
     return p;
 }
+
+// MAT_FORD uses the six-column swatch book exported by ford_bake.py.
+// Unlike the legacy atlas, flags are a separate primitive. Keep the
+// inset UVs: U follows the beam and the offset varies from board to board.
+fn ford_finish(source: PbrInput, tangent: vec4<f32>, uv: vec2<f32>, footprint: f32,
+               corner: vec2<f32>, pixel: vec2<f32>) -> PbrInput {
+    let sheet = uv * 6.0;
+    let cell = vec2<i32>(floor(sheet));
+    let id = cell.x + 6 * cell.y;
+    let wood = (id >= 1 && id <= 3) || id == 28;
+    let tile = id == 8 || id == 9 || id == 25 || id == 26;
+    let stone = (id >= 5 && id <= 7) || id == 27 || id == 30 || (id >= 31 && id <= 33);
+    if !(wood || tile || stone) { return source; }
+    var p = source;
+    let base = p.material.base_color;
+    let n = normalize(p.world_normal);
+    let t = normalize(tangent.xyz);
+    let b = cross(n, t) * tangent.w;
+    let q = fract(sheet);
+    let light = clamp(p.diffuse_occlusion.r, 0.0, 1.0);
+    let face = smoothstep(-0.4, 0.9, n.y);
+    let fine = 1.0 - smoothstep(0.017, 0.057, footprint);
+    let wash = fleck(q * vec2<f32>(5.3, 8.1));
+    // Rounded arrises catch light only on the outward-facing side.
+    // Reduce the roll on thin or foreshortened members before they shimmer.
+    let roll = clamp(pixel * (1.57 + 0.86 * wash), vec2<f32>(0.013), vec2<f32>(0.60));
+    let reach = smoothstep(vec2<f32>(1.0) - roll, vec2<f32>(1.0), abs(corner));
+    let weight = reach * (vec2<f32>(1.0) - smoothstep(vec2<f32>(0.44), vec2<f32>(1.15), pixel));
+    let edge = weight * sign(corner);
+    let bevel = (edge.x * t + edge.y * b) * (0.39 + 0.61 * fine);
+    if wood {
+        // Long split fibres and grey sun-struck crowns, not a wash of
+        // black pores. Narrow checks merge back into the grain at distance.
+        let ripple = fleck(q * vec2<f32>(6.4, 21.0));
+        let line = q.y * 54.0 + 0.97 * ripple + 1.36 * wash;
+        let fibre = fleck(vec2<f32>(q.x * 7.3, line));
+        let vein = fleck(vec2<f32>(q.x * 3.4, line * 0.33));
+        let split = (1.0 - smoothstep(0.05, 0.29, fibre)) * smoothstep(0.28, 0.72, vein);
+        let relief = (0.52 * (fibre - 0.5) - split * 0.41) * fine + 0.38 * (vein - 0.5);
+        // Tar retains a deep brown, oxblood weathers less than bare oak;
+        // the freshly cut stock at the eaves loses its orange varnish first.
+        let bare = select(1.0, 0.45, id == 1 || id == 28);
+        let sun = light * (0.48 + 0.52 * face);
+        let old = smoothstep(0.21, 0.76, 0.53 * wash + 0.47 * vein);
+        let bleach = bare * (0.27 + 0.38 * sun + 0.35 * old);
+        let grey = dot(base.rgb, vec3<f32>(0.28, 0.61, 0.11));
+        let ash = mix(base.rgb, vec3<f32>(grey), bleach * 0.65);
+        let oak = mix(vec3<f32>(0.67, 0.59, 0.52), vec3<f32>(0.90, 0.91, 1.02), bleach);
+        let chipped = max(weight.x, weight.y) * smoothstep(0.34, 0.76, ripple) * fine;
+        let rubbed = mix(ash * oak, vec3<f32>(grey) * vec3<f32>(1.07, 0.99, 0.88), 0.48 * chipped);
+        let shade = (0.92 + 0.08 * light) * (1.0 + 0.22 * (wash - 0.5) + relief);
+        p.material.base_color = vec4<f32>(rubbed * shade, base.a);
+        p.material.perceptual_roughness = clamp(0.91 - 0.11 * relief + 0.10 * (wash - 0.5), 0.81, 0.99);
+        p.material.reflectance *= 0.51;
+        p.N = normalize(p.N + 0.48 * (p.N - n) + b * (relief * 0.65) + bevel * (0.53 + 0.16 * wash));
+    } else {
+        // Keep the original masonry coursing and slate laps. Patina sits
+        // inside existing recesses rather than outlining each rectangle.
+        let pocket = (1.0 - light) * smoothstep(0.24, 0.81, wash);
+        let lime = vec3<f32>(0.93, 0.947, 0.98) * (0.96 + 0.10 * wash);
+        let slate = vec3<f32>(0.78, 0.84, 0.91) * (0.87 + 0.24 * wash);
+        let stain = mix(vec3<f32>(1.0), vec3<f32>(0.52, 0.68, 0.45), pocket);
+        p.material.base_color = vec4<f32>(base.rgb * select(lime, slate, tile) * stain, base.a);
+        p.material.perceptual_roughness = max(p.material.perceptual_roughness, 0.85 + wash * 0.11);
+        p.material.reflectance *= 0.69;
+        p.N = normalize(p.N + bevel * select(0.43, 0.26, tile));
+    }
+    return p;
+}

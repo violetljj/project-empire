@@ -5,8 +5,10 @@
 //! colour, so each kind gets one mesh per team with the final colour written in: the team colour on the
 //! marked triangles (their atlas tile is a flat light grey, divided back out), the grime everywhere else.
 //! Buildings with the older per-material models keep `lab::dress_instance`'s team-material swap.
+mod arris;
 mod cutout;
 mod eaves;
+mod timber;
 
 use crate::battlefield::settlement::Plot;
 use std::collections::HashMap;
@@ -23,9 +25,11 @@ const ATLAS_MATERIAL: &str = "MAT_BUILDING_ATLAS";
 /// The team tile in the atlas: sRGB 232 grey, in linear terms.
 const TEAM_TILE: f32 = 0.807;
 
-/// Dressed meshes by (source mesh, team), shared by every building of that kind and team.
+type PaintKey = (AssetId<Mesh>, Option<usize>, bool);
+
+/// Shared by source, team (none on pre-painted masonry), and static roof profile.
 #[derive(Resource, Default)]
-struct Dressed(HashMap<(AssetId<Mesh>, Option<usize>), Handle<Mesh>>);
+struct Dressed(HashMap<PaintKey, Handle<Mesh>>);
 
 pub struct BuildingAtlasPlugin;
 
@@ -73,17 +77,27 @@ fn dress(
             .is_ok_and(|plot| plot.role() == "barracks" || plot.through())
             .then_some((actor, at.scale.xz().abs()))
     });
+    let building = parents
+        .get(root)
+        .ok()
+        .and_then(|(parent, _)| plots.get(parent.parent()).ok())
+        .is_some_and(|lot| timber::static_roof(lot.role()));
     let team = teams.get(root).ok().map(|team| team.0 % TEAM_COLOURS.len());
     for entity in children.iter_descendants(root) {
-        if !slots.get(entity).is_ok_and(|name| name.0 == ATLAS_MATERIAL) {
+        let Ok(slot) = slots.get(entity) else {
+            continue;
+        };
+        // Ford lots carry pre-tinted RGB, plus separate leaves and flags.
+        let ford = building && slot.0 == "MAT_FORD";
+        if !ford && slot.0 != ATLAS_MATERIAL {
             continue;
         }
         let Ok(mut mesh) = handles.get_mut(entity) else {
             continue;
         };
-        let key = (mesh.0.id(), team);
+        let key = (mesh.0.id(), if ford { None } else { team }, building);
         let mut paint = |mesh: &mut Mesh3d, handle: Handle<Mesh>| {
-            if let Some((actor, model_scale)) = court {
+            if let Some((actor, model_scale)) = court.filter(|_| !ford) {
                 commands.entity(entity).insert(eaves::Eave {
                     actor,
                     model_scale,
@@ -96,17 +110,21 @@ fn dress(
             paint(&mut mesh, handle.clone());
             continue;
         }
-        let Some(colours) = meshes
-            .get(&mesh.0)
-            .and_then(|source| vertex_colours(source, team.map(|t| TEAM_COLOURS[t])))
-        else {
-            warn!(target: "empire_client::render::building_atlas", "atlas building mesh without readable vertex colours");
-            continue;
-        };
         let Some(mut fresh) = meshes.get(&mesh.0).cloned() else {
             continue;
         };
-        fresh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
+        if ford {
+            arris::mark(&mut fresh);
+        } else {
+            let Some(colours) = vertex_colours(&fresh, team.map(|t| TEAM_COLOURS[t])) else {
+                warn!(target: "empire_client::render::building_atlas", "atlas building mesh without readable vertex colours");
+                continue;
+            };
+            fresh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
+        }
+        if building {
+            timber::settle(&mut fresh);
+        }
         let handle = meshes.add(fresh);
         dressed.0.insert(key, handle.clone());
         paint(&mut mesh, handle);
