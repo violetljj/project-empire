@@ -143,7 +143,20 @@ impl Cover {
     }
 }
 
-pub(super) fn shape(rig: &Rig<'_>, out: &mut [Vec3], body: &[bool]) {
+// saddle::Part::Gaze is the only mounted part with Y, and always
+// sets X as well. On welded horse skin X=0 leaves Y free for a muscle
+// envelope; refine::round will interpolate it like the other weights.
+fn muscle(p: Vec3, clearance: f32) -> u8 {
+    let front = p.z > 0.;
+    let centre = if front { 188. } else { -291. };
+    let limb = ramp((p.y - 204.) / 75.) * ramp((531. - p.y) / 113.);
+    let side = ramp((p.x.abs() - 39.) / 52.);
+    let along = ramp((132. - (p.z - centre).abs()) / 95.);
+    let room = ramp((clearance - 4.) / 14.);
+    (255. * limb * side * along * room).round() as u8
+}
+
+pub(super) fn shape(rig: &Rig<'_>, out: &mut [Vec3], body: &[bool], masks: &mut [[u8; 4]]) {
     let mut low = Vec3::splat(f32::INFINITY);
     let mut high = Vec3::splat(f32::NEG_INFINITY);
     for (p, &skin) in rig.positions.iter().zip(body) {
@@ -190,7 +203,29 @@ pub(super) fn shape(rig: &Rig<'_>, out: &mut [Vec3], body: &[bool]) {
         if p.y > 130. && delta.length_squared() > 0.01 {
             let room = covers.iter().map(|cover| cover.room(p)).fold(45., f32::min);
             delta = delta.clamp_length_max((room - 3.).max(0.) * 0.55);
+            if let Some(mask) = masks.get_mut(i)
+                && mask[0] == 0
+                && mask[1] == 0
+            {
+                mask[1] = muscle(p, room - delta.length());
+            }
         }
         out[i] = rest + delta * size;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upper_limb_envelope_spares_contact_points_and_covered_skin() {
+        let shoulder = Vec3::new(111., 375., 195.);
+        assert_eq!(muscle(shoulder, 38.), 255);
+        assert_eq!(muscle(shoulder, 3.), 0);
+        assert_eq!(muscle(Vec3::new(-109., 336., -278.), 27.), 255);
+        assert_eq!(muscle(Vec3::new(62., 31., 203.), 44.), 0);
+        assert_eq!(muscle(Vec3::new(112., 415., -34.), 44.), 0);
+        assert_eq!(muscle(Vec3::new(100., 375., -422.), 44.), 0);
     }
 }

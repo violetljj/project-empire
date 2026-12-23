@@ -343,6 +343,25 @@ fn dressed(pose: Pose, v: Vertex, drive: f32, ripple: f32) -> Pose {
     return hem(pose, v.position, drive, ripple, select(1.0, 0.64, stride.guard > 0.0));
 }
 
+// Only the continuous horse surface can have Y without X. Use the
+// actual limb excursion, not a shared phase: the 12- and 16-key gallops
+// don't reach full extension at the same time. The blade moves much
+// less than the knee; shorten the lever as we approach the withers.
+@if(EMPIRE_FORM)
+fn flex_mount(pose: Pose, rest: vec3<f32>, envelope: u32) -> Pose {
+    let upper = smoothstep(0.28, 0.40, rest.y);
+    let stretch = (pose.position.z - rest.z) * sign(rest.z);
+    let drive = clamp(stretch * mix(8.5, 32.0, upper), -1.0, 1.0);
+    let pull = drive * (0.72 + 0.28 * drive) * (f32(envelope) / 255.0);
+    let side = sign(rest.x);
+    // The forearm gathers on the forward reach, the hindquarter on
+    // the power stroke. Shorten the belly as the outer contour rounds.
+    let lift = (0.34 - rest.y) * pull;
+    let d = vec3<f32>(side * 0.009 * pull, 0.032 * lift, -0.002 * sign(rest.z) * pull);
+    let turn = side * vec3<f32>(0.0, 0.028 * pull * sign(rest.z), -0.66 * lift);
+    return Pose(pose.position + d, normalize(pose.normal + cross(turn, pose.normal)));
+}
+
 fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
     let cycle = phase * 6.2831853;
     if index == vat.gait {
@@ -377,9 +396,14 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
     // A fallen character no longer breathes, braces or drives equipment.
     if action == 9u { return pose; }
     if vat.waist > 0.5 {
-        // Mount masks do not encode legs. Do not apply the infantry idle
-        // turn to the horse's head or rotate a camel around the world origin.
-        if (index != vat.idle_clip && action == 0u) || all(vertex.gait_mask == vec4<u32>(0u)) { return pose; }
+        @if(EMPIRE_FORM) {
+            // clock.rs: charge=4, run=5. Walk, recoil and idle stay baked.
+            if (action == 4u || action == 5u) && vertex.gait_mask.x == 0u && vertex.gait_mask.y != 0u {
+                pose = flex_mount(pose, vertex.position, vertex.gait_mask.y);
+            }
+        }
+        // Gaze (Y) only drives ride() when rider influence (X) is present.
+        if (index != vat.idle_clip && action == 0u) || all(vertex.gait_mask.xzw == vec3<u32>(0u)) { return pose; }
         let mask = vec4<f32>(vertex.gait_mask) / 255.0;
         var seat = vat.belt.xyz;
         var delta = vec3<f32>(0.0);

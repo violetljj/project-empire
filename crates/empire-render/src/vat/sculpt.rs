@@ -174,7 +174,11 @@ fn apply(rig: Rig<'_>, offset: u32, mesh: &mut Mesh) {
         let Some(skin) = equine::skin(&rig, &panels) else {
             return;
         };
-        equine::shape(&rig, &mut out, &skin);
+        let muscles = match mesh.attribute_mut(stride::MASK) {
+            Some(V::Uint8x4(masks)) => masks.as_mut_slice(),
+            _ => &mut [],
+        };
+        equine::shape(&rig, &mut out, &skin, muscles);
         rider::shape(&rig, &mut out, &skin);
     } else {
         figure::shape(&rig, &mut out, &panels, &mut crowns);

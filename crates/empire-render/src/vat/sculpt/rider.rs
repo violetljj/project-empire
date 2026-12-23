@@ -22,13 +22,29 @@ impl Cut {
     fn blanket(&self, p: Vec3) -> Vec3 {
         let mut q = self.cloth(p);
         let side = p.x.abs();
-        let over = ramp(-46., -155., p.z) * ramp(354., 492., p.y);
+        let over = ramp(8., -118., p.z) * ramp(354., 492., p.y);
         let spine = ramp(0., 106., side);
-        q.y += over * (-6. + 48. * spine);
-        q.y +=
-            ramp(-26., -98., p.z) * ramp(382., 478., p.y) * spine * ramp(-219., -145., p.z) * 19.;
-        q.x += over * p.x.signum() * ramp(15., 87., side) * 25.;
-        q.z -= over * ramp(122., 0., side) * 17.;
+        // Re-seat the centre seam on a low arch. The cantle end needs
+        // more clearance than the croup: its diagonal spans the saddle.
+        let ridge = ramp(480., 536., p.y) * ramp(98., 0., side);
+        let arch = 557. - 0.0008 * (p.z + 190.).powi(2);
+        q.y += over * 39. * spine + ridge * (arch - q.y) * 0.85;
+        q.y += ramp(20., -82., p.z) * ramp(345., 434., p.y) * spine * ramp(-226., -122., p.z) * 31.;
+        q.y += ramp(-170., -93., p.z) * ramp(42., -62., p.z) * ramp(421., 511., p.y) * 10.;
+        q.y += ramp(-168., -89., p.z) * ramp(30., -55., p.z) * ramp(378., 429., p.y) * 27.;
+        q.x += p.x.signum() * (over * ramp(15., 87., side) * 21. + ramp(-311., -331., p.z) * 4.);
+        q.z -= over * ramp(122., 0., side) * 14.;
+
+        // The decimated near-side inlay has two blue wedges across
+        // the arms of the cross. Reposition the shared corners of the
+        // embroidery and backing together, without changing face colours.
+        if p.x > 0. && (-220.0..-145.0).contains(&p.z) {
+            let corner =
+                |y: f32, z: f32| ramp(7., 0., (p.y - y).abs()) * ramp(7., 0., (p.z - z).abs());
+            let tip = corner(404., -164.);
+            q.y += corner(377., -204.) * 24. - corner(459., -204.) * 27. - tip * 12.;
+            q.z -= corner(428., -181.) * 15. + corner(400., -193.) * 10. + tip * 3.;
+        }
         q
     }
 
