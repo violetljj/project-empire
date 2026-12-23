@@ -56,11 +56,11 @@ pub(super) fn plant(soil: &mut Ground, rows: &mut Vec<Plant>) {
             .iter()
             .any(|start| (tile - IVec2::new(start.tile_x, start.tile_y)).length_squared() <= 110);
         let threshold = if lane {
-            -0.44
+            -0.23
         } else if glade || normal != Vec2::ZERO {
-            -0.12
+            0.06
         } else {
-            0.19
+            0.32
         };
         if cover < threshold {
             continue;
@@ -78,11 +78,11 @@ pub(super) fn plant(soil: &mut Ground, rows: &mut Vec<Plant>) {
         let axis = toward.perp();
         let tangent = (axis + toward * stream.range(-0.36, 0.36)).normalize();
         let centre = p + toward * stream.range(-0.12, 0.08) + axis * stream.range(-0.19, 0.19);
-        let size = stream.range(1.18, 1.85);
-        let tall = stream.range(0.79, 1.33);
+        let size = stream.range(1.09, 1.68);
+        let tall = stream.range(0.72, 1.17);
         // Where the full fan would cross a corner of a road or tree,
         // try a smaller, lower root instead of cutting an empty halo.
-        let gravel = lane && stream.unit() < 0.40;
+        let gravel = lane && stream.unit() < 0.17;
         let gravel_size = stream.range(0.73, 1.03);
         let mut place = |middle, width, lift, form| {
             let patch = Patch {

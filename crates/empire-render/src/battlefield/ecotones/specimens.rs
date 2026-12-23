@@ -124,8 +124,8 @@ impl Brush {
     // Ten uneven fans of six to nine fine strands. Bury the dark root,
     // brighten only the last centimetres, part the grass with a common wind.
     fn yarrow(&mut self, rng: &mut Stream, flowering: bool) {
-        let sun = Vec3::new(0.47, 0.50, 0.285);
-        let shade = Vec3::new(0.225, 0.32, 0.18);
+        let sun = Vec3::new(0.372, 0.478, 0.247);
+        let shade = Vec3::new(0.166, 0.29, 0.162);
         let hue = rng.range(0.83, 1.04);
         let wind = Vec3::new(rng.range(-0.045, 0.045), 0., 0.052);
         let peak = rng.range(-0.16, 0.16);
