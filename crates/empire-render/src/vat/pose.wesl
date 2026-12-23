@@ -471,7 +471,7 @@ fn support(p: Pose, grade: vec4<f32>, fallen: bool) -> Pose {
     return supported;
 }
 
-fn sample_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
+fn animated_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
     if (tag >> 28u) != 11u {
         return blend_pose(vertex, tag, wall, rewind, 0.0);
     }
@@ -513,6 +513,23 @@ fn sample_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
     }
     pose.position += vec3<f32>(motion.offset.x, 0.0, motion.offset.y);
     return support(pose, motion.grade, false);
+}
+
+// Transport the one-ring correction just like the tangent below. It is
+// expressed in the bind tangent plane, never a world-space direction.
+// Near a half turn the axis is ambiguous; ease back to the baked normal.
+fn sample_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
+    var pose = animated_pose(vertex, tag, wall, rewind);
+    @if(VERTEX_COLORS) {
+        if vertex.color.g > 1.5 && vat.waist > 0.0 {
+            let delta = vertex.color.gba - vec3<f32>(2.0, 0.0, 0.0);
+            let alignment = 1.0 + dot(vertex.normal, pose.normal);
+            let axis = (vertex.normal + pose.normal) / max(alignment, 0.02);
+            let turn = delta - axis * dot(delta, pose.normal);
+            pose.normal = normalize(pose.normal + turn * smoothstep(0.02, 0.21, alignment));
+        }
+    }
+    return pose;
 }
 
 @if(VERTEX_TANGENTS)

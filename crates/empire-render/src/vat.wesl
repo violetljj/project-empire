@@ -29,6 +29,15 @@ fn vertex(vertex: Vertex) -> VertexOutput {
         world_from_local, pose_tangent(vertex, pose.normal), vertex.instance_index);
 @if(VERTEX_COLORS) {
     out.color = team_colour(vertex, tag);
+    // Living atlases only need one scalar (negative for a seat dye,
+    // positive for a civilian panel). Reuse GBA for continuous bind-space
+    // tailoring, including across UV splits. Do not change prepass alpha.
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX && VERTEX_UVS_A) {
+        if vat.waist > 0.0 {
+            let mask = select(out.color.r - 1.0, -1.0, vertex.color.r > 0.5);
+            out.color = vec4<f32>(mask, vertex.position);
+        }
+    }
     // On unmasked boat triangles the colour varying is free. Pass rest
     // coordinates there without adding another interpolator to every unit.
     if vat.hull.x > 0.0 && vertex.color.r < 0.5 {

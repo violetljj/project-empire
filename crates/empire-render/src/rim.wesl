@@ -1,5 +1,5 @@
 @if(VERTEX_UVS_A && VERTEX_COLORS && VERTEX_OUTPUT_INSTANCE_INDEX)
-import bevy_pbr::render::mesh_functions::get_world_from_local;
+import bevy_pbr::render::mesh_functions::{get_world_from_local, get_tag};
 @if(VERTEX_UVS_A)
 import package::finish::fleck;
 import package::daylight::{FOCUS, airlight, skylight};
@@ -26,11 +26,20 @@ const RIM_FLOOR: f32 = 0.24;
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var surface = in;
 @if(VERTEX_COLORS)
-    let timber = vat.hull.x > 0.0 && in.color.a < 0.5;
+    var paint = in.color;
+@if(VERTEX_UVS_A && VERTEX_COLORS && VERTEX_OUTPUT_INSTANCE_INDEX) {
+    if vat.waist > 0.0 {
+        let dye = vat.teams[(get_tag(in.instance_index) >> 3u) & 7u].rgb;
+        let linen = vec3<f32>(1.0 + max(in.color.r, 0.0), 1.0, 1.0);
+        paint = vec4<f32>(mix(linen, dye, saturate(-in.color.r)), 1.0);
+    }
+}
 @if(VERTEX_COLORS)
-    let plank_pixel = fwidth(in.color.xyz);
+    let timber = vat.hull.x > 0.0 && paint.a < 0.5;
 @if(VERTEX_COLORS)
-    surface.color = select(vec4<f32>(min(in.color.r, 1.0), in.color.gba), vec4<f32>(1.0), timber);
+    let plank_pixel = fwidth(paint.xyz);
+@if(VERTEX_COLORS)
+    surface.color = select(vec4<f32>(min(paint.r, 1.0), paint.gba), vec4<f32>(1.0), timber);
     var pbr_input = pbr_input_from_standard_material(surface, is_front);
     // The vertex colour has already multiplied the atlas. Recover its value,
     // not its hue: some cloth tiles have a warm underpaint, others neutral linen.
@@ -38,28 +47,28 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 @if(VERTEX_COLORS) {
     if timber {
         let atlas = pbr_input.material.base_color;
-        let patina = careen(in.color.xyz, plank_pixel, normalize(in.world_normal).y,
+        let patina = careen(paint.xyz, plank_pixel, normalize(in.world_normal).y,
             vat.hull, atlas.rgb, pbr_input.material.metallic, pbr_input.diffuse_occlusion.r);
         pbr_input.material.base_color = vec4<f32>(patina.albedo, atlas.a);
         pbr_input.material.perceptual_roughness =
             mix(pbr_input.material.perceptual_roughness, 0.70, patina.wear * 0.36) - patina.wet * 0.20;
         pbr_input.material.metallic = mix(pbr_input.material.metallic, 0.34, patina.brass);
-    } else if in.color.r > 1.0 {
+    } else if paint.r > 1.0 {
         // Keep the atlas weave, seam shading and normal map under the new
         // pigment. The leather belt, skin, buttons and blue panels stay intact.
         let atlas = pbr_input.material.base_color;
         let value = max(atlas.r, max(atlas.g, atlas.b));
-        let cloth = (in.color.r - 1.0) * (1.0 - pbr_input.material.metallic);
+        let cloth = (paint.r - 1.0) * (1.0 - pbr_input.material.metallic);
         let fibre = clamp(0.57 + 3.25 * value, 0.64, 1.48);
         let fold = mix(0.77, 1.03, pbr_input.diffuse_occlusion.r);
         let tint = vat.dress.rgb * fibre * fold;
         pbr_input.material.base_color = vec4<f32>(mix(atlas.rgb, tint, cloth * 0.94), atlas.a);
-    } else if any(in.color.rgb < vec3<f32>(0.999)) {
+    } else if any(paint.rgb < vec3<f32>(0.999)) {
         let atlas = pbr_input.material.base_color;
-        let pigment = dot(atlas.rgb, vec3<f32>(1.0)) / max(dot(in.color.rgb, vec3<f32>(1.0)), 0.001);
+        let pigment = dot(atlas.rgb, vec3<f32>(1.0)) / max(dot(paint.rgb, vec3<f32>(1.0)), 0.001);
         let weave = clamp(0.34 + 1.22 * sqrt(max(pigment, 0.0)), 0.51, 1.19);
         let fold = mix(0.57, 1.04, pbr_input.diffuse_occlusion.r);
-        pbr_input.material.base_color = vec4<f32>(in.color.rgb * weave * fold, atlas.a);
+        pbr_input.material.base_color = vec4<f32>(paint.rgb * weave * fold, atlas.a);
         pbr_input.material.metallic = 0.0;
         pbr_input.material.perceptual_roughness = clamp(pbr_input.material.perceptual_roughness, 0.68, 0.94);
         pbr_input.material.reflectance = vec3<f32>(0.28);
@@ -75,6 +84,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 @if(VERTEX_UVS_A && VERTEX_COLORS) {
     let uv = in.uv * vec2<f32>(440.0, 1120.0);
     let pixel = fwidth(uv);
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX)
+    let span = length(fwidth(in.color.gba));
     let detail = 1.0 - smoothstep(0.48, 1.68, length(pixel));
     let nap_uv = vec2<f32>(0.072, 0.033);
     let nap_fade = 1.0 - smoothstep(0.44, 1.35, length(pixel * nap_uv));
@@ -95,16 +106,28 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             // Only broad undulations survive at troop scale. They must follow
             // the original cloth islands through a turn, not a world projection.
             let nap = (fleck(uv * nap_uv) - 0.5) * nap_fade;
-            let team = any(in.color.rgb < vec3<f32>(0.999));
-            let wool = select(saturate(in.color.r - 1.0), 1.0, team);
+            let team = any(paint.rgb < vec3<f32>(0.999));
+            let wool = select(saturate(paint.r - 1.0), 1.0, team);
             var coat = 0.0;
             var dust = 0.0;
+            var lot = 0.0;
             @if(VERTEX_OUTPUT_INSTANCE_INDEX) {
-                // The instance pivot is the sole, not sea level. Only broad
-                // height masks vary as hooves lift and the rider posts.
+                // The instance pivot is the sole, not sea level. Dust
+                // stops catching light as hooves lift.
                 let root = get_world_from_local(in.instance_index);
-                let y = (in.world_position.y - root[3].y) / max(length(root[1].xyz), 0.01);
-                coat = select(0.0, (1.0 - wool) * (1.0 - smoothstep(vat.waist - 0.08, vat.waist + 0.06, y)),
+                // Stature belongs to the individual and survives every
+                // clip/LOD change. A ratio cancels common studio scales.
+                let height = max(length(root[1].xyz), 0.01);
+                let y = (in.world_position.y - root[3].y) / height;
+                let build = height / max(length(root[0].xyz), 0.01) - 1.0;
+                lot = sin(237.0 * build);
+                // Coat follows the bind pose even while the horse rears.
+                // A horse's neck rises above its saddle. The taller camel
+                // has a different rig; keep its original blanket mask.
+                let p = in.color.gba;
+                let crest = smoothstep(0.19, 0.33, p.z) * (1.0 - smoothstep(0.08, 0.14, abs(p.x)));
+                let shoulder = vat.waist + select(0.30 * crest, 0.0, vat.waist > 0.8);
+                coat = select(0.0, (1.0 - wool) * (1.0 - smoothstep(shoulder - 0.08, shoulder + 0.06, p.y)),
                     vat.waist > 0.5);
                 dust = (1.0 - smoothstep(0.015, 0.18, y)) * dye;
             }
@@ -114,7 +137,55 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let cloth = 1.0 + nap * (0.35 + 0.36 * wool) + fibre * 0.19;
             let hide = mix(vec3<f32>(1.0), vec3<f32>(0.74, 0.68, 0.63), coat);
             let albedo = pbr_input.material.base_color.rgb;
-            let worn = albedo * hide * absorb * cloth;
+            // Different dye lots and weathered cuffs without shifting
+            // heraldic hue. Reserve the warmest return for worn leather.
+            let lightness = dot(albedo, vec3<f32>(0.28, 0.59, 0.13));
+            let fade = wool * (0.029 + 0.12 * saturate(0.49 + nap + 0.36 * lot)) * open;
+            let wash = mix(albedo, vec3<f32>(lightness), fade);
+            let tawny = smoothstep(0.013, 0.08, albedo.r - albedo.b) * (1.0 - wool);
+            let patina = vec3<f32>(1.0, 0.96, 0.92) + lot * vec3<f32>(0.18, 0.23, 0.26);
+            let oiled = mix(vec3<f32>(1.0), patina, tawny);
+            let bolt = 0.91 + lot * 0.185 + (open - 0.55) * 0.18;
+            var worn = wash * hide * absorb * cloth * oiled * mix(1.0, bolt, wool);
+            @if(VERTEX_OUTPUT_INSTANCE_INDEX) {
+                // Cloth gathers at the belt. Horse cloth hangs across
+                // the flank instead of down a human chest. Coarse folds
+                // disappear before they undersample at formation scale.
+                let bind = in.color.gba;
+                let riding = vat.waist > 0.5;
+                let across = select(bind.x + 0.29 * bind.z, bind.z + 0.3 * bind.x, riding);
+                let drop = bind.y - vat.waist;
+                let close = 1.0 - smoothstep(0.008, 0.038, span);
+                let fine = 1.0 - smoothstep(0.003, 0.012, span);
+                let tension = fleck(vec2<f32>(across * 23.0, drop * 8.0 + 0.39 * lot));
+                let grain = vec2<f32>(across + 0.14 * drop + 0.022 * tension, drop - 0.29 * across);
+                let crease = fleck(grain * vec2<f32>(76.0, 14.0)) - 0.5;
+                let waist_band = 1.0 - smoothstep(0.01, 0.085, abs(drop - 0.042));
+                let pleat = (0.75 * crease + 0.39 * (tension - 0.5)) * close;
+                let gathered = 1.0 + pleat * (0.85 + 0.34 * waist_band) - 0.25 * waist_band;
+                // Make white binding read as flax rather than bright trim.
+                let flax = smoothstep(0.24, 0.58, lightness) * (1.0 - wool);
+                worn *= mix(vec3<f32>(1.0), vec3<f32>(0.78, 0.70, 0.57), flax);
+                worn *= mix(1.0, gathered, wool);
+                if riding {
+                    let flank = fleck(bind.zy * 11.0 + lot) - 0.5;
+                    let sock = 1.0 - smoothstep(0.05, 0.22, bind.y + 0.04 * flank);
+                    let bay = mix(vec3<f32>(0.86, 0.77, 0.72), vec3<f32>(0.34, 0.31, 0.31), sock);
+                    var shade = bay * (1.0 + 0.39 * flank * close);
+                    if vat.waist < 0.8 {
+                        // Long locks run down the tail, not across the hocks.
+                        // Preserve the short coat on either side of the mane.
+                        let tail = smoothstep(0.395, 0.45, -bind.z);
+                        let mane = smoothstep(0.57, 0.70, bind.y) * smoothstep(0.12, 0.24, bind.z)
+                            * (1.0 - smoothstep(0.32, 0.39, bind.z)) * (1.0 - smoothstep(0.01, 0.057, abs(bind.x)));
+                        let nose = smoothstep(0.44, 0.535, bind.z) * (1.0 - smoothstep(0.63, 0.745, bind.y));
+                        let locks = fleck(vec2<f32>(bind.x * 148.0 + bind.z * 19.0, bind.y * 12.0)) - 0.5;
+                        let hair = vec3<f32>(0.23, 0.21, 0.22) * (1.0 + 1.18 * locks * fine);
+                        shade = mix(shade, hair, max(tail, mane)) * (1.0 - 0.54 * nose);
+                    }
+                    worn *= mix(vec3<f32>(1.0), shade, coat);
+                }
+            }
             let earth = vec3<f32>(0.128, 0.081, 0.047) * (0.65 + nap * 0.36);
             let organic = mix(worn, earth, dust * 0.23);
             // Iron picks up a cooler sky and a dull, dark ground. Keep the
@@ -122,7 +193,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let sky = smoothstep(-0.14, 0.55, reflect(-pbr_input.V, pbr_input.N).y);
             let steel = albedo * mix(vec3<f32>(0.62, 0.56, 0.51), vec3<f32>(0.90, 1.02, 1.14), sky);
             pbr_input.material.base_color = vec4<f32>(mix(steel, organic, dye), base.a);
-            let burnish = clamp(rough * 0.88 + 0.17 * (1.0 - ao) + 0.13 * nap, 0.37, 0.80);
+            let burnish = clamp(rough * 0.93 + 0.17 * (1.0 - ao) + 0.19 * nap, 0.415, 0.82);
             let matte = clamp(pbr_input.material.perceptual_roughness + 0.058 * wool + nap * 0.12, 0.74, 1.0);
             pbr_input.material.perceptual_roughness = mix(burnish, matte, dye);
             pbr_input.material.reflectance *= 1.0 - 0.27 * dye * max(wool, coat);
@@ -145,7 +216,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     // A soft floor for the diffuse cloth return. Preserve lit folds and leave
     // faces, leather, mounts and the rest of the atlas entirely untouched.
-    if !timber && any(in.color.rgb < vec3<f32>(0.999)) {
+    if !timber && any(paint.rgb < vec3<f32>(0.999)) {
         let floor_rgb = pbr_input.material.base_color.rgb * 0.35;
         out.color = vec4<f32>(out.color.rgb + max(floor_rgb - out.color.rgb, vec3<f32>(0.0)) * 0.65, out.color.a);
     }

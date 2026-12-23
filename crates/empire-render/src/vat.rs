@@ -18,6 +18,7 @@ use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, Shade
 use bevy::shader::{ShaderRef, load_shader_library};
 
 mod clock;
+mod contour;
 mod grasp;
 pub(crate) mod formation;
 mod playback;
@@ -472,6 +473,9 @@ pub fn build_unit_kind(
         let id = primitive.material.as_ref().map(|h| h.id());
         let team_mask = atlas.is_some() && id == atlas && source.attribute(Mesh::ATTRIBUTE_COLOR).is_some();
         let Some(mut vat) = vat_mesh(source, offset, team_mask) else { return Err(Box::new(bake)) };
+        if team_mask && params.waist > 0. {
+            contour::soften(source, &mut vat);
+        }
         if let Some(masks) = rig.take() {
             if let Some(skin) = gltf.skins.first().and_then(|h| skins.get(h))
                 && let Some(pads) = grasp::fit(source, gltf, skin, offset, &mut vat)
@@ -521,6 +525,7 @@ pub fn spawn_unit(commands: &mut Commands, kind: &VatUnitKind, transform: Transf
 /// replaces the tag, so a person's dye cannot jump with time or draw order.
 pub fn spawn_actor(commands: &mut Commands, kind: &VatUnitKind, mut transform: Transform, team: usize, clip: &str, start: f32, id: u32) -> Entity {
     transform.scale *= kind.figure_scale;
+    transform.scale.y *= contour::stature(id, kind.bake.params.waist);
     let tag = clock::spawn_tag(&kind.bake, kind.bake.clip(clip), team, start, id);
     let outfit = ((u64::from(id.wrapping_mul(0x9e37_79b9)) * HOMESPUN.len() as u64) >> 32) as usize;
     let aabb = bake_aabb(&kind.bake);
