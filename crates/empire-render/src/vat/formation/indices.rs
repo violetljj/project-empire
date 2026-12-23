@@ -1,6 +1,6 @@
 //! Screen-scale infantry details use the *same* baked vertices and shader.
 //! Collapse only adjacent rest points, never a chain of successive offsets.
-//! At the upper cutoff a 1.22x soldier can move by at most .70 screen pixels
+//! At the high preset cutoff a 1.22x soldier moves by at most 1.29 pixels
 //! in the bind pose. Keep both banks of an atlas seam or neither.
 use bevy::{
     mesh::{Indices, PrimitiveTopology, VertexAttributeValues},

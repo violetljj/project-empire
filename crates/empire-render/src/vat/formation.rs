@@ -1,6 +1,6 @@
-//! A shared, distant infantry mesh. Preserve the full bake, atlas,
-//! vertex IDs, footsteps and all four shader paths (including roof ink).
-//! High and medium never build or upload the alternate index buffer.
+//! One tactical silhouette per infantry or cavalry kind. The orthographic
+//! camera gives all actors the same pixel budget. Reuse the authored bake
+//! without close-up attachments, extra edge knots or per-joint frame reads.
 use super::{VatMaterial, VatUnitKind, stride, vat_mesh};
 use bevy::{
     camera::ScalingMode,
@@ -12,6 +12,7 @@ use empire_client_core::GraphicsQuality;
 use std::{collections::HashMap, time::Instant};
 
 mod indices;
+mod pack;
 
 #[derive(Resource, Default)]
 pub(crate) struct Formation {
@@ -29,11 +30,12 @@ struct Source {
     offset: u32,
     gait: Vec<[u8; 4]>,
     flex: Vec<u8>,
+    contact: Vec<u16>,
 }
 
 impl Formation {
-    /// Keep only a handle to the original source plus five bytes per vertex
-    /// until a distant low-quality view actually needs the lighter mesh.
+    /// Keep only a handle to the original source plus seven bytes per vertex
+    /// until the staggered build consumes it.
     pub(crate) fn register(
         &mut self,
         name: &str,
@@ -42,9 +44,7 @@ impl Formation {
         primitives: &Assets<GltfMesh>,
         meshes: &Assets<Mesh>,
     ) {
-        if kind.bake.params.gait >= kind.bake.params.clip_count
-            || std::env::var_os("EMPIRE_LAB_FULL_FORMATION").is_some()
-        {
+        if kind.bake.params.waist <= 0. || std::env::var_os("EMPIRE_LAB_FULL_FORMATION").is_some() {
             return;
         }
         let [(near, _)] = kind.parts.as_slice() else {
@@ -65,21 +65,44 @@ impl Formation {
         let Some(VertexAttributeValues::Uint8x4(gait)) = vat.attribute(stride::MASK) else {
             return;
         };
+        let Some(VertexAttributeValues::Uint32x4(form)) = vat.attribute(super::sculpt::FORM) else {
+            return;
+        };
         if !vat.contains_attribute(Mesh::ATTRIBUTE_COLOR) {
             return;
         }
-        let Some(VertexAttributeValues::Uint32(ids)) = vat.attribute(super::ATTRIBUTE_VAT_ID) else { return };
+        let Some(VertexAttributeValues::Uint32(ids)) = vat.attribute(super::ATTRIBUTE_VAT_ID)
+        else {
+            return;
+        };
         // Source indices never reference near-only fittings or edge knots.
-        let Some(original) = meshes.get(&part.mesh) else {return;};
+        let Some(original) = meshes.get(&part.mesh) else {
+            return;
+        };
         let count = original.count_vertices();
-        let (Some(ids),Some(gait))=(ids.get(..count),gait.get(..count)) else {return;};
+        let (Some(ids), Some(gait), Some(form)) =
+            (ids.get(..count), gait.get(..count), form.get(..count))
+        else {
+            return;
+        };
+        let mut gait = gait.to_vec();
+        if kind.bake.params.waist > 0.5 {
+            // X=0 means horse, not rider. Neither the gaze channel on
+            // the rider nor the leg weights of infantry may be erased.
+            for mask in &mut gait {
+                if mask[0] == 0 {
+                    mask[1] = 0;
+                }
+            }
+        }
         self.waiting.push(Source {
+            contact: form.iter().map(|v| (v[3] >> 16) as u16).collect(),
             flex: ids.iter().map(|id| (id >> 24) as u8).collect(),
             name: name.to_owned(),
             original: part.mesh.clone(),
             near: near.clone(),
             offset: *offset,
-            gait: gait.to_vec(),
+            gait,
         });
     }
 
@@ -97,21 +120,38 @@ impl Formation {
         let Some(mesh) = meshes.get(&source.original) else {
             return;
         };
-        let Some(reduced) = indices::reduce(mesh, &source.gait) else {
-            return;
-        };
+        // Even when no seam-safe collapse exists (notably some barding),
+        // reverting to the authored topology removes all joint-frame loads.
+        let reduced = indices::reduce(mesh, &source.gait);
         let Some(mut far) = vat_mesh(mesh, source.offset, true) else {
             return;
         };
         let before = mesh.indices().map_or(0, |i| i.len() / 3);
-        let after = reduced.len() / 3;
-        if let Some(VertexAttributeValues::Uint32(ids)) = far.attribute_mut(super::ATTRIBUTE_VAT_ID) {
+        let after = reduced.as_ref().map_or(before, |i| i.len() / 3);
+        if let Some(VertexAttributeValues::Uint32(ids)) = far.attribute_mut(super::ATTRIBUTE_VAT_ID)
+        {
             for (id, code) in ids.iter_mut().zip(source.flex) {
                 *id |= (code as u32) << 24;
             }
         }
-        far.insert_indices(reduced);
+        if let Some(indices) = reduced {
+            far.insert_indices(indices);
+        }
+        // Zero anchor IDs disable joint reads. Retain contact shading and the
+        // close pipeline layout. A second pipeline per pass delays entry
+        // to the battlefield and can black out a unit on the first zoom.
         far.insert_attribute(stride::MASK, VertexAttributeValues::Uint8x4(source.gait));
+        far.insert_attribute(
+            super::sculpt::FORM,
+            VertexAttributeValues::Uint32x4(
+                source
+                    .contact
+                    .into_iter()
+                    .map(|v| [0, 0, 0, (v as u32) << 16])
+                    .collect(),
+            ),
+        );
+        pack::referenced(&mut far);
         self.warm = Some((source.near, meshes.add(far)));
         debug!(target:"empire_client::render::formation", "formation detail {} {} -> {} faces cpu_us={}",source.name,before,after,started.elapsed().as_micros());
     }
@@ -119,8 +159,16 @@ impl Formation {
 
 /// In physical pixels: a scaled 4K view should not lose details at the same
 /// camera distance. A small hysteresis band avoids swapping on wheel jitter.
-fn distant(low: bool, previous: bool, density: f32) -> bool {
-    low && density > 0. && density <= if previous { 46. } else { 43. }
+fn distant(quality: GraphicsQuality, previous: bool, density: f32) -> bool {
+    let limit = match quality {
+        GraphicsQuality::High => 78.,
+        GraphicsQuality::Medium => 84.,
+        GraphicsQuality::Low => 92.,
+    };
+    if !density.is_finite() || density <= 0. {
+        return previous;
+    }
+    density <= limit + if previous { 7. } else { 0. }
 }
 
 fn pixels_per_tile(camera: &Camera, projection: &Projection) -> Option<f32> {
@@ -140,25 +188,24 @@ pub(super) fn choose(
     mut meshes: ResMut<Assets<Mesh>>,
     mut parts: Query<&mut Mesh3d, With<MeshMaterial3d<VatMaterial>>>,
 ) {
-    let low = *quality == GraphicsQuality::Low;
-    if !low && !state.far {
-        return;
-    }
     let Ok((camera, projection)) = cameras.single() else {
         return;
     };
     let density = pixels_per_tile(camera, projection).unwrap_or_default();
-    let far = distant(low, state.far, density);
+    let far = distant(*quality, state.far, density);
     if !far && !state.far {
         return;
     }
+    let refresh = state.far != far || state.warm.is_some();
     if far && (!state.waiting.is_empty() || state.warm.is_some()) {
         state.build(&mut meshes);
     }
     let swaps = if far { &state.outward } else { &state.inward };
     if !swaps.is_empty() {
         for mut mesh in &mut parts {
-            if let Some(next) = swaps.get(&mesh.id()) {
+            if (refresh || mesh.is_changed())
+                && let Some(next) = swaps.get(&mesh.id())
+            {
                 mesh.0 = next.clone();
             }
         }
@@ -171,11 +218,19 @@ pub(super) fn choose(
 
 #[test]
 fn physical_pixels_and_quality_gate_distance_with_hysteresis() {
-    assert!(distant(true, false, 720. / 25.));
-    assert!(distant(true, false, 720. / 17.));
-    assert!(!distant(true, false, 44.));
-    assert!(distant(true, true, 44.));
-    assert!(!distant(true, true, 720. / 15.));
-    assert!(!distant(false, true, 22.));
-    assert!(!distant(true, true, 0.));
+    use GraphicsQuality::*;
+    for quality in [High, Medium, Low] {
+        assert!(distant(quality, false, 900. / 19.));
+        assert!(distant(quality, false, 1080. / 19.));
+        assert!(distant(quality, false, 1440. / 19.));
+        assert!(!distant(quality, true, 2160. / 19.));
+        assert!(!distant(quality, true, 720. / 3.));
+        for previous in [true, false] {
+            assert_eq!(distant(quality, previous, 0.), previous);
+        }
+    }
+    assert!(!distant(High, false, 81.));
+    assert!(distant(High, true, 81.));
+    assert!(distant(Medium, false, 81.));
+    assert!(distant(Low, false, 88.));
 }
