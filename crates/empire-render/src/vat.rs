@@ -17,6 +17,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, VertexFormat};
 use bevy::shader::{ShaderRef, load_shader_library};
 
+mod carving;
 mod clock;
 mod contour;
 mod grasp;
@@ -130,6 +131,11 @@ impl MaterialExtension for VatExtension {
             if layout.0.contains(attribute) {
                 attributes.push(attribute.at_shader_location(location));
             }
+        }
+        // Rigid attachments need their local offset even in depth variants
+        // which omit the colour varying.
+        if layout.0.contains(Mesh::ATTRIBUTE_COLOR) {
+            descriptor.vertex.shader_defs.push("EMPIRE_CARVING".into());
         }
         let vertex_layout = layout.0.get_layout(&attributes)?;
         descriptor.vertex.buffers = vec![vertex_layout];
@@ -484,6 +490,9 @@ pub fn build_unit_kind(
                 extension.stride.draw_hand = u32::from(bake.strike == 10 && params.waist < 0.5);
             }
             vat.insert_attribute(stride::MASK, VertexAttributeValues::Uint8x4(masks));
+            if team_mask && let Some(skin) = gltf.skins.first().and_then(|h| skins.get(h)) {
+                carving::fit(gltf, skin, source, offset, &mut vat);
+            }
         }
         let material = match id {
             Some(id) if Some(id) == team_slot => VatSurface::Team,

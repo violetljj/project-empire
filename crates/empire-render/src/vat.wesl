@@ -36,6 +36,12 @@ fn vertex(vertex: Vertex) -> VertexOutput {
         if vat.waist > 0.0 {
             let mask = select(out.color.r - 1.0, -1.0, vertex.color.r > 0.5);
             out.color = vec4<f32>(mask, vertex.position);
+            if vertex.color.r < 0.0 {
+                let packed = u32(-1.0 - vertex.color.r);
+                let tint = vec3<f32>(vec3<u32>(packed >> 16u, (packed >> 8u) & 255u, packed & 255u)) / 255.0;
+                out.color = vec4<f32>(3.0, pow(tint, vec3<f32>(2.2)));
+                out.uv = vec2<f32>(0.5);
+            }
         }
     }
     // On unmasked boat triangles the colour varying is free. Pass rest

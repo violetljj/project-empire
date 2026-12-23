@@ -27,11 +27,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var surface = in;
 @if(VERTEX_COLORS)
     var paint = in.color;
+@if(VERTEX_COLORS)
+    var fitting = false;
 @if(VERTEX_UVS_A && VERTEX_COLORS && VERTEX_OUTPUT_INSTANCE_INDEX) {
     if vat.waist > 0.0 {
+        fitting = in.color.r > 2.5;
         let dye = vat.teams[(get_tag(in.instance_index) >> 3u) & 7u].rgb;
         let linen = vec3<f32>(1.0 + max(in.color.r, 0.0), 1.0, 1.0);
-        paint = vec4<f32>(mix(linen, dye, saturate(-in.color.r)), 1.0);
+        paint = select(vec4<f32>(mix(linen, dye, saturate(-in.color.r)), 1.0), vec4<f32>(1.0), fitting);
     }
 }
 @if(VERTEX_COLORS)
@@ -89,7 +92,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let detail = 1.0 - smoothstep(0.48, 1.68, length(pixel));
     let nap_uv = vec2<f32>(0.072, 0.033);
     let nap_fade = 1.0 - smoothstep(0.44, 1.35, length(pixel * nap_uv));
-    if !timber {
+    if fitting {
+        // Independently modelled attachments do not own an atlas island.
+        // Shade the sculpted normal instead of sampling arbitrary armour.
+        pbr_input.material.base_color = vec4<f32>(in.color.gba, 1.0);
+        pbr_input.N = normalize(pbr_input.world_normal);
+        pbr_input.material.metallic = 0.0;
+        pbr_input.material.perceptual_roughness = 0.86;
+        pbr_input.material.reflectance = vec3<f32>(0.19);
+        pbr_input.diffuse_occlusion = vec3<f32>(0.92);
+        pbr_input.material.emissive = vec4<f32>(0.0);
+    } else if !timber {
         let base = pbr_input.material.base_color;
         let fibre = (fleck(uv) - 0.5) * detail;
         let dye = 1.0 - smoothstep(0.05, 0.63, pbr_input.material.metallic);

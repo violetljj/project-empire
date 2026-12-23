@@ -74,7 +74,7 @@ struct Vertex {
     @location(4) tangent: vec4<f32>,
     @location(8) vat_id: u32,
     @location(9) gait_mask: vec4<u32>,
-@if(VERTEX_COLORS)
+@if(VERTEX_COLORS || EMPIRE_CARVING)
     @location(5) color: vec4<f32>,
 }
 
@@ -97,6 +97,28 @@ fn position_at(id: u32, frame: u32) -> vec3<f32> {
 fn read_frame(id: u32, frame: u32) -> Pose {
     let n = textureLoad(vat_normals, coord(id, frame), 0).xy;
     return Pose(position_at(id, frame), oct_decode(n));
+}
+
+// Small fittings have no independent baked track. Reconstruct their
+// rigid frame from the same three anchors at each animation key, before
+// applying any procedural motion, including the infantry walk reference.
+fn fitted_frame(v: Vertex, frame: u32) -> Pose {
+    let id = v.vat_id & 0xffffffu;
+    @if(EMPIRE_CARVING) {
+        if v.color.r < 0.0 {
+            let a = position_at(id, frame);
+            let along = position_at(u32(v.uv.x), frame) - a;
+            let up = cross(along, position_at(u32(v.uv.y), frame) - a);
+            if dot(up, up) > 1e-14 {
+                let x = normalize(along);
+                let z = normalize(up);
+                let axes = mat3x3<f32>(x, cross(z, x), z);
+                return Pose(a + axes * v.color.gba, axes * v.normal);
+            }
+            return Pose(a, v.normal);
+        }
+    }
+    return read_frame(id, frame);
 }
 
 const START_STEP: f32 = 0.02;
@@ -246,7 +268,7 @@ fn stride_pose(v: Vertex, phase: f32, brace: f32) -> Pose {
     let guarding = stride.guard > 0.0 && vat.idle_clip < vat.clip_count;
     let clip = vat.clips[select(vat.gait, vat.idle_clip, guarding)];
     let frame = u32(clip.x + floor(clip.y * 0.25));
-    let ref_pose = grasp(read_frame(v.vat_id & 0xffffffu, frame), v.vat_id, frame, 0.0, phase, 3u);
+    let ref_pose = grasp(fitted_frame(v, frame), v.vat_id, frame, 0.0, phase, 3u);
     let belt = position_at(u32(vat.belt.w), frame);
     let hip = vec3<f32>(weight.y, 0.34 + weight.x, -0.015);
     let registered = ref_pose.position - belt + vat.belt.xyz;
@@ -303,7 +325,6 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
         let loose = 1.0 - 0.63 * brace;
         return dressed(stride_body, vertex, (0.73 + 0.30 * sin(2.0 * cycle - 0.8)) * loose, 0.82 * sin(cycle - 1.1) * loose);
     }
-    let id = vertex.vat_id & 0xffffffu;
     let clip = vat.clips[index];
     let action = action_of(index);
     var sample_t = phase;
@@ -313,14 +334,14 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
     let frame = u32(clip.x) + left;
     let width = clamp(clip.z * vat.fps - f32(left), 0.0001, 1.0);
     let w = saturate((ticks - f32(left)) / width);
-    let a = read_frame(id, frame);
-    let b = read_frame(id, frame + 1u);
+    let a = fitted_frame(vertex, frame);
+    let b = fitted_frame(vertex, frame + 1u);
     var pose = mix_pose(a, b, w);
     // Round the corners of fast strikes and tool arcs between their 30 Hz
     // samples. Never reach into an adjacent clip or overshoot a held pose.
     if vat.waist > 0.0 && index != vat.idle_clip && left > 0u && left + 2u < u32(clip.y) {
-        let before = position_at(id, frame - 1u);
-        let after = position_at(id, frame + 2u);
+        let before = fitted_frame(vertex, frame - 1u).position;
+        let after = fitted_frame(vertex, frame + 2u).position;
         let line = b.position - a.position;
         let lead = 0.5 * (b.position - before) - line;
         let trail = 0.5 * (after - a.position) - line;
@@ -534,6 +555,12 @@ fn sample_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
 
 @if(VERTEX_TANGENTS)
 fn pose_tangent(vertex: Vertex, normal: vec3<f32>) -> vec4<f32> {
+    @if(EMPIRE_CARVING) {
+        if vertex.color.r < 0.0 {
+            let axis = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(normal.y) > 0.9);
+            return vec4<f32>(cross(axis, normal), 1.0);
+        }
+    }
     // Minimal rotation from bind normal to posed normal. At a half turn,
     // project instead: the rotation axis cannot be recovered from one vector.
     let t = vertex.tangent.xyz;
