@@ -110,7 +110,16 @@ fn fork_oak(mesh: &mut Mesh) -> bool {
             let w = dir * (length * scale);
             let k = points.len() as u16;
             points.extend([a - w, a + w, b - w * 0.86, b + w * 0.86].map(|v| v.to_array()));
-            coords.extend([tex[0], tex[1], tex[4], tex[5]]);
+            // The two shoots are neighbours, not copies of one another.
+            // Alternate columns only for the four-swatch atlas.
+            let mut swatch = [tex[0], tex[1], tex[4], tex[5]];
+            if a == bud && tex[1][0] - tex[0][0] == 0.5 {
+                let offset = if tex[0][0] == 0. { 0.5 } else { -0.5 };
+                for uv in &mut swatch {
+                    uv[0] += offset;
+                }
+            }
+            coords.extend(swatch);
             faces.extend([k, k + 1, k + 2, k + 2, k + 1, k + 3]);
         }
     }

@@ -15,6 +15,7 @@ use bevy::prelude::*;
 use bevy::world_serialization::WorldAssetRoot;
 use empire_client_core::BattlefieldMap;
 
+pub(crate) mod foliage;
 pub(crate) mod soil;
 mod sprays;
 

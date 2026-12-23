@@ -1,5 +1,5 @@
 @if(VERTEX_TANGENTS && VERTEX_OUTPUT_INSTANCE_INDEX && !EMPIRE_LEAVES)
-import package::finish::{weathered, ford_finish};
+import package::finish::{weathered, ford_finish, bole};
 @if(VERTEX_TANGENTS && VERTEX_OUTPUT_INSTANCE_INDEX && !EMPIRE_LEAVES)
 import bevy_pbr::render::mesh_functions::get_world_from_local;
 import package::daylight::{FOCUS, airlight, skylight, leaf_light, folded_leaf, sky_return};
@@ -127,6 +127,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var corner = vec2<f32>(0.0);
         @if(VERTEX_UVS_B) { corner = in.uv_b; }
         let pixel = fwidth(corner);
+        if fog.map.z == -0.4375 {
+            let origin = get_world_from_local(in.instance_index)[3].xyz;
+            pbr_input = bole(pbr_input, in.world_tangent.xyz, in.uv, in.world_position.y - origin.y, footprint);
+        }
         if fog.map.z == -0.125 {
             pbr_input = ford_finish(pbr_input, in.world_tangent, in.uv, footprint, corner, pixel);
         }

@@ -13,6 +13,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, CompareFunction, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
 use bevy::shader::{Shader, ShaderRef};
 
+use super::canopy::{foliage::Sprigs, soil};
 use super::fog::FogImage;
 use super::wind::Sway;
 use empire_client_core::BattlefieldMap;
@@ -141,7 +142,14 @@ impl Plugin for FogMaterialPlugin {
     }
 }
 
-type Scenery<'a> = (Entity, &'a MeshMaterial3d<StandardMaterial>, Option<(&'a GltfMaterialName, &'a Mesh3d)>);
+type ModelAssets<'w> = (Res<'w, Assets<StandardMaterial>>, ResMut<'w, Assets<Mesh>>, ResMut<'w, Assets<Image>>);
+type Scenery<'a> = (Entity, &'a MeshMaterial3d<StandardMaterial>, Option<(&'a GltfMaterialName, &'a Mesh3d)>, Has<soil::Trunk>);
+
+#[derive(Default)]
+pub(crate) struct SceneryCache {
+    leaves: Sprigs,
+    materials: HashMap<AssetId<StandardMaterial>, Handle<FoggedMaterial>>,
+}
 
 /// Runs after scene spawning and the team-colour swap. A material still loading is retried next frame.
 pub(crate) fn fog_scenery<const STUDIO: bool>(
@@ -151,11 +159,12 @@ pub(crate) fn fog_scenery<const STUDIO: bool>(
     // Every standard material not yet swapped; swapped entities leave the query, so this stays small.
     // Swaying props take their own swap (wind.rs).
     unswapped: Query<Scenery, Without<Sway>>,
-    (standard, mut meshes): (Res<Assets<StandardMaterial>>, ResMut<Assets<Mesh>>),
+    (standard, mut meshes, mut images): ModelAssets,
     mut fogged: ResMut<Assets<FoggedMaterial>>,
-    mut cache: Local<HashMap<AssetId<StandardMaterial>, Handle<FoggedMaterial>>>,
+    mut scenery: Local<SceneryCache>,
 ) {
     let Some(fog) = fog else { return };
+    let SceneryCache { leaves, materials: cache } = &mut *scenery;
     if fog.is_changed() {
         cache.clear();
     }
@@ -167,7 +176,7 @@ pub(crate) fn fog_scenery<const STUDIO: bool>(
         let Some(field) = field else { return };
         Vec4::new(field.document.width as f32, field.document.height as f32, 0.0, 0.0)
     };
-    for (entity, material, primitive) in &unswapped {
+    for (entity, material, primitive, trunk) in &unswapped {
         let id = material.id();
         let handle = match cache.get(&id) {
             Some(handle) => handle.clone(),
@@ -180,7 +189,7 @@ pub(crate) fn fog_scenery<const STUDIO: bool>(
                 // the volume shading once here, not once per tree or once per frame.
                 let mut map = map;
                 if let Some((slot, _)) = primitive {
-                    map.z = surface_tag(&slot.0);
+                    map.z = if trunk { soil::BARK } else { surface_tag(&slot.0) };
                 }
                 let mut cut = Vec4::ZERO;
                 if let Some((slot, mesh)) = primitive
@@ -189,6 +198,7 @@ pub(crate) fn fog_scenery<const STUDIO: bool>(
                     let Some(mut mesh) = meshes.get_mut(mesh.id()) else { continue };
                     crown.finish(&mut mesh, &mut base);
                     if single_leaf_texture(&base) && !super::canopy::generic_foliage() {
+                        leaves.dress(&crown, &mesh, &mut base, &mut images);
                         cut = Vec4::NEG_Y;
                     }
                 }

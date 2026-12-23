@@ -147,3 +147,25 @@ fn ford_finish(source: PbrInput, tangent: vec4<f32>, uv: vec2<f32>, footprint: f
     }
     return p;
 }
+
+// Long plates of bark split along the scanned ridges. Keep the soil
+// return local to the first few handbreadths, even on a cut bank.
+fn bole(surface: PbrInput, tangent: vec3<f32>, uv: vec2<f32>, rise: f32, footprint: f32) -> PbrInput {
+    var p = surface;
+    let n = normalize(p.world_normal);
+    let groove = dot(p.N - n, tangent);
+    let sweep = fleck(uv * vec2<f32>(12.0, 3.0));
+    let flake = fleck(vec2<f32>(uv.x * 52.0 + sweep * 2.3, uv.y * 9.5));
+    let detail = 1.0 - smoothstep(0.013, 0.067, footprint);
+    let ridge = smoothstep(0.43, 0.83, flake + 0.23 * groove);
+    let skirt = 1.0 - smoothstep(0.01, 0.35, rise + (sweep - 0.58) * 0.28);
+    let old = mix(vec3<f32>(0.68, 0.64, 0.55), vec3<f32>(1.18, 1.17, 1.14), sweep);
+    let peat = mix(vec3<f32>(0.26, 0.24, 0.19), vec3<f32>(0.42, 0.51, 0.23), ridge);
+    let colour = mix(old, peat, skirt * 0.95) * (1.0 + (ridge - 0.43) * 0.47 * detail);
+    let base = p.material.base_color;
+    p.material.base_color = vec4<f32>(base.rgb * colour, base.a);
+    p.N = normalize(p.N + ((p.N - n) * 0.39 + tangent * (flake - 0.5) * 0.44) * detail);
+    p.material.reflectance *= 0.41;
+    p.material.perceptual_roughness = max(p.material.perceptual_roughness, 0.92);
+    return p;
+}

@@ -49,6 +49,13 @@ fn drops(depth: impl Fn(f32, f32) -> f32) -> u32 {
     })
 }
 
+/// Bark is also used for fences and cut logs. Only a standing tree
+/// has a damp skirt at its soil line.
+#[derive(Component)]
+pub(crate) struct Trunk;
+
+pub(crate) const BARK: f32 = -0.4375;
+
 /// Flat stands take the ordinary shared material. On an incline, give the
 /// wood (not the leaves) the existing two-pass vegetation vertex program.
 /// Models and textures stay instanced even where the bank changes per tree.
@@ -63,9 +70,13 @@ pub(crate) fn settle(
             continue;
         }
         if let Some(root) = parents.iter_ancestors(entity).find_map(|a| roots.get(a).ok())
-            && root.banks != 0
         {
-            commands.entity(entity).insert((Sway, MeshTag::new(root.banks)));
+            if slot.0 == "Empire PBR/wood_bark" {
+                commands.entity(entity).insert(Trunk);
+            }
+            if root.banks != 0 {
+                commands.entity(entity).insert((Sway, MeshTag::new(root.banks)));
+            }
         }
     }
 }

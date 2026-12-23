@@ -61,12 +61,14 @@ impl Plugin for WindPlugin {
     }
 }
 
+type Vegetation<'a> = (Entity, &'a MeshMaterial3d<StandardMaterial>, Has<soil::Trunk>);
+
 /// Swaps a swaying prop's glTF material for its wind material once the base has loaded.
 fn sway_props(
     mut commands: Commands,
     fog: Option<Res<FogImage>>,
     field: Option<Res<BattlefieldMap>>,
-    pending: Query<(Entity, &MeshMaterial3d<StandardMaterial>), With<Sway>>,
+    pending: Query<Vegetation, With<Sway>>,
     standard: Res<Assets<StandardMaterial>>,
     mut wind: ResMut<Assets<WindMaterial>>,
     mut cache: Local<HashMap<AssetId<StandardMaterial>, Handle<WindMaterial>>>,
@@ -76,12 +78,13 @@ fn sway_props(
         cache.clear();
     }
     let map = Vec4::new(field.document.width as f32, field.document.height as f32, 0.0, 0.0);
-    for (entity, material) in &pending {
+    for (entity, material, trunk) in &pending {
         let id = material.id();
         let handle = match cache.get(&id) {
             Some(handle) => handle.clone(),
             None => {
                 let Some(base) = standard.get(id) else { continue };
+                let map = if trunk { map.with_z(soil::BARK) } else { map };
                 let handle = wind.add(WindMaterial {
                     base: base.clone(),
                     extension: WindExtension { params: FogParams { map, cut: Vec4::ZERO }, fog: fog.0.clone() },
