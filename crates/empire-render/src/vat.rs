@@ -25,6 +25,7 @@ pub(crate) mod formation;
 mod playback;
 mod response;
 mod saddle;
+mod sculpt;
 mod reveal;
 pub(crate) use reveal::MatchSilhouettes;
 pub(crate) mod stride;
@@ -136,6 +137,10 @@ impl MaterialExtension for VatExtension {
         // which omit the colour varying.
         if layout.0.contains(Mesh::ATTRIBUTE_COLOR) {
             descriptor.vertex.shader_defs.push("EMPIRE_CARVING".into());
+        }
+        if layout.0.contains(sculpt::FORM) {
+            descriptor.vertex.shader_defs.push("EMPIRE_FORM".into());
+            attributes.push(sculpt::FORM.at_shader_location(10));
         }
         let vertex_layout = layout.0.get_layout(&attributes)?;
         descriptor.vertex.buffers = vec![vertex_layout];
@@ -479,9 +484,6 @@ pub fn build_unit_kind(
         let id = primitive.material.as_ref().map(|h| h.id());
         let team_mask = atlas.is_some() && id == atlas && source.attribute(Mesh::ATTRIBUTE_COLOR).is_some();
         let Some(mut vat) = vat_mesh(source, offset, team_mask) else { return Err(Box::new(bake)) };
-        if team_mask && params.waist > 0. {
-            contour::soften(source, &mut vat);
-        }
         if let Some(masks) = rig.take() {
             if let Some(skin) = gltf.skins.first().and_then(|h| skins.get(h))
                 && let Some(pads) = grasp::fit(source, gltf, skin, offset, &mut vat)
@@ -492,7 +494,11 @@ pub fn build_unit_kind(
             vat.insert_attribute(stride::MASK, VertexAttributeValues::Uint8x4(masks));
             if team_mask && let Some(skin) = gltf.skins.first().and_then(|h| skins.get(h)) {
                 carving::fit(gltf, skin, source, offset, &mut vat);
+                sculpt::fit(gltf, skin, source, offset, &mut vat);
             }
+        }
+        if team_mask && params.waist > 0. {
+            contour::soften(&mut vat);
         }
         let material = match id {
             Some(id) if Some(id) == team_slot => VatSurface::Team,

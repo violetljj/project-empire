@@ -69,13 +69,17 @@ impl Formation {
             return;
         }
         let Some(VertexAttributeValues::Uint32(ids)) = vat.attribute(super::ATTRIBUTE_VAT_ID) else { return };
+        // Source indices never reference near-only fittings or edge knots.
+        let Some(original) = meshes.get(&part.mesh) else {return;};
+        let count = original.count_vertices();
+        let (Some(ids),Some(gait))=(ids.get(..count),gait.get(..count)) else {return;};
         self.waiting.push(Source {
             flex: ids.iter().map(|id| (id >> 24) as u8).collect(),
             name: name.to_owned(),
             original: part.mesh.clone(),
             near: near.clone(),
             offset: *offset,
-            gait: gait.clone(),
+            gait: gait.to_vec(),
         });
     }
 

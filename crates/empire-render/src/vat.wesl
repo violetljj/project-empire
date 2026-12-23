@@ -27,6 +27,12 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 @if(VERTEX_TANGENTS)
     out.world_tangent = mesh_functions::mesh_tangent_local_to_world(
         world_from_local, pose_tangent(vertex, pose.normal), vertex.instance_index);
+@if(VERTEX_TANGENTS && EMPIRE_FORM) {
+    // Tangent handedness is a sign. Use the spare magnitude for local
+    // contact shading and restore that sign before material evaluation.
+    let cover = f32(vertex.form.w >> 16u) / 65535.0;
+    out.world_tangent.w *= 1.0 + cover;
+}
 @if(VERTEX_COLORS) {
     out.color = team_colour(vertex, tag);
     // Living atlases only need one scalar (negative for a seat dye,

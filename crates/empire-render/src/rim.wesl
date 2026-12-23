@@ -25,6 +25,11 @@ const RIM_FLOOR: f32 = 0.24;
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var surface = in;
+@if(VERTEX_TANGENTS && VERTEX_COLORS) {
+    if vat.waist > 0.0 {
+        surface.world_tangent.w = sign(in.world_tangent.w);
+    }
+}
 @if(VERTEX_COLORS)
     var paint = in.color;
 @if(VERTEX_COLORS)
@@ -180,11 +185,34 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let flax = smoothstep(0.24, 0.58, lightness) * (1.0 - wool);
                 worn *= mix(vec3<f32>(1.0), vec3<f32>(0.78, 0.70, 0.57), flax);
                 worn *= mix(1.0, gathered, wool);
+                // Some lamellar plates and cuffs occupy a single atlas
+                // texel. Lay a matte nap along the cut in bind space;
+                // neither camera distance nor a turn may drag the grain.
+                let panel = (1.0 - smoothstep(0.006, 0.12, length(pixel))) * close;
+                let cut = vec2<f32>(bind.x + 0.55 * bind.z, bind.y - 0.24 * bind.z);
+                let hide_grain = fleck(54.0 * cut) - 0.5;
+                let twill = fleck(cut * vec2<f32>(161.0, 244.0)) - 0.5;
+                let grain_light = 0.34 * hide_grain + 0.48 * twill * fine;
+                worn *= 1.0 + panel * (grain_light - 0.09);
+                // Worn boot tops and the fold at the ankle interrupt
+                // the silhouette without putting stripes on horse legs.
+                if !riding {
+                    let leg = 1.0 - smoothstep(0.095, 0.135, abs(bind.x));
+                    let cuff = bind.y + 0.005 * sin(72.0 * bind.z) + 0.0015 * tension;
+                    let trim = 1.0 - smoothstep(0.002, 0.006, abs(cuff - 0.104));
+                    let under = 1.0 - smoothstep(0.003, 0.012, abs(cuff - 0.097));
+                    worn *= 1.0 + close * leg * (trim * 0.28 - under * 0.27);
+                }
                 if riding {
                     let flank = fleck(bind.zy * 11.0 + lot) - 0.5;
                     let sock = 1.0 - smoothstep(0.05, 0.22, bind.y + 0.04 * flank);
                     let bay = mix(vec3<f32>(0.86, 0.77, 0.72), vec3<f32>(0.34, 0.31, 0.31), sock);
-                    var shade = bay * (1.0 + 0.39 * flank * close);
+                    var shade = bay * (1.0 + 0.24 * flank * close);
+                    // A directional short coat rather than cloudy paint.
+                    let slope = smoothstep(0.23, 0.40, bind.y);
+                    let lay = vec2<f32>(bind.x + bind.z * (0.73 - 0.43 * slope), bind.y + 0.27 * bind.z);
+                    let fur = fleck(lay * vec2<f32>(170.0, 49.0)) - 0.5;
+                    shade *= 1.0 + 0.36 * fur * fine;
                     if vat.waist < 0.8 {
                         // Long locks run down the tail, not across the hocks.
                         // Preserve the short coat on either side of the mane.
@@ -206,15 +234,26 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let sky = smoothstep(-0.14, 0.55, reflect(-pbr_input.V, pbr_input.N).y);
             let steel = albedo * mix(vec3<f32>(0.62, 0.56, 0.51), vec3<f32>(0.90, 1.02, 1.14), sky);
             pbr_input.material.base_color = vec4<f32>(mix(steel, organic, dye), base.a);
-            let burnish = clamp(rough * 0.93 + 0.17 * (1.0 - ao) + 0.19 * nap, 0.415, 0.82);
+            // Break the uniform silver reflection on plate. Broad and
+            // fine hammer marks stay in the material's tangent frame.
+            let hammer = (fleck(uv * vec2<f32>(0.33, 0.16)) - 0.5) * nap_fade;
+            let burnish = clamp(rough * 0.92 + 0.18 * (1.0 - ao) + 0.21 * nap + 0.13 * hammer, 0.48, 0.85);
             let matte = clamp(pbr_input.material.perceptual_roughness + 0.058 * wool + nap * 0.12, 0.74, 1.0);
             pbr_input.material.perceptual_roughness = mix(burnish, matte, dye);
             pbr_input.material.reflectance *= 1.0 - 0.27 * dye * max(wool, coat);
             @if(VERTEX_TANGENTS) {
+                // A tucked fold loses the broad sky response; the crown
+                // stays dry and bright. No screen-space dirt or outlines.
+                let pocket = saturate(abs(in.world_tangent.w) - 1.0);
+                let cover = pocket * (0.80 + 0.20 * dye);
+                pbr_input.material.base_color *= vec4<f32>(vec3<f32>(1.0 - 0.53 * cover), 1.0);
+                pbr_input.diffuse_occlusion *= 1.0 - 0.57 * cover;
+                pbr_input.material.reflectance *= 1.0 - 0.37 * cover;
                 let tangent = in.world_tangent.xyz;
                 let seam = (pbr_input.N - n) * (0.28 + 0.45 * wool);
                 let ridge = tangent * nap * (0.25 + 0.26 * wool + 0.17 * coat);
-                pbr_input.N = normalize(pbr_input.N + dye * (seam + ridge));
+                let planish = tangent * (0.17 * hammer + 0.12 * nap);
+                pbr_input.N = normalize(pbr_input.N + mix(planish, seam + ridge, dye));
             }
         }
     }

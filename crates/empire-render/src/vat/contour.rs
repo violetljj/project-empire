@@ -22,6 +22,7 @@ fn normals(
     position: &[[f32; 3]],
     bind: &[[f32; 3]],
     indices: impl Iterator<Item = usize>,
+    form: &[[u32; 4]],
 ) -> Vec<Vec3> {
     let count = position.len();
     let mut keys = HashMap::with_capacity(count);
@@ -65,36 +66,49 @@ fn normals(
             let Some(curve) = sum[i].try_normalize() else {
                 return Vec3::ZERO;
             };
-            // Store the tangent-plane component only. Limit the correction to
-            // about 12 degrees, leaving cut steel and the creases of a tunic.
+            // A recut fan can lean further from its original baked
+            // normal. Keep the old twelve-degree limit on untouched
+            // geometry, including hands, faces, blades and shield rims.
             let side = curve - rest * rest.dot(curve);
-            (side * 0.72).clamp_length_max(0.21)
+            if form.get(i).is_some_and(|v| v[0] != 0) {
+                (side * 0.86).clamp_length_max(0.34)
+            } else {
+                (side * 0.72).clamp_length_max(0.21)
+            }
         })
         .collect()
 }
 
-pub(super) fn soften(source: &Mesh, vat: &mut Mesh) {
+pub(super) fn soften(vat: &mut Mesh) {
     let (
         Some(VertexAttributeValues::Float32x3(position)),
         Some(VertexAttributeValues::Float32x3(bind)),
         Some(indices),
-        Some(VertexAttributeValues::Float32x4(colour)),
     ) = (
-        source.attribute(Mesh::ATTRIBUTE_POSITION),
-        source.attribute(Mesh::ATTRIBUTE_NORMAL),
-        source.indices(),
-        vat.attribute_mut(Mesh::ATTRIBUTE_COLOR),
+        vat.attribute(Mesh::ATTRIBUTE_POSITION),
+        vat.attribute(Mesh::ATTRIBUTE_NORMAL),
+        vat.indices(),
     )
     else {
         return;
     };
-    if position.len() != colour.len() || bind.len() != colour.len() {
+    if position.len() != bind.len() {
         return;
     }
-    for (c, delta) in colour
-        .iter_mut()
-        .zip(normals(position, bind, indices.iter()))
-    {
+    let form = match vat.attribute(super::sculpt::FORM) {
+        Some(VertexAttributeValues::Uint32x4(codes)) => codes.as_slice(),
+        _ => &[],
+    };
+    let changes = normals(position, bind, indices.iter(), form);
+    let Some(VertexAttributeValues::Float32x4(colour)) = vat.attribute_mut(Mesh::ATTRIBUTE_COLOR)
+    else {
+        return;
+    };
+    for (c, delta) in colour.iter_mut().zip(changes) {
+        // R < 0 is an independently posed fitting with a local frame.
+        if c[0] < 0. {
+            continue;
+        }
         // Only R is read as the team mask. G > 1.5 marks our derived mesh;
         // unmodified atlas colours, including the cheap far mesh, bypass it.
         if delta.length_squared() > 0.0001 {
@@ -119,7 +133,16 @@ mod tests {
         ];
         let mut bind = [[0., 0., 1.]; 6];
         bind[5] = [1., 0., 0.];
-        let d = normals(&points, &bind, [0, 1, 2, 3, 2, 4, 5, 1, 2].into_iter());
+        let triangles = [0, 1, 2, 3, 2, 4, 5, 1, 2];
+        let d = normals(&points, &bind, triangles.into_iter(), &[]);
+        let mut form = [[0; 4]; 6];
+        form[0][0] = 1;
+        form[3][0] = 1;
+        let recut = normals(&points, &bind, triangles.into_iter(), &form);
+        assert_eq!(recut[0], recut[3]);
+        assert!(recut[0].length() > d[0].length() && recut[0].length() < 0.341);
+        assert_eq!(recut[4], d[4]);
+        assert_eq!(recut[5], Vec3::ZERO);
         assert_eq!(d[0], d[3]);
         assert!(d[0].x < -0.05);
         assert_eq!(d[5], Vec3::ZERO);

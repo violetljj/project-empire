@@ -74,6 +74,8 @@ struct Vertex {
     @location(4) tangent: vec4<f32>,
     @location(8) vat_id: u32,
     @location(9) gait_mask: vec4<u32>,
+@if(EMPIRE_FORM)
+    @location(10) form: vec4<u32>,
 @if(VERTEX_COLORS || EMPIRE_CARVING)
     @location(5) color: vec4<f32>,
 }
@@ -118,7 +120,30 @@ fn fitted_frame(v: Vertex, frame: u32) -> Pose {
             return Pose(a, v.normal);
         }
     }
-    return read_frame(id, frame);
+    var pose = read_frame(id, frame);
+    @if(EMPIRE_FORM) {
+        // Rotate the rest-space edit, not the baked vertex itself: even
+        // blended elbows keep the original motion and contact trajectory.
+        if v.form.x != 0u {
+            let second = v.form.y >> 16u;
+            if second != 0u {
+                let other = read_frame(second, frame);
+                let n = pose.normal + other.normal;
+                pose.position = 0.5 * (pose.position + other.position);
+                pose.normal = normalize(select(pose.normal, n, dot(n,n) > 0.000001));
+            }
+            let a = position_at(v.form.x & 65535u, frame);
+            let ab = position_at(v.form.x >> 16u, frame) - a;
+            let up = cross(ab, position_at(v.form.y & 65535u, frame) - a);
+            if dot(up, up) > 1e-14 {
+                let x = normalize(ab);
+                let z = normalize(up);
+                let delta = vec3<f32>(unpack2x16snorm(v.form.z), unpack2x16snorm(v.form.w).x);
+                pose.position += mat3x3<f32>(x, cross(z, x), z) * (0.125 * delta);
+            }
+        }
+    }
+    return pose;
 }
 
 const START_STEP: f32 = 0.02;
