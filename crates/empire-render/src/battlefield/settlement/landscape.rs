@@ -12,6 +12,7 @@ mod leaves;
 mod orchard;
 mod plaza;
 mod margins;
+mod stores;
 pub(super) use plaza::Plaza;
 
 #[derive(Default)]
@@ -140,6 +141,7 @@ impl Landscape<'_, '_> {
         let harvest = self.preset.0 == super::Preset::Harvest;
         let mut batch = MeshBuilder::default();
         margins::dress(&mut batch, paint, lots, &self.beds);
+        stores::dress(&mut batch, paint, (lots, fixed), shops);
         if !harvest
             && batch.len() == 0
             && saved.blocks.is_empty()

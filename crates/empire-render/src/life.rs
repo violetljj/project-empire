@@ -126,6 +126,7 @@ enum Piece {
     Merchant(Trade),
     Sign(signals::Sign),
     DryingRack { lot: u32, linen: bool },
+    Wash { lot: u32 },
     Plume { size: f32, forge: bool },
 }
 
@@ -401,6 +402,18 @@ fn dress_streets(
             }
             hearth::home(style, &home.path).map(|p| p.with_y(p.y * home.height_scale()))
         } else if let Some(hall) = hall {
+            // Socket the two pegs in the west gable at the low
+            // window sill (ford_council::nave). The raised halls have no
+            // safe laundry bay; never borrow a socket for another model.
+            let sill = match hall.path.as_str() {
+                "patina/assets/models/lot-hall-hamlet.glb" => Some(0.65),
+                "patina/assets/models/lot-hall-league.glb" => Some(0.98),
+                _ => None,
+            };
+            if let Some(y) = sill {
+                let lot = super::houses::address(e.x, e.y);
+                fittings.put(root, Vec3::new(-1.84, y, -0.875), Piece::Wash { lot });
+            }
             hearth::hall(style, &hall.path)
         } else {
             hearth::workshop(role, style)

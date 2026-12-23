@@ -9,7 +9,9 @@ use super::{Fixture, Fly, Piece, Stock, TEAM_COLOURS};
 mod display;
 mod merchant;
 mod signs;
+mod wash;
 
+const WISPS: usize = 18;
 const TIMBER: Vec3 = Vec3::new(0.18, 0.075, 0.029);
 const ASH: Vec3 = Vec3::new(0.37, 0.195, 0.077);
 const BRASS: Vec3 = Vec3::new(0.65, 0.37, 0.092);
@@ -39,6 +41,7 @@ impl Batch {
         match fixture.piece {
             Piece::Standard { height, team, fly } => self.standard(height, dye(team), fly),
             Piece::Brazier => self.brazier(),
+            Piece::Wash { lot } => self.wash(lot),
             Piece::Sign(sign) => self.sign(sign),
             Piece::Stall { team, stock, covered } => self.stall(dye(team), stock, covered),
             Piece::Drapery { market, lot, abundant } => self.drapery(market, lot, abundant),
@@ -303,9 +306,9 @@ impl Batch {
     fn plume(&mut self, size: f32, forge: bool) {
         let p = self.frame.translation;
         let start = (p.x * 0.784 + p.z * 0.336).rem_euclid(1.);
-        let tint = if forge { [0.41, 0.38, 0.34, 0.57] } else { [0.78, 0.744, 0.686, 0.45] };
-        for i in 0..12 {
-            let phase = (start + i as f32 / 12.).fract() + 0.01;
+        let tint = if forge { [0.37, 0.343, 0.31, 0.37] } else { [0.66, 0.63, 0.58, 0.272] };
+        for i in 0..WISPS {
+            let phase = (start + i as f32 / WISPS as f32).fract() + 0.01;
             self.connect();
             self.positions.extend([p.to_array(); 4]);
             self.normals.extend([Vec3::Y.to_array(); 4]);
@@ -396,7 +399,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         phases.sort_by(f32::total_cmp);
-        assert_eq!(phases.len(), 12);
-        assert!(phases.windows(2).all(|pair| (pair[1] - pair[0] - 1. / 12.).abs() < 0.0001));
+        assert_eq!(phases.len(), WISPS);
+        assert!(phases.windows(2).all(|pair| (pair[1] - pair[0] - 1. / WISPS as f32).abs() < 0.0001));
     }
 }
