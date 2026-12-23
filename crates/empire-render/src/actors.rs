@@ -773,7 +773,8 @@ fn sync_actors(
                 }
                 let now = world_position(&field, e);
                 let mut root = commands.spawn((
-                    Transform::from_translation(now).with_rotation(yaw),
+                    Transform::from_translation(now).with_rotation(yaw)
+                        .with_scale(canopy.as_ref().map_or(Vec3::ONE, |c| c.aspect(e.id))),
                     Visibility::default(),
                     Actor { unit: rolling, ..Actor::scenery() },
                     ActorMark::new(e, building, rolling, feedback::estimated_height(half)),

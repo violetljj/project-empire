@@ -18,6 +18,7 @@ use empire_client_core::BattlefieldMap;
 pub(crate) mod foliage;
 pub(crate) mod soil;
 mod sprays;
+mod stand;
 
 /// A/B reference: keep the imported tangent data and the full scenery shader.
 pub(crate) fn generic_foliage() -> bool {
@@ -147,7 +148,7 @@ pub(crate) struct Canopy {
 
 struct Tree {
     at: (i32, i32),
-    growth: f32,
+    form: stand::Form,
 }
 
 /// On an actor root: its tree stands inside a closed stand and casts no shadow. `model` is the child that
@@ -192,9 +193,11 @@ impl Canopy {
             let (x, y) = at;
             let mut adjacent = 0;
             let mut behind = 0;
+            let mut rival = 0.0_f32;
             for n @ (i, j) in neighbours(at) {
                 if tiles.contains_key(&n) {
                     adjacent += 1;
+                    rival = rival.max(stand::rank(n));
                     if i <= x && j <= y {
                         behind += 1;
                     }
@@ -207,22 +210,21 @@ impl Canopy {
             // lip of a clearing, so the crowns don't bury the open ground
             // beyond it. Only the initial trees matter, not what the clearing
             // contains. Keep the same height through harvest and rediscovery.
-            let growth = if adjacent <= 2 {
-                1.0
-            } else if behind < 3 {
-                0.57 + 0.05 * behind as f32
-            } else if !tiles.contains_key(&(x - 2, y - 2)) {
-                0.71
-            } else {
-                0.84 + 0.09 * (0.69 * x as f32 + 0.43 * y as f32).sin() * (0.51 * y as f32).cos()
-            };
-            standing.insert(id, Tree { at, growth });
+            let sheltered = tiles.contains_key(&(x - 2, y - 2));
+            let form = stand::Form::new(at, adjacent, behind, sheltered, rival);
+            standing.insert(id, Tree { at, form });
         }
         Self { tiles, standing, interior }
     }
 
     pub(crate) fn growth(&self, id: u32) -> f32 {
-        self.standing.get(&id).map_or(1., |tree| tree.growth)
+        self.standing.get(&id).map_or(1., |tree| tree.form.girth)
+    }
+
+    /// The actor carries the aspect, not its replaceable LOD child.
+    /// The latter and its soil impression keep the same mean girth.
+    pub(crate) fn aspect(&self, id: u32) -> Vec3 {
+        self.standing.get(&id).map_or(Vec3::ONE, |tree| tree.form.aspect())
     }
 
     pub(crate) fn is_interior(&self, id: u32) -> bool {
