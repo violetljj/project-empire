@@ -40,8 +40,12 @@ fn weathered(unworn: PbrInput, tangent: vec4<f32>, relative: vec3<f32>,
     let roof = select(smoothstep(0.39, 0.67, n.y) * smoothstep(0.9, 1.6, relative.y), 0.0, rock);
     let fine = 1.0 - smoothstep(0.021, 0.086, footprint);
     let knots = vec2<f32>(local.x * 3.1, local.y * 39.0 + 1.17 * weather);
-    let pore = fleck(local * 17.7);
-    let fibre = fleck(knots);
+    var pore = 0.5;
+    var fibre = 0.5;
+    if fine > 0.0 {
+        pore = fleck(local * 17.7);
+        if timber > 0.0 { fibre = fleck(knots); }
+    }
     let grain = mix(pore, fibre, timber);
     let broken = (grain - 0.5) * fine;
     let low = 1.0 - smoothstep(0.0, 0.27 + 0.28 * stain, relative.y);
@@ -53,9 +57,9 @@ fn weathered(unworn: PbrInput, tangent: vec4<f32>, relative: vec3<f32>,
     let raw = 1.0 - smoothstep(0.60, 0.84, chroma / (max(base.r, max(base.g, base.b)) + 0.06));
     let exposed = (1.0 - occlusion) * (1.0 - low) * (0.44 + 0.56 * weather);
     let silver = raw * exposed * timber;
-    let oak = mix(vec3<f32>(0.75, 0.65, 0.57), vec3<f32>(0.86, 0.92, 1.08), silver);
+    let oak = mix(vec3<f32>(0.55, 0.44, 0.38), vec3<f32>(0.82, 0.90, 0.99), silver);
     let chalk = vec3<f32>(0.89, 0.916, 0.953) + (weather - 0.5) * vec3<f32>(0.16, 0.14, 0.12);
-    let slate = mix(vec3<f32>(0.64, 0.70, 0.76), vec3<f32>(0.94, 0.97, 1.02), weather);
+    let slate = mix(vec3<f32>(0.49, 0.56, 0.64), vec3<f32>(0.92, 0.95, 0.99), weather);
     let wear = mix(chalk, oak, timber) * mix(vec3<f32>(1.0), slate, roof * raw);
     // Rain catches in shingle laps and at damp wall feet; the exposed
     // centre of a plaster panel stays clean. Never use AO as a colour ID.
@@ -65,7 +69,10 @@ fn weathered(unworn: PbrInput, tangent: vec4<f32>, relative: vec3<f32>,
     let recess = (1.0 - 0.47 * occlusion) * (1.0 - 0.59 * splash);
     let pores = 1.0 + broken * mix(0.38, 0.73, timber) - run * raw * (0.11 + 0.13 * low);
     let grey = dot(base.rgb, vec3<f32>(0.30, 0.56, 0.14));
-    let pigment = mix(base.rgb, vec3<f32>(grey), silver * 0.24);
+    // Exposed ridges grey first. Use the grain already sampled above
+    // so checks in the pigment and relief coincide when the camera turns.
+    let rubbed = smoothstep(0.07, 0.39, broken) * timber * exposed;
+    let pigment = mix(base.rgb, vec3<f32>(grey), silver * 0.40) * (1.0 + 0.23 * rubbed);
     let patina = pigment * wear * moss * recess * pores;
     p.material.base_color = vec4<f32>(mix(base.rgb, patina, build), base.a);
     let tooth = 0.91 + 0.11 * (weather - 0.5) - 0.08 * timber + 0.14 * broken;
@@ -73,7 +80,7 @@ fn weathered(unworn: PbrInput, tangent: vec4<f32>, relative: vec3<f32>,
         max(p.material.perceptual_roughness, tooth), build * 0.91);
     p.material.reflectance *= 1.0 - 0.47 * build;
     // Reinforce the scan's own grooves before adding tiny chipped facets.
-    let cut = (p.N - n) * (0.52 + 0.31 * timber);
+    let cut = (p.N - n) * (0.52 + 0.31 * timber + 0.24 * roof);
     let ridge = b * broken * 0.46 + t * (pore - 0.5) * fine * (0.39 - 0.32 * timber);
     p.N = normalize(p.N + build * (cut + ridge));
     return p;
@@ -139,13 +146,15 @@ fn ford_finish(source: PbrInput, tangent: vec4<f32>, uv: vec2<f32>, footprint: f
         let bare = select(1.0, 0.45, id == 1 || id == 28);
         let sun = light * (0.48 + 0.52 * face);
         let old = smoothstep(0.21, 0.76, 0.53 * wash + 0.47 * vein);
-        let bleach = bare * (0.27 + 0.38 * sun + 0.35 * old);
+        let bleach = bare * (0.21 + 0.47 * sun + 0.32 * old);
         let grey = dot(base.rgb, vec3<f32>(0.28, 0.61, 0.11));
-        let ash = mix(base.rgb, vec3<f32>(grey), bleach * 0.65);
-        let oak = mix(vec3<f32>(0.67, 0.59, 0.52), vec3<f32>(0.90, 0.91, 1.02), bleach);
+        let ash = mix(base.rgb, vec3<f32>(grey), bleach * 0.78);
+        let oak = mix(vec3<f32>(0.44, 0.33, 0.27), vec3<f32>(0.73, 0.81, 0.89), bleach);
         let chipped = max(weight.x, weight.y) * smoothstep(0.34, 0.76, ripple) * fine;
         let rubbed = mix(ash * oak, vec3<f32>(grey) * vec3<f32>(1.07, 0.99, 0.88), 0.48 * chipped);
-        let shade = (0.92 + 0.08 * light) * (1.0 + 0.22 * (wash - 0.5) + relief);
+        // The long cut through the centre of a beam stays darker
+        // than the high, rubbed arris. Keep the grain visible under both.
+        let shade = (0.68 + 0.32 * light) * (0.95 + 0.32 * (wash - 0.5) + relief + chipped * 0.21);
         p.material.base_color = vec4<f32>(rubbed * shade, base.a);
         p.material.perceptual_roughness = clamp(0.91 - 0.11 * relief + 0.10 * (wash - 0.5), 0.81, 0.99);
         p.material.reflectance *= 0.51;
@@ -153,14 +162,16 @@ fn ford_finish(source: PbrInput, tangent: vec4<f32>, uv: vec2<f32>, footprint: f
     } else {
         // Keep the original masonry coursing and slate laps. Patina sits
         // inside existing recesses rather than outlining each rectangle.
-        let pocket = (1.0 - light) * smoothstep(0.24, 0.81, wash);
+        let lap = (1.0 - light) * (0.58 + 0.42 * wash);
+        let pocket = lap * smoothstep(0.24, 0.81, wash);
         let lime = vec3<f32>(0.93, 0.947, 0.98) * (0.96 + 0.10 * wash);
-        let slate = vec3<f32>(0.78, 0.84, 0.91) * (0.87 + 0.24 * wash);
+        let slate = vec3<f32>(0.64, 0.72, 0.81) * (0.79 + 0.37 * wash);
         let stain = mix(vec3<f32>(1.0), vec3<f32>(0.52, 0.68, 0.45), pocket);
-        p.material.base_color = vec4<f32>(base.rgb * select(lime, slate, tile) * stain, base.a);
+        p.material.base_color = vec4<f32>(base.rgb * select(lime, slate, tile) * stain * (1.0 - 0.43 * lap), base.a);
         p.material.perceptual_roughness = max(p.material.perceptual_roughness, 0.85 + wash * 0.11);
         p.material.reflectance *= 0.69;
-        p.N = normalize(p.N + bevel * select(0.43, 0.26, tile));
+        p.N = normalize(p.N + (p.N - n) * select(0.29, 0.47, tile)
+            + bevel * select(0.38, 0.22, tile));
     }
     return p;
 }

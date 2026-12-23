@@ -2,6 +2,8 @@
 import package::finish::{weathered, ford_finish, bole};
 @if(VERTEX_TANGENTS && VERTEX_OUTPUT_INSTANCE_INDEX && !EMPIRE_LEAVES)
 import bevy_pbr::render::mesh_functions::get_world_from_local;
+@if(VERTEX_UVS_A && VERTEX_UVS_B && !EMPIRE_LEAVES)
+import package::finish::fleck;
 import package::daylight::{FOCUS, airlight, skylight, leaf_light, folded_leaf, sky_return};
 // Fog of war on scenery (ART_DIRECTION §9): buildings, trees, rocks and props shade exactly like the ground
 // under them (terrain.wesl): in view as lit; explored but out of view dimmed, desaturated and a little
@@ -333,15 +335,30 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if (fog.map.z == -0.125 || fog.map.z == -0.25) && fog.cut.w == 0.0 {
         fill += sky_return(albedo, pbr_input.N, pbr_input.V, openness);
     }
-@if(!EMPIRE_LEAVES)
-    if fog.map.z == 0.25 && fog.cut.w == 0.0 {
-        // A field colour is thin linen: light comes through from the
-        // reverse too. Reinforce the dye, never add white to its shadows.
+@if(VERTEX_UVS_A && VERTEX_UVS_B && !EMPIRE_LEAVES) {
+    let cloth_pixel = length(fwidth(in.uv));
+    if fog.map.z == 0.25 && fog.cut.w == 0.0 && in.uv_b.x > 0.0 && in.uv_b.x <= 1.0 {
+        // Only flying cloth transmits light. No extra sun through the
+        // shaft, brass, stalls, traders or smoke in the shared street batch.
         let light = lights.directional_lights[0];
         let reverse = saturate(-dot(pbr_input.N, light.direction_to_light));
-        let through = light.color.rgb * (0.026 + 0.061 * reverse) * view.exposure;
-        fill += albedo * through;
+        let through = light.color.rgb * (0.006 + 0.036 * reverse) * view.exposure;
+        let uv = in.uv;
+        let pull = sin(uv.x * 13.0 + uv.y * 3.6 + in.uv_b.y);
+        // Broad tension folds radiate from the hoist, while the thin
+        // fibres follow the weft. Keep a saturated field at troop scale.
+        let drape = 0.55 + 0.16 * pull + 0.11 * uv.x;
+        var thread = 0.0;
+        if cloth_pixel < 0.057 {
+            let bias = vec2<f32>(uv.x + 0.015 * pull, uv.y - uv.x * 0.05);
+            let slub = fleck(bias * vec2<f32>(30.0, 5.0));
+            let yarn = fleck(bias * vec2<f32>(32.0, 189.0));
+            thread = 0.18 * (slub - 0.5) * (1.0 - smoothstep(0.016, 0.057, cloth_pixel))
+                + 0.25 * (yarn - 0.5) * (1.0 - smoothstep(0.004, 0.015, cloth_pixel));
+        }
+        fill = (fill + albedo * through) * (drape + thread);
     }
+}
     out.color = vec4<f32>(fill + reflection, out.color.a);
     if building {
         // Looking into the open shell: the inside of the walls in shade, the newest course a little
@@ -358,9 +375,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
 
     let lit = out.color.rgb;
-    let remembered = memory_light(lit, shade.w);
-    let visible = select(airlight(lit, in.world_position.xyz, FOCUS), lit, fog.map.w < 0.0);
-    let shown = mix(remembered, visible, seen);
+    var shown = select(airlight(lit, in.world_position.xyz, FOCUS), lit, fog.map.w < 0.0);
+    if seen < 1.0 {
+        shown = mix(memory_light(lit, shade.w), shown, seen);
+    }
     // At the edge an unseen canopy or glint cannot sketch itself against
     // the background. Terrain and the translucent river meet the same dusk.
     let unlit = overcast(in.world_position.xyz, fog.map.xy, shade.x, fog_map, fog_sampler);

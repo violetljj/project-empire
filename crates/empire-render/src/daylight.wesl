@@ -71,8 +71,8 @@ fn sky_return(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, ao: f32) -> vec3<f32>
     let reflected = smoothstep(-0.67, 0.48, reflect(-v, n).y);
     let exposed = upper * mineral * ao * ao;
     // Keep the mineral colour and the seams under the reflection.
-    let tint = mix(vec3(0.49), vec3(1.0), smoothstep(vec3(0.0), vec3(0.10), base));
-    return sky * (0.009 + 0.021 * reflected) * exposed * tint;
+    let tint = base / (base + vec3(0.075));
+    return sky * (0.003 + 0.024 * reflected) * exposed * tint;
 }
 
 // Translucent sprouts on the shoulder of a bough. Crown normals point

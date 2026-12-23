@@ -145,7 +145,7 @@ pub(super) fn carry(
 const HEIGHT: f32 = 1.46;
 const GOLD: Vec3 = Vec3::new(0.86, 0.50, 0.12);
 const SILK: Vec3 = Vec3::new(0.95, 0.86, 0.62);
-const ASH: Vec3 = Vec3::new(0.23, 0.105, 0.034);
+const ASH: Vec3 = Vec3::new(0.121, 0.062, 0.029);
 
 /// Dye-independent heraldry, distributed over a small grid in cloth coordinates.
 /// Pale seats use dark stitching; cutting into the cloth instead of overlaying it
@@ -212,7 +212,14 @@ fn standard(pattern: Pattern) -> Mesh {
     for (j, pair) in turned.windows(2).enumerate() {
         for i in 0..6 {
             let [a, b] = [pair[0], pair[1]];
-            let tone = if j == 0 || j == 3 { ASH } else { GOLD };
+            // The ash stave has a darker foot and a rubbed grip; vary the
+            // six longitudinal facets, not the emblem or high-contrast dye.
+            let grain = [0.89, 1.05, 0.77, 0.94, 0.86, 1.08][i];
+            let tone = match j {
+                0 => ASH * (0.78 * grain),
+                3 => ASH * grain,
+                _ => GOLD * 0.68,
+            };
             face([pole(i, a), pole(i, b), pole(i + 1, b), pole(i + 1, a)], tone, [0.; 4]);
         }
     }

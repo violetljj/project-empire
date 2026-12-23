@@ -74,7 +74,9 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     out.world_position = vec4<f32>(p, 1.0);
     out.position = position_world_to_clip(p);
     out.world_normal = n;
-    out.uv = vertex.uv;
+    // Carry the rest-space warp down a moving fly. UV0 is only
+    // sampled on smoke, whose negative motion weight stays untouched.
+    out.uv = select(vertex.uv, vec2<f32>(w, vertex.position.y), w >= 0.0 && w <= 1.0);
     out.uv_b = vertex.uv_b;
     out.color = tint;
 @if(VERTEX_OUTPUT_INSTANCE_INDEX)
