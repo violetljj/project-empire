@@ -101,6 +101,23 @@ fn ford_finish(source: PbrInput, tangent: vec4<f32>, uv: vec2<f32>, footprint: f
     let face = smoothstep(-0.4, 0.9, n.y);
     let fine = 1.0 - smoothstep(0.017, 0.057, footprint);
     let wash = fleck(q * vec2<f32>(5.3, 8.1));
+    if id == 8 && corner.x > 2.0 {
+        // Hand-fired ridge caps: a smoked lip and pale mineral bloom
+        // across the crown, at two scales. Do not repeat the roofing laps.
+        let at = p.world_position.xyz;
+        let clay = vec2<f32>(at.x - at.z * 0.73, at.y + 0.39 * (at.x + at.z));
+        let kiln = fleck(clay * 4.2);
+        let pore = (fleck(clay * 53.0) - 0.5) * fine;
+        let salt = smoothstep(0.55, 0.92, kiln + 0.28 * pore);
+        let lip = smoothstep(0.64, 1.0, 4.0 - corner.x);
+        let earth = mix(vec3<f32>(0.57, 0.45, 0.46), vec3<f32>(0.74, 0.88, 1.01), salt);
+        let baked = base.rgb * earth * (0.78 + kiln * 0.34 + 0.48 * pore - 0.27 * lip);
+        p.material.base_color = vec4<f32>(baked,base.a);
+        p.N = normalize(n + 0.38 * (p.N - n) + t * (0.17 * pore - 0.26 * lip));
+        p.material.perceptual_roughness = 0.93;
+        p.material.reflectance *= 0.38;
+        return p;
+    }
     // Rounded arrises catch light only on the outward-facing side.
     // Reduce the roll on thin or foreshortened members before they shimmer.
     let roll = clamp(pixel * (1.57 + 0.86 * wash), vec2<f32>(0.013), vec2<f32>(0.60));

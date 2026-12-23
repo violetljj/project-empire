@@ -6,6 +6,7 @@
 //! marked triangles (their atlas tile is a flat light grey, divided back out), the grime everywhere else.
 //! Buildings with the older per-material models keep `lab::dress_instance`'s team-material swap.
 mod arris;
+mod chisel;
 mod cutout;
 mod eaves;
 mod timber;
@@ -113,9 +114,11 @@ fn dress(
         let Some(mut fresh) = meshes.get(&mesh.0).cloned() else {
             continue;
         };
-        if ford {
-            arris::mark(&mut fresh);
-        } else {
+        if ford && fresh.contains_attribute(Mesh::ATTRIBUTE_UV_1) {
+            // A second ready notification can refer to our dressed shell.
+            continue;
+        }
+        if !ford {
             let Some(colours) = vertex_colours(&fresh, team.map(|t| TEAM_COLOURS[t])) else {
                 warn!(target: "empire_client::render::building_atlas", "atlas building mesh without readable vertex colours");
                 continue;
@@ -124,6 +127,9 @@ fn dress(
         }
         if building {
             timber::settle(&mut fresh);
+        }
+        if ford {
+            chisel::fit(&mut fresh);
         }
         let handle = meshes.add(fresh);
         dressed.0.insert(key, handle.clone());
