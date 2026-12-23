@@ -6,6 +6,17 @@ import bevy_pbr::render::mesh_view_bindings::{lights, view};
 // Battlefield camera offset (40, 40, 40). Same distance for side reviews.
 const FOCUS: f32 = 69.282;
 
+// Broad openings between cloud banks. Project along the sun so a roof,
+// the tree beyond it and the street in between share one patch of light.
+// Anchored to the world, never the camera or the simulation clock.
+fn sunbreak(world: vec3<f32>) -> f32 {
+    let dir = lights.directional_lights[0].direction_to_light;
+    let p = world.xz - dir.xz * (world.y / max(dir.y, 0.25));
+    let bank = sin(dot(p, vec2(0.31, 0.17)) + 0.8 * sin(dot(p, vec2(-0.19, 0.36))));
+    let wisps = sin(dot(p, vec2(0.55, -0.37))) + 0.42 * sin(dot(p, vec2(0.74, 0.83)));
+    return smoothstep(-1.1, 0.81, bank + 0.48 * wisps);
+}
+
 fn airlight(rgb: vec3<f32>, world: vec3<f32>, focus: f32) -> vec3<f32> {
     let depth = dot(view.world_position - world, view.world_from_view[2].xyz);
     // A little more separation on the far side of the town. Avoid a
@@ -13,13 +24,66 @@ fn airlight(rgb: vec3<f32>, world: vec3<f32>, focus: f32) -> vec3<f32> {
     let air = 0.245 * smoothstep(0.5, 20.0, depth - focus);
     let sky = lights.ambient_color.rgb * vec3<f32>(0.159, 0.164, 0.177);
     let haze = lights.directional_lights[0].color.rgb * 0.007;
-    return mix(rgb, (sky + haze) * view.exposure, air);
+    // Do not give moonlit snow or dark occluded surfaces a second shadow.
+    let day = smoothstep(1800.0, 12000.0, lights.directional_lights[0].color.r);
+    let opening = sunbreak(world);
+    let direct = max(rgb - sky * view.exposure * 0.42, vec3(0.0));
+    let light = rgb + direct * day * mix(vec3(-0.31, -0.26, -0.18), vec3(0.047, 0.035, 0.022), opening);
+    return mix(light, (sky + haze) * view.exposure, air);
 }
 
-// The cool diffuse return and the warm reflected earth share the exposure
-// of the key. Keep the lower limit proportional to the surface reflectance;
-// pale quartz, bark and linen must not all go to the same gray in shade.
-fn skylight(rgb: vec3<f32>, base: vec3<f32>) -> vec3<f32> {
-    let fill = lights.ambient_color.rgb * 0.118 + lights.directional_lights[0].color.rgb * 0.0026;
-    return max(rgb, base * fill * view.exposure);
+// Diffuse interreflection: cool, open faces see sky; the undersides
+// of beams pick up warmer earth. Conserve crevice contrast under eaves
+// instead of clamping the dark end of every channel to a flat colour.
+fn skylight(rgb: vec3<f32>, base: vec3<f32>, n: vec3<f32>, ao: f32) -> vec3<f32> {
+    let sky = lights.ambient_color.rgb;
+    let earth = lights.directional_lights[0].color.rgb * vec3(0.042, 0.035, 0.023);
+    let hemisphere = mix(earth, sky, saturate(0.53 + 0.47 * n.y));
+    let bounce = base * (sky * 0.067 + hemisphere * 0.15) * view.exposure;
+    let return_light = bounce * (0.42 + 0.58 * ao);
+    return rgb + return_light * return_light / (rgb + return_light + vec3(0.001)) * 0.79;
+}
+
+// Tight contact under boots and sills. Use only live occlusion, never
+// the material AO (which would darken every pore in the scanned soil).
+fn ground_contact(visibility: f32) -> f32 {
+    return mix(0.59, 1.0, smoothstep(0.18, 0.91, visibility));
+}
+
+// The leaf atlas already contains two sides of a fold and fine pale veins.
+// Bend the lighting normal a little along that fold. The source texel,
+// not world noise, stays attached to the spray at every mip level.
+fn folded_leaf(normal: vec3<f32>, pigment: vec3<f32>) -> vec3<f32> {
+    let green = smoothstep(0.0, 0.035, pigment.g - pigment.r);
+    let turn = (smoothstep(0.043, 0.158, pigment.g) - 0.52) * green;
+    let n = normalize(normal);
+    let along = cross(n, vec3(0.41, 0.7, 0.59));
+    return normalize(n + turn * (0.63 * along + vec3(0.0, 0.27, 0.0)));
+}
+
+// Broad sky reflection from exposed courses of slate. The micro-normal
+// controls which facets see open sky. Keep timber, pointed seams and
+// downward-facing eaves dark, even on the same atlas.
+fn sky_return(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, ao: f32) -> vec3<f32> {
+    let sky = lights.ambient_color.rgb * view.exposure;
+    let upper = smoothstep(0.23, 0.85, n.y);
+    let mineral = 1.0 - smoothstep(0.002, 0.052, base.r - base.b);
+    let reflected = smoothstep(-0.67, 0.48, reflect(-v, n).y);
+    let exposed = upper * mineral * ao * ao;
+    // Keep the mineral colour and the seams under the reflection.
+    let tint = mix(vec3(0.49), vec3(1.0), smoothstep(vec3(0.0), vec3(0.10), base));
+    return sky * (0.009 + 0.021 * reflected) * exposed * tint;
+}
+
+// Translucent sprouts on the shoulder of a bough. Crown normals point
+// away from the trunk, not out of the two sides of an individual card.
+// Avoid a white Fresnel line around each cutout and preserve dark cores.
+fn leaf_light(rgb: vec3<f32>, base: vec3<f32>, n: vec3<f32>, ao: f32) -> vec3<f32> {
+    let sun = lights.directional_lights[0];
+    let shoulder = saturate(1.0 - abs(dot(n, sun.direction_to_light) - 0.08) * 1.45);
+    let open = smoothstep(0.4, 0.97, ao) * (0.52 + 0.48 * saturate(n.y));
+    let through = base * vec3(0.87, 1.0, 0.44) * sun.color.rgb * view.exposure;
+    let pigment = smoothstep(0.027, 0.155, base.g) - 0.42;
+    let volume = 1.0 + 0.34 * pigment * smoothstep(0.0, 0.035, base.g - base.r);
+    return (skylight(rgb, base, n, ao) + through * (0.003 + 0.031 * shoulder * shoulder) * open) * volume;
 }

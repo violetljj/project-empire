@@ -1,4 +1,4 @@
-import package::daylight::airlight;
+import package::daylight::{airlight, ground_contact};
 import package::veil::{DUSK, memory_light, overcast, veil};
 import bevy_pbr::{
     prepass::utils::{prepass_depth,prepass_normal},
@@ -61,8 +61,10 @@ fn fragment(@builtin(position) at: vec4<f32>) -> Lit {
     p.material.perceptual_roughness = colour.a;
     p.diffuse_occlusion = vec3(values.x);
     p.N = normalize(textureLoad(normals, xy, 0).xyz * 2.0 - 1.0);
+    var contact = 1.0;
 @if(SCREEN_SPACE_AMBIENT_OCCLUSION) {
     let ao = textureLoad(screen_space_ambient_occlusion_texture, xy, 0i).r;
+    contact = ground_contact(ao);
     // The cached scan knows the soil's pores but not who is standing
     // on it. Apply contact at relight time; never bake a passing shadow.
     p.diffuse_occlusion = min(p.diffuse_occlusion, vec3<f32>(ao));
@@ -72,7 +74,7 @@ fn fragment(@builtin(position) at: vec4<f32>) -> Lit {
 }
     p.material.metallic = 0.0;
     let direct = apply_pbr_lighting(p);
-    let shown = mix(memory_light(direct.rgb, shade.w), airlight(direct.rgb, world, terrain.landscape.w), shade.y);
+    let shown = mix(memory_light(direct.rgb, shade.w), airlight(direct.rgb * contact, world, terrain.landscape.w), shade.y);
     let rgb = mix(DUSK, mix(dusk, shown, shade.x), shade.z);
     return Lit(depth, main_pass_post_lighting_processing(p, vec4(rgb, direct.a)));
 }

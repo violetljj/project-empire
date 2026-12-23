@@ -25,11 +25,10 @@ pub struct TiltShift {
 }
 
 impl Default for TiltShift {
-    /// Restrained (judged on the live battlefield): the middle 60% of the screen stays sharp and the
-    /// edges soften to at most 4 px, so units near the top and bottom of the frame stay readable
-    /// (ART_DIRECTION §8) while the frame still reads as a miniature.
+    /// A narrow falloff, not a second blurred strip of terrain. Keep
+    /// troops, branches and slate courses legible near the frame edges.
     fn default() -> Self {
-        Self { center: 0.50, band: 0.30, falloff: 0.28, max_radius: 4.0 }
+        Self { center: 0.50, band: 0.35, falloff: 0.24, max_radius: 2.2 }
     }
 }
 

@@ -1,4 +1,4 @@
-import package::daylight::{FOCUS, airlight, skylight};
+import package::daylight::{FOCUS, airlight, leaf_light};
 import package::veil::{DUSK, memory_light, overcast, veil};
 import bevy_pbr::render::{
     pbr_types::pbr_input_new, pbr_bindings, mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
@@ -60,7 +60,7 @@ fn fragment(@builtin(position) at: vec4<f32>) -> Lit {
     p.specular_occlusion = saturate(pow(nv + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao);
 }
     let direct = apply_pbr_lighting(p);
-    let lit = skylight(direct.rgb, colour.rgb);
+    let lit = leaf_light(direct.rgb, colour.rgb, p.N, p.diffuse_occlusion.r);
     let shown = mix(memory_light(lit, shade.w), airlight(lit, world, FOCUS), shade.y);
     let rgb = mix(DUSK, mix(unlit, shown, shade.x), shade.z);
     return Lit(depth, main_pass_post_lighting_processing(p, vec4(rgb, direct.a)));

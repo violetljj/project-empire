@@ -1,4 +1,6 @@
-import package::daylight::airlight;
+import package::daylight::{airlight, ground_contact};
+@if(!EMPIRE_TERRAIN_BAKE && SCREEN_SPACE_AMBIENT_OCCLUSION)
+import bevy_pbr::render::mesh_view_bindings::screen_space_ambient_occlusion_texture;
 // Terrain v0 (ART_DIRECTION §5, §6, §11): four scanned CC0 layers blended in world space.
 // On the battlefield the weights come from the map's surface types (a per-tile splat) and the slope;
 // review scenes use procedural masks (meadow, worn earth, forest floor, a winding road). Height-blending makes transitions
@@ -557,6 +559,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
     pbr_input.material.perceptual_roughness = mix(clamp(rough, 0.91, 1.0), 0.65, damp * (1.0 - frost));
     pbr_input.material.metallic = 0.0;
 @if(!EMPIRE_TERRAIN_BAKE && SCREEN_SPACE_AMBIENT_OCCLUSION)
+    let contact = ground_contact(textureLoad(screen_space_ambient_occlusion_texture,
+        vec2<i32>(in.position.xy - view.viewport.xy), 0i).r);
+@else
+    let contact = 1.0;
+@if(!EMPIRE_TERRAIN_BAKE && SCREEN_SPACE_AMBIENT_OCCLUSION)
     pbr_input.diffuse_occlusion = min(pbr_input.diffuse_occlusion, vec3<f32>(ao));
 @else
     pbr_input.diffuse_occlusion = vec3<f32>(ao);
@@ -583,7 +590,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
         let remembered = memory_light(lit, shade.w);
         // Signed distance beyond focus, not radial distance: the orthographic foreground
         // stays clear. Only visible ground picks up the cool skylight; memory is unchanged.
-        let shown = mix(remembered, airlight(lit, in.world_position.xyz, terrain.landscape.w), seen);
+        let shown = mix(remembered, airlight(lit * contact, in.world_position.xyz, terrain.landscape.w), seen);
         let shaded = mix(overcast(in.world_position.xyz, terrain.map.xy, shade.x, fog_map, fog_sampler), shown, known);
         out.color = vec4<f32>(mix(DUSK, shaded, shade.z), out.color.a);
     }

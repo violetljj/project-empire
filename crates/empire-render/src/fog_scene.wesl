@@ -2,7 +2,7 @@
 import package::finish::{weathered, ford_finish};
 @if(VERTEX_TANGENTS && VERTEX_OUTPUT_INSTANCE_INDEX && !EMPIRE_LEAVES)
 import bevy_pbr::render::mesh_functions::get_world_from_local;
-import package::daylight::{FOCUS, airlight, skylight};
+import package::daylight::{FOCUS, airlight, skylight, leaf_light, folded_leaf, sky_return};
 // Fog of war on scenery (ART_DIRECTION §9): buildings, trees, rocks and props shade exactly like the ground
 // under them (terrain.wesl): in view as lit; explored but out of view dimmed, desaturated and a little
 // cool; never explored is covered in mist.
@@ -65,6 +65,8 @@ fn leaf_input(in: VertexOutput, is_front: bool) -> PbrInput {
     let texel = textureSampleBias(pbr_bindings::base_color_texture, pbr_bindings::base_color_sampler, uv, view.mip_bias);
     let colour = alpha_discard(m.flags, m.alpha_cutoff, in.color * m.base_color * texel);
     var p = pbr_input_from_vertex_output(in, is_front, false);
+    p.N = folded_leaf(p.N, texel.rgb);
+    p.world_normal = p.N;
     p.material = m;
     p.material.base_color = colour;
     if (m.flags & STANDARD_MATERIAL_FLAGS_EMISSIVE_TEXTURE_BIT) != 0u {
@@ -318,7 +320,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
     let albedo = pbr_input.material.base_color.rgb;
-    var fill = skylight(out.color.rgb, albedo);
+    let openness = pbr_input.diffuse_occlusion.r;
+@if(EMPIRE_LEAVES)
+    var fill = leaf_light(out.color.rgb, albedo, pbr_input.N, openness);
+@else
+    var fill = skylight(out.color.rgb, albedo, pbr_input.N, openness);
+@if(!EMPIRE_LEAVES)
+    if (fog.map.z == -0.125 || fog.map.z == -0.25) && fog.cut.w == 0.0 {
+        fill += sky_return(albedo, pbr_input.N, pbr_input.V, openness);
+    }
 @if(!EMPIRE_LEAVES)
     if fog.map.z == 0.25 && fog.cut.w == 0.0 {
         // A field colour is thin linen: light comes through from the

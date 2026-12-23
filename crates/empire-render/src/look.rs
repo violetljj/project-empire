@@ -65,19 +65,19 @@ fn look(preset: Preset) -> Look {
             sun_colour: Color::srgb(1.0, 0.815, 0.638),
             sun_lux: 28_700.0,
             ambient: Color::srgb(0.722, 0.773, 0.923),
-            ambient_brightness: 2790.0,
+            ambient_brightness: 3080.0,
             ground: Color::srgb(0.30, 0.36, 0.18),
             ground_roughness: 0.95,
             ev100: 10.4,
             mist_density: 0.0063,
             mist_colour: Color::srgb(1.0, 0.86, 0.68),
-            bloom: 0.047,
+            bloom: 0.035,
             vignette: 0.175,
             grading: ColorGrading {
                 global: ColorGradingGlobal { post_saturation: 1.015, ..default() },
                 shadows: ColorGradingSection { saturation: 0.94, ..default() },
-                midtones: ColorGradingSection { contrast: 1.123, ..default() },
-                highlights: ColorGradingSection { gain: 1.04, saturation: 0.94, ..default() },
+                midtones: ColorGradingSection { contrast: 1.093, ..default() },
+                highlights: ColorGradingSection { gain: 0.985, saturation: 0.955, ..default() },
             },
             practicals: false,
         },
@@ -146,6 +146,7 @@ fn look(preset: Preset) -> Look {
 mod casters;
 mod climate;
 mod mist;
+mod receivers;
 
 pub struct LookPlugin;
 
@@ -153,6 +154,7 @@ impl Plugin for LookPlugin {
     fn build(&self, app: &mut App) {
         if super::scene() == super::Scene::Battlefield {
             mist::install(app);
+            receivers::install(app);
             app.add_systems(Update, (
                 climate::relight.run_if(resource_exists_and_changed::<empire_client_core::BattlefieldMap>),
                 climate::comfort.run_if(climate::comfort_changed),
@@ -271,6 +273,10 @@ fn stage(
             illuminance: l.sun_lux,
             shadow_maps_enabled: true,
             contact_shadows_enabled: false,
+            // A boot or sill should meet its own shadow. Retain normal bias
+            // for sloping roofs and for the cutout sprays at grazing angles.
+            shadow_normal_bias: 1.38,
+            shadow_depth_bias: 0.012,
             ..default()
         },
         VolumetricLight,
