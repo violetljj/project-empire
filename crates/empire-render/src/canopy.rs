@@ -16,6 +16,7 @@ use bevy::world_serialization::WorldAssetRoot;
 use empire_client_core::BattlefieldMap;
 
 pub(crate) mod soil;
+mod sprays;
 
 /// A/B reference: keep the imported tangent data and the full scenery shader.
 pub(crate) fn generic_foliage() -> bool {
@@ -64,6 +65,8 @@ impl Crown {
     }
 
     pub(crate) fn finish(&self, mesh: &mut Mesh, material: &mut StandardMaterial) {
+        let simple = material.normal_map_texture.is_none() && material.depth_map.is_none() && !generic_foliage();
+        let sprays = sprays::shape(self, mesh, simple);
         let Some(VertexAttributeValues::Float32x3(points)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
             warn!(target: "empire_client::render::canopy", "cannot shade crown: expected float3 positions");
             return;
@@ -105,11 +108,14 @@ impl Crown {
             normals.push(normal.normalize().to_array());
             colours.push((pigment * light).extend(1.0).to_array());
         }
+        if let Some(profile) = sprays {
+            profile.light(points, &mut normals, &mut colours);
+        }
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
         // The leaf normals come from the crown, not tangent space. Keep the glTF
         // tangent frame if a future species actually uses a normal or height map.
-        if material.normal_map_texture.is_none() && material.depth_map.is_none() && !generic_foliage() {
+        if simple {
             mesh.remove_attribute(Mesh::ATTRIBUTE_TANGENT);
             if mesh.contains_attribute(Mesh::ATTRIBUTE_UV_0)
                 && !mesh.contains_attribute(Mesh::ATTRIBUTE_UV_1)
