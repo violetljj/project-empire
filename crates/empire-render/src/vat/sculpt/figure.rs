@@ -59,8 +59,20 @@ pub(super) fn shape(rig: &Rig<'_>, out: &mut [Vec3], panels: &[usize], crowns: &
     }
     let mantle = cuts.values().any(Cut::mantle);
     let plated = cuts.values().any(Cut::cap);
+    // A fully extended hand reaches lower than a fist or a closed
+    // shield grip. Do not tighten the pre-bent fingers round a weapon.
+    let mut open = [false; 2];
+    for (i, p) in rig.positions.iter().enumerate() {
+        if p[1] < 0.300 && matches!(rig.bone(i), "Fingers.L" | "Fingers.R") {
+            open[usize::from(p[0] > 0.)] = true;
+        }
+    }
     for (i, (&id, dst)) in panels.iter().zip(out.iter_mut()).enumerate() {
         let cut = &cuts[&id];
+        if open[usize::from(dst.x > 0.)] && matches!(rig.bone(i), "Fingers.L" | "Fingers.R") {
+            *dst += relaxed_digits(*dst * 1000.) * 0.001;
+            continue;
+        }
         // The leather shield straps are separate narrow Fore.L pieces.
         let grip = cut.lo.x > 121. && cut.hi.z > 42. && cut.hi.y < 500.;
         // Keep rigid quiver slats and standard poles straight behind
@@ -206,6 +218,25 @@ fn swell(v: f32, at: f32, radius: f32) -> f32 {
     1. - ramp(0., radius, (v - at).abs())
 }
 
+// Each atlas hand has four parallel pads on one flex track. Bring
+// the long hooked tips back towards the knuckles and let the little
+// finger curl first. Leave the thumb, palm seam and authored pivot alone.
+fn relaxed_digits(p: Vec3) -> Vec3 {
+    let left = p.x > 0.;
+    let t = ramp(341., 296., p.y);
+    let across = p.z - if left { 15.5 } else { 10.5 };
+    let outer = ramp(4., 22., -across);
+    let scallop = (across * std::f32::consts::TAU / 10.6).cos();
+    let knuckle = swell(p.y, 325., 9.);
+    let tuck = t * t * (1.5 + outer * 3.0);
+    let pad = 1.2 * knuckle + scallop * (0.75 * t + 0.65 * knuckle);
+    Vec3::new(
+        p.x.signum() * (pad - tuck),
+        t * (5.6 + 2.5 * outer - 0.65 * scallop),
+        t * (0.085 * across - 0.57 * (across * std::f32::consts::TAU / 10.6).sin()),
+    )
+}
+
 fn leg(p: Vec3) -> Vec3 {
     let Vec3 { x, y, z } = p;
     if !(14.0..310.).contains(&y) {
@@ -304,6 +335,14 @@ fn garment(p: Vec3) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hand_edits_fade_out_at_the_knuckles_and_curl_more_on_the_outside() {
+        assert_eq!(relaxed_digits(Vec3::new(190., 342., 6.)), Vec3::ZERO);
+        let middle = relaxed_digits(Vec3::new(182., 296., 15.5));
+        let little = relaxed_digits(Vec3::new(188., 304., -6.));
+        assert!(little.y > middle.y && little.x < middle.x && middle.y > 0.);
+    }
 
     #[test]
     fn anatomical_stations_leave_ground_and_belt_anchors_in_place() {

@@ -9,8 +9,10 @@ use bevy::{
 };
 use std::collections::BTreeMap;
 
+mod hands;
 mod horse;
 mod people;
+mod portrait;
 mod satchel;
 mod shapes;
 
@@ -192,7 +194,17 @@ pub(super) fn fit(gltf: &Gltf, skin: &GltfSkin, source: &Mesh, offset: u32, mesh
             continue;
         };
         let name: &str = name;
-        if !matches!(name, "Head" | "HorseHead" | "HorseNeck" | "Chest") {
+        if !matches!(
+            name,
+            "Head"
+                | "HorseHead"
+                | "HorseNeck"
+                | "Chest"
+                | "Palm.L"
+                | "Palm.R"
+                | "Fore.L"
+                | "Fore.R"
+        ) {
             continue;
         }
         let bone = match bones.get_mut(name) {

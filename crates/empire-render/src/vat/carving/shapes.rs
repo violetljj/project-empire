@@ -7,7 +7,7 @@ fn circle(i: usize, n: usize) -> (f32, f32) {
 }
 
 impl Carver {
-    fn strip(&mut self, base: u32, n: u32) {
+    pub(super) fn strip(&mut self, base: u32, n: u32) {
         for i in 0..n {
             let a = base + i;
             let b = base + (i + 1) % n;

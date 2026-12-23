@@ -22,7 +22,7 @@ pub(super) fn carve(
     }
     let head = c.points(HEAD);
     let high = head.iter().map(|p| p.y).fold(0., f32::max);
-    if high > 0.80 {
+    if slots.contains(&Some("HorseHead")) || slots.contains(&Some("CamelHead")) {
         helm(c);
         return;
     }
@@ -56,77 +56,17 @@ pub(super) fn carve(
     }
     let wide = head.iter().any(|p| p.x.abs() > 0.08);
     let brim = head.iter().any(|p| p.x.abs() > 0.056);
-    let scale = if nose.z < 0.045 { 0.90 } else { 1. };
-    let hair = if wide { [98, 65, 42] } else { [76, 49, 35] };
-    // Eyebrow ledges sit behind the nasal bridge. The baked eye remains
-    // visible below; avoid sticking a white sphere on a distant face.
-    for side in [-1.0_f32, 1.] {
-        let at = |x, y, z| nose + mm(x * side, y, z) * scale;
-        c.taper(
-            HEAD,
-            at(4., 15., -10.),
-            at(16., 17.5, -14.),
-            0.0022,
-            0.0024,
-            hair,
-            5,
-        );
-        c.taper(
-            HEAD,
-            at(15., 17.5, -14.),
-            at(24., 15., -21.),
-            0.003,
-            0.0017,
-            hair,
-            5,
-        );
-        if wide {
-            continue;
-        }
-        // Split the moustache at the philtrum; tapered ends meet the
-        // beard, leaving a lip and the shadow under the lower lip.
-        c.ellipsoid(
-            HEAD,
-            at(6., -10., -5.),
-            mm(9., 3.6, 4.2) * scale,
-            Quat::from_rotation_y(0.44 * side) * Quat::from_rotation_z(-0.25 * side),
-            hair,
-            7,
-            4,
-        );
-        c.taper(
-            HEAD,
-            at(11., -11., -9.),
-            at(16., -18., -14.),
-            0.0045,
-            0.002,
-            hair,
-            5,
-        );
-        if !brim {
-            c.taper(
-                HEAD,
-                at(26., -5., -29.),
-                at(14., -28., -14.),
-                0.0058,
-                0.009,
-                hair,
-                6,
-            );
-        }
+    let scale = (nose.z / 0.0516).clamp(0.84, 1.04);
+    // The extra brow and mouth must not show on a solid mask or visor.
+    let covered = head.iter().any(|p| {
+        let d = (*p - nose) / scale;
+        d.x.abs() < 0.022 && (-0.018..0.011).contains(&d.y) && d.z > 0.001
+    });
+    if !covered {
+        super::portrait::features(c, nose, scale, brim, wide);
     }
-    if !wide && !brim {
-        c.ellipsoid(
-            HEAD,
-            nose + mm(0., -25., -14.) * scale,
-            mm(19., 13., 11.) * scale,
-            Quat::from_rotation_x(0.12),
-            hair,
-            9,
-            5,
-        );
-    }
-    if !brim && high > nose.y + 0.058 {
+    super::hands::dress(c, points, joints, weights, slots, nose.y > 0.66);
+    if !brim && (0.058..0.100).contains(&(high - nose.y)) {
         hood(c, nose, high);
     }
     if !wide {
@@ -164,7 +104,7 @@ fn hood(c: &mut Carver, nose: Vec3, high: f32) {
             mm(4.5, 4.5, 4.5),
             Quat::IDENTITY,
             BRASS,
-            6,
+            5,
             3,
         );
     }
