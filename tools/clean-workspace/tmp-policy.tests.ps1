@@ -2,6 +2,8 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'filesystem.ps1')
 . (Join-Path $PSScriptRoot 'tmp-policy.ps1')
+. (Join-Path $PSScriptRoot 'probe-copies.ps1')
+. (Join-Path $PSScriptRoot 'stale.ps1')
 
 $repo = Get-AbsolutePath (Join-Path $PSScriptRoot '../..')
 $base = Join-Path $repo 'tmp'
@@ -40,13 +42,24 @@ try {
     $streamed = New-ProbeFixture 9
     $shared = New-ProbeFixture 10
     $failed = New-ProbeFixture 11
+    $stage = New-ProbeFixture 12
+    $client = Join-Path $stage 'empire-client.exe'
+    $dll = Join-Path $stage 'bevy_dylib.dll'
+    Write-TmpFixture $client
+    Write-TmpFixture $dll
     $metrics = 'webview/EBWebView/BrowserMetrics/BrowserMetrics-ACDF-0073.pma'
     Write-TmpFixture (Join-Path $closed $metrics)
     Write-TmpFixture (Join-Path $failed $metrics)
     Write-TmpFixture (Join-Path $failed 'run.failed')
+    $download = 'webview/EBWebView/SmartScreen/RemoteData'
+    Write-TmpFixture (Join-Path $closed "$download/topTraffic_123")
+    Write-TmpFixture (Join-Path $closed 'webview/EBWebView/component_crx_cache/metadata.json')
+    Write-TmpFixture (Join-Path $closed 'webview/EBWebView/Subresource Filter/Indexed Rules/38/2026.12.11.3/Ruleset Data')
+    Write-TmpFixture (Join-Path $unknown "$download/topTraffic_123")
     Set-Content -LiteralPath (Join-Path $streamed "$cache/data_1") -Stream note -Value 'not a cache'
     $null = New-Item -ItemType HardLink -Path (Join-Path $shared "$cache/data_2") -Target (Join-Path $shared "$cache/data_1")
     $proof = @(
+        (Join-Path $unknown "$download/notes.txt"),
         (Join-Path $workspace 'tmp/worktree-salvage/changes.patch'),
         (Join-Path $workspace 'tmp/unknown/asset.blend'),
         (Join-Path $closed 'capture.png'),
@@ -66,13 +79,43 @@ try {
     Assert-Tmp $rejected 'A nested junction escaped the ancestor walk.'
     Assert-Tmp ($null -eq (Get-PlainItem $workspace (Join-Path $workspace 'absent/parent/file'))) 'Missing parent not recognized.'
     $old = [datetime]::UtcNow.AddHours(-72)
+    $qa = Join-Path $workspace ('tools/qa-desktop/out/' + ('f' * 32))
+    $duplicate = Join-Path $closed 'town-1280.png'
+    $changed = Join-Path $closed 'town-1920.png'
+    $final = Join-Path $qa 'town-1280x720.png'
+    Write-TmpFixture $duplicate
+    Write-TmpFixture $final
+    Write-TmpFixture $changed
+    Write-TmpFixture (Join-Path $qa 'town-1920x1080.png') 'changed'
+    $runId = [IO.Path]::GetFileName($closed)
+    $session = @{scene='town'; probe=@(
+        @{command='launch';ok=$true;run=$runId},
+        @{command='shot';ok=$true;run=$runId;path=$duplicate},
+        @{command='shot';ok=$true;run=$runId;path=$changed}
+    );checks=@(
+        @{size=@(1280,720);screenshot='town-1280x720.png';passed=$true},
+        @{size=@(1920,1080);screenshot='town-1920x1080.png';passed=$true}
+    )}
+    $report = @{schemaVersion=2;artifactsDirectory=('f'*32);passed=$true;finishedAt='done';sessions=@($session)}
+    Write-TmpFixture (Join-Path $qa 'report.json') (Get-CompactJson $report)
     foreach ($item in Get-ChildItem -LiteralPath $workspace -Recurse -Force) {
         if (-not $item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { $item.LastWriteTimeUtc = $old }
     }
     [IO.File]::SetLastWriteTimeUtc((Join-Path $recent "$cache/data_1"), [datetime]::UtcNow)
+    foreach ($p in $client,$dll) { [IO.File]::SetCreationTimeUtc($p,$old) }
+    $receipt = Join-Path $stage 'run.json'
+    $rec = ConvertFrom-Json -AsHashtable -InputObject ([IO.File]::ReadAllText($receipt))
+    $rec.staged = @{}
+    foreach ($p in $client,$dll) {
+        $entry = Get-Item -LiteralPath $p
+        $rec.staged[$entry.Name] = @{created=$entry.CreationTimeUtc.Ticks;modified=$entry.LastWriteTimeUtc.Ticks;bytes=$entry.Length}
+    }
+    $rec.staged['bevy_dylib.dll'].bytes++
+    Write-TmpFixture $receipt (Get-CompactJson $rec)
+    [IO.File]::SetLastWriteTimeUtc($receipt,$old)
     $held = [IO.File]::Open((Join-Path $locked "$cache/index"), 'Open', 'Read', 'None')
     $plan = Invoke-TmpPolicy $workspace -Preview
-    Assert-Tmp ($plan.groups -eq 3 -and $plan.files -eq 3 -and (Test-Path -LiteralPath (Join-Path $closed $cache))) 'Preview selected unexpected caches.'
+    Assert-Tmp ($plan.groups -eq 6 -and $plan.files -eq 6 -and (Test-Path -LiteralPath (Join-Path $closed $cache))) 'Preview selected unexpected caches.'
     $done = Invoke-TmpPolicy $workspace
     Assert-Tmp ($done.groups -eq $plan.groups -and $done.bytes -eq $plan.bytes) 'Apply differs from preview.'
     Assert-Tmp (-not (Test-Path -LiteralPath (Join-Path $closed $cache))) 'Cache still exists.'
@@ -87,6 +130,32 @@ try {
     $held.Dispose(); $held = $null
     Assert-Tmp ((Invoke-TmpPolicy $workspace).groups -eq 1) 'Released cache did not become eligible.'
     Assert-Tmp ((Invoke-TmpPolicy $workspace).groups -eq 0) 'Repeat cleanup did not settle.'
+    Assert-Tmp ((Invoke-ProbeCopies $workspace -Preview).files -eq 1 -and (Test-Path -LiteralPath $duplicate)) 'Incorrect copy preview.'
+    Assert-Tmp ((Invoke-ProbeCopies $workspace).files -eq 1 -and !(Test-Path -LiteralPath $duplicate)) 'Failed to remove verified copy.'
+    Assert-Tmp ((Test-Path -LiteralPath $changed) -and (Test-Path -LiteralPath $final) -and
+        (Invoke-ProbeCopies $workspace).files -eq 0) 'Changed screenshot or final affected.'
+    Assert-Tmp ((Invoke-OrphanStages $workspace -Preview).files -eq 1 -and (Test-Path -LiteralPath $client)) 'Stage preview incorrect.'
+    Assert-Tmp ((Invoke-OrphanStages $workspace).files -eq 1 -and !(Test-Path -LiteralPath $client) -and
+        (Test-Path -LiteralPath $dll)) 'Stage receipt ignored.'
+    $task = Join-Path $workspace 'tmp/delivery'
+    $image = Join-Path $task 'final.html'
+    $raw = Join-Path $task '_scratch/frame.png'
+    Write-TmpFixture $image
+    Write-TmpFixture $raw
+    $seal = @{id='_scratch'; kind='empire-disposable-scratch'; version=1; ownerPid=8888888
+        final='final.html'; finalSha256=(Get-FileHash -LiteralPath $image).Hash
+        files=@{'frame.png'=(Get-FileHash -LiteralPath $raw).Hash}}
+    Write-TmpFixture (Join-Path $task '_scratch/.completed.json') (Get-CompactJson $seal)
+    Assert-Tmp ((Invoke-FinishedScratch $workspace -Preview -TmpOnly).groups -eq 0) 'Recent task selected.'
+    foreach ($entry in Get-ChildItem -LiteralPath $task -Recurse -Force) { $entry.LastWriteTimeUtc = $old }
+    Write-TmpFixture $image 'changed'
+    [IO.File]::SetLastWriteTimeUtc($image,$old)
+    Assert-Tmp ((Invoke-FinishedScratch $workspace -TmpOnly).groups -eq 0) 'Changed final ignored.'
+    Write-TmpFixture $image
+    [IO.File]::SetLastWriteTimeUtc($image,$old)
+    Assert-Tmp ((Invoke-FinishedScratch $workspace -Preview -TmpOnly).groups -eq 1 -and (Test-Path -LiteralPath $raw)) 'Scratch preview incorrect.'
+    Assert-Tmp ((Invoke-FinishedScratch $workspace -TmpOnly).groups -eq 1 -and !(Test-Path -LiteralPath $raw) -and
+        (Test-Path -LiteralPath $image)) 'Wrong delivery removed.'
     Write-Host 'PASS closed probe caches, age, live processes, locks, links, evidence retention and idempotence.'
 } finally {
     if ($held) { $held.Dispose() }
