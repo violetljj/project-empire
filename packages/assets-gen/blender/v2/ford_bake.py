@@ -19,6 +19,7 @@ sys.path.insert(0, str(HERE))
 sys.dont_write_bytecode = True
 from artisan_civic import Kit
 from ford_botany import apply as apply_botany
+import ford_guild
 from aegis_keel import streams
 from aegis_keel_dyes import atlas, INDEX
 
@@ -62,6 +63,8 @@ def stain(v,k):
     colors[roof]*=(1.+bloom[:,None]*[.128,.089,.051]-base[:,None]*.28)[roof]
     for first,tint in getattr(k,'harvest',()):
         colors[first:first+4]*=tint
+    if isinstance(k,ford_guild.House):
+        ford_guild.finish(k,v,ids,colors)
     return np.clip(colors,.11,1.)
 
 
@@ -145,8 +148,12 @@ def glb(name,v,f,k):
 
 
 def emit(family,name,fn,*args):
-    kit=Kit()
+    trade=name.removeprefix('lot-') if name.startswith('lot-') else None
+    kit=ford_guild.House(trade) if trade in ford_guild.TRADES else Kit()
     fn(kit,*args)
+    if isinstance(kit,ford_guild.House):
+        palette=ford_guild.TRADES[trade][0]
+        kit.mats[:]=[palette.get(m,m) for m in kit.mats]
     pos=np.array(kit.verts,dtype=float)
     lo,hi=pos.min(0),pos.max(0)
     cx,cy=(lo[:2]+hi[:2])*.5
@@ -154,9 +161,11 @@ def emit(family,name,fn,*args):
     assert hi[0]-lo[0] <= w+.01 and hi[1]-lo[1]<=d+.01, (name,lo,hi)
     # Each GLB grounded and centred. Keep the original attachment point separately.
     v,f=streams(kit,None,6)
+    apply_botany(kit,v)
+    if isinstance(kit,ford_guild.House):
+        f=kit.exterior(v,f)
     if len(f)>budget:
         print(f'[art-review] {name}: {len(f)} triangles vs {budget} reference')
-    apply_botany(kit,v)
     color=glb(name,v,f,kit)
     catalogue[name]=dict(id=name,url=f'/assets/models/{name}.glb',logicalKey=family,
         archStyle='west_europe',category='building_landmark' if family in ('deck','warehouse','court','council') else 'building_standard',

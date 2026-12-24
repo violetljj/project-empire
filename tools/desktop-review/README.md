@@ -23,6 +23,12 @@ node tools/job-lock/cli.mjs run --name field-audio --resource gpu -- python -B -
 
 ### 美术改动的帧时对照
 
+住宅用 `ward`：种子 1221，圣盾 28 块住宅、市场、城镇中心与磨坊，焦点 (20,20)。这是按真实地址和住区等级选模的固定布景，不是 AI 自建城市。将下例分别以 `--zoom 14` 和 `--zoom 6` 运行，替换每轮输出路径；计时后才取图。切换版本可给测试进程设置 `BEVY_ASSET_ROOT`（指向包含 `assets/` 的目录），不要在共享运行目录反复换件。
+
+```powershell
+node tools/job-lock/cli.mjs run --name ward-a1 --exclusive -- python -B -X utf8 tools/desktop-review/field_trial.py ward --quality high --size 1920x1080 --backend vulkan --zoom 14 --motion still --mute --no-hud --out tmp/ward/A1
+```
+
 每个场景单独比较。固定机器、镜头、地图、种子、输入、分辨率、画质和非试验变量，记录构建与资产版本。按 A1 → B1 → B2 → A2 的顺序分别运行上面的 `field_trial.py`，每次换到对应版本和新目录。正式计时在 job-lock 的 `run` 中加 `--exclusive`，不录屏、不加 `--passes`。近景另测 `--zoom 6`（仅设置审片初始视高，查看实际截图与每格像素）；不写玩家设置。
 
 ```powershell

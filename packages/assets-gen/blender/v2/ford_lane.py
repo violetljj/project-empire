@@ -110,7 +110,8 @@ def board(k):
 
 
 def crofter(k,wool):
-    croft(k)
+    from ford_guild import croft_details
+    croft(k,'reed' if wool else 'clay')
     if wool:
         k.mats[:]=[{'plaster':'lime','cut':'oxblood'}.get(m,m) for m in k.mats]
         pots(k,.484,-.816,.428,.44,7)
@@ -118,11 +119,11 @@ def crofter(k,wool):
             u=-.902+i*.291
             k.beam((u,.202,1.679),(u+.067,-.894,1.066),.032,.046,'oak')
     else:
-        k.mats[:]=[{'plaster':'honey','reed':'umber_tile'}.get(m,m) for m in k.mats]
-        k.box((.46,-.894,.91),(.732,.403,.054),'cut')
-        pots(k,.53,-.941,.42,.515,6)
+        k.mats[:]=['honey' if m=='plaster' else m for m in k.mats]
+        k.box((.46,-.894,.369),(.732,.403,.054),'cut')
         for j in range(3):
             card(k,(.93,-.91,j*.23),.474,.442,.126,4 if j<2 else 7)
+    croft_details(k,wool)
 
 
 def cartway(k):

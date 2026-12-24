@@ -68,7 +68,7 @@ def approach(k, which):
             k.beam(point(end-1,s*half),point(end-1,s*half,1.339),.118,.118,'chalk')
 
 
-def croft(k):
+def croft(k,cover='reed'):
     k.box((0,0,.54),(1.873,1.37,1.08),'plaster')
     k.box((0,0,.122),(1.97,1.472,.244),'stone')
     for x in (-.93,.08,.94):
@@ -85,7 +85,7 @@ def croft(k):
     for i in range(3):
         k.box((.39+.107*i,-.773,.641),(.03,.038,.348),'oak')
     k.box((0,-.723,.991),(1.998,.097,.083),'oak')
-    roof(k,0,0,1.736,1.201,.972,.717,'reed',sections=4,courses=4)
+    roof(k,0,0,1.736,1.201,.972,.717,cover,sections=4,courses=4)
     k.box((.639,.289,1.571),(.245,.281,1.029),'stone')
     k.box((.639,.289,2.059),(.293,.316,.097),'clay')
     k.box((.639,.289,2.111),(.182,.176,.016),'shade')

@@ -29,6 +29,7 @@ def fixture(case):
         "army": ["aegis_kingdom", "aurelian_empire", "xuanyao_dynasty", "steppe_khanate"],
         "siege": ["aegis_kingdom", "aurelian_empire", "steppe_khanate"],
         "throng": ["aegis_kingdom", "frostwolf_jarldom"],
+        "ward": ["aegis_kingdom", "frostwolf_jarldom"],
     }[case]
     players = [dict(playerId=i, name=f"席位 {i+1}", civId=civ, team=(i % 2 if case == "army" else i)+1,
                     colorIndex=i, isAI=False) for i,civ in enumerate(nations)]
@@ -40,7 +41,22 @@ def fixture(case):
         yaw = (180 if owner%2 else 0) if facing is None else facing
         field["placements"].append(dict(defId=kind, ownerId=owner, tileX=x, tileY=y, facingMilliDeg=yaw*1000))
 
-    if case == "siege":
+    if case == "ward":
+        # Real buildable lots on both sides of a market lane. No extra scenery
+        # in the asset root; the client chooses tier, neighbours and frontage.
+        put(0, "castle", 4, 34)
+        put(1, "castle", 34, 4)
+        put(0, "town_center", 14, 14, 90)
+        put(0, "market", 20, 14, 90)
+        put(0, "mill", 25, 14, 90)
+        for x in (11, 14, 17, 20, 23, 26, 29):
+            for z in (18, 22, 25, 28):
+                put(0, "house", x, z, 90 if z in (18, 25) else 0)
+        for x, z in ((14, 20), (20, 20), (24, 20), (18, 16)):
+            put(0, "villager", x, z, 90)
+        for x, z in ((11, 14), (16, 20), (26, 20), (29, 14), (22, 24), (12, 24)):
+            put(-1, "oak_tree", x, z)
+    elif case == "siege":
         for owner,kind,x,y,crew in [(1,"house",13,16,1),(1,"stone_wall",20,18,2),(2,"house",25,17,3)]:
             put(owner,kind,x,y,90)
             for i in range(crew):
@@ -236,6 +252,8 @@ def run(o):
         if o.case=="siege":
             env.append("EMPIRE_SPEED=2")
     env.append(f"EMPIRE_LAB_ZOOM={o.zoom:g}")
+    if o.case == "ward":
+        env.append("EMPIRE_LAB_FOCUS=20,20")
     if o.passes:
         env.append("EMPIRE_GPU_PASSES=1")
     env.append("RUST_LOG=info,wgpu=warn,naga=warn,empire_client::hud=debug,empire_client::render::formation=debug")
@@ -341,7 +359,7 @@ def run(o):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("case",choices=["throng","siege","army","fog"])
+    parser.add_argument("case",choices=["throng","siege","army","fog","ward"])
     parser.add_argument("--out",required=True)
     parser.add_argument("--size",choices=["1280x720","1920x1080"],default="1280x720")
     parser.add_argument("--adapter", type=str.strip, help="Require an actual GPU name containing this text")

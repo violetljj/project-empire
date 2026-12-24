@@ -1,6 +1,7 @@
 """Shared carpentry patterns on the river quarter, Z up, street to -Y."""
 from math import pi,sin,cos
 from ford_spur_wood import roof
+import ford_guild
 from ford_botany import card
 from aegis_dyers_craft import arc_door, window
 
@@ -59,6 +60,8 @@ def jetty(k,x,y,w,d,sill,eave,peak,wall,tiles,*,turn=False,frame="oak",wing=.141
             k.beam(p(s*half*.947,b,sill-.012),
                    p(s*half*.947,b*.749,sill-.287),.066,.064,"oak")
     roof(k,tile,[-1.,-.674,-.22,.314,.727,1.],[-1.,-.754,-.375,0.,.375,.754,1.],.074,material=tiles)
+    if isinstance(k,ford_guild.House):
+        ford_guild.loft(k,tile,run,span,turn,w)
     for v in (-1.,1.):
         for u in (-.853,-.277,.318,.836):
             k.beam(p(v*half*.954,u*run,eave-.162),p(v*.99*span,u*run,tile(u,v)[2]-.051),.052,.061,"oak")
@@ -108,6 +111,11 @@ def sign(k,x,h,key,mark):
 
 
 def canopy(k,x,w,y0,y1,z,fall,keys):
+    trade=getattr(k,'trade',None)
+    if trade=='malt':
+        keys=['jade','linen','jade','linen','jade']
+    if trade in ('malt','flax','baker'):
+        ford_guild.valance(k,x,w,y1,z-fall,keys)
     for j in range(len(keys)):
         a=x+w*(j/len(keys)-.5)
         b=a+w/len(keys)

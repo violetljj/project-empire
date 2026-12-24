@@ -44,6 +44,10 @@
 
 ### 街区、建筑与人物
 
+**圣盾住宅**：十种实战地块的配色与构件见 [ford_guild.py](../packages/assets-gen/blender/v2/ford_guild.py)。瓦行按整坡连续投影，灰泥、木架与檐下湿痕烘进顶点色，沿用街区四张共享页。天窗、压脊和布篷收边在地块缩放前成形。遮蔽烘完后才剔除完全埋在同一实心梁柱或墙块内的三角面，不动队色和花叶。改动后核对原点、外包框、店铺预留带、门位与烟囱，避免装饰件改变整栋的缩放。
+
+按下方单件流程烘焙 `lot-malt lot-flax lot-baker lot-weaver lot-inn lot-oriel lot-potter lot-thatcher lot-vintner lot-grower`；用 [ward 街巷](../tools/desktop-review/README.md#美术改动的帧时对照) 看密集街景，单体另看全套，不能假定一个住宅等级会出现所有行当。
+
 **圣盾街区**：正式母版位于 `packages/assets-gen/blender/v2/authoring/ward/assets`。其 manifest 只登记实战拼件；没有预摆场景、相机或展厅依赖。普通桌面启动无需设置 `EMPIRE_WARDS`。例如 `pnpm assets:build --only lot-baker,lot-granary,cross-2 --skip-previews` 后运行 `pnpm assets:validate --only lot-baker,lot-granary,cross-2`。全套 ID 可用 PowerShell 读取：
 
 ```powershell
