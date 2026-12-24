@@ -58,7 +58,7 @@ pnpm assets:validate --only $ids
 * 磨坊：`build_slice_atlases.py -- --source-root tmp/mill v2_mill_east_asia v2_mill_desert_oasis`。水轮、风斗、风帆分别用 `MillWaterwheel`、`MillWindcatcher`、`WindmillRotor` 子节点，局部 X/Y/Z 轴过轴承；共享图集。主机只按可见状态驱动，工作暂停、施工或失去视野不转。审片用 `EMPIRE_SCENE=lab EMPIRE_ARCH_REVIEW=mill`。
 * 赤铁高炉：`task280_build.py -- v2_bellows_foundry_ironforge_guild v2_bellows_foundry_ironforge_guild_cold`。热、冷态共用砖墙、铁箍和烟道，包围盒高度均为 2.1115；冷态保留焦渣，不得发光。转码后注意两份桌面 GLB 也在 Git 内，须一并核对。
 * 人物、坐骑：`artisan_people.py -- <ID...>` 从同一基线制作并重烘 30 fps VAT。复核连续动作后 `--publish <ID...>` 一起发布 GLB、positions、normals 和 vat.json。打包不能把村民、弓手再交给旧生成器。
-* **皮肩衣、盔沿与劳作动作**：[field_kit.py](../packages/assets-gen/blender/v2/field_kit.py) 以 `94f53a5b` 的桌面母版为起点，覆盖 `v2_militia_west_europe`、`v2_spearman_west_europe`、`v2_spearman_nordic_viking`、`v2_villager_west_europe`。这些 ID 不再用上条旧入口覆盖。Blender 参数示例：`-P packages/assets-gen/blender/v2/field_kit.py -- --work tmp/field-kit v2_militia_west_europe`。在 `current` 复核 30 fps 动画、握柄和衣片，传同一工作目录与 `--publish` 发布；替换另一个样稿时 `--previous` 指定其完整四件套目录。执行 `pnpm assets:build --only <逗号分隔的实际ID> --skip-previews` 和 `pnpm assets:validate`。检查实机侧视和普通俯视，不能只验静止模型。
+* **皮肩衣、盔沿与劳作动作**：[field_kit.py](../packages/assets-gen/blender/v2/field_kit.py) 以 `94f53a5b` 的桌面母版为起点，覆盖 `v2_militia_west_europe`、`v2_spearman_nordic_viking`、`v2_villager_west_europe`。西欧长枪兵已转 §4.2，不再从此处发布。这些 ID 不再用上条旧入口覆盖。Blender 参数示例：`-P packages/assets-gen/blender/v2/field_kit.py -- --work tmp/field-kit v2_militia_west_europe`。在 `current` 复核 30 fps 动画、握柄和衣片，传同一工作目录与 `--publish` 发布；替换另一个样稿时 `--previous` 指定其完整四件套目录。执行 `pnpm assets:build --only <逗号分隔的实际ID> --skip-previews` 和 `pnpm assets:validate`。检查实机侧视和普通俯视，不能只验静止模型。
 * 骑士和侦骑改用 `artisan_rider.py -- v2_knight_east_asia --proof comparison`（基线 `fa1c93b8`），检查转头、跑动、倒地时马裙与缰带，复核所有动作后再传 `--publish <ID...>`。源 GLB 与三份 VAT 文件必须同批更新；不得跳过退化法线检查。
 * **人物成套发布**：156 套人形（含骑乘和共用俘虏）以 [army_issue.py](../packages/assets-gen/blender/v2/army_issue.py) 为当前入口，基线为 `348f12e1` 的已审 GLB/VAT。八文明村民和曦阳劳工由这个入口在分离掌骨后调用 [army_work.py](../packages/assets-gen/blender/v2/army_work.py)，重设建造、采集与攻击的斧柄轨迹。发布前逐键检查腕角、屈肘方向和握点。旧的 `figure_fit.py`、村民和切片人物生成器只留作历史工序，不能直接覆盖成套源。用 Blender 运行 `-P packages/assets-gen/blender/v2/army_issue.py -- --work tmp/wardrobe v2_spearman_nordic_viking`，可空格追加实际 ID。检查 `current` 下的网格、布料页、双手握点、冲锋循环和 30 fps 动作；用相同参数追加 `--publish` 发布。若已换过基线版本，须以 `--previous` 指向上一批经核验的完整成套目录，不能用未核对的工作区代替。运行 `pnpm assets:build --only <逗号分隔的ID> --skip-previews` 和 `pnpm assets:validate`，同机位比对正侧面、接战和常用俯视。
 * **握持与武器**：`Hand` 仍是武器挂点；需限腕的手另以同级 `Palm` 驱动手掌和手指。步态和骑乘须对两者应用相同的携带偏移。枪杆按连接面拟合。17 套步战枪戟用 [army_gauntlet.py](../packages/assets-gen/blender/v2/army_gauntlet.py) 在原手部顶点槽内重建拇指、四指与腕口，前手滑握，后手送杆。发布时按 30 fps 复采挂点和掌心，校验送刺段双手与枪杆的距离、折腕角度。握拳是固定造型，不代表每根手指独立解算。
@@ -226,7 +226,16 @@ node "$guard/gallery.mjs" $out
 
 - `fitting.py` 读取 M（power 0.8）和 F（power 0.24、lean 0.26），按各自的指骨摆握姿。`armory.py` 从掌心生成武器；`greaves*.py` 共用腰带、裙摆、裤腿和靴子的版型，`sentinel*.py` 和 `ranger*.py` 分别量裁上装。仅渲染手部检查用 `forge.py` 末尾加 `--hands`，不覆盖作者源。
 - `Validation.json` 记录重开文件与母模的骨架、身体形态、顶点顺序、UV 和蒙皮权重联合指纹，外加可见求值网格三角数与弓弦通道检查。浏览器打开 `Guard.html` 可旋转、切视角和查看线框；网页使用量化网格与顶点色，不是 Cycles 材质。实渲看 `proofs/`。
-- 角色保留原骨架，外层服装是按当前体型裁好的骨骼挂件，不宜直接切回母模试姿动作。量产前需为布料补形变与动作校验，链甲环等细节烘焙至运行网格；目前没有注册运行 ID 或替换现役单位。
+- 定姿作者源保留原骨架，外层服装按当前体型量裁。桌面版沿用西欧长枪兵、弓箭手两个 ID，不改数值和其他文明。下列命令用 Blender、uv 和 Python 3.12 从上述两份 .blend 提取部件、分区减面、投射 1536² 材质并生成动作。默认只在工作目录试制和比对；审片通过后在第一条命令末尾加 `-Publish` 重跑，写入桌面作者源和动作校验基准，再执行后两条。
+
+```powershell
+& "$guard/issue.ps1" -Masters $out -Stage (Join-Path $env:FORM_OUT 'guard-field') -Blender $blender
+pnpm assets:build --only v2_spearman_west_europe,v2_archer_west_europe --skip-previews
+pnpm assets:validate
+```
+
+- 长枪兵 7,092 三角面、264 帧；弓箭手 7,738 三角面、219 帧。运行 GLB 用 `COLOR_0.r` 标阵营布面，白十字独立。动作由 `motion*.py` 直接驱动运行网格，唯一动画源是 30 fps VAT，不从 GLB 回放骨骼。验收待机、走、跑、攻击、阵亡及长枪架枪；`qa/guard-frames.mjs` 逐帧核对排入图集前的样本、包围盒和循环端点。实机另看双手换握、枪尖与目标、弓弦和箭迹，不用数据校验替代。
+- [高模、同光运行网格与实机](../packages/assets-gen/concepts/form-guard/Stages.png)：当前远近共用一档，锁甲、发辫和金边在近景有损失。性能对照用同一客户端与机位，600 枪兵 + 400 弓手四线交战；常规血量记录减员区间，持续千人另用独立测试配置把两兵种血量乘 40，预热 4 秒、采 12 秒、三轮取中位，不修改正式内容。
 
 ## 5. 2D 视觉、原声音乐与三语配音资产规范
 

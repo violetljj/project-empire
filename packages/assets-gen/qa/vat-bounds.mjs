@@ -5,6 +5,7 @@ import { availableParallelism } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { guardActions, guardFrames } from './guard-frames.mjs';
 import { Worker } from 'node:worker_threads';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
@@ -195,13 +196,13 @@ function validateLayout(meta, info) {
   if (cursor !== frames) throw new Error('VAT clips do not cover the atlas frames');
 }
 
-function validateRegimentClips(meta, animations, positions, scale) {
+function validateRegimentClips(meta, actions, positions, scale) {
   const mounted = /^v2_(?:knight|standard_bearer_heavy_cavalry)_(?:west_europe|steppe_nomad)$/u.test(meta.assetId);
   const spearman = /^v2_(?:standard_bearer_)?spearman_(?:west_europe|steppe_nomad)$/u.test(meta.assetId);
   if (!mounted && !spearman) return;
   const { atlas, frames, vertices, primitives } = meta;
   const clips = new Map(meta.clips.map(clip => [clip.name, clip]));
-  if (clips.size > 8 || clips.size !== meta.clips.length || clips.size !== animations.length ||
+  if (clips.size > 8 || clips.size !== meta.clips.length || clips.size !== actions.length ||
       primitives.length !== 1 || primitives[0].teamColorAttribute !== 'COLOR_0.r') {
     throw new Error('Expected at most eight distinct GLB/VAT clips on the regiment atlas mesh');
   }
@@ -254,6 +255,10 @@ export async function checkVat(model, folder, legacyId) {
   const { vertices, frames, fps, bounds, atlas } = meta;
   const scale = bounds.max.map((value, axis) => (value - bounds.min[axis]) / 65535);
   if (!scale.every(Number.isFinite)) throw new Error('Nonfinite VAT decode scale');
+  if (!animations.length && /^v2_(spearman|archer)_west_europe$/u.test(meta.assetId)) {
+    validateRegimentClips(meta, guardActions(meta.assetId), positions, scale);
+    return guardFrames({ folder, meta, text, positions, scale });
+  }
   validateRegimentClips(meta, animations, positions, scale);
   const mixer = new AnimationMixer(scene);
   const box = new Box3();
