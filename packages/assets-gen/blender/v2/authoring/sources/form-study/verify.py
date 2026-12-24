@@ -6,8 +6,8 @@ import os
 from pathlib import Path
 
 import bpy
-from mathutils.bvhtree import BVHTree
 import numpy as np
+from mathutils.bvhtree import BVHTree
 
 
 def coords(mesh):
@@ -17,12 +17,46 @@ def coords(mesh):
     return vertices
 
 
+def wrist_spin(rig, side):
+    def rotation(name):
+        b = rig.pose.bones[name + side]
+        return b.matrix.to_quaternion() @ b.bone.matrix_local.to_quaternion().inverted()
+
+    a, p = rotation("lowerarm"), rotation("hand")
+    axis = rig.data.bones["middle_01" + side].head_local - rig.data.bones["hand" + side].head_local
+    straight = (a @ axis).rotation_difference(p @ axis) @ a
+    delta = p @ straight.inverted()
+    return round(float(np.degrees(2 * np.arccos(np.clip(abs(delta.w), 0, 1)))), 2)
+
+
+def hand_overlaps(tree, skin):
+    groups = {
+        g.index
+        for g in skin.vertex_groups
+        if g.name.startswith(("hand_", "index_", "middle_", "pinky_", "ring_", "thumb_"))
+    }
+    data = skin.data
+
+    def involved(i):
+        return any(
+            g.group in groups and g.weight > 0.4
+            for v in data.polygons[i].vertices
+            for g in data.vertices[v].groups
+        )
+
+    return sum(1 for a, b in tree.overlap(tree) if a < b and (involved(a) or involved(b)))
+
+
 def validate(out, sex):
     bpy.ops.wm.open_mainfile(filepath=str(out / (sex + ".blend")))
     body = bpy.data.objects[sex + ".Body"]
     clothing = bpy.data.objects[sex + ".Tailoring"]
     rig = bpy.data.objects[sex + ".Rig"]
     scene = bpy.context.scene
+    finish = bpy.data.objects.get(sex + ".Finish")
+    if finish:
+        assert bpy.data.images["Patina / skin"].packed_file is not None
+        assert body.data.uv_layers.get("Portrait") is not None
     mesh = body.data
     names = [b.name for b in rig.data.bones]
     sockets = ["prop_l", "prop_r", "pack", "crown", "belt"]
@@ -59,7 +93,8 @@ def validate(out, sex):
     keys = body.data.shape_keys.key_blocks
     assert all(abs(k.value) < 1e-6 for k in keys[1:])
     result = []
-    for name in keys.keys():
+    for block in keys:
+        name = block.name
         for key in keys[1:]:
             key.value = float(key.name == name)
         for frame in (1, 31, 61, 91):
@@ -75,15 +110,25 @@ def validate(out, sex):
             assert np.max(abs(a)) < 2.4 and abs(a[:, 2].min()) < 0.004
             assert b[:, 2].max() > 1.1
             assert len(a) > 8000
-            contacts = BVHTree.FromObject(body, graph).overlap(BVHTree.FromObject(clothing, graph))
+            tree = BVHTree.FromObject(body, graph)
+            contacts = tree.overlap(BVHTree.FromObject(clothing, graph))
+            spin = max(wrist_spin(rig, s) for s in ("_l", "_r"))
+            if finish:
+                assert spin < 33
+                extra = finish.evaluated_get(graph)
+                coords(extra.data)
+                for key in keys[1:]:
+                    assert abs(extra.data.shape_keys.key_blocks[key.name].value - key.value) < 1e-6
             result.append(
-                dict(
-                    shape=name,
-                    frame=frame,
-                    soleMm=round(float(a[:, 2].min() * 1000), 3),
-                    intersectingTrianglePairs=len(contacts),
-                    width=round(float(np.ptp(a[:, 0])), 4),
-                )
+                {
+                    "shape": name,
+                    "frame": frame,
+                    "wristSpinDeg": spin,
+                    "handOverlaps": hand_overlaps(tree, skin),
+                    "soleMm": round(float(a[:, 2].min() * 1000), 3),
+                    "intersectingTrianglePairs": len(contacts),
+                    "width": round(float(np.ptp(a[:, 0])), 4),
+                }
             )
             if frame == 1 and name == "Basis":
                 tri_view = len(skin.data.loop_triangles)
@@ -95,17 +140,17 @@ def validate(out, sex):
     loc = np.array([b.head[:] for b in rig.pose.bones])
     scene.frame_set(121)
     assert np.max(abs(np.array([b.head[:] for b in rig.pose.bones]) - loc)) < 1.0e-5
-    return dict(
-        heightCm=stature,
-        headRatio=ratio,
-        vertices=len(p),
-        quads=len(mesh.polygons),
-        connectivity=hashlib.sha256(ids.tobytes()).hexdigest(),
-        bones=names,
-        clothVertices=len(clothing.data.vertices),
-        clothFaces=len(clothing.data.polygons),
-        samples=result,
-    )
+    return {
+        "heightCm": stature,
+        "headRatio": ratio,
+        "vertices": len(p),
+        "quads": len(mesh.polygons),
+        "connectivity": hashlib.sha256(ids.tobytes()).hexdigest(),
+        "bones": names,
+        "clothVertices": len(clothing.data.vertices),
+        "clothFaces": len(clothing.data.polygons),
+        "samples": result,
+    }
 
 
 out = Path(os.environ["FORM_OUT"])

@@ -184,6 +184,8 @@ Codex 负责新增或重制 3D 资产的设计、制作和自检，主代理负�
 
 ### 4.1 通用人体母模 · Form Study
 
+当前默认生成 **V2**，原始 V1 可单独重建。两代对照：[头像](../packages/assets-gen/concepts/form-study/v2/Faces.png)、[全身](../packages/assets-gen/concepts/form-study/v2/Silhouette.png)、[手腕](../packages/assets-gen/concepts/form-study/v2/Gesture.png)、[试姿](../packages/assets-gen/concepts/form-study/v2/Action.png)、[俯视缩略](../packages/assets-gen/concepts/form-study/v2/Scale.png)。图中每组左 V1、右 V2，使用同一正交相机、灯光和动作帧。俯视是造型检查，非实机截图。
+
 [设计方向](../packages/assets-gen/concepts/form-study/Concept.png)是造型参考；比例以 Blender 正交图为准：[男版](../packages/assets-gen/concepts/form-study/SheetM.png) / [女版](../packages/assets-gen/concepts/form-study/SheetF.png) / [试穿](../packages/assets-gen/concepts/form-study/Forms.png)。两份独立的创作源，不是单位 ID、运行 GLB 或旧村民的原位替换。
 
 从仓库根目录执行，使用 Blender 5.3.1（自带 NumPy）及工作区 JS 依赖。输出目录用新的工作目录；重建会写同名文件。
@@ -201,6 +203,10 @@ node "$src/studio.mjs"
 - 原型 `M.blend` / `F.blend`：米制、Z 朝上、面朝 −Y，同序 13,380 顶点、13,378 四边面、相同骨名但各自匹配关节。骨架自定义属性 `Height_cm` 等比缩放；身体数据的 `power / lean / stout / veteran` 单键 0–1 驱动衣样，年长体态不等于面部老化。动作按绑定空间重新定向，1 / 31 / 61 / 91 帧检查站姿、提步、负重手势和举臂。不是行走动画。预览器取前三个姿势的变形快照，线框为细分后的三角网格。
 - 衣样按身体边环裁剪，替换时同步处理 `Tailoring · lining` 遮罩；手部 `prop_l/prop_r` 和 `pack/belt/crown` 是非变形定位骨。不要打乱身体顶点编号。`Validation.json` 检查两套骨架、拓扑、归一化权重、驱动、脚底和 40 组试姿，报告衣身相交三角对，收口接触和穿插仍需审片。进入游戏前另做职业造型、减面、动作及 VAT，再按第 4 节构建验证。
 - [源目录](../packages/assets-gen/blender/v2/authoring/sources/form-study/)的 `inputs` 是从项目沿用的 MakeHuman / MPFB 2.0.18 人体与 game_engine 权重采样出的数值输入，非插件代码。正常生成不加载扩展。需要重新采样时沿用 `aegis_mpfb_body.py` 的隔离扩展环境（MPFB2 232321450cb8f1090efb30dd70465c6749dc94d6），用 `sample.py` 输出到新的 `FORM_OUT`，把 `FORM_INPUTS` 指向该处复核。只制单版可设 `FORM_SEX=M` 或 `F`，跳过网页数据可设 `FORM_NO_WEB=1`；完整校验和审片器需要两版。
+
+**两代审片。** 在独立目录设 `FORM_EDITION=1` 重跑构建得到 V1。另用 `FORM_EDITION=2` 生成 V2，设置 `FORM_BASELINE` 为 V1 的绝对目录再运行 `studio.mjs`，可在 3D 工坊保留机位切换两代。V2 保留原顶点次序与配方；`facial_offsets.py` 只在更改五官配方后用上述 MPFB 环境更新 `inputs/planes-v2.npz`。V2 的肤色细节图打包在 .blend 中，网页三维预览只显示顶点色和网格。
+
+生成可拖动对比图时，在两版各自的 `FORM_OUT` 下用同一 Blender 命令执行 `proofs.py`，`FORM_RES=1280`、`FORM_SAMPLES=12`、`FORM_DIR=plates`、`FORM_JOBS=M,h25,1 F,h-25,1 M,18,1 F,-18,1 F,-35,31 M,35,61 F,180,1`。手部另设 `FORM_JOBS=M,w74,1 F,w0,91`、`FORM_RES=750`、`FORM_SAMPLES=10`，两版的 `FORM_DIR` 分别指定为 V2 输出下的绝对路径 `hand1`、`hand2`。回到 V2 输出重跑 `studio.mjs`，打开 `Compare.html`。腕部数据测量手掌相对前臂的轴向扭转，不代表整个关节的屈伸角。手部自交和衣物收边处的相交分开记录。
 
 ## 5. 2D 视觉、原声音乐与三语配音资产规范
 

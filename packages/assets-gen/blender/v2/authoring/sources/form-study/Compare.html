@@ -1,0 +1,57 @@
+<!doctype html><html lang="zh-Hans"><head><meta charset="utf-8"><title>人物工坊 · 两代母模</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+:root{--ink:#1b3340;--muted:#685d4b;--paper:#f6f3ec;--rule:#d4cbb8;--gold:#9f692e}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.5 "Microsoft YaHei UI",sans-serif}
+main{width:min(1320px,94vw);margin:0 auto}header,nav,footer,.choices,.tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,footer,nav{justify-content:space-between}header{padding:24px 0 20px;border-bottom:1px solid var(--rule)}header>div{display:flex;gap:18px;align-items:center}
+h1{font:600 28px SimSun,serif;letter-spacing:.08em;margin:0}small{font:13px Georgia;letter-spacing:.16em;color:var(--gold)}
+a{color:inherit;text-underline-offset:4px}.open{color:white;background:var(--ink);border-radius:4px;text-decoration:none;padding:8px 18px}button{cursor:pointer;font:inherit;border:1px solid transparent;color:inherit;padding:6px 13px;background:transparent;border-radius:4px}
+button:hover{border-color:var(--rule)}button[aria-pressed=true]{background:var(--ink);color:#fff}
+nav{margin:17px 0}.choices,.tools{gap:4px}.tools{font-size:14px}.tools button[aria-pressed=true]{background:#e8ddc8;color:#603e1e}
+#frame{height:clamp(430px,calc(100dvh - 238px),810px);display:flex;gap:2px;background:#d6cfc1;position:relative;isolation:isolate;overflow:hidden;border-radius:4px}
+figure{position:relative;background:radial-gradient(ellipse at center,#f6f3ed,#e9e5db 65%,#ddd9ce);margin:0;flex:1;min-width:0}
+figure img{width:100%;height:100%;display:block;object-fit:contain}strong{position:absolute;left:20px;top:16px;font:italic 24px Georgia;color:var(--muted);z-index:5}
+#next strong{right:20px;left:auto;color:var(--gold)}
+#frame.overlay figure{position:absolute;inset:0}#frame.overlay #next{clip-path:inset(0 0 0 var(--cut))}
+#split{position:absolute;opacity:0;cursor:ew-resize;inset:0;margin:0;width:100%;height:100%;z-index:9;touch-action:none}
+#stripe{position:absolute;top:0;bottom:0;left:var(--cut);width:2px;background:#fff;box-shadow:0 0 4px #5b473a4d;pointer-events:none}
+#stripe:after{position:absolute;top:49%;left:50%;transform:translate(-50%,-50%);border-radius:50%;content:'‹　›';white-space:nowrap;background:#fff;color:var(--ink);font:bold 14px/38px Georgia;text-align:center;width:38px;box-shadow:0 1px 9px #4c391c49}
+#frame:not(.overlay) #stripe,#frame:not(.overlay) #split{display:none}
+#split:focus-visible+#stripe{background:var(--gold)}footer{padding:16px 0 26px;color:var(--muted)}footer>div{display:flex;gap:18px}#info{margin:0}#note{border-top:1px solid var(--rule);padding:18px 0;color:var(--muted);font-size:14px}
+@media(max-width:780px){header small{display:none}header{padding:16px 0}h1{font-size:21px}button{padding:5px 8px;font-size:13px}#frame{height:56dvh;min-height:270px}#frame:not(.overlay){height:47vw;min-height:0}#frame.tall:not(.overlay){height:73vw}strong,#next strong{font-size:14px;top:5px}strong{left:6px}#next strong{right:6px}footer{font-size:13px}nav{margin:12px 0}.open{font-size:13px;padding:6px 10px}}
+</style></head><body><main><header><div><h1>两代人体母模</h1><small>EMPIRE　 /　 FORM STUDIES</small></div><a class="open" href="Studio.html">打开 3D 工坊 ↗</a></header>
+<nav><div class="choices"></div><div class="tools"><button aria-pressed="true">并排</button><button aria-pressed="false">拖动对比</button></div></nav>
+<section id="frame" style="--cut:50%"><figure><strong>V1</strong><img alt="原始母模"></figure><figure id="next"><strong>V2</strong><img alt="第二版母模"></figure><input id="split" aria-label="两代对比位置" type="range" value="50" min="0" max="100" step=".1"><i id="stripe"></i></section>
+<footer><p id="info"></p><div><a id="old" target="_blank">V1 原图</a><a id="new" target="_blank">V2 原图</a></div></footer>
+<div id="note">同一正交机位、灯光和动作帧。全部为 Blender 母模渲染，非游戏截图。按 ← → 切换视角，选择「拖动对比」可在原位查看差别。</div>
+</main><script>
+const items=[
+ ['男版头像','M_h25_1','额头、眉弓和下颌的转折，侧分发束，面颊与胡茬。'],
+ ['女版头像','F_h-25_1','颧骨和下颌线、眼睑、发际线与低盘编发。'],
+ ['男版全身','M_18_1','肩峰、肘弯、前臂和小腿。两版基准身高均为 178 cm。'],
+ ['女版全身','F_-18_1','手指收拢、袖口滚边和腰部布褶。两版基准身高均为 167 cm。'],
+ ['手指','M_w74_1','站姿第 1 帧 · 小指与无名指自然内收。','hand'],
+ ['手腕','F_w0_91','举臂第 91 帧 · 女版腕部相对前臂的轴向扭转从约 117° 降至 32°。','hand'],
+ ['提步','F_-35_31','提步第 31 帧 · 膝盖、衣裤和手掌朝向。'],
+ ['负重','M_35_61','负重手势第 61 帧 · 腕、肘和双肩的关系。'],
+ ['背面','F_180_1','女版背面 · 发髻、背部衣料和跟腱。']
+]
+const $=sel=>document.querySelector(sel),box=$('#frame'),split=$('#split')
+let selected=0
+function select(i){
+ selected=i
+ const [name,file,description,set]=items[i]
+ box.classList.toggle('tall',!set&&!file.includes('_h'))
+ $('.choices').querySelectorAll('button').forEach((b,j)=>b.setAttribute('aria-pressed',j===i))
+ ;['#old','#new'].forEach((key,k)=>{
+ const src=(set?'hand'+(k+1):(k?'plates':'base/plates'))+'/'+file+'.png'
+ $(key).href=src;document.images[k].src=src
+ })
+ $('#info').textContent=description
+}
+items.forEach(([name],i)=>{const b=document.createElement('button');b.textContent=name;b.onclick=()=>select(i);$('.choices').append(b)})
+const tools=document.querySelectorAll('.tools button')
+tools.forEach((b,i)=>b.onclick=()=>{box.classList.toggle('overlay',!!i);tools.forEach((a,j)=>a.setAttribute('aria-pressed',i===j))})
+split.oninput=()=>box.style.setProperty('--cut',split.value+'%')
+document.onkeydown=e=>{if(e.target!==split&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();select((selected+items.length+(e.key==='ArrowLeft'?-1:1))%items.length)}}
+select(0);if(innerWidth<690)tools[1].click()
+</script></body></html>

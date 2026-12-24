@@ -2,10 +2,12 @@
 
 import os
 from pathlib import Path
+
 import bpy
 import numpy as np
-import sculpt
 from mathutils import Vector
+
+import sculpt
 
 OUT = Path(os.environ["FORM_OUT"])
 INPUTS = Path(os.environ.get("FORM_INPUTS", str(Path(__file__).with_name("inputs"))))
@@ -50,13 +52,26 @@ def carry_head(body, objs):
         ref.data_path = keys.key_blocks["veteran"].path_from_id("value")
 
 
-def build(sex):
+def build(sex, *, edition=1):
     female = sex == "F"
     source = np.load(INPUTS / (sex + "-base.npz"))
     v = source["v"]
     h = float(v[:, 2].max())
     neutral = sculpt.planes(shape(v, h), female)
-    points = sculpt.volume(neutral, source, female, "base")
+    if edition == 2:
+        from relief import cut
+
+        neutral = cut(neutral, female)
+
+    def form(style):
+        vertices = sculpt.volume(neutral, source, female, style)
+        if edition == 2:
+            import anatomy
+
+            return anatomy.refine(vertices, source, female, style)
+        return vertices
+
+    points = form("base")
     assert (source["counts"] == 4).all()
     data = bpy.data.meshes.new(sex + ".Cage")
     data.from_pydata(points.tolist(), [], source["faces"].reshape(-1, 4).tolist())
@@ -91,7 +106,7 @@ def build(sex):
     blend *= 1.0 - ramp((abs(v[:, 0]) / h - 0.202) / 0.055)
     for name in PROFILES:
         other = np.load(INPUTS / (sex + "-" + name + ".npz"))["v"]
-        target = sculpt.volume(neutral, source, female, name)
+        target = form(name)
         target += (other - v) * blend[:, None] * (0.54 if name == "veteran" else 1.15)
         if name == "veteran":
             # Round the back and project the chin, not a uniform shrink of the figure.

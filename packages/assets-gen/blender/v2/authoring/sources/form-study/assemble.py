@@ -1,20 +1,21 @@
 """Assemble standalone, editable character documents and their review meshes."""
 
-from pathlib import Path
 import os
 import sys
 import time
+from pathlib import Path
+
 import bpy
 from mathutils import Vector
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).parent))
-from scaffold import OUT, build, carry_head
 import complexion
-import garment
-import visage
-import posture
 import display
+import garment
+import posture
+import visage
+from scaffold import OUT, build, carry_head
 
 
 def rig_studio(scene):
@@ -57,21 +58,33 @@ def rig_studio(scene):
 
 
 def assemble(sex):
+    edition = int(os.environ.get("FORM_EDITION", "2"))
+    if edition not in (1, 2):
+        raise ValueError("Expected FORM_EDITION 1 or 2")
     start = time.monotonic()
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.preferences.filepaths.save_version = 0
     scene = bpy.context.scene
     scene.name = "Empire / " + sex
-    body, rig = build(sex)
+    body, rig = build(sex, edition=edition)
     complexion.paint(body, sex == "F")
     posture.mount(rig, sex)
-    clothes = garment.dress(body, rig)
-    face = visage.finish(body, rig, sex == "F")
+    if edition == 2:
+        import drape
+        import patina
+        import portrait
+
+        patina.shade(body, sex == "F")
+        clothes = drape.dress(body, rig)
+        face = portrait.finish(body, rig, sex == "F")
+    else:
+        clothes = garment.dress(body, rig)
+        face = visage.finish(body, rig, sex == "F")
     carry_head(body, face)
     detail = body.modifiers.new("Sculpt | smooth surface", "SUBSURF")
     detail.levels = 1
     detail.render_levels = 2
-    posture.animate(rig, body)
+    posture.animate(rig, body, edition=edition)
     rig["Height_cm"] = 178.0 if sex == "M" else 167.0
     rig.id_properties_ui("Height_cm").update(
         min=148.0, max=207.0, description="Barefoot height, centimetres"

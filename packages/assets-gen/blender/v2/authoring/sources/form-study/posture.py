@@ -1,6 +1,7 @@
 """Aim in body space, not by shared local Euler angles. Retarget to each rest frame."""
 
 from math import radians
+
 import bpy
 from mathutils import Quaternion, Vector
 
@@ -44,7 +45,7 @@ def mount(rig, sex):
         b.color.palette = {"Mounts": "THEME09", "Body": "THEME04", "Fingers": "THEME03"}[label]
 
 
-def pose(rig, state):
+def pose(rig, state, *, edition=1):
     bones = rig.pose.bones
     absolute = {}
 
@@ -120,7 +121,12 @@ def pose(rig, state):
         target = Vector((-0.12 * sign, -0.4 if load else -1, 1 if (load or reach) else 0.23))
         target = (target - target.dot(direction) * direction).normalized()
         turn_hand = across.rotation_difference(target)
-        rotate(hand, turn_hand @ q)
+        orient = turn_hand @ q
+        if edition == 2:
+            from anatomy import wrist_rotation
+
+            orient = wrist_rotation(axis, direction, absolute[fore], orient)
+        rotate(hand, orient)
         for finger in ("index", "middle", "ring", "pinky", "thumb"):
             for j in range(1, 4):
                 n = finger + "_0" + str(j) + s
@@ -128,7 +134,12 @@ def pose(rig, state):
                 curl = (19, 28, 13)[j - 1] if load else (1, 4, 1)[j - 1]
                 if finger == "thumb":
                     curl = 0
-                rotate(n, Quaternion((0, 1, 0), radians(sign * curl)) @ parent)
+                if edition == 2:
+                    from anatomy import finger_rotation
+
+                    rotate(n, finger_rotation(n, parent, bones, sign, load, rig))
+                else:
+                    rotate(n, Quaternion((0, 1, 0), radians(sign * curl)) @ parent)
         if step and sign == 1:
             aim("thigh" + s, (0.012, -0.89, -1))
             aim("calf" + s, (0.018, 0.29, -1))
@@ -142,14 +153,14 @@ def pose(rig, state):
     bpy.context.view_layer.update()
 
 
-def animate(rig, body):
+def animate(rig, body, *, edition=1):
     scene = bpy.context.scene
     scene.frame_start = 1
     scene.frame_end = 121
     scene.render.fps = 30
     for frame, label in POSES.items():
         scene.timeline_markers.new(label, frame=frame)
-        pose(rig, label)
+        pose(rig, label, edition=edition)
         root = rig.pose.bones["Root"]
         evaluated = body.evaluated_get(bpy.context.evaluated_depsgraph_get())
         sole = min(v.co.z for v in evaluated.data.vertices)

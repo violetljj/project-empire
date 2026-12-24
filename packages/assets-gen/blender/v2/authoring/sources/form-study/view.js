@@ -229,14 +229,25 @@ function fetchModel(code){
  pending.set(code,job)
  return job
 }
-async function update(){
+let prior=false
+if(window.dual){
+ $('editions').hidden=false
+ buttons('editions').forEach((b,i)=>b.onclick=()=>{
+  if(prior===(i===0))return
+  prior=i===0
+  update(true)
+ })
+}
+async function update(preserveView=false){
  const sex=gender?'F':'M'
- const code=sex+pose
+ const code=(prior?'prior':'')+sex+pose
  current=code
  choice('sex',gender)
  choice('pose',pose)
- $('file').href=sex+'.blend'
- $('fileName').textContent=(gender?'女':'男')+'版 .blend'
+ choice('editions',prior?0:1)
+ $('recipeBox').hidden=prior
+ $('file').href=(prior?'base/':'')+sex+'.blend'
+ $('fileName').textContent=(window.dual?(prior?'V1 · ':'V2 · '):'')+(gender?'女':'男')+'版 .blend'
  $('serial').textContent=gender?'02':'01'
  $('legend').textContent=buttons('sex')[gender].textContent+' · '+buttons('pose')[pose].textContent
  fatal('正在载入母模…')
@@ -247,7 +258,7 @@ async function update(){
   unpack(raw)
   figure.visible=true
   status.hidden=true
-  if(angle>=0)view(angle)
+  if(angle>=0&&!preserveView)view(angle)
  }catch(e){if(code===current)fatal('载入失败，请检查 data/'+code+'.js');console.error(e)}
 }
 buttons('sex').forEach((b,i)=>b.onclick=()=>{gender=i;$('stature').value=i?167:178;update()})
