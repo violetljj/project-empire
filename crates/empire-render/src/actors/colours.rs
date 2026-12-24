@@ -8,6 +8,9 @@ fn variant(base: &str) -> Option<&'static str> {
         "v2_spearman_west_europe" => Some("v2_standard_bearer_spearman_west_europe"),
         "v2_archer_west_europe" => Some("v2_standard_bearer_archer_west_europe"),
         "v2_knight_west_europe" => Some("v2_standard_bearer_heavy_cavalry_west_europe"),
+        "v2_spearman_steppe_nomad" => Some("v2_standard_bearer_spearman_steppe_nomad"),
+        "v2_scout_cavalry_steppe_nomad" => Some("v2_standard_bearer_light_cavalry_steppe_nomad"),
+        "v2_knight_steppe_nomad" => Some("v2_standard_bearer_heavy_cavalry_steppe_nomad"),
         _ => None,
     }
 }
@@ -38,7 +41,12 @@ fn colours_preserve_the_weapon_and_culture() {
         let kit = variant(&format!("v2_{base}_west_europe")).unwrap();
         assert_eq!(kit, format!("v2_standard_bearer_{role}_west_europe"));
         assert_eq!(variant(kit), None);
-        assert_eq!(variant(&format!("v2_{base}_steppe_nomad")), None);
+    }
+    assert_eq!(variant("v2_archer_steppe_nomad"), None);
+    for (base, role) in [("scout_cavalry", "light_cavalry"), ("spearman", "spearman"), ("knight", "heavy_cavalry")] {
+        let kit = variant(&format!("v2_{base}_steppe_nomad")).unwrap();
+        assert_eq!(kit, format!("v2_standard_bearer_{role}_steppe_nomad"));
+        assert_eq!(variant(kit), None);
     }
     assert_eq!(variant("v2_royal_longbowman_west_europe"), None);
 }

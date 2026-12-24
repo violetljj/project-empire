@@ -42,6 +42,7 @@ const desktopArmyModels = [
   'v2_militia_steppe_nomad', 'v2_scout_cavalry_west_europe', 'v2_skirmisher_west_europe',
   'v2_halberdier_west_europe', 'v2_halberdier_steppe_nomad',
   'v2_field_pioneer_west_europe', 'v2_hospitaller_standard_west_europe',
+  'v2_field_pioneer_steppe_nomad', 'v2_hospitaller_standard_steppe_nomad',
   'v2_pavise_warden_west_europe', 'v2_petard_west_europe',
   'v2_petard_steppe_nomad',
   'v2_heavy_crossbowman_west_europe', 'v2_heavy_crossbowman_steppe_nomad',
