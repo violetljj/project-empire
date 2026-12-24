@@ -1,4 +1,4 @@
-"""Building foley for the native battlefield (48 kHz, one spatial mono source).
+"""Legacy building foley for comparison (48 kHz, one spatial mono source).
 
 Run with Python + NumPy/SciPy and FFmpeg. --sources contains <id>/source.wav
 or <id>/source.mp3, the exact downloads identified by URL and digest in the
@@ -19,7 +19,7 @@ from scipy import signal
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-SFX = ROOT / "crates/empire-client/assets/audio/sfx"
+SFX = ROOT / "tmp/sound42/legacy-sfx"
 CATALOG = json.loads((HERE / "field-sources.json").read_text(encoding="utf8"))["recordings"]
 RATE = 48_000
 

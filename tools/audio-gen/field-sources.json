@@ -1,5 +1,5 @@
 {
-  "note": "Edited field recordings and original synthesis. Keys are relative to crates/empire-client/assets/audio. Additional sounds: Joseph SARDIN - BigSoundBank.com. Freesound clips via the Openverse CC0 audio catalogue use the linked HQ MP3, not the upload master.",
+  "note": "Field sources for ambience and legacy SFX only. The Sound remaster supersedes all sfx/ entries below; the CC0 field catalogue is not its source. Keys are relative to crates/empire-client/assets/audio. Additional sounds: Joseph SARDIN - BigSoundBank.com. Freesound clips via the Openverse CC0 audio catalogue use the linked HQ MP3, not the upload master.",
   "license": "https://creativecommons.org/publicdomain/zero/1.0/",
   "files": {
     "ambience/forest.ogg": [

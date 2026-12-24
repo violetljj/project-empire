@@ -17,7 +17,8 @@
     "music": 3,
     "ambience": 4,
     "voice": 2,
-    "speech": 1
+    "speech": 1,
+    "formation": 2
   },
   "events": {
     "unit.hit": {
@@ -25,13 +26,14 @@
         "sfx/unit_hit_1.ogg",
         "sfx/unit_hit_2.ogg"
       ],
-      "volume": 0.55,
+      "volume": 0.46,
       "pitchJitter": 0.09,
       "bus": "sfx",
       "loop": false,
       "maxInstances": 3,
-      "cooldownMs": 110,
-      "category": "combat"
+      "cooldownMs": 155,
+      "category": "combat",
+      "authored": true
     },
     "unit.death": {
       "variants": [
@@ -44,7 +46,8 @@
       "loop": false,
       "maxInstances": 2,
       "cooldownMs": 180,
-      "category": "combat"
+      "category": "combat",
+      "authored": true
     },
     "formation.charge": {
       "variants": [
@@ -52,13 +55,13 @@
         "sfx/formation_charge_2.ogg",
         "sfx/formation_charge_3.ogg"
       ],
-      "volume": 0.53,
-      "pitchJitter": 0,
+      "volume": 0.61,
+      "pitchJitter": 0.025,
       "bus": "sfx",
       "loop": false,
       "maxInstances": 1,
-      "cooldownMs": 1160,
-      "category": "combat",
+      "cooldownMs": 1450,
+      "category": "formation",
       "authored": true
     },
     "formation.charge_blocked": {
@@ -70,9 +73,10 @@
       "pitchJitter": 0.065,
       "bus": "sfx",
       "loop": false,
-      "maxInstances": 2,
+      "maxInstances": 1,
       "cooldownMs": 620,
-      "category": "combat"
+      "category": "formation",
+      "authored": true
     },
     "building.frame": {
       "variants": [
@@ -127,14 +131,15 @@
       "loop": false,
       "maxInstances": 2,
       "cooldownMs": 320,
-      "category": "city"
+      "category": "city",
+      "authored": true
     },
     "building.fracture": {
       "variants": [
         "sfx/collapse_fracture_01.ogg",
         "sfx/collapse_fracture_02.ogg"
       ],
-      "volume": 0.46,
+      "volume": 0.4,
       "pitchJitter": 0.04,
       "bus": "sfx",
       "loop": false,
@@ -153,7 +158,7 @@
       "bus": "sfx",
       "loop": false,
       "maxInstances": 2,
-      "cooldownMs": 540,
+      "cooldownMs": 710,
       "category": "city",
       "authored": true
     },
@@ -167,7 +172,7 @@
       "bus": "sfx",
       "loop": false,
       "maxInstances": 2,
-      "cooldownMs": 610,
+      "cooldownMs": 830,
       "category": "city",
       "authored": true
     },
@@ -176,7 +181,7 @@
         "sfx/collapse_canvas_01.ogg",
         "sfx/collapse_canvas_02.ogg"
       ],
-      "volume": 0.60,
+      "volume": 0.6,
       "pitchJitter": 0.03,
       "bus": "sfx",
       "loop": false,
@@ -210,7 +215,8 @@
       "loop": true,
       "maxInstances": 2,
       "cooldownMs": 250,
-      "category": "work"
+      "category": "work",
+      "authored": true
     },
     "work.mine": {
       "variants": [
@@ -245,13 +251,14 @@
         "sfx/work_slaughter_1.ogg",
         "sfx/work_slaughter_2.ogg"
       ],
-      "volume": 0.33,
+      "volume": 0.27,
       "pitchJitter": 0.06,
       "bus": "sfx",
       "loop": true,
       "maxInstances": 2,
       "cooldownMs": 300,
-      "category": "work"
+      "category": "work",
+      "authored": true
     },
     "age.up": {
       "variants": [
@@ -264,7 +271,8 @@
       "loop": false,
       "maxInstances": 1,
       "cooldownMs": 1200,
-      "category": "alert"
+      "category": "alert",
+      "authored": true
     },
     "alert.under_attack": {
       "variants": [
@@ -277,7 +285,8 @@
       "loop": false,
       "maxInstances": 1,
       "cooldownMs": 4000,
-      "category": "alert"
+      "category": "alert",
+      "authored": true
     },
     "treaty.proposed": {
       "variants": [
@@ -290,7 +299,8 @@
       "loop": false,
       "maxInstances": 1,
       "cooldownMs": 550,
-      "category": "alert"
+      "category": "alert",
+      "authored": true
     },
     "treaty.completed": {
       "variants": [
@@ -303,7 +313,8 @@
       "loop": false,
       "maxInstances": 1,
       "cooldownMs": 650,
-      "category": "alert"
+      "category": "alert",
+      "authored": true
     },
     "match.victory": {
       "variants": [
@@ -316,7 +327,8 @@
       "loop": false,
       "maxInstances": 1,
       "cooldownMs": 1800,
-      "category": "alert"
+      "category": "alert",
+      "authored": true
     },
     "match.defeat": {
       "variants": [
@@ -329,7 +341,8 @@
       "loop": false,
       "maxInstances": 1,
       "cooldownMs": 1800,
-      "category": "alert"
+      "category": "alert",
+      "authored": true
     },
     "battle.light": {
       "variants": [
@@ -342,7 +355,8 @@
       "loop": true,
       "maxInstances": 1,
       "cooldownMs": 250,
-      "category": "battle_bed"
+      "category": "battle_bed",
+      "authored": true
     },
     "battle.medium": {
       "variants": [
@@ -355,7 +369,8 @@
       "loop": true,
       "maxInstances": 1,
       "cooldownMs": 250,
-      "category": "battle_bed"
+      "category": "battle_bed",
+      "authored": true
     },
     "battle.heavy": {
       "variants": [
@@ -368,7 +383,8 @@
       "loop": true,
       "maxInstances": 1,
       "cooldownMs": 250,
-      "category": "battle_bed"
+      "category": "battle_bed",
+      "authored": true
     },
     "select.villager": {
       "variants": [
@@ -381,7 +397,8 @@
       "loop": false,
       "maxInstances": 1,
       "cooldownMs": 250,
-      "category": "voice"
+      "category": "voice",
+      "authored": true
     },
     "select.foot": {
       "variants": [
@@ -394,7 +411,8 @@
       "loop": false,
       "maxInstances": 1,
       "cooldownMs": 250,
-      "category": "voice"
+      "category": "voice",
+      "authored": true
     },
     "select.mounted": {
       "variants": [
@@ -407,7 +425,8 @@
       "loop": false,
       "maxInstances": 1,
       "cooldownMs": 250,
-      "category": "voice"
+      "category": "voice",
+      "authored": true
     },
     "select.siege": {
       "variants": [
@@ -420,7 +439,8 @@
       "loop": false,
       "maxInstances": 1,
       "cooldownMs": 250,
-      "category": "voice"
+      "category": "voice",
+      "authored": true
     },
     "select.ship": {
       "variants": [
@@ -433,7 +453,8 @@
       "loop": false,
       "maxInstances": 1,
       "cooldownMs": 250,
-      "category": "voice"
+      "category": "voice",
+      "authored": true
     },
     "select.building": {
       "variants": [
@@ -446,7 +467,8 @@
       "loop": false,
       "maxInstances": 1,
       "cooldownMs": 250,
-      "category": "voice"
+      "category": "voice",
+      "authored": true
     },
     "order.move": {
       "variants": [
@@ -459,7 +481,8 @@
       "loop": false,
       "maxInstances": 1,
       "cooldownMs": 150,
-      "category": "ui"
+      "category": "ui",
+      "authored": true
     },
     "order.attack": {
       "variants": [
@@ -472,20 +495,22 @@
       "loop": false,
       "maxInstances": 1,
       "cooldownMs": 150,
-      "category": "ui"
+      "category": "ui",
+      "authored": true
     },
     "ui.click": {
       "variants": [
         "sfx/ui_click_1.ogg",
         "sfx/ui_click_2.ogg"
       ],
-      "volume": 0.629,
+      "volume": 0.54,
       "pitchJitter": 0.045,
       "bus": "ui",
       "loop": false,
       "maxInstances": 2,
       "cooldownMs": 65,
-      "category": "ui"
+      "category": "ui",
+      "authored": true
     },
     "ui.notch": {
       "variants": [
@@ -498,7 +523,8 @@
       "loop": false,
       "maxInstances": 2,
       "cooldownMs": 110,
-      "category": "ui"
+      "category": "ui",
+      "authored": true
     },
     "ui.page": {
       "variants": [
@@ -511,7 +537,8 @@
       "loop": false,
       "maxInstances": 1,
       "cooldownMs": 175,
-      "category": "ui"
+      "category": "ui",
+      "authored": true
     },
     "ui.banner": {
       "variants": [
@@ -524,7 +551,8 @@
       "loop": false,
       "maxInstances": 1,
       "cooldownMs": 215,
-      "category": "ui"
+      "category": "ui",
+      "authored": true
     },
     "ui.seal": {
       "variants": [
@@ -537,7 +565,8 @@
       "loop": false,
       "maxInstances": 1,
       "cooldownMs": 290,
-      "category": "ui"
+      "category": "ui",
+      "authored": true
     },
     "say.select.artisan": {
       "variants": [
@@ -879,12 +908,12 @@
         "sfx/arrow_release_02.ogg",
         "sfx/arrow_release_03.ogg"
       ],
-      "volume": 0.43,
+      "volume": 0.38,
       "pitchJitter": 0,
       "bus": "sfx",
       "loop": false,
       "maxInstances": 2,
-      "cooldownMs": 305,
+      "cooldownMs": 340,
       "category": "combat",
       "authored": true
     },
@@ -910,12 +939,12 @@
         "sfx/hit_blade_shield_02.ogg",
         "sfx/hit_blade_shield_03.ogg"
       ],
-      "volume": 0.41,
+      "volume": 0.38,
       "pitchJitter": 0,
       "bus": "sfx",
       "loop": false,
       "maxInstances": 2,
-      "cooldownMs": 235,
+      "cooldownMs": 270,
       "category": "combat",
       "authored": true
     },
@@ -962,6 +991,34 @@
       "maxInstances": 2,
       "cooldownMs": 510,
       "category": "city",
+      "authored": true
+    },
+    "ui.reject": {
+      "variants": [
+        "sfx/reject_1.ogg",
+        "sfx/reject_2.ogg"
+      ],
+      "volume": 0.57,
+      "pitchJitter": 0.012,
+      "bus": "ui",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 480,
+      "category": "ui",
+      "authored": true
+    },
+    "formation.last_stand": {
+      "variants": [
+        "sfx/rally_1.ogg",
+        "sfx/rally_2.ogg"
+      ],
+      "volume": 0.65,
+      "pitchJitter": 0.012,
+      "bus": "ui",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 1150,
+      "category": "alert",
       "authored": true
     }
   }

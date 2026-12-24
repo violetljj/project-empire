@@ -1,4 +1,4 @@
-"""Rebuild TASK-253 mono sound effects with Python 3 and FFmpeg (libvorbis).
+"""Rebuild un-authored TASK-253 mono effects with Python 3 and FFmpeg (libvorbis).
 
 Run python tools/audio-gen/generate.py [--ffmpeg /path/to/ffmpeg].
 Tuning and variant filenames live in the client's audio manifest.
@@ -172,6 +172,11 @@ def main():
                 dest.parent.mkdir(exist_ok=True, parents=True)
                 encode(args.ffmpeg, pcm, dest, seed)
 
+    # The named subsets also contain hand-edited releases. They must obey
+    # the same ownership flag as the full legacy pass above.
+    selected = [event for event in selected if not events[event].get("authored")]
+    if not selected:
+        return
     hit = events["unit.hit"]
     hit_db = feedback.reference_energy(args.ffmpeg, AUDIO, hit["variants"])
     hit_gain = manifest["buses"][hit["bus"]] * hit["volume"]
