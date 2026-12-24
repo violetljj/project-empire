@@ -113,7 +113,7 @@ def sign(k,x,h,key,mark):
 def canopy(k,x,w,y0,y1,z,fall,keys):
     trade=getattr(k,'trade',None)
     if trade=='malt':
-        keys=['jade','linen','jade','linen','jade']
+        keys=['oxblood','linen','oxblood','linen','oxblood']
     if trade in ('malt','flax','baker'):
         ford_guild.valance(k,x,w,y1,z-fall,keys)
     for j in range(len(keys)):

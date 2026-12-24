@@ -17,11 +17,11 @@ def hearth(k):
                 [(-.66,-1),(.66,-1),(1,-.66),(1,.66),(.66,1),(-.66,1),(-1,.66),(-1,-.66)]]
     profile = [(.651,.061,None),(.651,.218,'stone'),(.604,.254,'quarry'),
                (.587,.873,'stone'),(.618,.913,'sill'),(.618,1.024,'quarry'),
-               (.573,1.049,'fossil'),(.526,1.269,'stone'),(.542,1.275,'shade'),
-               (.524,1.354,'moss_tile'),(.505,1.359,'shade'),(.382,1.827,'stone'),
+               (.573,1.049,'fossil'),(.526,1.269,'oxblood'),(.542,1.275,'shade'),
+               (.524,1.354,'moss_tile'),(.505,1.359,'shade'),(.382,1.827,'clay'),
                (.399,1.834,'shade'),(.383,1.92,'moss_tile'),(.357,1.924,'shade'),
                (.292,2.258,'stone'),(.331,2.302,'quarry'),(.331,2.385,'sill'),
-               (.272,2.41,'fossil'),(.236,2.846,'stone'),(.26,2.855,'shade'),
+               (.272,2.41,'fossil'),(.236,2.846,'oxblood'),(.26,2.855,'shade'),
                (.26,2.921,'moss_tile'),(.231,2.932,'tar'),(.229,3.139,'clay'),
                (.271,3.19,'oxblood'),(.271,3.258,'clay'),(.303,3.271,'sill'),
                (.303,top,'quarry'),(.183,top,'fossil'),(.172,3.014,'shade')]
@@ -66,6 +66,33 @@ def hearth(k):
     k.box((x,-1.326,.328),(.769,.093,.039),'shade')
     for s in (-1,1):
         k.box((x+.329*s,-1.242,.159),(.163,.201,.162),'stone')
+    # A bed of coal visible from above; the inner orange billet rests
+    # on the iron sill. No point light and no new material at runtime.
+    for j in range(5):
+        u=x+.108*(j-2)
+        k.box((u,-1.245,.353+.009*sin(j)),(.097,.097,.045),'clay' if j%2 else 'madder')
+    k.beam((x-.245,-1.264,.391),(x+.211,-1.23,.398),.046,.042,'straw')
+    # Hot brick alternates with cool dressed stone. A flared corbel table
+    # bears the top rim; square studs follow the straps round the stack.
+    for j in range(8):
+        a=pi*j/4
+        dx,dy=cos(a),sin(a)
+        radius=.259 if j%2==0 else .309
+        k.beam((x+dx*(radius-.038),y+dy*(radius-.038),3.048),
+               (x+dx*radius,y+dy*radius,3.255),.086,.073,'oxblood')
+        k.beam((x+dx*radius,y+dy*radius,3.214),
+               (x+dx*radius,y+dy*radius,3.274),.107,.092,'sill')
+    for a,b,low,high in [(.469,.445,1.605,1.695),(.318,.298,2.101,2.182)]:
+        lo,hi=octagon(a,low),octagon(b,high)
+        heel,lip=octagon(a-.043,low),octagon(b-.043,high)
+        for j in range(8):
+            k.panel([heel[j],lo[j],lo[j-1],heel[j-1]],'shade')
+            k.panel([lo[j-1],lo[j],hi[j],hi[j-1]],'shade')
+            k.panel([hi[j-1],hi[j],lip[j],lip[j-1]],'slate')
+            if j%2:
+                u,v,_=lo[j]
+                s,t,_=lo[j-1]
+                k.box(((u+s)*.5,(v+t)*.5,(low+high)*.5),(.054,.054,.049),'cut')
 
 
 def rear_hall(k):
@@ -143,7 +170,7 @@ def monitor(k):
             def p(t,r):
                 return x+r*s,-1.399+t*1.629,1.783-.856*r+.088*(2*t-1)**2
             tile=[p(u,.203),p(u,.786),p(v,.786),p(v,.203)][::s]
-            k.panel(tile,'umber_tile')
+            k.panel(tile,'slate')
             k.panel([(a,b,z-.055) for a,b,z in tile[::-1]],'tar')
             k.beam(p(u,.786),p(v,.786),.062,.096,'cut')
             if i==0:
@@ -155,11 +182,31 @@ def monitor(k):
             k.box((x+s*.251,-1.319+.46*j,1.748),(.059,.07,.359),'tar')
     k.box((x,-1.234,1.191),(1.411,.151,.127),'oak')
     k.box((x,-1.301,1.412),(.405,.084,.385),'shade')
-    for j in range(3):
-        k.box((x,-1.357,1.283+j*.116),(.417,.053,.043),'cut')
     def cap(u,v):
         return x+v*.354,-.629+u*.773,2.063-.218*abs(v)+.061*u*u
     roof(k,cap,[-1.,-.35,.35,1.],[-1.,0.,1.],.066,material='moss_tile')
+    def valley(t,s):
+        r=.354*t
+        a=x+s*r
+        z=2.124-.218*t
+        return a,.665-.737*(2.12+.064*(a/1.402)**2-z)/.823,z
+    # A continuous saddle, flashed up against the rear pitch. The ridge
+    # of the vent used to end in mid-air above the coal store.
+    for s in (-1,1):
+        a,b=valley(0.,s),valley(1.,s)
+        p,q=cap(1.,0.),cap(1.,s)
+        k.panel([p,q,b,a][::s],'moss_tile')
+        k.panel([q,(q[0],q[1],1.435),b][::s],'tar')
+        k.beam(a,b,.061,.069,'shade')
+        k.beam(q,b,.047,.067,'shade')
+    k.beam(cap(1.,0.),valley(0.,1),.093,.062,'clay')
+    # The hot shop displays a hammer in relief above its open bay.
+    k.box((x,-1.37,1.459),(.489,.059,.396),'tar')
+    for s in (-1,1):
+        k.box((x+s*.237,-1.402,1.454),(.036,.043,.404),'cut')
+    k.beam((x-.118,-1.427,1.281),(x+.083,-1.427,1.587),.055,.046,'cut')
+    k.beam((x-.077,-1.427,1.641),(x+.187,-1.427,1.469),.077,.104,'fossil')
+    k.beam((x-.083,-1.427,1.646),(x-.037,-1.427,1.616),.087,.133,'stone')
     banner(k,1.26,-1.323,1.139,.266,.566)
 
 
@@ -197,6 +244,35 @@ def anvil(k):
               (0,-.134,0),'slate')
 
 
+def bellows(k):
+    """Iron-bound leather pleats under the cross-gable, nozzle to furnace."""
+    # Both boards narrow at the pipe. A tilted top leaf opens around
+    # that hinge; the alternating sections cast their own soft shadows.
+    def rim(h,bulge):
+        return [(.036+r*.895,-.634+w*bulge,.561+h*(.081+.354*r))
+                for r,w in [(0.,-.077),(.532,-.221),(.864,-.222),(1.,-.115),
+                            (1.,.115),(.864,.222),(.532,.221),(0.,.077)]]
+    levels=[(0.,1.07,'oak'),(.128,1.07,'cut'),(.184,.913,'shade'),
+            (.37,1.018,'oxblood'),(.51,.904,'tar'),(.68,1.019,'oxblood'),
+            (.84,.901,'tar'),(.88,1.082,'cut'),(1.,1.082,'oak')]
+    previous=None
+    for h,w,tone in levels:
+        row=rim(h,w)
+        if previous:
+            for i in range(8):
+                k.panel([previous[i-1],previous[i],row[i],row[i-1]],tone)
+        previous=row
+    k.panel(previous,'oak')
+    k.beam((-.242,-.634,.584),(.095,-.634,.604),.123,.114,'shade')
+    for x in (.248,.798):
+        k.box((x,-.634,.519),(.089,.529,.085),'tar')
+        for s in (-1,1):
+            k.box((x,-.634+s*.216,.276),(.074,.071,.407),'oak')
+    k.beam((.705,-.634,.913),(1.19,-.634,1.105),.062,.073,'cut')
+    k.beam((1.161,-.634,1.105),(1.146,-.832,.194),.023,.025,'tar')
+    k.beam((1.146,-.832,.194),(1.043,-1.096,.143),.096,.051,'cut')
+
+
 def build(k):
     plan=[(-1.483,-1.156),(-1.246,-1.483),(1.208,-1.483),(1.483,-1.223),
           (1.483,1.12),(1.182,1.483),(-1.313,1.483),(-1.483,1.234)]
@@ -208,3 +284,4 @@ def build(k):
     monitor(k)
     wheel(k)
     anvil(k)
+    bellows(k)

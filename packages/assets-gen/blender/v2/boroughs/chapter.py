@@ -114,7 +114,7 @@ def belfry(k):
         for d in (-1, 1):
             k.beam((d*.964, y, 2.761), (0,y,3.769),.092,.103,'cut')
         k.box((0,y,3.755),(.102,.121,.272),'gold')
-    k.beam((0,-1.67,3.793), (0,1.18,3.793), .113,.091,'copper')
+    k.beam((0,-1.67,3.793), (0,1.18,3.793), .113,.091,'tar')
     for x in (-.639,.639):
         k.box((x,-1.334,2.447), (.097,.097,.861),'cut')
         k.box((x,-1.382,2.244), (.104,.046,.098),'gold')
@@ -123,6 +123,25 @@ def belfry(k):
         k.box((s*.405, 1.044, 2.217), (.135,.069, 1.081),'oak')
         k.box((s*.225, 1.048, 2.161), (.223,.068, .514),'shade')
         k.arch((s*.225, 1.103, 2.411),.119,.057,.068,'quarry',7)
+    # Both verges rise in three stepped stone shoulders. Each shoe returns
+    # over the rake and sits on it, rather than hanging off the gable.
+    for y in (-1.633,1.105):
+        for side in (-1,1):
+            for i in range(3):
+                x=.759-i*.269
+                h=3.756-1.038*x
+                k.box((x*side,y,h+.045),(.273,.184,.327),'quarry')
+                k.box((x*side,y,h+.202),(.29,.202,.063),'chalk')
+        k.box((0,y,3.678),(.186,.189,.372),'sill')
+    # A large oxhide escutcheon: ivory chevron below the ridge, sharing
+    # the central post with the bell yoke, held by a crosspiece.
+    k.box((0,-1.453,3.157),(.739,.117,.084),'tar')
+    escutcheon(k,0,-1.517,3.191,.289,'wine')
+    for s in (-1,1):
+        k.beam((0,-1.624,3.266),(s*.208,-1.578,3.136),.035,.052,'chalk')
+    for i in range(7):
+        y=-1.342+.376*i
+        k.beam((0,y,3.79),(0,y+.037,3.79),.153,.131,'gold' if i in (0,6) else 'cut')
     bell(k)
 
 
@@ -145,11 +164,16 @@ def gallery(k, s):
     for a in (-.474, -.236, 0., .236, .474):
         k.box((x+a,-.961,1.761),(.085,.194,.283),'oak')
     # Short dormitories with shallow hipped outer ends.
-    k.roof((s*1.225,.10,1.792), 1.848, 2.594, .869, 'moss_tile' if s<0 else 'slate',
+    k.roof((s*1.225,.10,1.792), 1.848, 2.594, .869, 'umber_tile',
            trim='oak', hip=.324)
     for q in (-1, 1):
         k.beam((s*2.15,.10+q*1.294,1.83), (s*1.825,.1,2.714),.073,.079,'cut')
-    k.box((s*1.308,.105,2.709),(1.166,.11,.078),'cut')
+    k.box((s*1.308,.105,2.68),(1.166,.11,.078),'tar')
+    # Stepped lead flashing at the valley where a low dormitory dies
+    # into the belfry. The two eaves meet the upright posts on knees.
+    for sign in (-1,1):
+        k.beam((s*.814,.1,2.69),(s*.814,.10+sign*1.294,1.823),.108,.049,'iron')
+        k.beam((x+sign*.475,-.78,1.323),(x+sign*.475,-1.158,1.763),.087,.073,'oak')
     # Recessed timber loft inside the hipped end.
     k.box((s*1.473,.17,2.013), (.554,1.254,.51),'shade')
     k.box((s*1.64,.123,2.346),(.343,.633,.194),'oak')

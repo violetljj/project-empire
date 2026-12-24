@@ -3,13 +3,13 @@
 The stair and weigh doors are on the closed plot, never on the public road.
 All six variants use the houses' atlas and the same ground and flue centres.
 """
-from math import sin
+from math import sin, cos, pi
 from random import Random
 
 from aegis_dyers_craft import arc_door, window
 from ford_homes_parts import chimney, jetty, pots
 from ford_river_kit import awning, cask, sheaf
-from ford_spur_wood import banner, bell, roof
+from ford_spur_wood import banner, bell, roof, bow
 from ford_elm_grove import spray
 
 NAMES = ('hamlet', 'league', 'elm', 'spur', 'elm-royal', 'spur-royal')
@@ -55,11 +55,76 @@ def nave(k, age, military):
         window(k,x,.875,eave+.241,.239,.341,True if s==1 else 'left')
     # The flue is deliberately off the centreline, clear of every ridge.
     chimney(k,-1.178,1.236,HEARTH[age],.261,False)
-    if age>=2:
-        for j in range(2):
-            x=-1.111+j*1.923
-            for s in (-1,1):
-                k.beam((x,.897,h+.033),(x,.897+s*.171,h+.272),.041,.046,'gold')
+    clerestory(k,age,h,military)
+
+
+def clerestory(k, age, h, military):
+    """A raised timber light along the ridge, seated astride both slopes.
+
+    Keep the chimney on the low side of the west end. The monitor gets
+    taller, a second bay and then a full lantern at the royal court.
+    """
+    if not age:
+        return
+    x = (.48 if age==1 else .234)
+    half = (.632,.847,1.012)[age-1]
+    edge = h + (.205,.281,.376)[age-1]
+    key = 'oxblood' if military else 'oak'
+    # The old roof passes through the open box below the two sills.
+    k.box((x,.885,(h+edge)*.5-.072),(half*2,.337,edge-h+.144),'shade')
+    for s in (-1,1):
+        y=.885+.176*s
+        k.box((x,y,h-.089),(2*half+.066,.069,.133),'tar')
+        k.box((x,y,h-.019),(2*half+.093,.095,.044),'cut')
+        n=2+age
+        for j in range(n+1):
+            u=x-half+2*half*j/n
+            k.box((u,y,(edge+h)*.5),(.056,.067,edge-h+.045),key)
+            if j<n:
+                k.beam((u+.041,y,h+.011),(u+2*half/n-.04,y,edge-.023),.035,.042,'cut')
+        k.box((x,y,edge-.012),(2*half+.074,.086,.053),key)
+        a=x+s*(half+.011)
+        k.panel([(a,.697,edge-.018),(a,1.073,edge-.018),
+                 (a,.885,edge+.182)][::s],'lime')
+        k.box((a,.885,(edge+h)*.5),(.057,.047,edge-h+.238),key)
+    def ridge(u,v):
+        return (x+u*(half+.11),.885+v*.286,edge+.186-.202*abs(v)+.057*u*u)
+    roof(k,ridge,[-1.,0.,1.],[-1.,0.,1.],.048,
+         material='slate' if age==1 or military else 'moss_tile')
+    if age==3:
+        for s in (-1,1):
+            a,b,c=ridge(.884*s,0.)
+            k.box((a,b,c+.068),(.076,.076,.187),'tar')
+            k.box((a,b,c+.17),(.103,.103,.055),'gold')
+
+
+def seal(k,x,y,z,r,small,military):
+    """Carved shields on a deep gable beam: grain, spur or the white elm."""
+    # Local X/Z is the outside of the bell loft, looking in from the stair.
+    def face(path,depth,key):
+        k.panel([(x+r*a,y-depth,z+r*b) for a,b in path],key)
+    def rim(t):
+        return [(x+r*t*cos(i*pi/6),y,z+r*t*sin(i*pi/6)) for i in range(12)]
+    k.extrude(rim(1.),(0,-.076,0),'cut')
+    base='oxblood' if military or small else 'indigo'
+    for i in range(12):
+        a,b=i*pi/6,(i+1)*pi/6
+        def p(t,radius,d):
+            return x+r*radius*cos(t),y-d,z+r*radius*sin(t)
+        k.panel([p(a,1.,.076),p(b,1.,.076),p(b,.848,.118),p(a,.848,.118)],'gold')
+    k.panel([(a,y-.107,b) for a,_,b in rim(.905)],base)
+    if military:
+        face([(-.56,.38),(-.30,-.32),(0,-.664),(.30,-.32),(.56,.38),(0,.578)],.12,'fossil')
+        face([(-.29,.276),(0,-.413),(.29,.276),(0,.392)],.13,'oxblood')
+    else:
+        face([(-.065,-.689),(.065,-.689),(.065,.293),(-.065,.293)],.12,'gold')
+        dye='straw' if small else 'fossil'
+        face([(-.192,.348),(0,.105),(.192,.348),(0,.709)],.13,dye)
+        for s in (-1,1):
+            for j in range(2):
+                f=-.479+.378*j
+                face([(s*a,f+b) for a,b in
+                      [(0,0),(.339,.034),(.568,.368),(.242,.297)]][::s],.13,dye)
 
 
 def stair(k, x, end, level, steps, width):
@@ -110,7 +175,7 @@ def lantern(k,x,y,z,w,royal,military,small=False):
         length=(.23+.77*min(1.,r*1.75)) if not military else 1.
         return (x+v*(half+.153),y+u*(half+.134)*length,
                 crown+.033+height*(1.-1.58*r+.58*r*r)+.17*u*u)
-    paint='slate' if military or small else 'copper'
+    paint='slate' if military or small else 'moss_tile'
     roof(k,point,[-1.,-.51,0.,.51,1.],[-1.,-.681,-.411,0.,.411,.681,1.],
          .077,trim='gold' if not small else 'cut',material=paint)
     for s in (-1,1):
@@ -124,6 +189,29 @@ def lantern(k,x,y,z,w,royal,military,small=False):
         u,v,h=point(s,0.)
         k.beam((u,v,h-.075),(u,v+s*.069,h+.247),.049,.063,'gold')
         k.beam((u-.192,v,h-.084),(u+.192,v,h-.084),.058,.046,'gold')
+    # A scarfed apron bridges the gap between the projecting roof and
+    # the beam. Its knees rise from the posts, not from the hanging cloth.
+    reach=half+.134
+    for side in (-1,1):
+        face=y+side*reach
+        k.box((x,face,crown+.131),(w+.306,.091,.149),'tar')
+        k.box((x,face+side*.034,crown+.174),(w+.351,.061,.054),'cut')
+        for sign in (-1,1):
+            u=x+sign*half*.81
+            k.beam((u,y+side*half*.746,crown-.284),
+                   (u,face,crown+.11),.099,.113,key)
+            k.box((u,face,crown+.094),(.164,.155,.125),'oak')
+            k.box((u,face+side*.079,crown+.099),(.083,.039,.072),'gold')
+    bow(k,(x-half*.79,y-half*.746,crown-.416),
+        (x+half*.79,y-half*.746,crown-.416),.356,.087,.116,trim='cut',steps=6)
+    fy=y-reach
+    radius=.248 if small else .339 if royal else .301
+    k.beam((x,fy,crown+.119),point(-1.,0.),.101,.1,key)
+    # Hip roofs recede toward the apex; a timber knee props the seal.
+    if not military:
+        k.beam((x,fy,crown+.11),(x,fy,crown+.53),.126,.109,key)
+        k.beam((x,fy,crown+.485),(x,y,crown+.135),.086,.085,'oak')
+    seal(k,x,fy-.042,crown+.307,radius,small,military)
 
 
 def early(k, age):

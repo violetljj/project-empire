@@ -383,10 +383,16 @@ def layout(name, style, role, variant, dressing=None):
     if dressing is None:
         dressing = 26000 if shell else limit
     settle(k, court, max(0, dressing-k.tris()))
+    if style == 'west_europe' and role in ('market','barracks'):
+        from guild_canvas import solid_cores
+        cores = solid_cores(k)
+    else:
+        cores = None
     if not drive and role not in CURTAINS and role != 'field_stakes' and variant != 'through':
         extras = min(1560, k.tris()//3) if k.pots else min(1160, k.tris()//7)
         k = weather_edges(k, min(max(0, dressing-k.tris()), extras))
     k.court = court
+    k.guild_cores = cores
     return k, side, drive, canopy, limit, shell
 
 
@@ -396,6 +402,9 @@ def publish(dest, name, style, role, variant, *, ao_rays=25, cell=None, dressing
     k, side, drive, canopy, limit, shell = layout(name, style, role, variant, dressing)
     pngs, centres, dims = maps(k.mats, cold=variant == 'cold', cell=cell, apron=lambda n: k.court.bake(k, n))
     buffers = streams(k, side, centres, dims, canopy, ao_rays)
+    if k.guild_cores is not None:
+        from guild_canvas import finish
+        buffers = finish(k, centres, dims, buffers)
     if shell:
         from castle_shell import exterior
         buffers = exterior(*buffers)

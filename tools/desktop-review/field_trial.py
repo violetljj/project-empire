@@ -30,6 +30,7 @@ def fixture(case):
         "siege": ["aegis_kingdom", "aurelian_empire", "steppe_khanate"],
         "throng": ["aegis_kingdom", "frostwolf_jarldom"],
         "ward": ["aegis_kingdom", "frostwolf_jarldom"],
+        "civic": ["aegis_kingdom", "frostwolf_jarldom"],
     }[case]
     players = [dict(playerId=i, name=f"席位 {i+1}", civId=civ, team=(i % 2 if case == "army" else i)+1,
                     colorIndex=i, isAI=False) for i,civ in enumerate(nations)]
@@ -41,7 +42,27 @@ def fixture(case):
         yaw = (180 if owner%2 else 0) if facing is None else facing
         field["placements"].append(dict(defId=kind, ownerId=owner, tileX=x, tileY=y, facingMilliDeg=yaw*1000))
 
-    if case == "ward":
+    if case == "civic":
+        # The central four fit the near camera. Outer stalls exercise both
+        # compact market designs and the address-selected covered arcade.
+        put(0,"castle",4,34)
+        put(1,"castle",34,4)
+        for kind,sites in (
+            ("town_center",[(18,18),(12,12)]),
+            ("market",[(23,18),(18,28),(12,28),(20,14)]),
+            ("barracks",[(18,23),(25,13),(28,24)]),
+            ("blacksmith",[(23,23),(12,18),(23,28)]),
+            ("house",[(14,22),(14,25),(17,13),(11,22),(11,25),(27,28),(30,14)]),
+            ("villager",[(16,21),(20,21),(25,20),(19,25),(23,16)]),
+        ):
+            for x,z in sites:
+                put(0,kind,x,z,90 if x<27 else 0)
+        # The 4x3 plan, unlike a rotated 3x3 plot, opens a public street.
+        put(0,"market",28,18,90)
+        field["placements"][-1].update(footprintTilesX=4, footprintTilesY=3)
+        for x,z in [(10,15),(16,16),(27,15),(32,22),(17,27),(10,30),(27,31)]:
+            put(-1,"oak_tree",x,z)
+    elif case == "ward":
         # Real buildable lots on both sides of a market lane. No extra scenery
         # in the asset root; the client chooses tier, neighbours and frontage.
         put(0, "castle", 4, 34)
@@ -252,7 +273,7 @@ def run(o):
         if o.case=="siege":
             env.append("EMPIRE_SPEED=2")
     env.append(f"EMPIRE_LAB_ZOOM={o.zoom:g}")
-    if o.case == "ward":
+    if o.case in ("ward","civic"):
         env.append("EMPIRE_LAB_FOCUS=20,20")
     if o.passes:
         env.append("EMPIRE_GPU_PASSES=1")
@@ -359,7 +380,7 @@ def run(o):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("case",choices=["throng","siege","army","fog","ward"])
+    parser.add_argument("case",choices=["throng","siege","army","fog","ward","civic"])
     parser.add_argument("--out",required=True)
     parser.add_argument("--size",choices=["1280x720","1920x1080"],default="1280x720")
     parser.add_argument("--adapter", type=str.strip, help="Require an actual GPU name containing this text")

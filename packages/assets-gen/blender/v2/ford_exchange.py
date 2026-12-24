@@ -55,7 +55,7 @@ def frame(k):
             a = (i+t)*tau/12
             return (r*cos(a),.016+r*sin(a),z)
         k.beam(rim(0,2.067,1.388),rim(1,2.067,1.388),.106,.134,'oak')
-        k.beam(rim(0,2.138,1.439),rim(1,2.138,1.439),.056,.041,'gold')
+        k.beam(rim(0,2.138,1.439),rim(1,2.138,1.439),.056,.041,'cut')
         k.box(rim(0,2.063,1.383),(.099,.097,.161),'cut')
 
 
@@ -75,22 +75,32 @@ def canvas(k):
             r=1.435*(1-f)-.084*bow
             return (u*r+f*x,y+v*r,
                     2.157*(1-f)+f*h-.104*bow-.052*bow*sin(t*pi))
+        # Alternate broad sun-faded gores and narrow madder borders. Carry
+        # every stitched end to the same ring that holds the moving cloth.
         for a,b in [(0,.12),(.12,.44),(.44,.77),(.77,.96)]:
             if a==0:
-                dye='jade' if i not in (0,5,6,11) else 'copper'
+                dye='oxblood' if i%3==0 else 'madder'
             else:
-                dye='reed' if i in (4,7) else 'linen'
+                dye='madder' if i in (1,4,7,10) else 'linen'
             for p,q in [(0,.48),(.48,1.)]:
                 pts=[sail(p,a),sail(q,a),sail(q,b),sail(p,b)]
                 k.panel(pts,dye)
                 k.panel([(x,y,z-.022) for x,y,z in pts[::-1]],'cut')
-            k.beam(sail(0,a),sail(0,b),.035,.038,'oak' if i%3==0 else 'reed')
+            k.beam(sail(0,a),sail(0,b),.038,.041,'oak' if i%3==0 else 'reed')
+        # A suspended brass diamond on a doubled leather tab at the splice.
+        def rivet(t,h):
+            u=(i+t)*tau/12
+            return 1.464*cos(u),.016+1.464*sin(u),2.09+h
+        k.panel([rivet(-.083,.059),rivet(-.083,-.068),rivet(0,-.155),
+                 rivet(.083,-.068),rivet(.083,.059)],'oxblood')
+        k.panel([(x*1.001,y*1.001,z) for x,y,z in
+                 [rivet(-.05,-.021),rivet(0,-.095),rivet(.05,-.021),rivet(0,.046)]],'gold')
         # Sloped metal flashing overlaps the top edge of the canvas.
         for a,b in [(0,.5),(.5,1)]:
             def cover(t,f):
                 x,y,z=sail(t,f)
                 return x,y,z+.023
-            k.panel([cover(a,.84),cover(b,.84),cover(b,1.),cover(a,1.)],'copper')
+            k.panel([cover(a,.84),cover(b,.84),cover(b,1.),cover(a,1.)],'oxblood')
     for i in range(8):
         k.beam(ridge(i*.25-1.),ridge(i*.25-.75),.103,.101,'gold')
     for s in (-1,1):

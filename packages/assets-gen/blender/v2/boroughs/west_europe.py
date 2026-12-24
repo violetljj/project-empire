@@ -70,7 +70,10 @@ def dressed_stone(k):
     k.box((-.882, -.734, 1.553), (.466, .363, .182), 'oak')
     for x in (-1.02, -.739):
         k.box((x, -.736, 1.56), (.039, .386, .196), 'cut')
-    k.shrub(-.926, -.706, 1.607, .25, 'herb')
+    # Two low bunches under the terrace awning. The old tall spray
+    # reached through the sagging centre of the cloth.
+    for x in (-.989, -.808):
+        k.shrub(x, -.706, 1.622, .102, 'herb')
 
 
 def tithe_loft(k):
@@ -112,11 +115,15 @@ def tithe_loft(k):
                 u, v = j/3*side, (j+1)/3*side
                 face = [p(i, u), p(i+1, u), p(i+1, v), p(i, v)]
                 face = face if side > 0 else face[::-1]
-                k.panel(face, 'slate' if side == 1 and i in (1, 2, 6) else 'moss_tile')
+                k.panel(face, 'umber_tile')
                 k.panel(face[::-1], 'tar')
                 if i == 0 or i == 7:
                     end = 0 if i == 0 else 8
                     k.beam(p(end, u), p(end, v), .058, .06, 'cut')
+    # A lead skirt turns up around the chimney over the weather side.
+    for dx in (-.121,.121):
+        u=4.+4.*(-.737+dx)/1.387
+        k.beam(p(u,.027),p(u,.369),.064,.048,'tar')
     # A single soot-lined flue, not a featureless post through the ridge.
     k.box((-.737, .548, 2.527), (.197, .204, .408), 'stone')
     k.box((-.737, .548, 2.73), (.242, .24, .059), 'quarry')
@@ -150,14 +157,22 @@ def market_bell(k):
 
 
 def factors(k):
-    for i, x in enumerate((-.639, 0, .639)):
-        h = (1.079, 1.145, 1.022)[i]
-        k.cloth((x, -.648, h), .641, 1.006, .243, .092,
-                'honey' if i != 1 else 'straw', 'linen' if i == 1 else 'cut')
-        for u in range(6):
-            a = x-.267+u*.1066
-            z = h-.297-.049*(1.-((u-2.5)/3)**2)
-            k.sheet([(a-.052, -1.153, z), (a, -1.157, z-.055), (a+.052, -1.153, z)], 'honey')
+    # The three vendors rent a single running rail. All stripe seams
+    # share endpoints, including the scallops along the stitched edge.
+    from guild_canvas import canvas
+    canvas(k,0,1.918,-.151,-1.294,1.161,.836,13)
+    k.box((0,-.151,1.148),(1.951,.08,.073),'oak')
+    k.box((0,-1.268,.823),(1.957,.049,.051),'cut')
+    for x in (-.938,.938):
+        k.beam((x,-1.081,.614),(x,-1.273,.831),.049,.047,'oak')
+    # Shade the open terrace beside the small bell with a second
+    # awning. It ends on two carved return posts, not in the flowers.
+    canvas(k,-.491,1.49,-.228,-1.069,1.939,1.774,9)
+    for x in (-1.188,.207):
+        k.box((x,-1.036,1.653),(.067,.066,.277),'tar')
+        k.beam((x,-1.032,1.596),(x,-.725,1.823),.046,.043,'oak')
+        k.box((x,-1.039,1.812),(.086,.083,.11),'cut')
+    k.box((-.491,-1.059,1.754),(1.518,.064,.059),'oak')
     for x in (-.955, -.318, .318, .955):
         k.box((x, -1.086, .445), (.038, .039, .812), 'oak')
         k.beam((x, -1.089, .677), (x, -.748, .884), .041, .038, 'cut')

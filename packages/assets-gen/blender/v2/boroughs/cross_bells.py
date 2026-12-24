@@ -47,15 +47,11 @@ def merchant(k, s, east):
     if east:
         k.roof((x,-.948,1.608),.876,.87,.211,'jade',trim='gold',hip=.124)
     else:
-        # Two-tone canvas. Lift one corner clear of the post.
-        for i in range(7):
-            x0 = x-.452+i*.129
-            z = 1.351+.156*(i/6-.4)**2+.042*s
-            u = [(x0,-.716,1.786),(x0,-1.46,z),(x0+.13,-1.46,z-.018),
-                 (x0+.13,-.716,1.786)]
-            c = 'linen' if i%2 else 'madder' if s<0 else 'straw'
-            k.sheet(u,c)
-            k.sheet([u[1],(x0,-1.466,z-.109),(x0+.13,-1.466,z-.116),u[2]],c)
+        from guild_canvas import canvas
+        canvas(k,x,.902,-.716,-1.46,1.786,1.354+.042*s,7)
+        for end in (-1,1):
+            a=x+end*.37
+            k.beam((a,-1.01,1.052),(a,-1.441,1.354+.042*s),.047,.038,'oak')
     # Narrow cloth at the outer edge. Never standing in the street.
     for i in range(4):
         y = -.846+i*.441
@@ -107,7 +103,7 @@ def gables(k, bx, rng):
                     return (bx+sign*.695*b, a, 4.63-.837*b)
                 face = [p(t-.07, v),p(d,v),p(d,v+.201),p(t-.07,v+.209)]
                 k.panel(face if sign>0 else face[::-1], rng.choice(
-                    ['slate','slate','moss_tile','moss_tile','slate','jade']))
+                    ['slate','slate','moss_tile','slate','slate','moss_tile']))
     for s in (-1,1):
         # The long timber braces actually meet an upright.
         for y in (-.805,.872):
@@ -177,19 +173,19 @@ def west(k):
             k.beam((x,y,3.453),(x-.211,y,3.723),.061,.063,'cut')
     for y in (-.535,.693):
         k.box((.461,y,3.715),(2.58,.098,.117),'oak')
-    k.roof((.207,.089,3.736),2.234,1.726,.282,'slate',trim='oak')
+    k.roof((.207,.089,3.736),2.234,1.726,.282,'umber_tile',trim='oak')
     for j in range(5):
         k.box((1.294+.121*j,.029,3.77),(.062,1.523,.086),'cut')
     for i in range(11):
         x = -.833+i*.198
         k.beam((x,-.857,3.668),(x,-.578,3.787),.054,.056,'cut')
-        # Broken green edge course catches light above the open walkway.
-        for j in range(4):
-            y = -.797+.203*j
-            def tile(p,q):
-                return (p,q,3.747+(q+.774)*.328)
-            k.panel([tile(x,y),tile(x+.189,y),tile(x+.189,y+.173),tile(x,y+.18)],
-                    rng.choice(('moss_tile','slate','jade')))
+    # A street-side pentice with real end brackets and a continuous
+    # support behind the hem; below the eave, above the public road.
+    from guild_canvas import canvas
+    canvas(k,.501,1.684,-.694,-1.272,3.682,3.486,11)
+    for x in (-.302,1.292):
+        k.beam((x,-1.037,3.236),(x,-1.257,3.49),.058,.064,'oak')
+    k.box((.501,-1.253,3.466),(1.706,.064,.052),'tar')
     for x in (-1.883, -1.223, 1.259, 1.89):
         k.beam((x,-1.12,2.219),(x,-.944,2.438),.079,.067,'oak')
     for x in (-1.895,-.987,1.023,1.895):
@@ -205,6 +201,10 @@ def west(k):
         x=-.777+i*.203
         k.box((x,-1.039,3.101),(.094,.128,.353),'chalk')
     k.box((.55,-1.039,3.249),(2.83,.192,.088),'lime')
+    # Keep the historic flowering tree and trailing vines independent of
+    # the 11 x 4 random loose slates replaced by the merchant's canopy.
+    for _ in range(11*4):
+        rng.randrange(3)
     canopy(k,rng)
     for x,span,length in [(-1.599,.42,.343),(-.901,.57,.397),(-.526,.472,.729),
                           (.254,.664,.481),(.787,.49,.473),(1.039,.703,.701),

@@ -17,9 +17,19 @@ def circular_walk(k):
             return (1.33-d)*cos(a),.016+(1.33-d)*sin(a),z
         band(k,p,[(-.096,1.504,None),(-.096,1.588,'chalk'),(.559,1.588,'stone'),
                   (.559,1.544,'cut')])
-        band(k,p,[(-.107,2.058,None),(-.107,2.121,'cut'),(.101,2.17,'copper'),
-                  (.236,2.239,'copper'),(.268,2.263,'gold'),(.30,2.239,'gold'),
-                  (.64,2.121,'copper'),(.64,2.058,'cut'),(-.107,2.058,'oak')])
+        band(k,p,[(-.107,2.058,None),(-.107,2.121,'cut'),(.101,2.17,'clay'),
+                  (.236,2.239,'clay'),(.268,2.263,'oxblood'),(.30,2.239,'oxblood'),
+                  (.64,2.121,'umber_tile'),(.64,2.058,'cut'),(-.107,2.058,'oak')])
+        # Radial stone ribs pick up the slope changes above each pier.
+        for a,b in [((-.107,2.124),(.258,2.264)),((.258,2.264),(.64,2.126))]:
+            k.beam(p(0,*a),p(0,*b),.056,.057,'cut')
+        # Lower blind half-rail, kept inside the drip line. The openings
+        # stay bright and clear around the tree instead of a solid drum.
+        k.beam(p(0,.019,1.779),p(1,.019,1.779),.043,.061,'oak')
+        for a,b in [(.04,.5),(.5,.96)]:
+            k.panel([p(a,.023,1.612),p(b,.023,1.612),p(b,.023,1.756),
+                     p(a,.023,1.756)],'madder' if i%3==0 else 'linen')
+        k.beam(p(.5,.004,1.597),p(.5,.004,1.79),.041,.045,'cut')
         for d in [0,.513]:
             k.box(p(0,d,1.823),(.082,.082,.482),'chalk')
         k.box(p(0,0,1.637),(.133,.133,.118),'stone')
@@ -70,4 +80,9 @@ def exchange(k):
     k.verts[start:]=[(x*.826-.242,y,z) for x,y,z in k.verts[start:]]
     k.box((0,.342,1.436),(2.901,2.202,.112),'oak')
     k.box((0,.342,1.52),(2.956,2.281,.079),'chalk')
+    # A continuous weatherboard and paired knee braces tie the circular
+    # lantern to the square cornice, rather than letting it float over it.
+    k.box((0,.342,1.477),(2.965,2.281,.044),'oxblood')
+    for s in (-1,1):
+        k.beam((s*.83,-.687,1.383),(s*.62,-1.124,1.53),.079,.081,'oak')
     circular_walk(k)

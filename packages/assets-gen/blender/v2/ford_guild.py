@@ -1,4 +1,4 @@
-"""Ten Hearthford trades. Bake all colour, courses and joinery into the lot."""
+"""Hearthford homes and public lots. Bake colour, courses and joinery once."""
 from math import sin, pi
 import numpy as np
 from aegis_keel_dyes import INDEX
@@ -9,7 +9,7 @@ from artisan_civic import Kit
 # Roof swatch substitutions, sunlight on tiles, and mineral wash of the infill.
 # Preserve secondary roof materials (particularly the vintner's pressing shed).
 TRADES = {
-    'malt':    ({'umber_tile':'clay'},    (1.22,.90,.62), (1.10,.84,.60)),
+    'malt':    ({'umber_tile':'clay'},    (1.02,.85,.72), (1.02,.90,.75)),
     'flax':    ({},                       (.63,.85,1.25), (.75,.96,1.09)),
     'potter':  ({},                       (1.18,.70,.58), (1.13,.69,.50)),
     'thatcher':({},                       (1.16,1.01,.69), (1.04,.99,.87)),
@@ -19,6 +19,15 @@ TRADES = {
     'baker':   ({'umber_tile':'clay'},    (1.20,.78,.74), (1.07,.91,.79)),
     'weaver':  ({'moss_tile':'slate'},    (.55,.97,1.12), (.69,.94,1.12)),
     'grower':  ({'moss_tile':'copper'},   (.69,.96,.53), (1.03,.95,.68)),
+    'hall-hamlet': ({}, (.87,.89,.82), (1.07,.94,.81)),
+    'hall-league': ({}, (1.06,.90,.81), (1.07,.96,.86)),
+    'hall-elm':    ({}, (.81,.95,1.04), (.96,.99,1.02)),
+    'hall-elm-royal': ({}, (.80,.94,1.04), (1.01,1.03,1.06)),
+    'hall-spur':   ({}, (.79,.81,.94), (1.03,.90,.81)),
+    'hall-spur-royal': ({}, (.73,.80,.96), (1.08,.94,.82)),
+    'market':      ({}, (.86,.91,.95), (1.07,.99,.94)),
+    'weigh':       ({}, (1.,.95,.90), (1.,.94,.83)),
+    'blacksmith':  ({}, (.76,.78,.86), (.93,.81,.74)),
 }
 
 
@@ -65,6 +74,16 @@ def finish(k, v, ids, rgb):
     wall = body & np.isin(ids, [INDEX[m] for m in ('lime','plaster','honey')])
     frame = body & np.isin(ids, [INDEX[m] for m in ('oak','tar','oxblood')])
     x, up, z = v[:,:3].T
+    if k.trade=='blacksmith':
+        # Soot on the stone stack, strongest immediately below the flue.
+        stone = body & np.isin(ids,[INDEX[m] for m in ('sill','fossil','stone','quarry')])
+        ash=np.clip((up[stone]-.71)*.36,0,.84)
+        rgb[stone] *= 1.08-ash[:,None]*[.82,.81,.75]
+    if k.trade in ('market','weigh'):
+        # Keep the scalloped bays in linen and madder, not team blue.
+        rgb[body & (ids==INDEX['madder'])] *= [.87,.78,.75]
+        rgb[body & (ids==INDEX['linen'])] *= [1.06,1.04,.99]
+        return
     normal = v[:,3:6]
     horizontal = normal[:,[0,2]]
     facet = np.argmax(abs(horizontal), axis=1)
@@ -98,7 +117,7 @@ def finish(k, v, ids, rgb):
 def loft(k, tile, run, span, turn, width):
     """Capped ridge and a projecting dormer on just the occupied slopes."""
     trade = k.trade
-    if width < 1.04:
+    if width < 1.04 or trade.startswith('hall-') or trade=='blacksmith':
         return
     cap = 'jade' if trade in ('inn','weaver') else 'oxblood'
     # The core beam is already in the roof. Roll a sheet over it and crimp
@@ -120,9 +139,9 @@ def loft(k, tile, run, span, turn, width):
         # Local +u follows the ridge, +v runs downhill to the street. Set
         # the sill in the roof itself; the far end dies under the main pitch.
         u = center*run
-        r = {'inn':.167, 'baker':.167, 'malt':.306}.get(trade,.21)
-        front = span*.746
-        bottom = tile(center,.746)[2]-.047
+        r = {'inn':.158, 'baker':.165, 'malt':.261}.get(trade,.19)
+        front = span*.704
+        bottom = tile(center,.704)[2]-.047
         sill = bottom+.087
         top = sill+.223
         def point(a,b,h):
@@ -132,27 +151,39 @@ def loft(k, tile, run, span, turn, width):
             k.beam(point(*a),point(*b),w,d,key)
         back = front*.94
         # +b points uphill. The front of the dormer faces downhill.
-        rise = .068 if trade=='malt' else .169
+        rise = .125 if trade=='malt' else .155
         profile = [point(a,0,h) for a,h in
                    [(-r,bottom),(r,bottom),(r,top),(0,top+rise),(-r,top)]]
         k.extrude(profile[::-1],(0,back,0) if turn else (-back,0,0),'lime')
         for side in (-1,1):
             bar((r*side,-.012,bottom),(r*side,-.012,top),.049,.047,'tar')
             bar(((r+.047)*side,-.067,top-.016),(0,-.067,top+rise+.023),.058,.057,'cut')
-            # Two folded copper sheets, with real edges and a dark interior.
+            # Continue the host tile and ridge colours right up to the valley.
+            # Let the return climb towards the ridge, not end in a flat box.
+            dye='clay' if trade in ('malt','baker') else 'slate'
             q = [point(a,b,h) for a,h,b in
                  [(0,top+rise+.023,-.06),((r+.046)*side,top-.014,-.06),
-                  ((r+.046)*side,top-.014,back),(0,top+rise+.023,back)]]
-            k.extrude(q[::side],(0,0,.029),'jade' if trade!='weaver' else 'oxblood')
-        bar((0,-.072,top+rise+.042),(0,back,top+rise+.042),.043,.045,'gold')
+                  ((r+.046)*side,top+.045,back),(0,top+rise+.082,back)]]
+            k.extrude(q[::side],(0,0,.029),dye)
+            # Fold a lead apron across the junction. Follow the same sampled
+            # rafter as the large roof so the stepped edge sits on the tiles.
+            def flashing(a,b,lift):
+                h=tile((u+a)/run,(front-b)/span)[2]
+                return point(a,b,h+lift)
+            for f,g in [(-.05,.13),(.13,.31)]:
+                a,b=side*(r-.012),side*(r+.059)
+                k.panel([flashing(a,f,.056),flashing(b,f,.024),
+                         flashing(b,g,.024),flashing(a,g,.056)][::side],'tar')
+        bar((0,-.072,top+rise+.042),(0,back,top+rise+.101),.048,.043,'oxblood')
         bar((-r-.023,-.024,sill-.019),(r+.023,-.024,sill-.019),.076,.048,'cut')
         bar((-r,-.023,top),(r,-.023,top),.036,.042,'oak')
+        bar((-r-.053,-.053,sill-.057),(r+.053,-.053,sill-.057),.096,.045,'tar')
         k.panel([point(a,-.008,h) for a,h in
                  [(-r,sill),(r,sill),(r,top),(-r,top)]],'shade')
         if trade in ('malt','baker'):
             for j in range(3):
                 h = sill+.034+j*.064
-                bar((-r,-.027,h),(r,-.027,h),.05,.029,'cut')
+                bar((-r,-.027,h),(r,-.027,h),.05,.029,'oak')
         else:
             for j in (-1,0,1):
                 bar((j*r*.49,-.019,sill),(j*r*.49,-.019,top),.025,.024,'gold')
