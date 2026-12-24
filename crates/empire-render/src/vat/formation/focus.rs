@@ -1,0 +1,118 @@
+//! Keep full detail on a small formation, close inspection and the focus
+//! of a busy fight. Outside the frame the mesh can still cast a shadow.
+//! Switching only the index set preserves the VAT clock and live skeleton.
+use bevy::prelude::*;
+
+pub(super) fn busy(previous: bool, seen: usize, density: f32) -> bool {
+    if previous {
+        seen >= 56 && density < 225.
+    } else {
+        seen >= 85 && density < 205.
+    }
+}
+
+pub(super) struct Lens {
+    clip: Mat4,
+    pad: Vec2,
+}
+
+impl Lens {
+    pub(super) fn new(camera: &Camera, view: &GlobalTransform, density: f32) -> Self {
+        let size = camera
+            .physical_viewport_size()
+            .unwrap_or(UVec2::ONE)
+            .as_vec2()
+            .max(Vec2::ONE);
+        Self {
+            clip: camera.clip_from_view() * Mat4::from(view.affine().inverse()),
+            pad: Vec2::splat(2. * density) / size,
+        }
+    }
+
+    fn screen(&self, feet: Vec3) -> Vec2 {
+        self.clip
+            .transform_point3(feet + Vec3::Y * 0.5)
+            .truncate()
+            .abs()
+    }
+
+    pub(super) fn inside(&self, feet: Vec3) -> bool {
+        self.screen(feet).max_element() < 1.
+    }
+
+    pub(super) fn frame(&self, feet: Vec3, selected: bool) -> Framing {
+        let p = self.screen(feet);
+        Framing {
+            selected,
+            centre: p.length_squared(),
+            // Distance to the closest frame edge in orthographic tiles.
+            outside: ((p - Vec2::ONE) / self.pad).max_element(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Framing {
+    selected: bool,
+    centre: f32,
+    outside: f32,
+}
+
+impl Framing {
+    pub(super) fn level(self, previous: usize) -> usize {
+        if self.selected || self.centre < if previous == 0 { 0.14 } else { 0.085 } {
+            0
+        } else if self.outside > if previous == 3 { 1.8 } else { 2.2 } {
+            3
+        } else {
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn count_only_triggers_dense_fights_not_inspection() {
+        assert!(!busy(false, 78, 138.));
+        assert!(busy(false, 104, 138.));
+        assert!(busy(true, 78, 138.));
+        assert!(!busy(true, 40, 138.));
+        assert!(!busy(true, 120, 300.));
+    }
+
+    #[test]
+    fn preserve_focus_and_keep_weapons_beyond_the_frame() {
+        let frame = Framing {
+            selected: false,
+            centre: 0.1,
+            outside: -1.,
+        };
+        assert_eq!(frame.level(0), 0);
+        assert_eq!(frame.level(1), 1);
+        let edge = Framing {
+            centre: 2.,
+            outside: 1.6,
+            ..frame
+        };
+        assert_eq!(edge.level(3), 1);
+        assert_eq!(
+            Framing {
+                selected: true,
+                ..edge
+            }
+            .level(1),
+            0
+        );
+        assert_eq!(
+            Framing {
+                outside: 2.4,
+                ..edge
+            }
+            .level(1),
+            3
+        );
+    }
+}

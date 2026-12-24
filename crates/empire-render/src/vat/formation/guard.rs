@@ -134,11 +134,25 @@ impl Tiers {
 
     // Look up any current level: a wheel jump can cross several thresholds,
     // and a reinforcement always enters the world with the near handle.
-    pub(super) fn swap(&self, current: AssetId<Mesh>) -> Option<&Handle<Mesh>> {
+    #[cfg(test)]
+    fn swap(&self, current: AssetId<Mesh>) -> Option<&Handle<Mesh>> {
+        self.target(current, None)
+    }
+
+    pub(super) fn near(&self) -> bool {
+        self.level == 0 && !self.ready.is_empty()
+    }
+
+    pub(super) fn target(
+        &self,
+        current: AssetId<Mesh>,
+        framing: Option<super::focus::Framing>,
+    ) -> Option<&Handle<Mesh>> {
         self.ready.iter().find_map(|family| {
-            let target = &family.meshes[self.level];
-            (target.id() != current && family.meshes.iter().any(|m| m.id() == current))
-                .then_some(target)
+            let previous = family.meshes.iter().position(|m| m.id() == current)?;
+            let level = framing.map_or(self.level, |f| f.level(previous));
+            let target = &family.meshes[level];
+            (previous != level).then_some(target)
         })
     }
 }

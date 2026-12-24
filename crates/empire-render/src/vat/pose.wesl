@@ -113,7 +113,7 @@ fn read_frame(id: u32, frame: u32) -> Pose {
 // applying any procedural motion, including the infantry walk reference.
 fn fitted_frame(v: Vertex, frame: u32) -> Pose {
     let id = v.vat_id & 0xffffffu;
-    @if(EMPIRE_CARVING) {
+    @if(EMPIRE_CARVING && !EMPIRE_DIRECT) {
         if v.color.r < 0.0 {
             let a = position_at(id, frame);
             let along = position_at(u32(v.uv.x), frame) - a;
@@ -378,6 +378,7 @@ fn flex_mount(pose: Pose, rest: vec3<f32>, envelope: u32) -> Pose {
 
 fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
     let cycle = phase * 6.2831853;
+    @if(!EMPIRE_DIRECT)
     if index == vat.gait {
         let stride_body = stride_pose(vertex, phase, brace);
         let loose = 1.0 - 0.63 * brace;
@@ -398,7 +399,13 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
     // Round the corners of fast strikes and tool arcs between their 30 Hz
     // samples. Never reach into an adjacent clip or overshoot a held pose.
     if vat.waist > 0.0 && index != vat.idle_clip && left > 0u && left + 2u < u32(clip.y) {
+        @if(EMPIRE_DIRECT)
+        let before = position_at(vertex.vat_id, frame - 1u);
+        @else
         let before = fitted_frame(vertex, frame - 1u).position;
+        @if(EMPIRE_DIRECT)
+        let after = position_at(vertex.vat_id, frame + 2u);
+        @else
         let after = fitted_frame(vertex, frame + 2u).position;
         let line = b.position - a.position;
         let lead = 0.5 * (b.position - before) - line;
@@ -406,9 +413,11 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
         let arc = pose.position + w * (1.0 - w) * mix(lead, -trail, w);
         pose.position = clamp(arc, min(a.position, b.position), max(a.position, b.position));
     }
+    @if(!EMPIRE_DIRECT)
     pose = grasp(pose, vertex.vat_id, frame, w, phase, action);
     // A fallen character no longer breathes, braces or drives equipment.
     if action == 9u || vat.guard_atlas == 5u { return pose; }
+    @if(!EMPIRE_DIRECT)
     if vat.waist > 0.5 {
         @if(EMPIRE_FORM) {
             // clock.rs: charge=4, run=5. Walk, recoil and idle stay baked.
@@ -434,10 +443,12 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
         }
         return ride(pose, vertex.position, mask, seat, delta, phase, action, vat.waist > 0.8);
     }
+    @if(!EMPIRE_DIRECT)
     if vat.waist > 0.0 && index == vat.idle_clip {
         let resting = idle_pose(pose, vertex, phase);
         return dressed(resting, vertex, 0.12 * sin(cycle - 0.9), 0.18 * sin(cycle));
     }
+    @if(!EMPIRE_DIRECT)
     if action == 7u && vat.gait < vat.clip_count {
         // Transfer support side-to-side under the crouch. Both fists
         // and the spear receive the same transform; do not sway the tip.
@@ -447,6 +458,7 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
             -0.005 * sin(cycle - 0.9), 0.008 * sin(cycle + 0.6));
         return dressed(pose, vertex, 0.19 * sin(cycle - 1.2), 0.25 * sin(cycle));
     }
+    @if(!EMPIRE_DIRECT)
     if index == vat.cut {
         // The left foot already steps in on the short-blade rig. Increase
         // that step while the sole is aloft, keep the other boot planted,
@@ -460,6 +472,7 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
         pose.position.z += step_in * mix(0.079, shift, leg);
         pose.position.y += leg * lead * (1.0 - weight) * step_in * (1.0 - step_in) * 0.076;
     }
+    @if(!EMPIRE_DIRECT)
     if vat.gait < vat.clip_count && (striking(action) || action == 2u || action == 6u) {
         let head = vertex.gait_mask.w == 255u;
         let arm = select((f32(vertex.gait_mask.w) - 127.0) / 127.0, 0.0, head);
@@ -622,13 +635,20 @@ fn animated_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
         pose = skin(vertex.position, vertex.normal, pose, vertex.gait_mask, motion.palette_id, dt > 0.0);
     }
     if vat.waist > 0.5 || fallen { return support(pose, motion.grade, fallen); }
-    if vat.gait >= vat.clip_count {
-        var body = carried_pose(pose, vertex.position, motion, vertex.gait_mask.x);
-        if motion.palette_id != 0u {
-            body = skin(vertex.position, vertex.normal, body, vertex.gait_mask, motion.palette_id, dt > 0.0);
-        }
-        return support(body, motion.grade, false);
+    @if(!EMPIRE_DIRECT)
+    if vat.gait < vat.clip_count {
+        return striding_pose(pose, vertex, motion);
     }
+    var body = carried_pose(pose, vertex.position, motion, vertex.gait_mask.x);
+    if motion.palette_id != 0u {
+        body = skin(vertex.position, vertex.normal, body, vertex.gait_mask, motion.palette_id, dt > 0.0);
+    }
+    return support(body, motion.grade, false);
+}
+
+@if(!EMPIRE_DIRECT)
+fn striding_pose(input: Pose, vertex: Vertex, motion: Response) -> Pose {
+    var pose = input;
     let head = vertex.gait_mask.w == 255u;
     let arm = select((f32(vertex.gait_mask.w) - 127.0) / 127.0, 0.0, head);
     let upper = max(abs(arm), smoothstep(0.28, 0.51, vertex.position.y));
@@ -653,9 +673,7 @@ fn animated_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
             pose = pivot_pose(pose, hip + vec3<f32>(0.0, 0.26, 0.04), vec3(-0.83 * twist.x, motion.focus - twist.y, -twist.z));
         }
     }
-    if vat.gait < vat.clip_count {
-        pose = dressed(pose, vertex, -2.2 * motion.pitch, 2.7 * motion.shoulder);
-    }
+    pose = dressed(pose, vertex, -2.2 * motion.pitch, 2.7 * motion.shoulder);
     pose.position += vec3<f32>(motion.offset.x, 0.0, motion.offset.y);
     return support(pose, motion.grade, false);
 }
@@ -665,7 +683,7 @@ fn animated_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
 // Near a half turn the axis is ambiguous; ease back to the baked normal.
 fn sample_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
     var pose = animated_pose(vertex, tag, wall, rewind);
-    @if(VERTEX_COLORS) {
+    @if(VERTEX_COLORS && !EMPIRE_DIRECT) {
         if vertex.color.g > 1.5 && vat.waist > 0.0 {
             let delta = vertex.color.gba - vec3<f32>(2.0, 0.0, 0.0);
             let alignment = 1.0 + dot(vertex.normal, pose.normal);
@@ -679,7 +697,7 @@ fn sample_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
 
 @if(VERTEX_TANGENTS)
 fn pose_tangent(vertex: Vertex, normal: vec3<f32>) -> vec4<f32> {
-    @if(EMPIRE_CARVING) {
+    @if(EMPIRE_CARVING && !EMPIRE_DIRECT) {
         if vertex.color.r < 0.0 {
             let axis = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(normal.y) > 0.9);
             return vec4<f32>(cross(axis, normal), 1.0);

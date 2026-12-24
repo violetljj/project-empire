@@ -102,11 +102,14 @@ pub struct VatExtension {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct VatPass(bool);
+pub struct VatPass {
+    behind: bool,
+    direct: bool,
+}
 
 impl From<&VatExtension> for VatPass {
     fn from(ext: &VatExtension) -> Self {
-        Self(ext.behind)
+        Self { behind: ext.behind, direct: ext.params.guard_atlas != 0 }
     }
 }
 
@@ -149,7 +152,13 @@ impl MaterialExtension for VatExtension {
         }
         let vertex_layout = layout.0.get_layout(&attributes)?;
         descriptor.vertex.buffers = vec![vertex_layout];
-        if key.bind_group_data.0 {
+        // Direct four-tier bakes store the entire tool, hand and drape
+        // motion. Do not compile the old procedural stride and socket rig
+        // into every colour, depth and shadow variant for these figures.
+        if key.bind_group_data.direct {
+            descriptor.vertex.shader_defs.push("EMPIRE_DIRECT".into());
+        }
+        if key.bind_group_data.behind {
             reveal::specialize(descriptor);
         }
         Ok(())
@@ -495,7 +504,8 @@ pub fn build_unit_kind(
             else if gltf.named_nodes.contains_key("Pioneer") { 14 }
             else if gltf.named_nodes.contains_key("Repeater") { 15 }
             else if gltf.named_nodes.contains_key("Warden") { 3 }
-            else if gltf.named_nodes.contains_key("Levy") { 4 }
+            else if gltf.named_nodes.contains_key("Levy") || gltf.named_nodes.contains_key("Civic") { 4 }
+            else if gltf.named_nodes.contains_key("Official") { 7 }
             else if bake.find("brace").is_some() { 1 } else { 2 };
         bake.params.guard_atlas = params.guard_atlas;
     }
@@ -525,7 +535,7 @@ pub fn build_unit_kind(
     // Every part keeps its own material (body, heraldry decal, equipment); parts sharing one share it.
     // The eight civilian models have a named asset root, even where the mesh
     // was exported under the name of a prop. Do not infer a villager from colour.
-    let villager = gltf.named_nodes.keys().any(|name| name.starts_with("v2_villager_"));
+    let villager = gltf.named_nodes.contains_key("Civic") || gltf.named_nodes.keys().any(|name| name.starts_with("v2_villager_"));
     let fit = match params.guard_atlas {
         1 => Some(live::Fit::Spear),
         2 => Some(live::Fit::Bow),

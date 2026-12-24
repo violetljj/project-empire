@@ -11,6 +11,7 @@ use bevy::{
 use empire_client_core::GraphicsQuality;
 use std::{collections::HashMap, time::Instant};
 
+mod focus;
 mod guard;
 mod indices;
 mod pack;
@@ -18,6 +19,7 @@ mod pack;
 #[derive(Resource, Default)]
 pub(crate) struct Formation {
     guard: guard::Tiers,
+    crowd: bool,
     waiting: Vec<Source>,
     outward: HashMap<AssetId<Mesh>, Handle<Mesh>>,
     inward: HashMap<AssetId<Mesh>, Handle<Mesh>>,
@@ -190,34 +192,78 @@ pub(super) fn pixels_per_tile(camera: &Camera, projection: &Projection) -> Optio
     Some(camera.physical_viewport_size()?.y as f32 / (viewport_height * ortho.scale))
 }
 
+type Part = (
+    &'static mut Mesh3d,
+    Option<&'static ChildOf>,
+    Has<super::live::Subject>,
+);
+
 pub(super) fn choose(
     mut state: ResMut<Formation>,
     quality: Res<GraphicsQuality>,
-    cameras: Query<(&Camera, &Projection), With<Camera3d>>,
+    cameras: Query<(&Camera, &Projection, &GlobalTransform), With<Camera3d>>,
+    roots: Query<(&Transform, &crate::actors::ActorMark, &InheritedVisibility)>,
+    marks: Option<Res<crate::marks::Marks>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut parts: Query<&mut Mesh3d, With<MeshMaterial3d<VatMaterial>>>,
+    mut parts: Query<Part, With<MeshMaterial3d<VatMaterial>>>,
 ) {
-    let Ok((camera, projection)) = cameras.single() else {
+    let Ok((camera, projection, view)) = cameras.single() else {
         return;
     };
     let density = pixels_per_tile(camera, projection).unwrap_or_default();
     let far = distant(*quality, state.far, density);
     let guard_changed = state.guard.prepare(*quality, density, &mut meshes);
-    let guard_active = guard_changed || state.guard.reduced();
+    // Only count remastered bodies in this camera, not the whole army.
+    // Project the parent rather than the child: transforms propagate later.
+    let lens = focus::Lens::new(camera, view, density);
+    let was_crowd = state.crowd;
+    let mut seen = 0;
+    if state.guard.near() && density < 225. {
+        for (_, parent, fitted) in &parts {
+            if fitted
+                && let Some(root) = parent
+                && let Ok((pose, _, visible)) = roots.get(root.parent())
+                && visible.get()
+                && lens.inside(pose.translation)
+            {
+                seen += 1;
+            }
+        }
+    }
+    state.crowd = focus::busy(was_crowd, seen, density);
+    if was_crowd != state.crowd {
+        debug!(target:"empire_client::render::formation", "close crowd={} in_view={seen}", state.crowd);
+    }
+    let guard_active = guard_changed || state.guard.reduced() || state.crowd || was_crowd;
     if !far && !state.far && !guard_active {
         return;
     }
-    let refresh = guard_changed || state.far != far || state.warm.is_some();
+    let refresh =
+        guard_changed || was_crowd || state.crowd || state.far != far || state.warm.is_some();
     if far && (!state.waiting.is_empty() || state.warm.is_some()) {
         state.build(&mut meshes);
     }
     let swaps = if far { &state.outward } else { &state.inward };
     if !swaps.is_empty() || guard_active {
-        for mut mesh in &mut parts {
-            if (refresh || mesh.is_changed())
-                && let Some(next) = swaps
-                    .get(&mesh.id())
-                    .or_else(|| state.guard.swap(mesh.id()))
+        for (mut mesh, parent, fitted) in &mut parts {
+            if !refresh && !mesh.is_changed() {
+                continue;
+            }
+            let framing = if state.crowd
+                && fitted
+                && let Some(root) = parent
+                && let Ok((pose, actor, _)) = roots.get(root.parent())
+            {
+                let selected = marks
+                    .as_ref()
+                    .is_some_and(|m| m.selected.len() <= 12 && m.selected.contains(&actor.id));
+                Some(lens.frame(pose.translation, selected))
+            } else {
+                None
+            };
+            if let Some(next) = swaps
+                .get(&mesh.id())
+                .or_else(|| state.guard.target(mesh.id(), framing))
             {
                 mesh.0 = next.clone();
             }
