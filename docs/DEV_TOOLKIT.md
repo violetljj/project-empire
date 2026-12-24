@@ -466,6 +466,20 @@ pnpm clean:tests          # 预览达到回收条件的文件；加 --apply 执�
 
 封账只写 `_scratch/.completed.json`，不会立即删除。清扫时要求成品仍在、SHA-256 一致，中间文件全量清单与内容相符，且已闲置 6 小时；修改、锁定或链接异常则保留。任务根放 `.keep` 可阻止这批回收。不要用封账代替超大中间件用完即清，也不要给不明旧目录补签。
 
+**专项任务多轮试做（PowerShell 7）。** 在已建任务目录、尚未创建首批中间件时登记一次。下面两种方式均由 `clean:tests` 和本机计划任务处理，不会在登记时删除：
+
+```powershell
+# 首次登记；之后每轮新建 _scratch/r01、_scratch/r02 等，结果发布后不必逐轮封账
+& ./tools/clean-workspace/complete-task.ps1 -Task town-review -Watch -Final 'view/index.html','proof/summary.json'
+# 旧任务混放：交付后列出确切的过程文件（相对任务根，用正斜杠），绝不传目录或通配符
+& ./tools/clean-workspace/complete-task.ps1 -Task old-study -Final 'film.mp4','audit.json' -Retire 'trial/a.png','trial/b.png'
+pnpm clean:tests
+```
+
+- `-Watch` 在任务根创建 `.watch-scratch.json`。**首个 Final 是发布信号**，验收后最后写入；其余列出关键交付或复验文件。只处理登记后新建、名称为字母数字及连字符或下划线的一级批次目录。全批文件及目录均须早于发布，成品齐全非空并闲置 6 小时；已有单次封账时让原流程先处理。旧目录和散放在 `_scratch` 顶层的文件不追溯。
+- `-Retire` 在任务根写 `.retire-<id>.json`，同时绑定交付与清单文件的路径、大小、时间和 SHA-256。闲置 6 小时后只删凭证中的原件与用过的凭证，改动会阻止本批。两种方式都只收白名单格式的中间图片、视音频、表格、日志或临时数据，不收存档、程序、模型、脚本和常规 JSON。失败现场、母带、动态拼接的资源必须分开放；文本入口能检查明链，但不能证明动态依赖不存在。
+- 任务根或批次根放 `.keep` 可保留。扫前复读清单、检查进程和文件占用，锁定成品并校验内容；未知文件、链接或异常保留。回执见 `tmp/clean-workspace/last-tests.json` 的 `specialTasks`。不自动登记历史目录或执行其中的脚本。
+
 **实机探针。** 正常关闭只处理本次程序副本和隔离 WebView 缓存白名单。`clean:tests` 对已关闭 12 小时的探针重试回收缓存、凭证吻合的 exe / DLL 及正式 QA 目录中已有同内容图片的传输副本。以 `tools/qa-desktop/out/<id>/report.json` 中通过的检查和 `screenshot` 为准，`probe` 记录的是当时的取图路径。有就绪日志、无失败信号、文件全部符合已知布局时，还会回收该探针私有的 `webview/EBWebView`，不碰玩家目录、日志、存档或回放。探针根放 `.keep` 可保留现场。
 
 **试玩截图。** `tmp/desktop-playtest/<id>` 按范围和有序用例分组，保留每组最新通过批次。只回收通过满 24 小时、每步均通过、在本次测试时间内产生且有新版同名截图的白名单 PNG。保留报告点名的图、失败批次和查到的引用；回收前查 `tmp`、`docs`、`dist`、`tools/qa-desktop/out` 的页面、脚本和清单，旧回执里的引用只会增加保护。外部引用和动态拼接的地址不一定能查到，关键对照在批次根放 `.keep`。新旧图不要求内容相同，清理后不再保证能逐次还原画面。

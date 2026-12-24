@@ -5,6 +5,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'probe-copies.ps1')
 . (Join-Path $PSScriptRoot 'playtest-retention.ps1')
 . (Join-Path $PSScriptRoot 'stale.ps1')
+. (Join-Path $PSScriptRoot 'special-tasks.ps1')
 & node (Join-Path $PSScriptRoot 'verify-lease.mjs')
 if ($LASTEXITCODE) { throw 'Exclusive job-lock required' }
 $workspace = Get-AbsolutePath (Join-Path $PSScriptRoot '../..')
@@ -17,6 +18,7 @@ $stats = Invoke-TmpPolicy $workspace -RetireProfiles -Preview:$Preview
 $copies = Invoke-ProbeCopies $workspace -Preview:$Preview
 $stages = Invoke-OrphanStages $workspace -Preview:$Preview
 $scratch = Invoke-FinishedScratch $workspace -Preview:$Preview -TmpOnly:$TmpOnly
+$special = Invoke-SpecialTasks $workspace -Preview:$Preview
 $protected = @()
 if ($last -and !$last.LinkType -and $last.Length -le 1MB) {
     try { $protected = @(([IO.File]::ReadAllText($stamp) | ConvertFrom-Json).playtestImages.pinned) }
@@ -26,7 +28,7 @@ $images = Invoke-PlaytestRetention $workspace -Preview:$Preview -Protected $prot
 $report = Get-CompactJson ([ordered]@{
     checkedUtc=[datetime]::UtcNow.ToString('o'); preview=[bool]$Preview
     probeCaches=$stats; probeCopies=$copies; orphanStages=$stages; finishedScratch=$scratch
-    playtestImages=$images
+    playtestImages=$images; specialTasks=$special
 })
 Write-Host $report
 if (!$Preview) {
