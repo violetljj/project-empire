@@ -17,7 +17,7 @@ def read(seq, key, n, dtype="f"):
     return arr.reshape((-1, n))
 
 
-def fingerprint(sex):
+def fingerprint(sex, bone_count=58):
     body = bpy.data.objects[sex + ".Body"]
     mesh = body.data
     rig = bpy.data.objects[sex + ".Rig"]
@@ -35,7 +35,7 @@ def fingerprint(sex):
     for v in mesh.vertices:
         skin = [(g.group, g.weight) for g in v.groups if body.vertex_groups[g.group].name in rig.data.bones]
         sha.update(str(skin).encode())
-    assert len(mesh.vertices) == 13380 and len(mesh.polygons) == 13378 and len(bones) == 58
+    assert len(mesh.vertices) == 13380 and len(mesh.polygons) == 13378 and len(bones) == bone_count
     return {
         "vertices": len(mesh.vertices),
         "quads": len(mesh.polygons),

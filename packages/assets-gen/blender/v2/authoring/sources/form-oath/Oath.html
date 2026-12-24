@@ -1,0 +1,25 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>圣盾王国 · 近卫与扈从</title>
+<style>
+*{box-sizing:border-box}body{margin:0;height:100dvh;background:#f4f0e6;color:#152b4b;display:grid;grid-template-rows:auto 1fr auto;font:14px "Microsoft YaHei UI",sans-serif}
+header,footer,nav,h1,aside{display:flex;align-items:center;gap:6px}header,footer{padding:15px 2.6vw;justify-content:space-between;border-bottom:1px solid #c6b898;gap:10px;flex-wrap:wrap}footer{border-top:1px solid #c6b898}
+h1,h2{font:600 23px SimSun,serif;margin:0;letter-spacing:.09em}h1{gap:14px}small{font:12px Georgia;letter-spacing:.16em;color:#956327;display:block;margin-top:5px}
+button,a{background:none;border:0;font:inherit;color:inherit;padding:8px 12px;cursor:pointer;text-decoration:none}
+a{border:1px solid #c6b898}
+button:hover,a:hover{background:#e5dccc}button.on{background:#192f50;color:#fffbef}
+main{min-height:0;position:relative;background:radial-gradient(ellipse at 50% 45%,#fffdf8,#e7dfd0)}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}#note{position:absolute;left:3vw;top:5%;pointer-events:none}
+p{color:#716249;font-size:13px;margin-top:6px}dialog{border:0;background:#f4f0e6;width:94vw;padding:0}
+dialog::backdrop{background:#101823bc}dialog img{width:100%;max-height:78dvh;object-fit:contain;display:block}
+@media(max-width:1080px){h1,#note h2,footer span{display:none}button,a{padding:6px}header,footer{justify-content:center;padding:7px}nav{flex-wrap:wrap}#note{top:0}}
+</style>
+<header><h1><svg width="34" viewBox="0 0 36 44"><path fill="#192f50" d="M1 1h34v25Q35 33 18 43Q1 33 1 26Z"/><path fill="#f8e6b4" d="M13 7h10l-2 8 9-2v10l-9-2 2 11H13l2-11-9 2V13l9 2Z"/></svg><span>圣盾王国<small>AEGIS　 /　FORM II</small></span></h1>
+<nav><button data-unit="Company">全队</button><button data-unit="Warden">重盾剑士</button><button data-unit="Levy">民兵</button><button data-unit="Knight">骑士与战马</button></nav>
+<aside><button id="design">设计稿</button><button id="proof">实渲</button><a id="source" href="Knight.blend">源文件</a></aside></header>
+<main><canvas></canvas><div id="note"><h2>王国卫队</h2><p id="status">正在读取定姿网格…</p></div></main>
+<footer><nav><button data-view="pose">斜侧</button><button data-view="front">正面</button><button data-view="side">侧面</button><button data-view="back">背面</button><button data-view="field">俯视</button><button data-view="grip">右手</button><button data-view="off">左手</button></nav>
+<span>拖动旋转 · 右键平移 · 滚轮缩放</span>
+<nav><button data-mat="coat">着色</button><button data-mat="clay">灰模</button><button data-mat="wire">线框</button><button id="reset">复位</button></nav></footer>
+<dialog><header><nav><button data-sheet="Design">全队设定</button><button data-sheet="Warden">重盾剑士</button><button data-sheet="Levy">民兵</button><button data-sheet="Knight">骑士</button><button data-sheet="Tack">战马</button><button data-sheet="Company">实渲合影</button><button data-sheet="Hands">握持特写</button><button data-sheet="Views">四视图</button><button data-sheet="Stud">鞍具</button><button data-sheet="Profile">细节</button></nav><button id="close">关闭 ×</button></header><img alt="角色审片图"></dialog>
+<script>window.parts={}</script><script src="Warden.js"></script><script src="Levy.js"></script><script src="Knight.js"></script><script src="atelier.js"></script></html>

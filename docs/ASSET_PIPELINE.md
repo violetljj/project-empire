@@ -261,6 +261,32 @@ pnpm assets:validate
 - [运行选择](../crates/empire-render/src/vat/formation/guard.rs) 按每格物理像素切换。高画质拉远阈值 118、72、38，拉近多留 10%；中、低画质阈值分别乘 1.12、1.25。1080p 视高 8 格可回到最高档。日志查 `guard … tier=… faces=… pixels_per_tile=…`。
 - 性能对照用同一客户端与机位，600 枪兵 + 400 弓手四线交战；常规血量记录减员区间，持续千人另用独立测试配置把两兵种血量乘 40，预热 4 秒、采 12 秒、三轮取中位，不修改正式内容。
 
+### 4.3 圣盾王国 · 重盾剑士、民兵、骑士与战马
+
+[全队设定](../packages/assets-gen/concepts/form-oath/Design.png) · [重盾剑士](../packages/assets-gen/concepts/form-oath/Warden.png) · [民兵](../packages/assets-gen/concepts/form-oath/Levy.png) · [骑士](../packages/assets-gen/concepts/form-oath/Knight.png) · [战马鞍具](../packages/assets-gen/concepts/form-oath/Tack.png)
+
+这一批是**定姿高模，不是部署副本**。以 §4.1.1 的男版动作母模派生，复用王家步军的衣版与工艺函数，不读取旧兵种或旧马的网格。盾内结构、腿甲与马衣分片参考旧四视图，徽记统一为圣盾白十字。Knight 的 Courser 集合是独立战马，Harness 是披挂；单马可另存。人体保留骨架，衣甲按当前姿态裁制，战马未绑定。
+
+从仓库根运行，使用 §4.1 的 Blender 变量与 §4.1.1 的输出。下列命令是 Blender 作业本体，执行时按工程约定走 job-lock。展板需要 Edge 与 Node 可解析的 Playwright（本机可设置 `$env:NODE_PATH='E:/codex-tools/node_modules'`）。
+
+```powershell
+$art = 'packages/assets-gen/blender/v2/authoring/sources/form-oath'
+$out = (New-Item -ItemType Directory -Path "tmp/oath-$(Get-Date -Format yyyyMMdd-HHmmss)").FullName
+$block = (New-Item -ItemType Directory -Path "$out/Block").FullName
+Copy-Item -LiteralPath "$env:RIG_OUT/M-Motion.blend" -Destination "$block/M.blend"
+$flags = @('-b','-t','6','--factory-startup','--python-exit-code','1','-P')
+& $blender @flags "$art/works.py" -- $block $out --make Warden Levy Knight --height 1880 --samples 26 --poses Warden:-9 Levy:-11 Knight:61
+& $blender @flags "$art/works.py" -- $block $out --height 1300 --samples 15 --poses Warden:0:-90:180:p36:h-22:r-43:l130 Levy:0:90:180:p36:h-12:r31 Knight:0:90:180:p57:t90:h51:-56:r-36:l39:f73:b67 Bay:90:b59
+& $blender @flags "$art/courser.py" -- $out
+& $blender @flags "$art/audit.py" -- $block $out
+node "$art/atelier.mjs" $out
+node "$art/plates.cjs" $out
+```
+
+- [握持修正](../packages/assets-gen/blender/v2/authoring/sources/form-oath/grasp.py)记录五套掌心偏移与十五指节转角。变更柄径、手形或腕姿后重新拟合，检查拇指、掌缘、小指和护腕；不得只将道具吸附到掌骨。检查骑枪与镫脚、缰绳与指甲片时要看马的两侧。
+- [重开核验](../packages/assets-gen/blender/v2/authoring/sources/form-oath/audit.py)比较 62 骨母模指纹，输出 Validation.json。每指检查最近采样点相对名义半径的偏差、指面采样点至握具网格的最短距离（毫米），另验指定零件对三角面交叠。不代表整手无穿透或动画已经适配。
+- Oath.html 的网格为量化位置和顶点色；Company、Hands、Views、Stud、Profile 为同一组源模型的 Cycles 审片。各角色计时仅含载入、组装和保存，不含设计、编写脚本、首次调试、审片、渲染或制作运行资产。
+
 ## 5. 2D 视觉、原声音乐与三语配音资产规范
 
 * **桌面环境声**：Sound 素材分层混制，48 kHz 双声道 Vorbis、−24 LUFS。林地 97 秒、流水 101 秒、草原 93 秒、城镇 103 秒，整段循环，错开相邻地貌重复的时刻。换片时同步 [曲表](../crates/empire-client/assets/audio/music/cues.json) 的每声道帧数；解码后跨首尾复听，核对单声道折叠，并在地图移动镜头验收。[可见地貌权重](../crates/empire-audio/src/terrain.rs) 每秒采样四次，沿用 1.2 秒平滑时间常数，不根据隐藏单位推测活动。
