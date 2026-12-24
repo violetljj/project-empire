@@ -413,7 +413,7 @@ fn a_real_change_of_terms_or_a_new_war_reopens_talks_and_an_alarm_gets_a_reply()
     // Crossing a band can reopen talks eventually, not on the 40s retry.
     view.war_weariness = 60;
     assert!(!plan.worth_retrying(&view, &demand));
-    view.tick += 60 * SIM_TPS;
+    view.tick += 120 * SIM_TPS;
     assert!(plan.worth_retrying(&view, &demand));
     view.tick += 100 * SIM_TPS;
     view.other_players[0].war_weariness = 100;

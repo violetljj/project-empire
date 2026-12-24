@@ -60,17 +60,40 @@ impl Proposal {
             && self.taxable == other.taxable
     }
 
-    // A strength or fatigue band crossing may make a letter worth revisiting,
-    // but it is not a new price. Leave time for the front to move. Escalating
-    // waits apply only to unchanged terms in this war, never a new concession.
-    fn revisit(&mut self, old: &Self) -> bool {
-        if !self.same_terms(old) {
+    // A newly occupied enemy flag changes the price automatically. It isn't a
+    // concession by the sender. Count only land we give up, in either direction
+    // of a two-sided peace, or an actual shift to paying / submitting ourselves.
+    fn yields_more_than(&self, old: &Self, sender: i32) -> bool {
+        let giving = |p: &Self| {
+            if p.subject == sender {
+                p.cessions.len()
+            } else {
+                p.counter_cessions.len()
+            }
+        };
+        giving(self) > giving(old)
+            || self.subject == sender
+                && (old.subject != sender
+                    || self.kind == SimCommandProposeTermsKind::Vassalage && old.kind != self.kind)
+    }
+
+    fn revisit(&mut self, old: &Self, sender: i32) -> bool {
+        if self.yields_more_than(old, sender) {
             return true;
         }
-        if self.power_band == old.power_band && self.weariness_bands == old.weariness_bands {
+        if self.same_terms(old)
+            && self.power_band.abs_diff(old.power_band) < 2
+            && self
+                .weariness_bands
+                .iter()
+                .zip(old.weariness_bands)
+                .all(|(new, prev)| new.abs_diff(prev) < 2)
+        {
             return false;
         }
-        let pause = 90 + 45 * u32::from(old.reminders.min(3));
+        // One negotiating thread per pair per war. Don't bypass its backoff
+        // by alternating tribute and vassalage or repeatedly flipping a flag.
+        let pause = 150 + 60 * u32::from(old.reminders.min(3));
         if self.sent.saturating_sub(old.sent) < pause * super::SIM_TPS {
             return false;
         }
@@ -158,11 +181,58 @@ impl Strategy {
         proposal.counter_cessions.sort();
         proposal.taxable.sort();
         if let Some(old) = self.last_proposal.get(target_player_id)
-            && !proposal.revisit(old)
+            && !proposal.revisit(old, view.player_id)
         {
             return false;
         }
         self.last_proposal.insert(*target_player_id, proposal);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::objective_tests::{district_scene, enemy};
+    use super::*;
+    use empire_contracts::generated::{SIM_TPS, SimCommandProposeTermsKind::*};
+
+    #[test]
+    fn a_fighting_front_does_not_turn_every_flag_change_into_an_ultimatum() {
+        let mut view = district_scene().world().player_view(0).unwrap();
+        view.other_players = vec![enemy(1, None)];
+        let mut plan = Strategy::default();
+        let order = |subject_id, kind| SimCommand::ProposeTerms {
+            player_id: 0,
+            target_player_id: 1,
+            subject_id,
+            kind,
+            queued: None,
+        };
+        // The offer times in Blackwood #641263. Model a contested enemy
+        // district changing from taxable to ceded while demands keep coming.
+        let mut sent = vec![];
+        for (second, controller) in [
+            (435, 1),
+            (560, 1),
+            (602, 0),
+            (643, 1),
+            (685, 0),
+            (810, 1),
+            (893, 0),
+            (934, 0),
+        ] {
+            view.tick = second * SIM_TPS;
+            let flag = &mut view.regions.as_mut().unwrap()[1];
+            flag.owner_player_id = Some(1);
+            flag.controller_player_id = Some(controller);
+            let kind = if second == 934 { Vassalage } else { Peace };
+            if plan.worth_retrying(&view, &order(1, kind)) {
+                sent.push(second);
+            }
+        }
+        assert_eq!(sent, [435, 602, 934]);
+        assert!(plan.worth_retrying(&view, &order(0, Peace)));
+        assert!(plan.worth_retrying(&view, &order(0, Vassalage)));
+        assert!(plan.worth_retrying(&view, &order(0, Surrender)));
     }
 }
