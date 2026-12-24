@@ -6,9 +6,12 @@ use crate::terrain::{TerrainKit, TerrainMaterial};
 use bevy::prelude::*;
 use empire_contracts::map::{MapDocument, TerrainType};
 
+mod cirque;
 mod cut;
 mod highlands;
+mod krummholz;
 mod mantle;
+mod scree;
 mod scrub;
 mod window;
 use cut::{Bed, Quarry};
@@ -117,7 +120,8 @@ impl Spine {
     }
 
     fn tangent(&self, s: f32) -> Vec2 {
-        (self.sample((s + 1.65).min(self.span)) - self.sample((s - 1.65).max(0.))).normalize_or(self.axis)
+        (self.sample((s + 1.65).min(self.span)) - self.sample((s - 1.65).max(0.)))
+            .normalize_or(self.axis)
     }
 }
 
@@ -177,7 +181,11 @@ pub(super) fn spawn(commands: &mut Commands, ground: &Ground) -> Vec<bool> {
     }
     if !quarries.is_empty() {
         info!(target: "empire_client::render::battlefield", "battlefield: {} rock massifs", quarries.len());
-        quarries.extend(mantle::debris(map, kind).finish());
+        let debris = match kind {
+            Kind::Slate => scree::apron(map, &mut brush.0),
+            Kind::Sandstone => mantle::debris(map, kind),
+        };
+        quarries.extend(debris.finish());
         brush.place(commands);
         // The map system binds its local stone scan after props are placed.
         // Borrow that exact image (BC or fallback) once the commands flush.
@@ -198,7 +206,11 @@ pub(super) fn spawn(commands: &mut Commands, ground: &Ground) -> Vec<bool> {
                 });
             for mesh in quarries {
                 let rock = world.resource_mut::<Assets<Mesh>>().add(mesh);
-                world.spawn((BattlefieldSurface, Mesh3d(rock), MeshMaterial3d(stone.clone())));
+                world.spawn((
+                    BattlefieldSurface,
+                    Mesh3d(rock),
+                    MeshMaterial3d(stone.clone()),
+                ));
             }
         });
     }

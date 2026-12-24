@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use std::f32::consts::TAU;
 
 #[derive(Default)]
-pub(super) struct Thicket(Quarry);
+pub(super) struct Thicket(pub(super) Quarry);
 
 pub(super) fn ledge(out: &Quarry, p: Vec2) -> Option<f32> {
     let mut y = None;
@@ -47,7 +47,13 @@ impl Thicket {
             if aspect < -0.3 && cluster < 0.33 {
                 continue;
             }
-            if rng.float() > 0.61 + 0.84 * cluster {
+            if rng.float()
+                > (if pine {
+                    0.87 + 0.57 * cluster
+                } else {
+                    0.61 + 0.84 * cluster
+                })
+            {
                 continue;
             }
             let mut group = point;
@@ -55,11 +61,11 @@ impl Thicket {
                 group += r.limit(point, dir * 0.62) * 0.93;
             }
             let mut size = if pine {
-                rng.range(0.95, 1.98)
+                rng.range(1.08, 2.04)
             } else {
                 rng.range(0.40, 0.71)
             };
-            let steps = if pine { 7 } else { 2 };
+            let steps = if pine { 11 } else { 2 };
             for _ in 0..steps {
                 let p = group + Vec2::new(rng.range(-0.46, 0.46), rng.range(-0.46, 0.46));
                 if !r.tile(p) {
@@ -68,29 +74,33 @@ impl Thicket {
                 let Some(y) = ledge(rock, p) else {
                     continue;
                 };
-                if y > base + if pine { 2.08 } else { 1.04 } {
+                if y > base + if pine { 2.57 } else { 1.04 } {
                     continue;
                 }
                 let root = Vec3::new(p.x, y - 0.08, p.y);
-                self.tree(rng, root, size, pine);
+                if pine {
+                    let gold = (run * 23. + phase).sin() + 0.61 * (point.x * 0.63).sin();
+                    let larch = gold > 0.74 && rng.float() < 0.61;
+                    super::krummholz::fir(&mut self.0, rng, root, size, larch);
+                } else {
+                    self.shrub(rng, root, size);
+                }
                 size *= 0.86;
             }
         }
     }
 
-    fn tree(&mut self, rng: &mut Rng, root: Vec3, height: f32, pine: bool) {
+    fn shrub(&mut self, rng: &mut Rng, root: Vec3, height: f32) {
         let axis = Vec3::new(rng.range(0.03, 0.11), 1., rng.range(-0.1, 0.08)) * height;
-        let colour = if pine {
-            Vec3::new(0.009, 0.046, 0.054).lerp(Vec3::new(0.070, 0.126, 0.051), rng.range(0., 0.68))
-        } else {
-            Vec3::new(0.119, 0.137, 0.052)
-        };
+        let colour = Vec3::new(0.119, 0.137, 0.052);
         let top = |at: Vec3, tint: Vec3| Corner { at, tint };
-        let tiers = if pine { 8 } else { 3 };
+        let tiers = 3;
         let wood = Vec3::new(0.098, 0.059, 0.039);
         for i in 0..5 {
             let angle = |i: i32| {
-                Vec3::new((i as f32 * TAU / 5.).sin(), 0., (i as f32 * TAU / 5.).cos()) * height * 0.029
+                Vec3::new((i as f32 * TAU / 5.).sin(), 0., (i as f32 * TAU / 5.).cos())
+                    * height
+                    * 0.029
             };
             self.0.face(
                 top(root + angle(i), wood),
@@ -102,19 +112,15 @@ impl Thicket {
         for k in 0..tiers {
             let t = k as f32 / tiers as f32;
             let mid = root + axis * (0.21 + 0.67 * t);
-            let span = height * (1. - 0.75 * t) * if pine { 0.229 } else { 0.59 };
-            let tip = mid + axis * if pine { 0.23 - 0.068 * t } else { 0.19 };
+            let span = height * (1. - 0.75 * t) * 0.59;
+            let tip = mid + axis * 0.19;
             let lit = colour * (0.31 + 0.78 * t);
             let mut rim = [top(mid, lit); 14];
             let yaw = rng.range(0., TAU);
             for (i, pt) in rim.iter_mut().enumerate() {
                 let a = yaw + i as f32 * TAU / 14.;
                 let radius = span * rng.range(0.60, 1.23) * if i % 2 == 0 { 1. } else { 0.52 };
-                let h = if pine {
-                    rng.range(-0.078, 0.016)
-                } else {
-                    rng.range(-0.03, 0.19)
-                };
+                let h = rng.range(-0.03, 0.19);
                 *pt = top(
                     mid + Vec3::new(a.cos() * radius, h * height, a.sin() * radius),
                     lit * rng.range(0.39, 1.12),
