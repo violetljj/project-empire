@@ -11,6 +11,8 @@ pub(in crate::actors) struct Momentum {
     rate: f32,
     pace: f32,
     cruise: f32,
+    recovery: f32,
+    cadence: Option<f32>,
     pub(super) output: Response,
     pub(super) reset: bool,
 }
@@ -37,6 +39,7 @@ impl Momentum {
     pub(super) fn clear(&mut self) {
         *self = Self {
             reset: true,
+            cadence: self.cadence,
             ..default()
         };
     }
@@ -57,6 +60,14 @@ impl Momentum {
         if dt <= 0. {
             return from;
         }
+        // Footfalls starts each actor on either foot with a dispersed phase.
+        // Sample once, never once per step: a short-striding walker should
+        // overtake a neighbour in *phase*, not in world position. Preserve
+        // the preference across halts, work clips and position corrections.
+        if self.cadence.is_none() && let Some(first) = &feet {
+            self.cadence = Some((first.phase * 8.).fract());
+        }
+        let cadence = self.cadence.unwrap_or_default();
         let local = (from.inverse() * target) * Vec3::Z;
         let mut error = local.x.atan2(local.z);
         // Hold the chosen side when a path alternates either side of 180°.
@@ -65,7 +76,8 @@ impl Momentum {
         }
         // Exact critically damped yaw response to a fixed heading. In contrast
         // to a slerp it builds angular velocity before reaching full speed.
-        let frequency = 24. / style.inertia.sqrt();
+        let weight = style.inertia * (1. - 0.12 * cadence);
+        let frequency = 24. / weight.sqrt();
         let decay = (-frequency * dt).exp();
         let impulse = (frequency * error - self.rate) * dt;
         let turn = error - (error + impulse) * decay;
@@ -77,7 +89,6 @@ impl Momentum {
             (from * Quat::from_rotation_y(turn)).normalize()
         };
 
-        let weight = style.inertia;
         let old = self.output;
         let out = &mut self.output;
         let steer = (turn / (dt * 19.)).clamp(-1., 1.);
@@ -96,9 +107,12 @@ impl Momentum {
         let push = (surge - 0.055).max(0.);
         let stop = (-surge - 0.045).max(0.);
         let corner = ((steer.abs() - 0.12) / 0.88).max(0.);
+        // Deceleration first throws the chest forward. The legs then
+        // unload and the torso checks back a little before it settles.
+        self.recovery = smooth(self.recovery, stop, dt, 9. / weight);
         out.pitch = smooth(
             old.pitch,
-            0.33 * push + 0.19 * stop + 0.085 * corner,
+            0.33 * push + 0.30 * (stop - self.recovery) + 0.085 * corner,
             dt,
             27.,
         );
@@ -112,7 +126,10 @@ impl Momentum {
         // At a halt release the short-step blend, including after a pivot.
         let walk = if feet.is_some() && speed > 0.015 {
             let s = ((1.04 - self.pace) / 0.62).clamp(0., 1.);
-            s * s * (3. - 2. * s)
+            // Vary the actual reach rather than multiplying animation time.
+            // The same blend drives IK, ground advance and the arm swing.
+            let short = s * s * (3. - 2. * s);
+            short + (1. - short) * 0.21 * cadence
         } else {
             0.
         };
@@ -159,6 +176,63 @@ impl Momentum {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_column_drifts_in_phase_but_not_distance() {
+        let mut intervals = [0.; 2];
+        for (id, interval) in intervals.iter_mut().enumerate() {
+            let mut motion = Momentum::default();
+            let mut feet = Footfalls::start(id as u32);
+            let style = Style::default();
+            for frame in 0..180 {
+                let phase = feet.phase;
+                motion.update(
+                    Quat::IDENTITY,
+                    Quat::IDENTITY,
+                    Vec2::Y * 0.03,
+                    1. / 60.,
+                    style,
+                    Some(&mut feet),
+                );
+                if frame >= 120 {
+                    let advance = (feet.phase - phase).rem_euclid(1.);
+                    let stride = style.travel + (SHORT - style.travel) * motion.output.brace;
+                    assert!((advance * stride - 0.03).abs() < 1e-5);
+                    *interval += advance;
+                }
+            }
+            let acquired = motion.cadence;
+            motion.clear();
+            assert_eq!(motion.cadence, acquired);
+        }
+        assert!(intervals[1] - intervals[0] > 0.08);
+    }
+
+    #[test]
+    fn braking_has_one_forward_catch_then_recovers_to_idle() {
+        for fps in [30, 60, 144] {
+            let dt = 1. / fps as f32;
+            let mut motion = Momentum::default();
+            let mut pitch = Vec::new();
+            for frame in 0..2 * fps {
+                let speed = if frame < fps { 1.6 } else { 0. };
+                motion.update(
+                    Quat::IDENTITY,
+                    Quat::IDENTITY,
+                    Vec2::Y * speed * dt,
+                    dt,
+                    Style::default(),
+                    None,
+                );
+                if frame >= fps {
+                    pitch.push(motion.output.pitch);
+                }
+            }
+            assert!(pitch[fps / 16] > 0.04);
+            assert!(pitch[fps / 3] < -0.01);
+            assert!(!motion.active());
+        }
+    }
 
     #[test]
     fn slow_steps_shorten_without_losing_ground_distance() {

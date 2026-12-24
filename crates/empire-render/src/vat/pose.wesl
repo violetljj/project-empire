@@ -181,10 +181,11 @@ fn idle_pose(pose: Pose, v: Vertex, phase: f32) -> Pose {
     let stance = vat.dress.w;
     // One slow weight transfer, one shorter exhale. Turn the gaze at
     // the neck rather than dragging the head sideways around the belt.
-    let support = sin(cycle) - 0.17 * sin(2.0 * cycle);
+    // Settle on one leg before transferring onto the other. Leave a
+    // quiet interval between glances instead of scanning like a metronome.
+    let support = 2.0 * (smoothstep(0.16, 0.44, phase) - smoothstep(0.61, 0.98, phase)) - 1.0;
     let inhale = sin(cycle - 1.2) + 0.20 * sin(2.0 * cycle - 2.4);
-    let glance = smoothstep(0.05, 0.23, phase) - smoothstep(0.34, 0.57, phase)
-        - 0.67 * (smoothstep(0.60, 0.77, phase) - smoothstep(0.81, 1.0, phase));
+    let glance = smoothstep(0.14, 0.25, phase) - smoothstep(0.39, 0.63, phase);
     let lean = 0.042 * support + stance * 0.064;
     let yaw = 0.060 * sin(cycle - 0.75) + stance * 0.135;
     let turn = vec3<f32>(0.034 * inhale, yaw, lean);
@@ -324,8 +325,14 @@ fn stride_pose(v: Vertex, phase: f32, brace: f32) -> Pose {
         let flex = swing * (0.37 + 0.45 * lag * sign(arm) + 0.18 * brace);
         bent = pivot_pose(upper, pivot, vec3<f32>(-flex * f32(v.gait_mask.z) / 255.0, 0.0, 0.0));
     }
-    let sleeve = pivot_pose(bent, shoulder, vec3<f32>(drive, 0.0, 0.0));
-    let turn = vec3<f32>(carry.x - 1.42 * (weight.x + 0.04), -carry.y * weight.z, -2.6 * weight.y);
+    // The free hand swings slightly inward on the forward stroke. Use the
+    // existing load mask so a strapped shield, bow or pike stays restrained.
+    let inward = -0.23 * swing * arm * max(weight.w * arm, 0.0) * (1.0 - 0.55 * brace);
+    let sleeve = pivot_pose(bent, shoulder, vec3<f32>(drive, 0.0, inward));
+    // Rise to a walk instead of keeping the running lean over short steps.
+    let compression = weight.x + mix(0.034, 0.020, brace);
+    let lean = carry.x * (1.0 - 0.55 * brace) - 1.30 * compression;
+    let turn = vec3<f32>(lean, -carry.y * weight.z * (1.0 - 0.26 * brace), -2.3 * weight.y);
     var body = pivot_pose(sleeve, hip, turn * back);
     if head {
         body = pivot_pose(body, hip + vec3<f32>(0.0, 0.247, 0.03), -turn * 0.78);

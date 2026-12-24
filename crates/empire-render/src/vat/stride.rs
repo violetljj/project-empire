@@ -158,7 +158,9 @@ fn placement(t: f32, style: Style, braced: bool) -> (Vec2, Vec2) {
     let lift = height * arc * arc * (1.0 + 0.51 * (TAU * swing).sin());
     // Roll off the toe, fold the trailing shin, present the heel. Keep
     // the contact patch under the shoe as it rotates about the ankle.
-    let angle = arc * (0.59 + 0.88 * (TAU * swing).sin()) * (height / 0.08).sqrt();
+    // Ease into and out of rotation. A single sine has nonzero angular
+    // speed at touchdown and makes the sole slap flat on the next sample.
+    let angle = arc * arc * (0.57 + 1.03 * (TAU * swing).sin()) * (height / 0.08).sqrt();
     let rot = Vec2::from_angle(angle);
     let sole = if rot.y > 0. { 0.071 } else { -0.020 };
     let ankle = Vec2::new(ANKLE.x * rot.x + sole * rot.y + lift, ANKLE.y + reach);
@@ -174,11 +176,11 @@ fn step(t: f32, style: Style, braced: bool) -> Step {
     let load = (2. * phase + 0.34).cos();
     let impact = load + 0.21 * (2. * load * load - 1.);
     let drop = if braced {
-        // Short passing steps do not require a permanent squat. The stop
-        // and pivot impulses already lower the body independently.
-        -0.032 - 0.009 * impact
+        // At walking pace vault over the planted foot. Running reverses
+        // this: absorb the landing then spring up towards flight.
+        -0.020 + 0.008 * load
     } else {
-        -0.040 - 0.024 * style.inertia * impact
+        -0.034 - 0.017 * style.inertia * impact
     };
     let upper = KNEE.distance(HIP);
     let lower = ANKLE.distance(KNEE);
@@ -196,15 +198,21 @@ fn step(t: f32, style: Style, braced: bool) -> Step {
     let along = (axis.length_squared() + upper * upper - lower * lower) / (2. * axis.length());
     let bend = (upper * upper - along * along).max(0.).sqrt();
     let knee = hip + axis.normalize().rotate(Vec2::new(along, -bend));
+    // Let the supporting hip coast through the weight transfer. Shoulder
+    // and wrist follow in sequence, dwelling briefly at reversal. Keep the
+    // same extrema and half-cycle symmetry for the off-side limbs.
+    let sway = if braced { 0.022 } else { 0.011 + 0.005 * style.inertia };
+    let shoulder = (phase - 0.22).sin();
+    let wrist = (phase - 0.49 - 0.13 * style.inertia).sin();
     Step {
         thigh: transform(HIP, hip, align(KNEE - HIP, knee - hip)),
         shin: transform(KNEE, knee, align(ANKLE - KNEE, ankle - knee)),
         shoe: transform(ANKLE, ankle, rot),
         weight: Vec4::new(
             drop,
-            (0.012 + 0.005 * style.inertia) * (phase + 0.16).cos(),
-            (phase - 0.26).sin(),
-            (phase - 0.56).sin(),
+            sway * (phase + 0.16).cos(),
+            shoulder * (1.12 - 0.12 * shoulder * shoulder),
+            wrist * (1.20 - 0.20 * wrist * wrist),
         ),
     }
 }
@@ -408,6 +416,17 @@ impl Rig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn walking_rises_over_support_while_running_absorbs_a_landing() {
+        for style in [Style::LIGHT, Style::PIKE, Style::WORK, Style::SHIELD, Style::BOW] {
+            let rise = |braced| {
+                step(0., style, braced).weight.x - step(0.25, style, braced).weight.x
+            };
+            assert!(rise(true) > 0.009);
+            assert!(rise(false) < -0.009);
+        }
+    }
 
     #[test]
     fn sleeve_marker_never_replaces_an_influence_on_a_planted_leg() {
