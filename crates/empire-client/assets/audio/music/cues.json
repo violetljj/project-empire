@@ -227,7 +227,7 @@
       "civ": "shared",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 4320000,
+      "loopEndSample": 4656000,
       "lufs": -24
     },
     {
@@ -237,7 +237,7 @@
       "civ": "shared",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 4320000,
+      "loopEndSample": 4848000,
       "lufs": -24
     },
     {
@@ -247,7 +247,7 @@
       "civ": "shared",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 4320000,
+      "loopEndSample": 4464000,
       "lufs": -24
     },
     {
@@ -257,7 +257,7 @@
       "civ": "shared",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 4320000,
+      "loopEndSample": 4944000,
       "lufs": -24
     },
     {

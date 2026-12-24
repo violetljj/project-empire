@@ -183,6 +183,9 @@ Codex 负责新增或重制 3D 资产的设计、制作和自检，主代理负�
 ---
 
 ## 5. 2D 视觉、原声音乐与三语配音资产规范
+
+* **桌面环境声**：Sound 素材分层混制，48 kHz 双声道 Vorbis、−24 LUFS。林地 97 秒、流水 101 秒、草原 93 秒、城镇 103 秒，整段循环，错开相邻地貌重复的时刻。换片时同步 [曲表](../crates/empire-client/assets/audio/music/cues.json) 的每声道帧数；解码后跨首尾复听，核对单声道折叠，并在地图移动镜头验收。[可见地貌权重](../crates/empire-audio/src/terrain.rs) 每秒采样四次，沿用 1.2 秒平滑时间常数，不根据隐藏单位推测活动。
+* **集结与胜利**：集结以短击接重鼓，胜利以展旗接欢呼；分别用 `regiment_clash`、`hegemony_diplomacy` 触发。后者的 `match.victory` 短效与文明胜利曲是两条独立声部。
 * **地表无缝贴图**：6 张 `1024×1024`（`grass`、`dirt_path`、`cliff_rock`、`shallow_sand`、`meadow_flowers`、`snow`），配合连续旋转反平铺与三平面岩壁着色器。
 * **启动页 & 加载幕布主视觉**：16:9 黄金时刻帝国全景油画 `packages/client/public/assets/ui/boot-backdrop.jpg`。
 * **浏览器版 HUD 图标与文明纹章**：全量 `195` 张 Blender 统一打光透明 PNG 头像 + 多色鎏金珐琅矢量图标（`svg-icons.ts`）。
