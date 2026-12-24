@@ -444,7 +444,7 @@ pnpm assets:validate
 pnpm assets:audit                                            # 只读：分清 Web、桌面源、部署副本、审片和缺件；--json 给出路径
 pnpm clean:assets                                            # 默认预览：本工作树的过期贴图及与 GLB 完全相同的缓存 PNG
 pnpm clean:assets --apply                                    # 独占队列内重新核验再清理；不删除模型、原稿、VAT 或审片
-pnpm clean:tmp --preview                                     # 当前工作树：只预览已关闭且冷却 48h 的探针 WebView 缓存；去掉 --preview 清理。各树单独执行，Cargo 缓存仍共用主树
+pnpm clean:tmp --preview                                     # 当前工作树：只预览已关闭且冷却 12h 的探针 WebView 缓存；去掉 --preview 清理。各树单独执行，Cargo 缓存仍共用主树
 pnpm assets:share                                            # 单树无需操作；有临时美术树时预览重复部署资产，--apply 归并
 pnpm clean:tests                                             # 预览本树过期的测试缓存和有完成凭证的临时件；加 --apply 执行
 ```
@@ -464,11 +464,13 @@ pwsh -NoProfile -File tools/clean-workspace/complete-task.ps1 -Task town-review 
 pnpm clean:tests          # 预览达到回收条件的文件；加 --apply 执行
 ```
 
-封账只写 `_scratch/.completed.json`，不会立即删除。清扫时要求成品仍在、SHA-256 一致，中间文件全量清单与内容相符，且已闲置 24 小时；修改、锁定或链接异常则保留。任务根放 `.keep` 可阻止这批回收。不要用封账代替超大中间件用完即清，也不要给不明旧目录补签。
+封账只写 `_scratch/.completed.json`，不会立即删除。清扫时要求成品仍在、SHA-256 一致，中间文件全量清单与内容相符，且已闲置 6 小时；修改、锁定或链接异常则保留。任务根放 `.keep` 可阻止这批回收。不要用封账代替超大中间件用完即清，也不要给不明旧目录补签。
 
-**实机探针。** 正常关闭只处理本次程序副本和隔离 WebView 缓存白名单。低频清扫对已关闭 48 小时的探针重试回收缓存、凭证吻合的 exe / DLL 及正式 QA 目录中已有同内容图片的传输副本。以 `tools/qa-desktop/out/<id>/report.json` 中通过的检查和 `screenshot` 为准，`probe` 记录的是当时的取图路径。失败标记、日志、独有截图、存档和回放不作普通缓存回收。
+**实机探针。** 正常关闭只处理本次程序副本和隔离 WebView 缓存白名单。`clean:tests` 对已关闭 12 小时的探针重试回收缓存、凭证吻合的 exe / DLL 及正式 QA 目录中已有同内容图片的传输副本。以 `tools/qa-desktop/out/<id>/report.json` 中通过的检查和 `screenshot` 为准，`probe` 记录的是当时的取图路径。有就绪日志、无失败信号、文件全部符合已知布局时，还会回收该探针私有的 `webview/EBWebView`，不碰玩家目录、日志、存档或回放。探针根放 `.keep` 可保留现场。
 
-**触发与审计。** Windows 上成功的 `verify` / `verify:full` / accept 会尝试后台清扫。配有本机计划任务 `Project Empire - Tmp Retention` 的主树另每两小时检查一次，只维护 `tmp`，不要求当天运行门禁。使用普通用户权限、空闲检查、共享独占队列和同一份 `tmp/clean-workspace/last-tests.json`，自动清扫每 24 小时至多成功一次。手动预览不改回执。设 `EMPIRE_AUTO_CLEAN=0` 可关闭低频自动清扫，不影响探针自身收尾；计划任务使用登录用户环境，可单独在任务计划程序中禁用。定时入口使用独立冻结版，不从工作树自动更新。
+**试玩截图。** `tmp/desktop-playtest/<id>` 按范围和有序用例分组，保留每组最新通过批次。只回收通过满 24 小时、每步均通过、在本次测试时间内产生且有新版同名截图的白名单 PNG。保留报告点名的图、失败批次和查到的引用；回收前查 `tmp`、`docs`、`dist`、`tools/qa-desktop/out` 的页面、脚本和清单，旧回执里的引用只会增加保护。外部引用和动态拼接的地址不一定能查到，关键对照在批次根放 `.keep`。新旧图不要求内容相同，清理后不再保证能逐次还原画面。
+
+**触发与审计。** Windows 上成功的 `verify` / `verify:full` / accept 会尝试后台清扫。配有本机计划任务 `Project Empire - Tmp Retention` 的主树另每两小时检查一次，只维护 `tmp`，不要求当天运行门禁。使用普通用户权限、空闲检查、共享独占队列和同一份 `tmp/clean-workspace/last-tests.json`，自动清扫每 6 小时至多成功一次。手动预览不改回执。设 `EMPIRE_AUTO_CLEAN=0` 可关闭后台清扫，不影响探针自身收尾；计划任务使用登录用户环境，可单独在任务计划程序中禁用。定时入口使用独立冻结版，不从工作树自动更新。
 
 ---
 

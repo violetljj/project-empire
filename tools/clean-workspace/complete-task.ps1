@@ -26,4 +26,4 @@ $data = Get-CompactJson ([ordered]@{
 $marker = Join-Path $scratch '.completed.json'
 $stream = [IO.File]::Open($marker,'CreateNew','Write','None')
 try { $stream.Write([Text.Encoding]::UTF8.GetBytes($data)) } finally { $stream.Dispose() }
-Write-Host "Sealed $($files.Count) intermediate files. Retaining $Final. Earliest cleanup in 24 hours."
+Write-Host "Sealed $($files.Count) intermediate files. Retaining $Final. Earliest cleanup in 6 hours."

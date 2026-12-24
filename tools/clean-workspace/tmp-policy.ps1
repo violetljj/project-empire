@@ -144,17 +144,18 @@ function Invoke-DesktopRunCaches([string]$Run, [datetime]$Cutoff, [switch]$Previ
     return $result
 }
 
-function Invoke-TmpPolicy([string]$Workspace, [switch]$Preview) {
+function Invoke-TmpPolicy([string]$Workspace, [switch]$Preview, [switch]$RetireProfiles) {
     $workspace = Get-AbsolutePath $Workspace
     $root = Join-Path $workspace 'tmp/desktop-runs'
-    $result = [ordered]@{ groups = 0; files = 0; bytes = 0L; skipped = 0 }
+    $result = [ordered]@{ groups = 0; files = 0; bytes = 0L; skipped = 0; profiles = 0 }
     if (-not (Get-PlainItem $workspace $root)) { return $result }
     $records = @(& git -c core.quotepath=false -C $workspace worktree list --porcelain)
     if ($LASTEXITCODE -ne 0) { throw "Could not enumerate worktrees in $workspace" }
     $trees = @($records | Where-Object { $_.StartsWith('worktree ') } | ForEach-Object { Get-AbsolutePath $_.Substring(9) })
     if (-not $trees.Count) { throw 'Missing worktree records.' }
     $processes = $null
-    $cutoff = [datetime]::UtcNow.AddHours(-48)
+    $cutoff = [datetime]::UtcNow.AddHours(-12)
+    if ($RetireProfiles) { . (Join-Path $PSScriptRoot 'probe-profile.ps1') }
     $cacheNames = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'tmp-protect.json') -Raw | ConvertFrom-Json).desktopWebViewCaches + @($probeDownloads.Keys)
     foreach ($run in [IO.Directory]::EnumerateDirectories($root)) {
         if (@($trees | Where-Object { $_ -eq $run -or (Test-Within $run $_) -or
@@ -168,6 +169,22 @@ function Invoke-TmpPolicy([string]$Workspace, [switch]$Preview) {
             if ([IO.Directory]::GetLastWriteTimeUtc($run) -ge $cutoff) { continue }
             $profile = Join-Path $run 'webview/EBWebView'
             if (!(Get-PlainItem $root $profile).PSIsContainer) { continue }
+            if ($null -eq $processes -or ($RetireProfiles -and [datetime]::UtcNow -gt $refresh)) {
+                $processes = @(Get-RunningProcesses)
+                $refresh = [datetime]::UtcNow.AddSeconds(20)
+            }
+            if (-not (Test-ClosedDesktopRun $root $run $cutoff $processes) -or
+                (Select-String -LiteralPath (Join-Path $run 'game.log') -Pattern '\bERROR\b|panicked at' -CaseSensitive -Quiet)) { $result.skipped++; continue }
+            if ($RetireProfiles) {
+                $retired = Invoke-ExpiredProbeProfile $root $run $cutoff -Preview:$Preview
+                if ($retired) {
+                    $result.profiles++
+                    $result.groups++
+                    $result.files += $retired.files
+                    $result.bytes += $retired.bytes
+                    continue
+                }
+            }
             $found = $false
             foreach ($name in $cacheNames) {
                 $path = Join-Path $profile $name
@@ -176,9 +193,6 @@ function Invoke-TmpPolicy([string]$Workspace, [switch]$Preview) {
                 if ($found) { break }
             }
             if (!$found) { continue }
-            if ($null -eq $processes) { $processes = @(Get-RunningProcesses) }
-            if (-not (Test-ClosedDesktopRun $root $run $cutoff $processes) -or
-                (Select-String -LiteralPath (Join-Path $run 'game.log') -Pattern '\bERROR\b|panicked at' -CaseSensitive -Quiet)) { $result.skipped++; continue }
             $stats = Invoke-DesktopRunCaches -Run $run -Cutoff $cutoff -Preview:$Preview
             foreach ($key in $stats.Keys) { $result[$key] += $stats[$key] }
         } catch {

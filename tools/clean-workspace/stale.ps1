@@ -71,6 +71,7 @@ function Read-FixedRulesScratch([string]$Workspace, [string]$Container, [object[
 
 function Get-StaleGroups([string]$Workspace, [object[]]$Processes, [DateTime]$Now = [DateTime]::UtcNow, [switch]$TmpOnly) {
     $cutoff = $Now.AddHours(-24).Ticks
+    $taskCutoff = $Now.AddHours(-6).Ticks
     $groups = [Collections.Generic.List[object]]::new()
     $managed = Join-Path $Workspace 'tmp/clean-workspace'
     if ((Get-PlainItem $Workspace $managed).PSIsContainer) {
@@ -89,7 +90,7 @@ function Get-StaleGroups([string]$Workspace, [object[]]$Processes, [DateTime]$No
             $dir = Join-Path $task.FullName '_scratch'
             if (![IO.File]::Exists((Join-Path $dir '.completed.json'))) { continue }
             try {
-                $group = Read-ManagedScratch $Workspace $dir $Processes $cutoff
+                $group = Read-ManagedScratch $Workspace $dir $Processes $taskCutoff
                 if ($group) { $groups.Add($group) }
             } catch { Write-Verbose $_ }
         }

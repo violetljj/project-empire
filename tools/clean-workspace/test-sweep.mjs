@@ -15,7 +15,7 @@ const marker = join(root, 'tmp/clean-workspace/last-tests.json');
 async function due() {
   try {
     const age = Date.now() - (await stat(marker)).mtimeMs;
-    if (age >= 0 && age < 86_400_000) return false;
+    if (age >= 0 && age < 6 * 3_600_000) return false;
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }

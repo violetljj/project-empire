@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'filesystem.ps1')
 . (Join-Path $PSScriptRoot 'tmp-policy.ps1')
 . (Join-Path $PSScriptRoot 'probe-copies.ps1')
+. (Join-Path $PSScriptRoot 'playtest-retention.ps1')
 . (Join-Path $PSScriptRoot 'stale.ps1')
 
 $repo = Get-AbsolutePath (Join-Path $PSScriptRoot '../..')
@@ -25,6 +26,30 @@ function New-ProbeFixture([int]$Number) {
     return $run
 }
 function Assert-Tmp([bool]$Check, [string]$Message) { if (-not $Check) { throw $Message } }
+function New-PlaytestFixture([int]$Number, [string]$Step = 'market') {
+    $id = $Number.ToString('x32')
+    $folder = Join-Path $workspace "tmp/desktop-playtest/$id"
+    $done = $old.AddMinutes($Number)
+    if ($Number -eq 27) { $done = [datetime]::UtcNow.AddHours(-3) }
+    if ($Number -eq 31) { $done = [datetime]::UtcNow.AddHours(-1) }
+    $result = @{schema=1; id=$id; startedAt=$done.AddMinutes(-1); finishedAt=$done; binarySha256=('f'*64)
+        passed=$true; scope='focused'; expected=@($Step); steps=@(@{id=$Step;status='PASS'})}
+    if ($Number -eq 22) { $result.passed=$false }
+    if ($Number -eq 23) { $result.steps[0].status='FAIL' }
+    if ($Number -eq 24) { $result.cover='market.png' }
+    if ($Number -eq 25) { Write-TmpFixture "$folder\.keep" }
+    Write-TmpFixture "$folder\report.json" (Get-CompactJson $result)
+    [IO.File]::SetLastWriteTimeUtc("$folder\report.json",$done)
+    foreach ($name in 'market.png','author.png','save.empiresave') {
+        $path = Join-Path $folder $name
+        [IO.File]::WriteAllBytes($path,[Convert]::FromHexString('89504E470D0A1A0A0000000D494844520000001000000010'))
+        [IO.File]::SetCreationTimeUtc($path,$done.AddSeconds(-10))
+        [IO.File]::SetLastWriteTimeUtc($path,$done.AddSeconds(-10))
+    }
+    if ($Number -eq 26) { [IO.File]::SetLastWriteTimeUtc("$folder\market.png",[datetime]::UtcNow) }
+    [IO.Directory]::SetLastWriteTimeUtc($folder,$done)
+    return $folder
+}
 function Get-RunningProcesses {
     [pscustomobject]@{ ProcessId=2; ParentProcessId=0; CommandLine='empire-client' }
     [pscustomobject]@{ ProcessId=99; ParentProcessId=0; CommandLine="webview --user-data-dir=$referenced\webview" }
@@ -137,6 +162,50 @@ try {
     Assert-Tmp ((Invoke-OrphanStages $workspace -Preview).files -eq 1 -and (Test-Path -LiteralPath $client)) 'Stage preview incorrect.'
     Assert-Tmp ((Invoke-OrphanStages $workspace).files -eq 1 -and !(Test-Path -LiteralPath $client) -and
         (Test-Path -LiteralPath $dll)) 'Stage receipt ignored.'
+    $probe = New-ProbeFixture 13
+    $profile = Join-Path $probe 'webview/EBWebView'
+    $state = Join-Path $profile 'Local State'
+    $lobby = Join-Path $probe 'webview/skirmish-lobby.json'
+    $extra = Join-Path $profile 'Default/notes.txt'
+    Write-TmpFixture (Join-Path $probe 'game.log') 'EMPIRE_READY'
+    foreach ($leaf in $lobby,$state,$extra,(Join-Path $profile 'Last Version'),(Join-Path $profile 'Default/Preferences')) {
+        Write-TmpFixture $leaf
+    }
+    foreach ($entry in Get-ChildItem -LiteralPath $probe -Recurse -Force) {
+        $entry.CreationTimeUtc = $old
+        $entry.LastWriteTimeUtc = $old
+    }
+    [IO.Directory]::SetLastWriteTimeUtc($probe,$old)
+    Assert-Tmp ((Invoke-TmpPolicy $workspace -RetireProfiles -Preview).profiles -eq 0) 'Unexpected profile file ignored.'
+    Remove-Item -LiteralPath $extra
+    Assert-Tmp (!(Test-Path -LiteralPath $extra)) 'Fixture file still present.'
+    $held = [IO.File]::Open($state,'Open','Read','None')
+    try { Assert-Tmp ((Invoke-TmpPolicy $workspace -RetireProfiles).profiles -eq 0) 'Open profile not protected.' }
+    finally { $held.Dispose(); $held=$null }
+    Assert-Tmp ((Invoke-TmpPolicy $workspace -RetireProfiles -Preview).profiles -eq 1 -and
+        (Test-Path -LiteralPath $state)) 'Profile preview incorrect.'
+    Assert-Tmp ((Invoke-TmpPolicy $workspace -RetireProfiles).profiles -eq 1 -and
+        !(Test-Path -LiteralPath $profile) -and (Test-Path -LiteralPath $lobby)) 'Private profile boundary crossed.'
+    $obsolete = New-PlaytestFixture 18
+    $guarded = @(20..27 | ForEach-Object { New-PlaytestFixture $_ })
+    $guarded += New-PlaytestFixture 19 'lobby'
+    $guarded += New-PlaytestFixture 31
+    $guarded += New-PlaytestFixture 28
+    $guarded += New-PlaytestFixture 29
+    Write-TmpFixture "$workspace\tmp\empire-all-1221\scope38.json" ('"desktop-playtest/'+(29).ToString('x32')+'/market.png"')
+    Write-TmpFixture "$workspace\docs\notes.md" ("Passed "+(28).ToString('x32')+" (see market.png)")
+    $pin = [IO.Path]::GetFileName($guarded[0])
+    $previous = [IO.Path]::GetFileName($guarded[1])
+    Write-TmpFixture "$workspace\docs\review.html" (('x'*131068)+"desktop-playtest%2F$pin/market.png")
+    $preview = Invoke-PlaytestRetention $workspace -Preview -Protected $previous
+    Assert-Tmp ($preview.files -eq 1 -and $pin -in $preview.pinned -and (Test-Path -LiteralPath "$obsolete\market.png")) 'Playtest pins or preview ignored.'
+    $applied = Invoke-PlaytestRetention $workspace -Protected $previous
+    Assert-Tmp ($applied.files -eq 1 -and !(Test-Path -LiteralPath "$obsolete\market.png")) 'Wrong superseded screenshot removed.'
+    foreach ($path in $guarded) { Assert-Tmp (Test-Path -LiteralPath "$path\market.png") "Lost protected image in $path" }
+    foreach ($leaf in 'report.json','save.empiresave','author.png') {
+        Assert-Tmp (Test-Path -LiteralPath (Join-Path $obsolete $leaf)) "Lost evidence: $leaf"
+    }
+    Assert-Tmp ((Invoke-PlaytestRetention $workspace -Protected $applied.pinned).files -eq 0) 'Playtest cleanup was not idempotent.'
     $task = Join-Path $workspace 'tmp/delivery'
     $image = Join-Path $task 'final.html'
     $raw = Join-Path $task '_scratch/frame.png'
@@ -147,7 +216,7 @@ try {
         files=@{'frame.png'=(Get-FileHash -LiteralPath $raw).Hash}}
     Write-TmpFixture (Join-Path $task '_scratch/.completed.json') (Get-CompactJson $seal)
     Assert-Tmp ((Invoke-FinishedScratch $workspace -Preview -TmpOnly).groups -eq 0) 'Recent task selected.'
-    foreach ($entry in Get-ChildItem -LiteralPath $task -Recurse -Force) { $entry.LastWriteTimeUtc = $old }
+    foreach ($entry in Get-ChildItem -LiteralPath $task -Recurse -Force) { $entry.LastWriteTimeUtc = [datetime]::UtcNow.AddHours(-7) }
     Write-TmpFixture $image 'changed'
     [IO.File]::SetLastWriteTimeUtc($image,$old)
     Assert-Tmp ((Invoke-FinishedScratch $workspace -TmpOnly).groups -eq 0) 'Changed final ignored.'
@@ -156,7 +225,7 @@ try {
     Assert-Tmp ((Invoke-FinishedScratch $workspace -Preview -TmpOnly).groups -eq 1 -and (Test-Path -LiteralPath $raw)) 'Scratch preview incorrect.'
     Assert-Tmp ((Invoke-FinishedScratch $workspace -TmpOnly).groups -eq 1 -and !(Test-Path -LiteralPath $raw) -and
         (Test-Path -LiteralPath $image)) 'Wrong delivery removed.'
-    Write-Host 'PASS closed probe caches, age, live processes, locks, links, evidence retention and idempotence.'
+    Write-Host 'PASS closed probe profiles, playtest pins, age, live processes, locks, links, evidence retention and idempotence.'
 } finally {
     if ($held) { $held.Dispose() }
     if ($link -and (Test-Path -LiteralPath $link)) { Remove-Item -LiteralPath $link }

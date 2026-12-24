@@ -5,7 +5,7 @@ function Invoke-ProbeCopies([string]$Workspace, [switch]$Preview) {
     $out = Join-Path $Workspace 'tools/qa-desktop/out'
     $stats = [ordered]@{ files=0; bytes=0L; skipped=0 }
     if (!(Get-PlainItem $Workspace $root).PSIsContainer -or !(Get-PlainItem $Workspace $out).PSIsContainer) { return $stats }
-    $cutoff = [datetime]::UtcNow.AddHours(-48)
+    $cutoff = [datetime]::UtcNow.AddHours(-12)
     $processes = @(Get-RunningProcesses)
     foreach ($folder in [IO.Directory]::EnumerateDirectories($out)) {
         $id = [IO.Path]::GetFileName($folder)
@@ -68,7 +68,7 @@ function Invoke-OrphanStages([string]$Workspace, [switch]$Preview) {
     $root = Join-Path $Workspace 'tmp/desktop-runs'
     $runs = Get-PlainItem $Workspace $root
     if (!$runs.PSIsContainer) { return $stats }
-    $cutoff = [datetime]::UtcNow.AddHours(-48)
+    $cutoff = [datetime]::UtcNow.AddHours(-12)
     $procs = $null
     foreach ($dir in $runs.EnumerateDirectories()) {
         if ($dir.Name -cnotmatch '^[a-f0-9]{32}$' -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) -or

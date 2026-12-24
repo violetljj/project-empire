@@ -11,7 +11,7 @@ node tools/clean-workspace/cli.mjs assets [--preview|--apply]
 node tools/clean-workspace/cli.mjs share [--preview|--apply]
   Share identical generated desktop exports across the primary and -art worktrees (preview by default).
 node tools/clean-workspace/cli.mjs tmp [--preview]
-  tmp cleans this checkout’s known WebView caches of closed desktop probes older than 48 hours, not task evidence.
+  tmp cleans this checkout’s known WebView caches of closed desktop probes older than 12 hours, not task evidence.
 node tools/clean-workspace/cli.mjs target|stale|stamp
   --evidence <Cargo reference JSON>  (optional for target)
   --plan <file>                     (create a new preview plan)
