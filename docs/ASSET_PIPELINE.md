@@ -182,6 +182,26 @@ Codex 负责新增或重制 3D 资产的设计、制作和自检，主代理负�
 
 ---
 
+### 4.1 通用人体母模 · Form Study
+
+[设计方向](../packages/assets-gen/concepts/form-study/Concept.png)是造型参考；比例以 Blender 正交图为准：[男版](../packages/assets-gen/concepts/form-study/SheetM.png) / [女版](../packages/assets-gen/concepts/form-study/SheetF.png) / [试穿](../packages/assets-gen/concepts/form-study/Forms.png)。两份独立的创作源，不是单位 ID、运行 GLB 或旧村民的原位替换。
+
+从仓库根目录执行，使用 Blender 5.3.1（自带 NumPy）及工作区 JS 依赖。输出目录用新的工作目录；重建会写同名文件。
+
+```powershell
+$src = 'packages/assets-gen/blender/v2/authoring/sources/form-study'
+$env:FORM_OUT = (New-Item -ItemType Directory -Path "tmp/form-$(Get-Date -Format yyyyMMdd-HHmmss)").FullName
+$blender = if ($env:BLENDER_BIN) { $env:BLENDER_BIN } elseif (Test-Path 'F:/SteamLibrary/steamapps/common/Blender/blender.exe') { 'F:/SteamLibrary/steamapps/common/Blender/blender.exe' } else { 'blender' }
+& $blender -b -t 4 --factory-startup --python-exit-code 1 -P "$src/assemble.py"
+& $blender -b -t 4 --factory-startup --python-exit-code 1 -P "$src/verify.py"
+node "$src/studio.mjs"
+```
+
+- 打开输出中的 `Studio.html`，拖动身高和体型，保存配方。将 JSON 拖到同目录 `MakeModel.cmd`，在 JSON 旁边生成独立可编辑的 .blend。配方只保存原型、身高和单一体型混合值，不保存检视姿势或镜头。右上角的 .blend 下载始终是原型。
+- 原型 `M.blend` / `F.blend`：米制、Z 朝上、面朝 −Y，同序 13,380 顶点、13,378 四边面、相同骨名但各自匹配关节。骨架自定义属性 `Height_cm` 等比缩放；身体数据的 `power / lean / stout / veteran` 单键 0–1 驱动衣样，年长体态不等于面部老化。动作按绑定空间重新定向，1 / 31 / 61 / 91 帧检查站姿、提步、负重手势和举臂。不是行走动画。预览器取前三个姿势的变形快照，线框为细分后的三角网格。
+- 衣样按身体边环裁剪，替换时同步处理 `Tailoring · lining` 遮罩；手部 `prop_l/prop_r` 和 `pack/belt/crown` 是非变形定位骨。不要打乱身体顶点编号。`Validation.json` 检查两套骨架、拓扑、归一化权重、驱动、脚底和 40 组试姿，报告衣身相交三角对，收口接触和穿插仍需审片。进入游戏前另做职业造型、减面、动作及 VAT，再按第 4 节构建验证。
+- [源目录](../packages/assets-gen/blender/v2/authoring/sources/form-study/)的 `inputs` 是从项目沿用的 MakeHuman / MPFB 2.0.18 人体与 game_engine 权重采样出的数值输入，非插件代码。正常生成不加载扩展。需要重新采样时沿用 `aegis_mpfb_body.py` 的隔离扩展环境（MPFB2 232321450cb8f1090efb30dd70465c6749dc94d6），用 `sample.py` 输出到新的 `FORM_OUT`，把 `FORM_INPUTS` 指向该处复核。只制单版可设 `FORM_SEX=M` 或 `F`，跳过网页数据可设 `FORM_NO_WEB=1`；完整校验和审片器需要两版。
+
 ## 5. 2D 视觉、原声音乐与三语配音资产规范
 
 * **桌面环境声**：Sound 素材分层混制，48 kHz 双声道 Vorbis、−24 LUFS。林地 97 秒、流水 101 秒、草原 93 秒、城镇 103 秒，整段循环，错开相邻地貌重复的时刻。换片时同步 [曲表](../crates/empire-client/assets/audio/music/cues.json) 的每声道帧数；解码后跨首尾复听，核对单声道折叠，并在地图移动镜头验收。[可见地貌权重](../crates/empire-audio/src/terrain.rs) 每秒采样四次，沿用 1.2 秒平滑时间常数，不根据隐藏单位推测活动。

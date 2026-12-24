@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-Hans"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>人体母模 · 帝国人物工坊</title>
+<style>
+:root{--paper:#f7f5ef;--ink:#1d3443;--gold:#986a30;--line:#d5cec1;--dim:#656c6d;color:var(--ink);font:14px "Microsoft YaHei UI","Microsoft YaHei",sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper)}
+header,nav,.line,.rail,.caption,.row,.badge,.links,button,a,.tools{display:flex;align-items:center}
+header{height:74px;border-bottom:1px solid var(--line);justify-content:space-between;padding:0 3.2vw}
+.brand{font:600 21px SimSun,serif;letter-spacing:3px}
+.brand small{font:11px Georgia;letter-spacing:2px;display:block;margin-top:5px;color:var(--gold)}
+.badge{gap:14px}.links{gap:25px}
+button,a{font:inherit;color:inherit;justify-content:center;cursor:pointer;gap:7px;height:39px;background:transparent;border:none;text-decoration:none;transition:background .15s,color .15s;padding:0 14px;border-radius:4px}
+button:focus-visible,a:focus-visible{outline:2px solid #a47d3d;outline-offset:3px}
+button:hover,a:hover{background:#e6dfd0}
+#file{background:var(--ink);color:var(--paper);padding:0 17px}
+#file:hover{background:#395164}
+svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+main{display:grid;grid-template-columns:1fr clamp(316px,26vw,415px);height:calc(100dvh - 74px);min-height:530px}
+#stage{position:relative;overflow:hidden;isolation:isolate;background:radial-gradient(ellipse 74% 75% at 47% 37%,#f9f7f2 10%,#ece9df 69%,#ded9cf)}
+#stage:before{content:'';position:absolute;inset:0;opacity:.11;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='150' height='150'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='150' height='150' filter='url(%23g)' opacity='.52'/%3E%3C/svg%3E")}
+#scene{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
+#scene:active{cursor:grabbing}
+#status{position:absolute;top:47%;left:50%;transform:translate(-50%,-50%);background:#fffdf7ec;padding:14px 24px;border-radius:5px;box-shadow:0 6px 30px #33251218}
+nav{position:absolute;bottom:19px;left:50%;transform:translateX(-50%);white-space:nowrap;box-shadow:0 3px 16px #33251215;border:1px solid #cec6b9;background:#faf9f5ee;padding:4px;border-radius:7px}
+nav button{font-size:13px;padding:0 14px;height:34px}
+nav button.on{background:#e6dfd0;color:#634f31}
+#reset{border-left:1px solid var(--line);border-radius:0 3px 3px 0;padding:0 11px;margin-left:6px}
+.caption{position:absolute;left:3vw;top:26px;gap:13px;pointer-events:none}
+.num{font:italic 34px Georgia;color:var(--gold)}
+.caption span{padding:4px 0 4px 13px;border-left:1px solid #c9bea8;font-size:15px;letter-spacing:2px}
+aside{display:flex;flex-direction:column;justify-content:center;border-left:1px solid var(--line);padding:0 clamp(22px,2.4vw,45px);overflow:auto}
+.panel{margin:auto 0;padding:26px 0}
+h1{font:600 28px SimSun,serif;letter-spacing:3px;margin:0}
+.eyebrow{font:11px Georgia;letter-spacing:3px;color:var(--gold);margin:0 0 10px}
+h2{font-size:14px;letter-spacing:2px;font-weight:600;margin:0 0 12px}
+section{margin-top:clamp(18px,3vh,36px)}
+.row{background:#eae6dc;border-radius:6px;padding:3px;gap:4px}
+.row button{flex:1;padding:0 4px;white-space:nowrap;min-width:0}
+.row button.on,.tools button.on{background:var(--ink);color:#fff}
+.line{justify-content:space-between;gap:6px}
+#clear{color:var(--gold);padding:0 6px;height:24px;margin-bottom:8px;font-size:13px}
+#shape{gap:3px}
+#shape button{font-size:13px}
+.range{margin-top:15px}
+output{font:15px Georgia;min-width:48px;text-align:right;font-variant-numeric:tabular-nums}
+input{appearance:none;width:100%;height:4px;border-radius:6px;background:linear-gradient(to right,var(--gold) var(--value,0%),#d8d1c3 var(--value,0%));margin:9px 0;cursor:pointer}
+input::-webkit-slider-thumb{appearance:none;width:15px;height:15px;background:var(--gold);border:2px solid var(--paper);box-shadow:0 0 0 1px var(--gold);border-radius:50%}
+.tools{gap:8px}.tools button{flex:1;border:1px solid var(--line);padding:0 7px}
+.tools button.on{border-color:var(--ink)}
+.hint{font-size:12px;color:var(--dim);padding-top:16px;margin-top:24px;border-top:1px solid var(--line);line-height:1.8}
+#ticks{position:absolute;right:2.2vw;top:0;height:100%;width:56px;pointer-events:none;opacity:.7}
+#ticks i{position:absolute;right:0;width:8px;height:1px;background:#958565;font:11px Georgia;color:#736750}
+#ticks i:nth-child(5n+1){width:15px}
+#ticks span{white-space:nowrap;position:absolute;right:20px;bottom:-6px}
+@media(max-height:730px) and (min-width:761px){header{height:60px}main{height:calc(100dvh - 60px)}section{margin-top:16px}.panel{padding:16px 0}h2{margin-bottom:8px}.hint{padding-top:9px;margin-top:12px}.row button,.tools button{height:35px}}
+@media(max-width:760px){header{height:62px;padding:0 13px}.brand{font-size:16px;letter-spacing:1px}.badge{gap:6px}.badge svg{width:26px}.brand small{font-size:8px}.links{gap:4px}.links a,#file{font-size:12px;padding:0 8px;gap:4px;height:34px}.links svg{display:none}main{display:block;height:auto}#stage{height:64dvh;min-height:390px}.caption{left:13px;top:12px;gap:6px}.caption span{font-size:11px;padding-left:6px;letter-spacing:0}.num{font-size:19px}nav{bottom:10px}nav button{padding:0 11px}.eyebrow,h1,.hint,#ticks{display:none}aside{border:0;border-top:1px solid var(--line)}.panel{display:grid;grid-template-columns:2fr 3fr;gap:14px;padding:15px 0 24px}section{margin:0}section:nth-of-type(n+3){grid-column:1/-1}h2{font-size:13px;margin-bottom:6px}.row button{font-size:13px}#clear{margin-bottom:4px}}
+
+#recipe{border:1px solid #ae9667;color:#775222;font-size:13px;letter-spacing:1px;padding:0 12px;height:32px}
+#statureRow{margin-top:15px;gap:10px}
+#statureRow span{white-space:nowrap;font-size:13px}
+#cm{min-width:57px}
+#recipeText{font-size:12px;line-height:1.6;color:var(--gold)}
+#recipeBox{margin-top:20px}
+@media(max-height:820px) and (min-width:761px){section{margin-top:16px}.panel{padding:18px 0}.hint{margin-top:12px}#recipeBox{margin-top:14px}}
+</style></head>
+<body>
+<header>
+<div class="badge">
+<svg style="width:37px;height:44px;color:var(--gold)" viewBox="0 0 38 44"><path d="M2 3h34v22c0 7-11 13-17 16C12 38 2 32 2 25z"/><path d="M8 26V12l5 4 6-9 6 9 5-4v14L19 34zM8 21h22M15 30v-3a4 4 0 0 1 8 0v3"/></svg>
+<div class="brand">帝国人物工坊<small>EMPIRE　/　ATELIER</small></div>
+</div>
+<div class="links"><a href="Concept.png" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path d="M3 4h18v16H3zM3 16l5-6 5 5 3-4 5 6"/><circle cx="16" cy="8" r="1.5"/></svg>概念稿</a>
+<a id="file" href="M.blend" download><svg viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 16v5h16v-5"/></svg><span id="fileName">男版 .blend</span></a></div></header>
+<main>
+<div id="stage">
+<canvas id="scene"></canvas>
+<div class="caption"><div id="serial" class="num">01</div><span id="legend">男版 · 站姿</span></div>
+<div id="ticks"></div>
+<div id="status" role="status">正在载入母模…</div>
+<nav id="views" aria-label="镜头"><button>正面</button><button>侧面</button><button>背面</button><button>头像</button><button id="reset" aria-label="重置镜头" title="重置镜头"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 1 3 7M3 5v7h7"/></svg></button></nav>
+</div>
+<aside><div class="panel">
+<div class="eyebrow">FORM　STUDIES　/　01</div><h1>人体母模</h1>
+<section><h2>原型</h2><div id="sex" class="row"><button>男版</button><button>女版</button></div></section>
+<section><h2>姿势</h2><div id="pose" class="row"><button>站姿</button><button>提步</button><button>负重</button></div></section>
+<section><div class="line"><h2>体型</h2><button id="clear" title="回到基础体型">还原</button></div>
+<div id="shape" class="row"><button>精壮</button><button>清瘦</button><button>厚实</button><button title="改变体态和下颌，不模拟皮肤老化">年长</button></div>
+<div class="line range"><input id="mix" aria-label="体型强度" type="range" value="0" min="0" max="100"><output id="percent" for="mix">0 %</output></div>
+<div class="line" id="statureRow"><span>身高</span><input id="stature" type="range" min="148" max="207" value="178" aria-label="基准身高"><output id="cm" for="stature">178 cm</output></div></section>
+<section><h2>结构检查</h2><div class="tools">
+<button id="wire" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="m12 2 10 6v9l-10 5-10-5V8zM2 8l10 5 10-5m-10 5v9M12 2v11l-10 4m10-4 10 4"/></svg>线框</button>
+<button id="rig" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="4" r="2.5"/><path d="M12 7v7M3 8l9 1 9-1M6 22l6-8 6 8"/></svg>骨架</button>
+</div></section>
+<section id="recipeBox"><button id="recipe" title="把配方文件拖到 MakeModel.cmd，即可生成新的 Blender 文件">保存体型配方 ↓</button><div id="recipeText" role="status"></div></section>
+<div class="hint">拖动旋转　·　滚轮缩放　·　右键平移</div>
+</div></aside></main>
+<script src="studio.js"></script></body></html>
