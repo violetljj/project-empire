@@ -23,7 +23,7 @@ def coord(a):
     return a[:, [0, 2, 1]].astype("<f4") * np.array([1, 1, -1], dtype="f")
 
 
-def glb(stage, role, p, n, mesh, skin):
+def glb(stage, role, p, n, mesh, skin, rig=None):
     t = mesh["f"]
     uv = mesh["uv"]
     color = np.full((len(p), 4), 255, dtype="B")
@@ -59,6 +59,8 @@ def glb(stage, role, p, n, mesh, skin):
         "TEXCOORD_0": store(uv.astype("<f4"), "VEC2"),
         "COLOR_0": store(color, "VEC4", 5121, normalized=True),
     }
+    if rig is not None:
+        attrs["TEXCOORD_1"] = store(rig.astype("<f4"), "VEC2")
     idx = store(t.astype("<u2").ravel(), "SCALAR", 5123)
     for key in ["color", "surface", "normal"]:
         images.append(
@@ -147,19 +149,20 @@ def save(path, d):
     return digest(raw)
 
 
-def bake(stage, out, role):
-    asset = ids[role]
+def bake(stage, out, role, *, animation=motion, roster=ids, joints=None):
+    asset = roster[role]
     folder = out / "desktop" / "vat" / asset
     folder.mkdir(parents=True, exist_ok=True)
     low = np.load(stage / (role + ".npz"))
     skin = np.load(stage / (role + "Map.npz"))
     p, n, groups = [low[k] for k in ["p", "n", "groups"]]
-    data = glb(stage, role, p, n, low, skin)
+    rig = joints(low, role) if joints else None
+    data = glb(stage, role, p, n, low, skin, rig)
     (out / "desktop" / (asset + ".glb")).write_bytes(data)
     positions, normals, clips = [], [], []
-    for clip, seconds in motion.seconds[role].items():
+    for clip, seconds in animation.seconds[role].items():
         count = round(seconds * 30) + 1
-        loop = clip not in ("attack", "death")
+        loop = clip not in ("attack", "death", "recoil")
         clips.append(
             {
                 "name": clip,
@@ -170,7 +173,7 @@ def bake(stage, out, role):
             }
         )
         for t in np.linspace(0, 1, count):
-            a, b = motion.pose(p, n, groups, role, clip, t)
+            a, b = animation.pose(p, n, groups, role, clip, t)
             positions.append(coord(a) * 0.5)
             normals.append(coord(b))
         if loop:

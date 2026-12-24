@@ -9,7 +9,7 @@ import meshoptimizer as mo
 import numpy as np
 
 
-def ranks(folder, role):
+def ranks(folder, role, *, tailor=None):
     data = np.load(folder / (role + ".npz"))
     p, n, uv, t, obj, mat, fixed = [
         data[x] for x in ("p", "n", "uv", "f", "obj", "mat", "fixed")
@@ -37,6 +37,10 @@ def ranks(folder, role):
         "weapon": [490, 235, 132],
         "heraldry": [180, 102, 58],
     }
+    if tailor is not None:
+        tailor(data, labels, budgets)
+        subsets = labels[t[:, 0]]
+        assert (labels[t] == subsets[:, None]).all()
     attrs = np.ascontiguousarray(np.column_stack((n, uv)), "f")
     pos = np.ascontiguousarray(p, "f")
     levels = {}
@@ -56,7 +60,9 @@ def ranks(folder, role):
                 weights,
                 target_index_count=min(targets[level] * 3, len(ix)),
                 target_error=ctypes.c_float(0.18),
-                options=mo.SIMPLIFY_PRUNE if label in ("groom", "trim") else 0,
+                options=mo.SIMPLIFY_PRUNE if label in ("groom", "trim") or (
+                    tailor and level >= 1 and label == "body"
+                ) else 0,
             )
             print(label, len(ix) // 3, count // 3)
             faces.append(out[:count])

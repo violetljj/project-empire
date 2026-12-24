@@ -168,6 +168,9 @@ impl State {
         let sign = if moving { 1. } else { -1. };
         self.blend = (self.blend + sign * dt / if moving { 0.115 } else { 0.19 }).clamp(0., 1.);
         let walk = smooth(0., 1., self.blend);
+        if fit.fitted() {
+            return follow(fit, velocity / 13., now, root.translation, walk, detail);
+        }
         let bind = fit.bind();
         let worker = fit.worker();
         let load = m.load;
@@ -281,6 +284,35 @@ impl State {
         }
         out
     }
+}
+
+// The field takes already include a full leg chain and foot roll.
+// Articulate only the response to a turn and the small balance corrections.
+// Never solve the hoof or boot a second time under an independently moving hip.
+fn follow(fit: Fit, yaw: f32, now: f32, at: Vec3, walk: f32, detail: f32) -> Palette {
+    let mounted = fit == Fit::Knight;
+    let weight = if fit == Fit::Warden { 0.65 } else { 1. };
+    let shift = (now * 1.95 + at.x * 0.32 + at.z * 0.19).sin() * (1. - walk);
+    let steady = Bone::at(Vec3::ZERO, Vec3::ZERO, Quat::IDENTITY);
+    let spine = Vec3::new(0., if mounted { 0.866 } else { 0.535 }, 0.);
+    let chest = steady.child(spine, Quat::from_euler(EulerRot::YXZ,
+        weight * (0.024 * shift - 0.105 * yaw), -0.014 * shift,
+        yaw * if mounted { -0.10 } else { -0.046 }));
+    let head = chest.child(spine + Vec3::Y * 0.20,
+        Quat::from_rotation_y(0.234 * yaw + 0.09 * shift));
+    let mut out = [steady.row(detail); 16];
+    out[2] = chest.row(detail);
+    out[3] = head.row(detail);
+    for (i, side) in [(7, 1.), (13, -1.)] {
+        let shoulder = spine + Vec3::new(side * 0.098, 0.18, 0.);
+        let arm = chest.child(shoulder, Quat::from_rotation_y(-yaw * 0.086 * weight));
+        let hand = arm.child(shoulder - Vec3::Y * 0.122,
+            Quat::from_rotation_x(side * weight * (0.022 * shift + 0.045 * yaw)));
+        out[i] = arm.row(detail);
+        out[i + 1] = hand.row(detail);
+        out[i + 2] = hand.row(detail);
+    }
+    out
 }
 
 #[cfg(test)]

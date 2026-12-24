@@ -41,6 +41,7 @@ export function checkGuardRanks(bytes, gltf, prim, accessor, mask) {
 export function guardActions(assetId) {
   const required = ['idle', 'walk', 'run', 'attack', 'death'];
   if (assetId.startsWith('v2_spearman_')) required.push('brace');
+  if (assetId.startsWith('v2_knight_')) required.push('charge', 'recoil');
   return required;
 }
 
@@ -57,7 +58,7 @@ export async function guardFrames({ folder, meta, text, positions, scale }) {
   const required = guardActions(assetId);
   if (clips.map(c => c.name).join() !== required.join() || meta.fps !== 30) throw new Error('Wrong guard clips');
   for (const clip of clips) {
-    const loop = !['attack', 'death'].includes(clip.name);
+    const loop = !['attack', 'death', 'recoil'].includes(clip.name);
     const last = clip.firstFrame + clip.frameCount - 1;
     if (clip.loopByDefault !== loop || (loop && ref.samples[clip.firstFrame] !== ref.samples[last]) ||
         Math.abs(clip.durationSeconds * meta.fps + 1 - clip.frameCount) > 1e-4 ||

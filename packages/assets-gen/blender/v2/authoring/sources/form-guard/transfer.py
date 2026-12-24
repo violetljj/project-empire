@@ -157,7 +157,7 @@ def contact(p, n, t, arrow):
     return np.maximum(0.42, 1 - 0.94 * occ / 48)
 
 
-def transfer(folder, role, size=2048):
+def transfer(folder, role, size=2048, *, uniform=None, treatment=finish):
     path = folder / (role + "Source")
     src = np.load(path.with_suffix(".npz"))
     files = json.loads(path.with_suffix(".json").read_text(encoding="utf8"))
@@ -189,6 +189,8 @@ def transfer(folder, role, size=2048):
             for key in ("Parted tabard", "gathered surcoat", "cross and mantle")
         ):
             team[ix & (mat == 0)] = True
+        if uniform is not None:
+            team[ix] = uniform(name, mats, mat[ix])
         for j, a in enumerate(mats):
             if "appliqué" in a[0] or "ivory" in a[0]:
                 applique[ix & (mat == j)] = True
@@ -229,7 +231,7 @@ def transfer(folder, role, size=2048):
     tint = team[ids[:, 0]]
 
     ambient = sample(ao[:, None]).ravel()
-    finish(
+    treatment(
         files, srcid, paint, q, normal, high, tint, applique[ids[:, 0]], ambient, role
     )
     rgb = np.clip(rgb, 0, 1)

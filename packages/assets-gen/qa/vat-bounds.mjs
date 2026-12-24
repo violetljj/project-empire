@@ -60,7 +60,7 @@ export function checkSingleMesh(bytes, gltf, meta) {
   const node = gltf.nodes[bind?.node];
   const meshNodes = gltf.nodes.filter(entry => entry.mesh !== undefined);
   const material = gltf.materials?.[0];
-  const guard = /^v2_(spearman|archer)_west_europe$/u.test(meta.assetId);
+  const guard = /^v2_(spearman|archer|shield_swordsman|militia|knight)_west_europe$/u.test(meta.assetId);
   if (gltf.meshes.length !== (guard ? 4 : 1) || gltf.meshes[0].primitives.length !== 1 || gltf.materials.length !== 1 ||
       material?.name !== 'MAT_VAT_ATLAS' || material.doubleSided !== false ||
       meshNodes.length !== 1 || node !== meshNodes[0] || node?.mesh !== 0 || prim.material !== 0 ||
@@ -257,7 +257,7 @@ export async function checkVat(model, folder, legacyId) {
   const { vertices, frames, fps, bounds, atlas } = meta;
   const scale = bounds.max.map((value, axis) => (value - bounds.min[axis]) / 65535);
   if (!scale.every(Number.isFinite)) throw new Error('Nonfinite VAT decode scale');
-  if (!animations.length && /^v2_(spearman|archer)_west_europe$/u.test(meta.assetId)) {
+  if (!animations.length && /^v2_(spearman|archer|shield_swordsman|militia|knight)_west_europe$/u.test(meta.assetId)) {
     validateRegimentClips(meta, guardActions(meta.assetId), positions, scale);
     return guardFrames({ folder, meta, text, positions, scale });
   }

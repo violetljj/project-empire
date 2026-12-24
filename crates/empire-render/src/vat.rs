@@ -77,7 +77,7 @@ pub struct VatParams {
     pub thrust: u32,
     /// One motion family per clip, four bits each. See clock::configure_motion.
     pub actions: u32,
-    /// Baked weave and sky response. 1: spear, 2: bow (different grip masks).
+    /// Baked weave and sky response. 1/2: spear/bow, 3/4: sword/axe, 5: mounted.
     pub guard_atlas: u32,
 }
 
@@ -468,21 +468,26 @@ pub fn build_unit_kind(
         }
     }
     let direct_guard = gltf.named_meshes.contains_key("GuardLOD1");
+    let courser = direct_guard && gltf.named_nodes.contains_key("Knight");
     if gltf.skins.is_empty() && (direct_guard || gltf.named_nodes.contains_key("FieldWorker")) {
         // Direct bakes still need the action codes and loop clocks;
         // zero waist keeps the procedural skeleton disabled.
-        bake.configure_motion(0.);
+        bake.configure_motion(if courser { 0.62 } else { 0. });
     }
     let mut params = bake.params;
     if direct_guard {
-        params.guard_atlas = if bake.find("brace").is_some() { 1 } else { 2 };
+        params.guard_atlas = if courser { 5 }
+            else if gltf.named_nodes.contains_key("Warden") { 3 }
+            else if gltf.named_nodes.contains_key("Levy") { 4 }
+            else if bake.find("brace").is_some() { 1 } else { 2 };
+        bake.params.guard_atlas = params.guard_atlas;
     }
     // Directly baked guard LODs have no skeleton. Drive their walk by
     // distance on the CPU, but keep the GPU gait sentinel so it samples
     // the authored keys (including the weapon) rather than the IK rig.
-    if params.guard_atlas != 0 && let Some(walk) = bake.find("walk") {
+    if direct_guard && !courser && let Some(walk) = bake.find("walk") {
         bake.params.gait = walk;
-        style = stride::Style::guard(params.guard_atlas == 1, bake.clip_timing(walk).0);
+        style = stride::Style::guard(params.guard_atlas, bake.clip_timing(walk).0);
     }
     if gltf.named_nodes.contains_key("Waterline rig") && gltf.named_nodes.contains_key("Hull") {
         let half = (bake.bounds.1.z - bake.bounds.0.z) * 0.5;
@@ -504,6 +509,9 @@ pub fn build_unit_kind(
     let fit = match params.guard_atlas {
         1 => Some(live::Fit::Spear),
         2 => Some(live::Fit::Bow),
+        3 => Some(live::Fit::Warden),
+        4 => Some(live::Fit::Levy),
+        5 => Some(live::Fit::Knight),
         _ if gltf.named_nodes.contains_key("FieldWorker") => {
             if gltf.named_meshes.contains_key("Orchard") { Some(live::Fit::Orchard) }
             else if gltf.named_meshes.contains_key("Indigo") { Some(live::Fit::Indigo) }
@@ -535,7 +543,7 @@ pub fn build_unit_kind(
                 sculpt::fit(gltf, skin, source, offset, &mut vat);
             }
         }
-        if team_mask && params.waist > 0. {
+        if team_mask && params.waist > 0. && !courser {
             contour::soften(&mut vat);
         }
         let material = match id {

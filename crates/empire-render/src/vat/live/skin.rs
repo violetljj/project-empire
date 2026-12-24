@@ -54,6 +54,20 @@ impl Fit {
         else {
             return;
         };
+        if self.fitted() {
+            // The fittings are explicit: the blade passes the boots and a
+            // hanging rein crosses the saddle. Height cannot identify them.
+            let Some(VertexAttributeValues::Float32x2(links)) = mesh.attribute(Mesh::ATTRIBUTE_UV_1) else {
+                return;
+            };
+            let joints = links.iter().map(|&[pair, t]| {
+                let code = pair.round() as u8;
+                [code & 15, code >> 4, weight(t), 0]
+            }).collect();
+            mesh.insert_attribute(MASK, VertexAttributeValues::Uint8x4(joints));
+            mesh.remove_attribute(Mesh::ATTRIBUTE_UV_1);
+            return;
+        }
         let bind = self.bind();
         let sections = self.sections(vertices);
         let joints = vertices

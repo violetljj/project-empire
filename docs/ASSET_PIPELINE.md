@@ -265,7 +265,7 @@ pnpm assets:validate
 
 [全队设定](../packages/assets-gen/concepts/form-oath/Design.png) · [重盾剑士](../packages/assets-gen/concepts/form-oath/Warden.png) · [民兵](../packages/assets-gen/concepts/form-oath/Levy.png) · [骑士](../packages/assets-gen/concepts/form-oath/Knight.png) · [战马鞍具](../packages/assets-gen/concepts/form-oath/Tack.png)
 
-这一批是**定姿高模，不是部署副本**。以 §4.1.1 的男版动作母模派生，复用王家步军的衣版与工艺函数，不读取旧兵种或旧马的网格。盾内结构、腿甲与马衣分片参考旧四视图，徽记统一为圣盾白十字。Knight 的 Courser 集合是独立战马，Harness 是披挂；单马可另存。人体保留骨架，衣甲按当前姿态裁制，战马未绑定。
+以下是**定姿高模**，桌面副本见下方“动作与部署”。以 §4.1.1 的男版动作母模派生，复用王家步军的衣版与工艺函数，不读取旧兵种或旧马的网格。盾内结构、腿甲与马衣分片参考旧四视图，徽记统一为圣盾白十字。Knight 的 Courser 集合是独立战马，Harness 是披挂；单马可另存。人体保留骨架，衣甲按当前姿态裁制，战马未绑定。
 
 从仓库根运行，使用 §4.1 的 Blender 变量与 §4.1.1 的输出。下列命令是 Blender 作业本体，执行时按工程约定走 job-lock。展板需要 Edge 与 Node 可解析的 Playwright（本机可设置 `$env:NODE_PATH='E:/codex-tools/node_modules'`）。
 
@@ -286,6 +286,27 @@ node "$art/plates.cjs" $out
 - [握持修正](../packages/assets-gen/blender/v2/authoring/sources/form-oath/grasp.py)记录五套掌心偏移与十五指节转角。变更柄径、手形或腕姿后重新拟合，检查拇指、掌缘、小指和护腕；不得只将道具吸附到掌骨。检查骑枪与镫脚、缰绳与指甲片时要看马的两侧。
 - [重开核验](../packages/assets-gen/blender/v2/authoring/sources/form-oath/audit.py)比较 62 骨母模指纹，输出 Validation.json。每指检查最近采样点相对名义半径的偏差、指面采样点至握具网格的最短距离（毫米），另验指定零件对三角面交叠。不代表整手无穿透或动画已经适配。
 - Oath.html 的网格为量化位置和顶点色；Company、Hands、Views、Stud、Profile 为同一组源模型的 Cycles 审片。各角色计时仅含载入、组装和保存，不含设计、编写脚本、首次调试、审片、渲染或制作运行资产。
+
+#### 动作与部署
+
+[派生入口](../packages/assets-gen/blender/v2/authoring/sources/form-oath/issue.ps1)读取 Warden、Levy、Knight 的最终 .blend。`cut.py` 为游戏镜头加宽盾肩、放大软帽与羽饰、调整枪杆前后配重，保留掌心与握把直径。`cage.py` 分离持具与织物，保留面甲开孔、盾背支架和双面枪旗。`livery.py` 将原表面投射到 2048² 三图，四级索引共享一个 VAT。下表是单实例三角面，不含另行绘制的军团旗。
+
+| west_europe | LOD0 / 1 / 2 / 3 | 30 Hz 采样 | 变形 |
+|---|---|---|---|
+| shield_swordsman | 40531 / 14851 / 6035 / 3162 | 224 帧 | 左手与盾同框架，右腕领剑 |
+| militia | 39332 / 13619 / 5004 / 1996 | 206 帧 | 前臂渐变截止在握区外，斧随右掌 |
+| knight | 59349 / 19654 / 9109 / 3469 | 269 帧 | 四肢、背鞍、骑手、缰绳同钟；冲锋与跑步同相，受阻回待机 |
+
+三套都烘焙待机、行走、奔跑、攻击、倒地。骑士另有 charge 和 recoil。`TEXCOORD_1` 存两枚四位关节索引和混合权重，导入后转成现有四字节关节流。近景沿用已有的骨骼距离渐变，只叠加转身和重心响应，不再次对脚和马蹄求解。骑士用骑兵路程时钟，不套旧骑手二次摇摆。`contacts.py` 从 16 位位置图分别拟合手和持具，核对非倒地帧的握点漂移；不覆盖 GPU 插值与受击穿插。
+
+```powershell
+# 接上节，省略 -Publish 只生成并审查候选包。
+$stage = Join-Path $out FieldBake
+node tools/job-lock/cli.mjs run --name oath-issue --resource gpu -- pwsh -NoProfile -File "$art/issue.ps1" -Masters $out -Stage $stage -Blender $blender -Publish
+pnpm assets:build --only v2_shield_swordsman_west_europe,v2_militia_west_europe,v2_knight_west_europe --skip-previews
+pnpm assets:validate
+uv run --python 3.12 --with numpy==2.3.5 python -B "$art/contacts.py" $stage crates/empire-client/assets/vat
+```
 
 ## 5. 2D 视觉、原声音乐与三语配音资产规范
 

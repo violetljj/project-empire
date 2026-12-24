@@ -25,6 +25,9 @@ struct Bind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Fit {
+    Warden,
+    Levy,
+    Knight,
     Spear,
     Bow,
     Orchard,
@@ -32,13 +35,17 @@ pub(super) enum Fit {
 }
 
 impl Fit {
+    fn fitted(self) -> bool {
+        matches!(self, Self::Warden | Self::Levy | Self::Knight)
+    }
+
     fn worker(self) -> bool {
         matches!(self, Self::Indigo | Self::Orchard)
     }
 
     fn bind(self) -> Bind {
         let (b, scale) = match self {
-            Self::Spear => (rest::M, 0.50),
+            Self::Spear | Self::Warden | Self::Levy | Self::Knight => (rest::M, 0.50),
             Self::Bow => (rest::F, 0.50),
             Self::Indigo => (rest::F, 0.522),
             Self::Orchard => (rest::M, 0.522 * 1.06 * 0.936),
@@ -46,7 +53,7 @@ impl Fit {
         // The four outfits have lowered arms, narrower stances and
         // different shoe lasts. Preserve the master's joint lengths.
         let [x, z] = match self {
-            Self::Spear => [0.068, 0.012],
+            Self::Spear | Self::Warden | Self::Levy | Self::Knight => [0.068, 0.012],
             Self::Bow => [0.060, 0.022],
             Self::Orchard => [0.051, -0.019],
             Self::Indigo => [0.046, -0.019],
@@ -160,7 +167,7 @@ pub(super) fn update(
         let current = if dt == 0. && !reset {
             let mut pose = state.previous;
             for (i, row) in pose.iter_mut().enumerate() {
-                row[7] = if i == 0 || (4..7).contains(&i) || (10..13).contains(&i) {
+                row[7] = if !fit.fitted() && (i == 0 || (4..7).contains(&i) || (10..13).contains(&i)) {
                     detail * smooth(0., 1., state.blend)
                 } else {
                     detail

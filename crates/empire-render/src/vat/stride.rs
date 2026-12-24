@@ -72,13 +72,14 @@ impl Style {
     };
 
     // form-guard/motion.py: a full cycle is 16 keys at 30 Hz.
-    pub(super) fn guard(pike: bool, duration: f32) -> Self {
-        Self {
-            direct: true,
-            travel: duration * if pike { 2.0 } else { 1.92 },
-            inertia: if pike { 1.13 } else { 0.91 },
-            ..if pike { Self::PIKE } else { Self::BOW }
-        }
+    pub(super) fn guard(kit: u32, duration: f32) -> Self {
+        let (style, speed, inertia) = match kit {
+            1 => (Self::PIKE, 2., 1.13),
+            3 => (Self::SHIELD, 1.84, 1.22),
+            4 => (Self::LIGHT, 1.84, 0.84),
+            _ => (Self::BOW, 1.92, 0.91),
+        };
+        Self { direct: true, travel: duration * speed, inertia, ..style }
     }
 
     pub(crate) fn launch(self, phase: f32) -> f32 {

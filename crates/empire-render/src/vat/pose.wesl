@@ -408,7 +408,7 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
     }
     pose = grasp(pose, vertex.vat_id, frame, w, phase, action);
     // A fallen character no longer breathes, braces or drives equipment.
-    if action == 9u { return pose; }
+    if action == 9u || vat.guard_atlas == 5u { return pose; }
     if vat.waist > 0.5 {
         @if(EMPIRE_FORM) {
             // clock.rs: charge=4, run=5. Walk, recoil and idle stay baked.
@@ -477,7 +477,8 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
 // In bind space the bowstring overlaps the spearman's toe. Test
 // each kit separately across all three meshes. The loose arrow rests
 // on the centreline until drawn; neither it nor the bow takes a step.
-fn equipment(rest: vec3<f32>) -> bool {
+fn equipment(rest: vec3<f32>, joint: u32) -> bool {
+    if vat.guard_atlas >= 3u { return joint == 9u || joint == 15u; }
     let bow = vat.guard_atlas == 2u && (
         (rest.x > 0.084 && rest.z > 0.086 && rest.y > 0.043)
         || (abs(rest.x) < 0.007 && rest.y < 0.008));
@@ -538,11 +539,11 @@ fn blend_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32, brace: f32) -> P
     var t = saturate(age / fade);
     if vat.waist > 0.5 {
         // Transfer support to the hooves before the rider and mantle settle.
-        let load = f32(max(vertex.gait_mask.x, vertex.gait_mask.z)) / 255.0;
+        let load = select(f32(max(vertex.gait_mask.x, vertex.gait_mask.z)) / 255.0, 0.32, vat.guard_atlas == 5u);
         t += (0.32 - load) * 0.65 * t * (1.0 - t);
     } else if vat.guard_atlas != 0u && (stepping || stopped) {
         // Catch the step with the legs before the heavy kit settles.
-        let leg = select(1.0 - smoothstep(0.20, 0.46, vertex.position.y), 0.0, equipment(vertex.position));
+        let leg = select(1.0 - smoothstep(0.20, 0.46, vertex.position.y), 0.0, equipment(vertex.position, vertex.gait_mask.x));
         t += (leg - 0.36) * 0.88 * t * (1.0 - t);
     } else if vat.waist > 0.0 && (previous == vat.gait || index == vat.gait || engaging || striking(action_of(previous))) {
         // Put the foot down before the harness comes to rest. Hold both
@@ -574,12 +575,12 @@ fn support(p: Pose, grade: vec4<f32>, fallen: bool) -> Pose {
 
 // Baked bodies have no skeleton weights. Establish the supports from
 // rest coordinates; the long shaft and pennant must not bend with a knee.
-fn carried_pose(input: Pose, rest: vec3<f32>, m: Response) -> Pose {
+fn carried_pose(input: Pose, rest: vec3<f32>, m: Response, joint: u32) -> Pose {
     var p = input;
     let guard = vat.guard_atlas != 0u;
     let side = sign(rest.x);
     let radius = length(rest.xz);
-    let hardware = equipment(rest);
+    let hardware = equipment(rest, joint);
     let upper = select(smoothstep(0.235, 0.477, rest.y), 1.0, hardware);
     let leg = select(1.0 - smoothstep(0.085, 0.349, rest.y), 0.0, hardware);
     // Foreshorten passing steps in the same proportion as the CPU
@@ -617,9 +618,12 @@ fn animated_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
     let dt = select(rewind, 0.0, vat.playback.x > 0.5);
     var pose = blend_pose(vertex, motion.tag, wall - dt, 0.0, motion.brace);
     let fallen = action_of(motion.tag & 7u) == 9u;
+    if vat.guard_atlas == 5u && !fallen && motion.palette_id != 0u {
+        pose = skin(vertex.position, vertex.normal, pose, vertex.gait_mask, motion.palette_id, dt > 0.0);
+    }
     if vat.waist > 0.5 || fallen { return support(pose, motion.grade, fallen); }
     if vat.gait >= vat.clip_count {
-        var body = carried_pose(pose, vertex.position, motion);
+        var body = carried_pose(pose, vertex.position, motion, vertex.gait_mask.x);
         if motion.palette_id != 0u {
             body = skin(vertex.position, vertex.normal, body, vertex.gait_mask, motion.palette_id, dt > 0.0);
         }
