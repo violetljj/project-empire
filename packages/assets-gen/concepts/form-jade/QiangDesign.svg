@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1060 1080" width="1060" height="1080">
+<defs>
+<pattern id="l" width="32" height="24" patternUnits="userSpaceOnUse"><path d="M1 0H31V19Q18 25 1 19Z" fill="#22303b" stroke="#121a1e" stroke-width="2"/><path d="M2 2H29M4 5V16" stroke="#627478"/><circle cx="16" cy="6" r="2.8" fill="#d6ac58"/><path d="M8 19L10 14M24 19L22 14" stroke="#9e3b29" stroke-width="3"/></pattern>
+<g id="sun" fill="#d7ac60"><path id="sp" d="M0-36L6-8L18-18L8-5L36 0 8 5 18 18 5 8 0 36 -6 8 -18 18 -8 5 -36 0 -8-5 -18-18 -6-8Z"/><circle r="7" fill="#7d251c"/></g>
+<g id="half" stroke="#171c1d" stroke-width="4" stroke-linejoin="round">
+<path fill="#43555b" d="M0 671L99 635 100 768 88 800 95 809 85 833 15 839 12 745Z"/>
+<path fill="#432922" d="M10 799L91 796 78 944Q132 957 128 982L22 981Q8 977 19 935Z"/>
+<path fill="url(#l)" d="M19 796L87 795 73 912 28 910Z"/>
+<path fill="none" stroke="#be8847" d="M19 814H90 M27 898H74 M24 970H124"/>
+<path fill="#326788" d="M74 396Q185 371 178 507L171 571 110 574Z"/>
+<path fill="#4a2b23" d="M122 515L187 532 159 637 108 623Z"/>
+<path fill="#d29466" d="M117 621L157 633Q168 662 151 706Q127 721 131 674Q100 692 117 621Z"/>
+<path fill="#b54528" d="M121 551L182 564 176 580 117 566Z"/>
+<path fill="#336785" d="M0 338L97 352 89 560 138 742 47 750 0 722Z"/>
+<path fill="url(#l)" d="M0 362L105 389 80 580 133 714 20 724 3 578Z"/>
+<path fill="url(#l)" stroke="#ac3a28" stroke-width="7" d="M64 348Q156 339 172 394L193 476 126 501 88 419Z"/>
+<path fill="#d9ae69" d="M79 352Q168 347 173 395Q142 382 104 401Z"/>
+<path fill="#812519" d="M0 531L92 527 98 548 0 574Z"/>
+<path fill="#1c282e" d="M39 241L58 241 73 340 35 334Z"/>
+<path fill="url(#l)" d="M40 258L62 254 76 334 32 327Z"/>
+</g>
+</defs>
+<rect width="1060" height="1080" fill="#f0e6d1"/>
+<path stroke="#967751" d="M44 44H1016V1036H44Z M660 44V1036 M660 288H1016 M660 698H1016" fill="none"/>
+<g transform="translate(395 0)">
+<ellipse cx="-30" cy="988" rx="194" ry="13" fill="#dbc9a9"/>
+<use xlink:href="#half"/><use xlink:href="#half" transform="scale(-1 1)"/>
+<path fill="#326788" stroke="#bd462a" stroke-width="6" d="M-43 553H43L53 738 0 773 -53 738Z"/>
+<use xlink:href="#sun" transform="translate(0 708)"/>
+<path fill="#a03825" d="M-77 360L-40 320 37 314 84 358 0 394Z"/>
+<circle cy="421" r="45" fill="#422822" stroke="#bb924a" stroke-width="7"/><use xlink:href="#sun" transform="translate(0 421)"/>
+<path fill="#d49a71" d="M-45 250V292L-23 319Q0 334 23 319L45 292V245Z"/>
+<path fill="#301f1d" d="M-40 262L-8 270 -16 274 -36 268Z M40 262L8 270 16 274 36 268Z M-23 302Q-6 293 0 296Q6 293 23 302L0 300Z M-13 311H13L10 331 -10 331Z"/>
+<path fill="#192931" stroke="#151616" stroke-width="4" d="M-57 238Q-53 185 0 179Q53 185 57 238L71 252H-71Z"/>
+<path fill="#ba9759" d="M-67 244L-53 230 -12 228 0 178 12 228 53 230 67 244 0 252Z"/>
+<path fill="#a83221" d="M-7 178Q-25 121 48 92L32 112 92 107 61 118 105 132Q19 116 8 178Z"/>
+<circle cy="173" r="11" fill="#d2aa60"/>
+</g>
+<path stroke="#753720" stroke-width="15" d="M146 179V983"/>
+<path fill="#acc0bd" stroke="#192931" stroke-width="3" d="M146 70L166 154 152 188H140L126 154Z"/>
+<path fill="#364754" d="M146 74L158 151 146 193Z"/>
+<path fill="#af3120" d="M139 191Q130 253 85 289L124 272 108 303 144 265 173 301 164 240 189 280Q163 223 155 191Z"/>
+<path stroke="#d3a452" stroke-width="12" d="M132 191H160 M136 335H156 M136 957H156"/>
+<g font-family="Microsoft Yahei, sans-serif" fill="#25333a" transform="translate(705 0)">
+<text y="116" font-size="23" letter-spacing="8" fill="#a23620">玄曜皇朝</text><text y="195" font-size="65" font-weight="bold">长枪兵</text>
+<text y="241" font-size="15" letter-spacing="3">QIANG  /  FOOT GUARD</text>
+<rect y="340" width="264" height="211" fill="url(#l)"/><path d="M0 543H264" stroke="#af3b25" stroke-width="13"/><use xlink:href="#sun" transform="translate(132 448) scale(2.5)"/>
+<text y="612" font-size="24">八芒星 · 玄漆编札</text>
+<text y="654" font-size="18">朱绦包边，熟铜压钉</text>
+<text y="762" font-size="20">横披膊 / 高顶缨 / 柳叶锋</text>
+<path d="M0 796H65V870H0" fill="#22303b"/><path d="M65 796H130V870H65" fill="#af3120"/><path d="M130 796H195V870H130" fill="#d6ac58"/><path d="M195 796H260V870H195" fill="#326788"/>
+<text y="934" font-size="20">袖袍、蔽膝随军色</text>
+<text y="983" font-size="14" letter-spacing="4">V2  ·  JADE   /   SPEAR</text>
+</g></svg>

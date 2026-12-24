@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 import { checkGuardRanks, guardActions, guardFrames } from './guard-frames.mjs';
 import { Worker } from 'node:worker_threads';
 
-const guardId = /^v2_(?:spearman|archer|shield_swordsman|militia|knight|templar_paladin|royal_longbowman|halberdier|pavise_warden|scout_cavalry|king|monk|hussar_raider|heavy_crossbowman|skirmisher)_west_europe$/u;
+const guardId = /^v2_(?:(?:spearman|archer|shield_swordsman|militia|knight|templar_paladin|royal_longbowman|halberdier|pavise_warden|scout_cavalry|king|monk|hussar_raider|heavy_crossbowman|skirmisher|field_pioneer|hand_cannoneer|hospitaller_standard|petard|standard_bearer_(?:archer|heavy_cavalry|spearman))_west_europe|(?:spearman|archer|repeater_crossbowman|shield_swordsman|militia|halberdier|heavy_crossbowman|king|monk|knight)_east_asia)$/u;
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const authoring = resolve(process.env.EMPIRE_AUTHORING_ROOT || join(root, 'packages/assets-gen/blender/v2/authoring'), 'desktop');
 const legacy = join(root, 'packages/assets-gen/vat/results');
@@ -201,9 +201,9 @@ function validateLayout(meta, info) {
 
 function validateRegimentClips(meta, actions, positions, scale) {
   const mounted = /^v2_(?:templar_paladin|scout_cavalry|hussar_raider)_west_europe$/u.test(meta.assetId) ||
-    /^v2_(?:knight|standard_bearer_heavy_cavalry)_(?:west_europe|steppe_nomad)$/u.test(meta.assetId);
-  const spearman = meta.assetId === 'v2_halberdier_west_europe' ||
-    /^v2_(?:standard_bearer_)?spearman_(?:west_europe|steppe_nomad)$/u.test(meta.assetId);
+    /^v2_(?:knight|standard_bearer_heavy_cavalry)_(?:west_europe|steppe_nomad|east_asia)$/u.test(meta.assetId);
+  const spearman = /^v2_halberdier_(?:west_europe|east_asia)$/u.test(meta.assetId) ||
+    /^v2_(?:standard_bearer_)?spearman_(?:west_europe|steppe_nomad|east_asia)$/u.test(meta.assetId);
   if (!mounted && !spearman) return;
   const { atlas, frames, vertices, primitives } = meta;
   const clips = new Map(meta.clips.map(clip => [clip.name, clip]));

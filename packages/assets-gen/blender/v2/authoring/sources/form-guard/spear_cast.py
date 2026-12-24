@@ -38,6 +38,9 @@ class Thrust:
     def pose(self, p, n, groups, role, clip, t):
         q = Character(p, n, groups, role, clip, t)
         standard = q.produce()
+        if q.move:
+            march(q)
+            return q.u, unit(q.v)
         if not q.attack:
             return standard
         ready = q.pulse(0.008, 0.305, 0.745, 0.984)
@@ -71,6 +74,23 @@ class Thrust:
             rear_roll=0.65,
             bend=(-0.87, 0.342, 0.41),
         )
+
+
+def march(q):
+    # Rotate the palm around the shaft, not the weapon around a locked wrist.
+    staff = spear(q)
+    hand = Bone(STAFF, staff(STAFF), staff.r @ rz(-0.40))
+    arm = limbs(-1, True)[0]
+    shoulder, elbow, wrist = arm
+    bend = V([-0.96, 0.46, -0.16] if q.run else [-0.8, 0.27, -0.4])
+    upper, fore = chain(arm, q.chest(shoulder), hand(wrist), bend, q.chest.r)
+    q.apply(q.g == "upperarm_r", upper)
+    q.apply(q.g == "lowerarm_r", fore)
+    glove = q.g == "hand_r"
+    depth = (q.p[glove] - wrist) @ unit(wrist - elbow)
+    q.apply(glove, fore, hand, smooth(-0.031, 0.026, depth))
+    u, _, v = np.linalg.svd(mix(q.chest.r, upper.r, 0.21))
+    q.apply(q.g == "pauldron_r", Bone(shoulder, q.chest(shoulder), u @ v))
 
 
 def two_hands(

@@ -470,7 +470,7 @@ pub fn build_unit_kind(
     }
     let direct_guard = gltf.named_meshes.contains_key("GuardLOD1");
     let saddle_speed = if !direct_guard { None }
-        else if gltf.named_nodes.contains_key("Knight") { Some(2.79) }
+        else if gltf.named_nodes.contains_key("Knight") || gltf.named_nodes.contains_key("Cavalier") { Some(2.79) }
         else if gltf.named_nodes.contains_key("Paladin") { Some(2.64) }
         else if gltf.named_nodes.contains_key("Scout") { Some(2.90) }
         else if gltf.named_nodes.contains_key("Hussar") { Some(3.24) }
@@ -489,6 +489,11 @@ pub fn build_unit_kind(
             else if gltf.named_nodes.contains_key("Skirmisher") { 8 }
             else if gltf.named_nodes.contains_key("Arbalest") { 9 }
             else if gltf.named_nodes.contains_key("Pavise") { 6 }
+            else if gltf.named_nodes.contains_key("Gunner") { 11 }
+            else if gltf.named_nodes.contains_key("Petard") { 12 }
+            else if gltf.named_nodes.contains_key("Order") { 13 }
+            else if gltf.named_nodes.contains_key("Pioneer") { 14 }
+            else if gltf.named_nodes.contains_key("Repeater") { 15 }
             else if gltf.named_nodes.contains_key("Warden") { 3 }
             else if gltf.named_nodes.contains_key("Levy") { 4 }
             else if bake.find("brace").is_some() { 1 } else { 2 };
@@ -524,7 +529,7 @@ pub fn build_unit_kind(
     let fit = match params.guard_atlas {
         1 => Some(live::Fit::Spear),
         2 => Some(live::Fit::Bow),
-        3 | 6..=9 => Some(live::Fit::Warden),
+        3 | 6..=9 | 11..=15 => Some(live::Fit::Warden),
         4 => Some(live::Fit::Levy),
         5 => Some(live::Fit::Knight),
         _ if gltf.named_nodes.contains_key("FieldWorker") => {

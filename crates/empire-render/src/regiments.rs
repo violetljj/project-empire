@@ -59,7 +59,7 @@ struct Cue {
 }
 
 #[derive(Resource, Default)]
-struct Cues {
+pub(super) struct Cues {
     companies: HashMap<i32, Cue>,
     standards: HashMap<i32, standards::Order>,
     contacts: Vec<(Vec3, f32)>,
@@ -248,6 +248,10 @@ fn brackets(gizmos: &mut Gizmos<RegimentGizmos>, map: &BattlefieldMap, body: &Bo
 }
 
 impl Cues {
+    pub(super) fn carries_colours(&self, company: i32, id: u32) -> bool {
+        self.companies.get(&company).is_some_and(|c| c.bearer == id)
+    }
+
     fn forget(&mut self) {
         self.companies.clear();
         self.standards.clear();
@@ -263,6 +267,7 @@ impl Cues {
 #[derive(Default)]
 struct Ranks {
     live: HashMap<u32, (Transform, f32)>,
+    issued: std::collections::HashSet<u32>,
     points: Vec<(Vec2, f32)>,
     streets: underpass::Streets,
 }
@@ -290,7 +295,7 @@ impl Ranks {
 }
 
 type BattleLens<'w, 's> =
-    Query<'w, 's, (&'static Frustum, &'static GlobalTransform), With<Camera3d>>;
+    Query<'w, 's, (&'static Frustum, &'static GlobalTransform, &'static Projection), With<Camera3d>>;
 
 fn draw_regiments(
     runtime: Option<Res<HostRuntime>>,
@@ -303,7 +308,7 @@ fn draw_regiments(
         Gizmos<RegimentGizmos>, Gizmos<PreviewGizmos>, BattleLens,
     ),
 ) {
-    let (Some(runtime), Some(field), Ok((camera, pose)), Some(sample)) =
+    let (Some(runtime), Some(field), Ok((camera, pose, projection)), Some(sample)) =
         (runtime, field, cameras.single(), reports.sample.as_ref()) else {
         cues.forget();
         return;
@@ -342,6 +347,7 @@ fn draw_regiments(
     contacts.clear();
     let formed = !player.regiments.is_empty();
     ranks.live.clear();
+    ranks.issued.clear();
     ranks.streets.clear();
     for (mark, transform, plot) in &actors {
         if mark.unit && mark.hp > 0 {
@@ -352,6 +358,7 @@ fn draw_regiments(
                 contacts.push((at, (mark.radius * 1.25).clamp(0.19, 0.48)));
             }
             if formed {
+                if mark.issued { ranks.issued.insert(mark.id); }
                 ranks.live.insert(mark.id, (*transform, mark.radius));
             }
         } else if formed && plot.is_some_and(|p| p.through()) {
@@ -363,6 +370,10 @@ fn draw_regiments(
         trails.clear();
         return;
     }
+    let standard_scale = match projection {
+        Projection::Orthographic(lens) => standards::scale(lens.area.height()),
+        _ => 1.,
+    };
     let mut priority = rally::Priority::default();
     for regiment in &player.regiments {
         let old = companies.get(&regiment.id).map(|c| c.bearer);
@@ -397,7 +408,11 @@ fn draw_regiments(
             let forward = facing_dir(view.entities[index].facing_milli_deg);
             let raised = cue.signal.raise(regiment.state, forward, now);
             let rotation = ranks.streets.lower(at.translation.xz(), forward, raised, &mut cue.trail);
-            standards.insert(regiment.id, standards::order(regiment.archetype, owner, seat.color_index, at, rotation));
+            // Keep signalling so a missing kit can take over immediately,
+            // but never grow a second pole through an authored bearer.
+            if !ranks.issued.contains(&bearer) {
+                standards.insert(regiment.id, standards::order(regiment.archetype, owner, seat.color_index, at, rotation, standard_scale));
+            }
         }
 
         let tint = match Relation::of(view, owner) {

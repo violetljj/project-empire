@@ -20,6 +20,7 @@ $flags = @('-b','-t','5','--factory-startup','--python-exit-code','1','-P')
 & uv @tools "$src/ranks.py" $work
 & uv @tools "$src/transfer.py" $work
 & $Blender @flags "$src/field.py" -- $work $issued
+& uv @tools "$src/outline.py" $issued v2_spearman_west_europe v2_archer_west_europe
 $changes = 0
 foreach ($id in 'v2_spearman_west_europe','v2_archer_west_europe') {
   foreach ($file in "desktop/$id.glb","desktop/vat/$id/vat.json","desktop/vat/$id/normals.png",

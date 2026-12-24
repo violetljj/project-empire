@@ -192,7 +192,7 @@ impl Actor {
             && kind.bake.find("attack") == Some(clip)
             // Baked bows, javelins and crossbows have no procedural waist,
             // but the launch key is still at 56% of their authored take.
-            && (kind.bake.params.waist > 0. || matches!(kind.bake.params.guard_atlas, 2 | 8 | 9));
+            && (kind.bake.params.waist > 0. || matches!(kind.bake.params.guard_atlas, 2 | 8 | 9 | 11 | 15));
         if aligned && let Some(start) = self.release.start(frame, e.id, duration) {
             // The owner's reload edge is authoritative. Do not invent a
             // second strike because the authored clip finished earlier.

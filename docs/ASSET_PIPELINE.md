@@ -255,8 +255,8 @@ pnpm assets:validate
 
 | 三角面 / 档位 | LOD0 | LOD1 | LOD2 | LOD3 |
 | --- | ---: | ---: | ---: | ---: |
-| 长枪兵 | 33,791 | 12,990 | 4,416 | 2,311 |
-| 弓箭手 | 33,894 | 13,172 | 4,489 | 2,875 |
+| 长枪兵 | 33,791 | 12,990 | 4,399 | 2,422 |
+| 弓箭手 | 33,894 | 13,172 | 4,827 | 2,248 |
 
 - [运行选择](../crates/empire-render/src/vat/formation/guard.rs) 按每格物理像素切换。高画质拉远阈值 118、72、38，拉近多留 10%；中、低画质阈值分别乘 1.12、1.25。1080p 视高 8 格可回到最高档。日志查 `guard … tier=… faces=… pixels_per_tile=…`。
 - 性能对照用同一客户端与机位，600 枪兵 + 400 弓手四线交战；常规血量记录减员区间，持续千人另用独立测试配置把两兵种血量乘 40，预热 4 秒、采 12 秒、三轮取中位，不修改正式内容。
@@ -319,16 +319,45 @@ uv run --python 3.12 --with numpy==2.3.5 python -B "$art/contacts.py" $stage cra
 
 | 兵种 | LOD0 / 1 / 2 / 3 三角面 | 总帧 | 重点 |
 |---|---|---|---|
-| templar_paladin | 74476 / 22037 / 10529 / 5706 | 269 | 圣殿重骑 · 骑枪与鞍座 |
-| royal_longbowman | 47387 / 14692 / 5001 / 3383 | 219 | 皇家长弓 · 过弓与放箭 |
-| halberdier | 38787 / 14215 / 4499 / 3513 | 264 | 长戟 · 接握与劈刺 |
-| pavise_warden | 46818 / 14618 / 6468 / 3459 | 224 | 塔盾 · 腕线与让盾 |
-| scout_cavalry | 53746 / 18498 / 9290 / 6251 | 269 | 斥候 · 护弓与刀锋 |
-| king | 53228 / 14484 / 4912 / 3339 | 243 | 国王 · 长袍屈膝 |
-| monk | 42049 / 15073 / 4340 / 3006 | 259 | 僧侣 · 杖头与抬掌 |
-| hussar_raider | 68893 / 23759 / 13095 / 9546 | 269 | 骠骑 · 挥砍、控缰与披风 |
-| heavy_crossbowman | 38741 / 11668 / 6626 / 5497 | 252 | 重弩 · 肩窝与箭路 |
-| skirmisher | 37677 / 14579 / 5940 / 2817 | 227 | 散兵 · 投枪离手与回收 |
+| templar_paladin | 74476 / 22037 / 8200 / 4631 | 269 | 圣殿重骑 · 骑枪与鞍座 |
+| royal_longbowman | 47387 / 14692 / 6382 / 4014 | 219 | 皇家长弓 · 过弓与放箭 |
+| halberdier | 38787 / 14215 / 4399 / 2653 | 264 | 长戟 · 接握与劈刺 |
+| pavise_warden | 46818 / 14618 / 6829 / 4800 | 224 | 塔盾 · 腕线与让盾 |
+| scout_cavalry | 53746 / 18498 / 8199 / 4656 | 269 | 斥候 · 护弓与刀锋 |
+| king | 53228 / 14484 / 6273 / 4523 | 243 | 国王 · 长袍屈膝 |
+| monk | 42049 / 15073 / 5184 / 3472 | 259 | 僧侣 · 杖头与抬掌 |
+| hussar_raider | 68893 / 23759 / 8200 / 4790 | 269 | 骠骑 · 挥砍、控缰与披风 |
+| heavy_crossbowman | 38741 / 11668 / 5415 / 3336 | 252 | 重弩 · 肩窝与箭路 |
+| skirmisher | 37677 / 14579 / 4490 / 2790 | 227 | 散兵 · 投枪离手与回收 |
+
+### 4.5 八文明人物重制 · 迁移与实机
+
+[队列](../packages/assets-gen/qa/remake-plan.json)按桌面资产 ID 固定 21 批，起点 158 套中 17 套已部署，141 套待换。包含通用村民回退、掌旗变体和俘虏，不是独立兵种数。运行 §4.4 的 `--list` 同时生成 `queue.json`，遇到重复、缺件或未排期旧骨架会失败。排期不代表开工；作者记录与运行副本不同步记为 authored，deployed 不代替实机验收。
+
+- [圣盾设计稿](../packages/assets-gen/concepts/form-banner/) → [作者源](../packages/assets-gen/blender/v2/authoring/sources/form-banner/)；[玄曜设计稿](../packages/assets-gen/concepts/form-jade/) → [作者源](../packages/assets-gen/blender/v2/authoring/sources/form-jade/)。共用 Form II 人体与握持检查，服装、武器、人马装备、步幅和握点按角色制作。医官与工兵从西欧旧切片合同移到四档 VAT，不改商车、船与草原切片。
+- 只给可见军团当前的长枪、弓手、骑士掌旗者换装；加载完成前保留普通模型与程序旗，不叠两杆。其他军团照用程序旗，近景缩至 60% 并上移背部挂点，视高 15 格以上保持战术尺寸。检验要在原生客户端成建制生成，核对同队其余成员、侧向进攻和易手，不仅单独加载变体。
+- 首批 15 套圣盾复建时，在写出 GLB/VAT 后用 §4.3 同一 uv 环境执行 `python form-guard/outline.py <候选 authoring 目录> <空格分隔的 ID>`（Guard/Oath 的 issue.ps1 已包含）。只重排 LOD2/3，保持 UV、队色、VAT 顶点地址不变。16 方向按整片可见性取舍，不对身体全局 PRUNE。新角色独立按部位给预算，不要对其盲跑旧批后处理。
+- 用 `node packages/assets-gen/qa/wardrobe.mjs tmp/ranks --ranks <空格分隔的 ID>` 读部署副本。四列 LOD0–3、三行正面、正侧、动作反侧；相对首档剪影交并比低于 0.8 报警。还要人工查手脚、盔颈、盾背、刃向、弦线；投影重叠不是穿插证明。实机帧率另按全景、中景、贴近战团分开记。
+
+| 资产 ID | LOD0 / 1 / 2 / 3 三角面 | 30 Hz 帧 |
+|---|---|---|
+| v2_field_pioneer_west_europe | 41001 / 14332 / 5226 / 3082 | 225 |
+| v2_hand_cannoneer_west_europe | 40102 / 12597 / 7804 / 6724 | 264 |
+| v2_hospitaller_standard_west_europe | 39573 / 15114 / 5027 / 3080 | 229 |
+| v2_petard_west_europe | 36479 / 11830 / 6593 / 5214 | 217 |
+| v2_standard_bearer_archer_west_europe | 41082 / 14910 / 6174 / 3727 | 219 |
+| v2_standard_bearer_heavy_cavalry_west_europe | 72438 / 23039 / 11942 / 8920 | 269 |
+| v2_standard_bearer_spearman_west_europe | 38230 / 15068 / 6178 / 4185 | 264 |
+| v2_spearman_east_asia | 31975 / 12835 / 5730 / 3820 | 264 |
+| v2_archer_east_asia | 33333 / 12595 / 5352 / 3610 | 219 |
+| v2_repeater_crossbowman_east_asia | 29376 / 10675 / 4985 / 3603 | 258 |
+| v2_shield_swordsman_east_asia | 33975 / 13357 / 5376 / 2945 | 224 |
+| v2_militia_east_asia | 29698 / 13712 / 5085 / 2659 | 206 |
+| v2_halberdier_east_asia | 33122 / 14123 / 5998 / 3912 | 264 |
+| v2_heavy_crossbowman_east_asia | 32924 / 11134 / 5275 / 3926 | 252 |
+| v2_king_east_asia | 37706 / 16181 / 7076 / 4466 | 250 |
+| v2_monk_east_asia | 36188 / 13999 / 6659 / 4502 | 259 |
+| v2_knight_east_asia | 54279 / 17606 / 11037 / 9519 | 269 |
 
 ## 5. 2D 视觉、原声音乐与三语配音资产规范
 

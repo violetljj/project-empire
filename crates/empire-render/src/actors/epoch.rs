@@ -242,6 +242,7 @@ fn pending_models_retry_only_while_still_remembered() {
     let spawn = || Instance {
         root: Entity::PLACEHOLDER,
         built: Built::new((0, 1)),
+        colours: None,
         settled_hp: None,
     };
     actors.by_id.insert(4, spawn());

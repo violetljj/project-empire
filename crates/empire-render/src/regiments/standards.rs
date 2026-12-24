@@ -27,10 +27,20 @@ pub(super) struct Order {
     pose: Transform,
 }
 
-pub(super) fn order(kind: Kind, owner: i32, colour: i32, at: Transform, rotation: Quat) -> Order {
+// Keep the tactical-size signal at normal zoom. In close-up the same fly
+// otherwise spans an entire torso. Raise the foot from belt to shoulder
+// as the staff shortens so the lower hem still clears the helmet.
+pub(super) fn scale(span: f32) -> f32 {
+    let t = ((span - 5.) / 10.).clamp(0., 1.);
+    0.60 + 0.40 * (t * t * (3. - 2. * t))
+}
+
+pub(super) fn order(kind: Kind, owner: i32, colour: i32, at: Transform, rotation: Quat, scale: f32) -> Order {
     let mounted = matches!(kind, Kind::LightCavalry | Kind::HeavyCavalry);
     let socket = if mounted { Vec3::new(-0.105, 0.66, -0.13) } else { Vec3::new(-0.073, 0.29, -0.085) };
-    let pose = Transform::from_translation(at.translation + at.rotation * socket).with_rotation(rotation);
+    let foot = socket + Vec3::Y * ((1. - scale) * 0.50);
+    let pose = Transform::from_translation(at.translation + at.rotation * foot)
+        .with_rotation(rotation).with_scale(Vec3::splat(scale));
     let pattern = Pattern { dye: colour.max(0) as usize % TEAM_COLOURS.len(), emblem: owner.rem_euclid(8) as u8, cut: kind, bold: false };
     Order { pattern, pose }
 }
@@ -276,6 +286,17 @@ fn standard(pattern: Pattern) -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, motion)
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colours)
         .with_inserted_indices(Indices::U32(indices))
+}
+
+#[test]
+fn close_flags_fit_the_shoulder_without_shrinking_tactical_signals() {
+    assert_eq!(scale(18.), 1.);
+    assert!(scale(6.) < scale(10.) && scale(10.) < scale(14.));
+    for (kind, head) in [(Kind::HeavyCavalry, 1.23), (Kind::Spear, 0.90)] {
+        let pose = order(kind, 0, 0, Transform::IDENTITY, Quat::IDENTITY, scale(3.)).pose;
+        let hem = pose.transform_point(Vec3::Y * (HEIGHT - 0.69)).y;
+        assert!(hem > head && hem < head + 0.2);
+    }
 }
 
 #[test]

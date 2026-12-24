@@ -26,6 +26,7 @@ use empire_host::runner::{ActorLook, EntityView, RememberedView};
 use empire_client_core::BattlefieldMap;
 use empire_contracts::generated::{DesktopCampStatePhase, DesktopEntityActivity, RegimentState, ResourceType};
 
+mod colours;
 mod epoch;
 mod ford;
 mod identity;
@@ -86,6 +87,7 @@ struct Instance {
     root: Entity,
     /// The model and owner used at spawn, plus any pending first-sighting check.
     built: Built,
+    colours: Option<&'static str>,
     /// Set only after observing a non-unit without a construction component.
     settled_hp: Option<i32>,
 }
@@ -162,12 +164,13 @@ pub(super) struct ActorMark {
     /// Health in permille, and when it last dropped (app seconds).
     pub hp: i32,
     pub hurt_at: f32,
+    pub issued: bool,
 }
 
 impl ActorMark {
     fn new(e: &EntityView, building: bool, unit: bool, height: f32) -> Self {
         let radius = e.radius_milli as f32 / 1000.0;
-        Self { id: e.id, radius, building, unit, height, hp: e.hp_permille, hurt_at: f32::NEG_INFINITY }
+        Self { id: e.id, radius, building, unit, height, hp: e.hp_permille, hurt_at: f32::NEG_INFINITY, issued: false }
     }
 }
 
@@ -486,7 +489,7 @@ type Spawned = (
 #[allow(clippy::too_many_arguments)] // the per-frame sync touches each of these once
 fn sync_actors(
     mut commands: Commands,
-    reports: Res<crate::regiments::BattleReports>,
+    (reports, cues): (Res<crate::regiments::BattleReports>, Res<crate::regiments::Cues>),
     field: Option<Res<BattlefieldMap>>,
     assets: Res<AssetServer>,
     kit: Option<Res<FeedbackKit>>,
@@ -583,10 +586,18 @@ fn sync_actors(
             (&remembered, Some(&r.def_id))
         };
         let memory = observed.is_some();
+        let colours = if e.regiment_id.is_some_and(|id| cues.carries_colours(id, e.id))
+            && !reports.reloaded && !field.is_changed() && !memory
+        {
+            colours::ready(actors.looks.get(&look_key(e)), &mut library, &assets)
+        } else {
+            None
+        };
         let existing = match actors.by_id.entry(e.id) {
             Entry::Occupied(mut slot) => {
+                let changing = slot.get().colours != colours && e.activity != DesktopEntityActivity::Death;
                 let built = &mut slot.get_mut().built;
-                if !memory && (built.refit_on_reveal(e.look) || built.stale(look_key(e), || frame.entity(e).def_id)) {
+                if !memory && (changing || built.refit_on_reveal(e.look) || built.stale(look_key(e), || frame.entity(e).def_id)) {
                     commands.entity(slot.remove().root).despawn();
                     None
                 } else {
@@ -632,7 +643,10 @@ fn sync_actors(
                 continue;
             }
             let translation = interpolate(&mut actors.epoch, e, memory, None);
-            let kind = actors_kind(actors, &library, e);
+            let kind = match instance.colours {
+                Some(name) => library.0.get(name).map(|kind| (kind, false)),
+                None => actors_kind(actors, &library, e),
+            };
             let rig = kind.and_then(|(k, _)| match k {
                 KindState::Ready(k) if k.bake.params.gait != u32::MAX || k.bake.params.waist > 0.5 => Some(k),
                 _ => None,
@@ -678,6 +692,7 @@ fn sync_actors(
             actors.looks.insert(key, look.clone());
             look
         });
+        let look = colours.map_or(look, |name| Look::Unit(name.to_owned(), false));
         let team = seat(&field, key.1).map(|(_, colour)| colour);
         let mut built = Built::new(key);
         if memory {
@@ -842,7 +857,9 @@ fn sync_actors(
                 let load = e.carrying.map(|load| (load, feedback::spawn_load(&mut commands, &kit, unit, load)));
                 let actor = Actor { unit: true, clip, start, dying: e.activity == DesktopEntityActivity::Death, load,
                     feet: vat::Footfalls::start(e.id), ..Actor::scenery() };
-                commands.entity(unit).insert((actor, ActorMark::new(e, false, true, kind.bake.bounds.1.y * kind.figure_scale)));
+                let mut mark = ActorMark::new(e, false, true, kind.bake.bounds.1.y * kind.figure_scale);
+                mark.issued = colours.is_some();
+                commands.entity(unit).insert((actor, mark));
                 if name.starts_with("v2_trade_cart_") || name.starts_with("v2_horse_ore_cart_") {
                     commands.entity(unit).insert(Cart::new(at, e.id));
                 }
@@ -902,7 +919,7 @@ fn sync_actors(
                 continue;
             }
         };
-        actors.by_id.insert(e.id, Instance { root: entity, built, settled_hp: None });
+        actors.by_id.insert(e.id, Instance { root: entity, built, colours, settled_hp: None });
     }
     actors.epoch.finish();
 }
