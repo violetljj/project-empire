@@ -45,6 +45,38 @@ impl<'a> Frame<'a> {
     }
 }
 
+fn road_step(activity: DesktopEntityActivity, distance: f32, dt: f32, active: bool) -> bool {
+    activity == DesktopEntityActivity::Idle && dt > 0.
+        && distance > dt * if active { 0.04 } else { 0.14 }
+}
+
+#[cfg(test)]
+#[test]
+fn pursuit_uses_motion_without_overriding_attacks_or_shuffling_in_place() {
+    use DesktopEntityActivity::*;
+    for dt in [1. / 30., 1. / 60., 1. / 144.] {
+        assert!(road_step(Idle, dt * 1.4, dt, false));
+        assert!(!road_step(Idle, dt * 0.08, dt, false));
+        assert!(road_step(Idle, dt * 0.08, dt, true));
+        assert!(!road_step(Idle, dt * 0.02, dt, true));
+        for action in [Attack, Gather, Death, Build] {
+            assert!(!road_step(action, dt * 2., dt, true));
+        }
+    }
+}
+
+fn heading(aim: Quat, delta: Vec2, dt: f32) -> Quat {
+    if delta.length_squared() <= (0.22 * dt).powi(2) {
+        return aim;
+    }
+    let along = (aim * Vec3::Z).xz().dot(delta);
+    if along >= 0. && along * along >= 0.996 * delta.length_squared() {
+        aim
+    } else {
+        Quat::from_rotation_y(delta.x.atan2(delta.y))
+    }
+}
+
 impl Actor {
     pub(super) fn place(
         &mut self,
@@ -62,19 +94,31 @@ impl Actor {
                 return 0.;
             }
             let mounted = kind.bake.params.waist > 0.5;
-            let stepping = self.clip == kind.bake.params.gait
+            let delta = translation - transform.translation;
+            let following = e.activity == DesktopEntityActivity::Idle
+                && (kind.style.direct || mounted)
+                && delta.xz().length_squared() > (0.14 * frame.dt).powi(2);
+            let stepping = following || self.clip == kind.bake.params.gait
                 || ride::stride(kind, self.clip).is_some()
                 || e.activity == DesktopEntityActivity::Move;
             // Filter publication jitter up to and including the last partial stride.
             // Never drag a teleport or a restored save across the map.
-            let delta = translation - transform.translation;
+            // Route steering and avoidance can send the body along a different
+            // vector from the last published bearing. Look down the displayed
+            // path while travelling, but preserve attack and work orientations.
+            let target = if following || e.activity == DesktopEntityActivity::Move {
+                heading(target, delta.xz(), frame.dt)
+            } else {
+                target
+            };
             if delta.length_squared() >= 0.25 || frame.dt > 0.2 {
                 self.momentum.clear();
                 self.ride = Ride::default();
                 rotation = target;
             } else if mounted {
                 if stepping {
-                    translation -= delta * (0.026 / (0.026 + frame.dt));
+                    translation = transform.translation
+                        + self.ride.approach(delta, transform.rotation, target, frame.dt);
                 }
                 distance = (translation - transform.translation).xz().length();
                 rotation = self.ride.turn(transform.rotation, target, distance, frame.dt);
@@ -105,6 +149,12 @@ impl Actor {
             rotation,
             ..**transform
         };
+        if distance > 0. {
+            let front = rotation * Vec3::Z;
+            trace!(target: "empire_client::render::foot",
+                "root {} {} {} {} {} {} {}", e.id, frame.dt, translation.x, translation.z,
+                front.x, front.z, distance);
+        }
         transform.set_if_neq(next);
         distance
     }
@@ -165,11 +215,24 @@ impl Actor {
             .or_else(|| frame.workstation(e).and_then(|(work, _)| kind.bake.find(work)))
             .or_else(|| regiment_clip(state, e.activity).and_then(|name| kind.bake.find(name)))
             .unwrap_or_else(|| kind.bake.clip(unit_clip(activity_of(e), grazer, e.id)));
+        // In autonomous combat, pursuit and crowd separation may move an
+        // idle or braced unit without publishing a Move order. Use visible
+        // travel, not the presence of an order. Never replace a strike.
+        let riding = kind.bake.params.waist > 0.5;
+        let was_stepping = self.clip == kind.bake.params.gait || ride::stride(kind, self.clip).is_some();
+        let walk = kind.bake.find("walk");
+        let clip = if (kind.style.direct || riding)
+            && !blocked && now_s >= self.recoil_until
+            && road_step(e.activity, distance, frame.dt, was_stepping)
+        {
+            walk.unwrap_or(clip)
+        } else {
+            clip
+        };
         // Preserve the same hoof clock across walk/run. Charge, blocked
         // recoil, combat and death have priority over speed alone.
-        let clip = if kind.bake.params.waist > 0.5
-            && e.activity == DesktopEntityActivity::Move
-            && kind.bake.find("walk") == Some(clip)
+        let clip = if riding
+            && walk == Some(clip)
             && let Some(run) = kind.bake.find("run")
             && self.ride.running(self.clip == run)
         {
@@ -245,6 +308,11 @@ impl Actor {
             }
             self.feet
                 .advance(distance, kind.figure_scale * kind.style.travel, frame.dt);
+        }
+        if distance > 0. {
+            trace!(target: "empire_client::render::foot",
+                "stance {} {} {} {} {} {} {}", e.id, self.clip, self.feet.phase, response.brace,
+                response.offset.x, response.offset.y, walking);
         }
         if change || walking || self.footing.changed || self.momentum.active() || self.momentum.reset {
             let age = (clock - self.start).rem_euclid(frame.wrap);

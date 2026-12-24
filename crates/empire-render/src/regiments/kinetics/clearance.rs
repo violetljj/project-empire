@@ -58,7 +58,7 @@ pub(super) struct Clearance {
     heads: HashMap<IVec2, usize>,
     feet: Vec<Body>,
     mounts: Vec<Body>,
-    settled: EntityHashMap<(Vec2, bool)>,
+    settled: EntityHashMap<(Vec2, bool, Vec2)>,
     sampled: Option<u32>,
 }
 
@@ -130,14 +130,21 @@ impl Clearance {
             if b.step == Vec2::ZERO {
                 continue;
             }
-            let (step, touched) = self.settled.entry(b.root).or_default();
+            let (step, touched, target) = self.settled.entry(b.root).or_default();
             *touched = true;
-            *step = step.lerp(b.step.clamp_length_max(MAX_STEP), enter);
+            // A planted saddle should not follow every small change to a
+            // neighbour's yaw. Dead band in tile space, not per-frame speed.
+            let goal = b.step.clamp_length_max(MAX_STEP);
+            if goal.distance_squared(*target) > 0.006 * 0.006 {
+                *target = goal;
+            }
+            *step += ((*target - *step) * enter).clamp_length_max(1.35 * dt);
         }
         // Decay even when the last attack ends. Removing the root from
         // the visible set must never keep a displaced corpse or silhouette.
-        self.settled.retain(|&id, (step, touched)| {
+        self.settled.retain(|&id, (step, touched, target)| {
             if !std::mem::take(touched) {
+                *target = Vec2::ZERO;
                 *step *= 1. - exit;
             }
             place(id, *step);

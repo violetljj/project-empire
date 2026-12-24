@@ -18,6 +18,16 @@ impl Actor {
 }
 
 impl Ride {
+    pub(super) fn approach(&self, delta: Vec3, from: Quat, goal: Quat, dt: f32) -> Vec3 {
+        // While changing reins, let the forehand turn before opening the
+        // stride. Bound the separation from the simulation, and pay back
+        // the hold over several hoof beats rather than one long frame.
+        let alignment = from.dot(goal);
+        let release = ((alignment * alignment - 0.36) / 0.59).clamp(0., 1.);
+        let step = (delta * (release * dt / (0.026 + dt))).clamp_length_max(dt * 4.4);
+        delta - (delta - step).clamp_length_max(0.235)
+    }
+
     // Use filtered travel and separate entry / exit thresholds. Raw frame
     // displacement alone chatters between the two takes on a turn.
     pub(super) fn running(&self, already_running: bool) -> bool {
@@ -41,7 +51,7 @@ impl Ride {
         self.cruise = self.cruise.lerp(speed, smooth(7.));
         // A mount can pivot in place. In full stride the forehand
         // has to take weight on the outside leg before the next turn.
-        let limit = 13. - 5. * self.pace.min(1.);
+        let limit = 13. - 5. * self.pace.min(1.) + (1. - self.pace.min(1.)) * 5.;
         let desired = (angle * 18.).clamp(-limit, limit);
         self.rate = self.rate.lerp(desired, smooth(25.));
         let step = self.rate * dt;
@@ -103,6 +113,17 @@ pub(super) fn stride(kind: &VatUnitKind, clip: u32) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_reins_does_not_launch_the_mount_tail_first() {
+        let ride = Ride::default();
+        let facing = Quat::IDENTITY;
+        let goal = Quat::from_rotation_y(3.12);
+        let d = -Vec3::Z * 0.19;
+        assert_eq!(ride.approach(d, facing, goal, 0.016), Vec3::ZERO);
+        let forward = ride.approach(d, goal, goal, 0.016);
+        assert!(forward.z < 0. && forward.length() < 0.071);
+    }
 
     #[test]
     fn mounted_cadence_has_a_dead_band() {

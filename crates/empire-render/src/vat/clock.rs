@@ -30,9 +30,10 @@ impl Footfalls {
     }
 
     pub(crate) fn advance(&mut self, distance: f32, stride: f32, dt: f32) {
-        // Discontinuities (save restoration, fast forward) must not whip
-        // the legs through several cycles on a single frame.
-        self.advanced = (distance / stride).min((dt * 3.).min(0.45));
+        // One short publication interval can contain a long step. Clipping to
+        // three cycles/s discarded distance permanently at every such boundary.
+        // Root placement already filters teleports. Still bound a single sample.
+        self.advanced = if dt > 0. { (distance / stride).min(0.45) } else { 0. };
         self.phase = (self.phase + self.advanced).fract();
     }
 
@@ -200,6 +201,7 @@ mod tests {
         let mut bake = VatBake {
             params,
             strike: 1,
+            civil_step: false,
             clip_names: vec!["idle".into(), "walk".into(), "death".into()],
             primitives: Vec::new(),
             bounds: (Vec3::ZERO, Vec3::ONE),
@@ -268,6 +270,19 @@ mod tests {
             assert!((outgoing - bake.phase(&tag, 8.0, 3600.0)).abs() <= 0.5 / 31.0 + 1e-5);
         }
         assert!(idle.count_ones() >= 12 && walking.count_ones() >= 10);
+    }
+
+    #[test]
+    fn uneven_publications_preserve_the_full_stride() {
+        let mut feet = Footfalls::default();
+        for _ in 0..10 {
+            feet.advance(0.064, 1., 0.010);
+            feet.advance(0.036, 1., 0.040);
+        }
+        let phase = feet.phase;
+        assert!(phase.min(1. - phase) < 0.00001);
+        feet.advance(0.1, 1., 0.);
+        assert_eq!(phase, feet.phase);
     }
 
     #[test]

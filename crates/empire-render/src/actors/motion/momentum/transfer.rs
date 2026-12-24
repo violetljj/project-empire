@@ -31,6 +31,16 @@ impl Momentum {
         let mut lag =
             (self.lag + impulse * dt) * decay + speed * ((2. - (2. + x) * decay) / frequency);
         self.velocity = (self.velocity + impulse * x) * decay + speed * (1. - (1. + x) * decay);
+        // A reversal starts with a pivot over the outside foot, not a
+        // translation backwards with the shoulders still facing the old goal.
+        // Retain this displacement in the same tracking spring so it can be
+        // paid back without a jump on the first forward frame.
+        let release = ((alignment * alignment - 0.46) / 0.50).clamp(0., 1.);
+        if release < 1. {
+            let advance = (delta - lag) * release;
+            lag = delta - advance;
+            self.velocity *= release;
+        }
         lag = lag.clamp_length_max(0.175);
         if delta.length_squared() < 0.00000036 && self.velocity.length_squared() < 0.000144 {
             self.velocity = Vec3::ZERO;
@@ -92,6 +102,23 @@ impl Momentum {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_turn_stores_then_releases_the_braking_distance() {
+        let mut m = Momentum::default();
+        let dt = 1. / 60.;
+        let mut p = Vec3::ZERO;
+        for i in 1..=5 {
+            p += m.approach(Vec3::Z * (0.03 * i as f32) - p, 0., dt, false);
+        }
+        assert_eq!(p, Vec3::ZERO);
+        for _ in 0..60 {
+            let step = m.approach(Vec3::Z * 0.15 - p, 1., dt, false);
+            assert!(step.z >= -0.00001 && step.z < 0.05);
+            p += step;
+        }
+        assert!((p.z - 0.15).abs() < 0.0001);
+    }
 
     #[test]
     fn a_loaded_brake_catches_up_without_crossing_the_endpoint() {

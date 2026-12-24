@@ -171,6 +171,8 @@ pub struct VatBake {
     pub clip_names: Vec<String>,
     // Presentation only. The visual family is shared across all cultural skins.
     strike: u32,
+    /// The civil staff and standard share their contacts, not the monk's gait.
+    civil_step: bool,
     /// (glTF primitive index, vertex offset in the bake)
     pub primitives: Vec<(usize, u32)>,
     pub bounds: (Vec3, Vec3),
@@ -223,6 +225,8 @@ impl VatBake {
                 actions: 0,
                 guard_atlas: 0,
             },
+            civil_step: matches!(v["assetId"].as_str(),
+                Some("v2_ward_official_east_asia" | "v2_hospitaller_standard_east_asia")),
             strike: clock::strike_style(v["assetId"].as_str().unwrap_or_default()),
             clip_names,
             primitives,
@@ -517,7 +521,12 @@ pub fn build_unit_kind(
         // The staff has a spear-style automatic fitting, but the shorter
         // loop was authored for a faster road pace.
         let kit = if gltf.named_nodes.contains_key("Regent") { 10 } else { params.guard_atlas };
-        style = stride::Style::guard(kit, bake.clip_timing(walk).0);
+        let duration = bake.clip_timing(walk).0;
+        style = stride::Style::guard(kit, duration);
+        if bake.civil_step {
+            // Form Frontier civil_motion: 4.08 model metres/s at half scale.
+            style.travel = 2.04 * duration;
+        }
     }
     if gltf.named_nodes.contains_key("Waterline rig") && gltf.named_nodes.contains_key("Hull") {
         let half = (bake.bounds.1.z - bake.bounds.0.z) * 0.5;
