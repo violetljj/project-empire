@@ -19,6 +19,7 @@ pub(crate) mod foliage;
 pub(crate) mod soil;
 mod sprays;
 mod stand;
+pub(crate) mod habit;
 
 /// A/B reference: keep the imported tangent data and the full scenery shader.
 pub(crate) fn generic_foliage() -> bool {
@@ -66,12 +67,12 @@ impl Crown {
         }
     }
 
-    pub(crate) fn finish(&self, mesh: &mut Mesh, material: &mut StandardMaterial) {
+    pub(crate) fn finish(&self, mesh: &mut Mesh, material: &mut StandardMaterial) -> Vec<Mesh> {
         let simple = material.normal_map_texture.is_none() && material.depth_map.is_none() && !generic_foliage();
         let sprays = sprays::shape(self, mesh, simple);
         let Some(VertexAttributeValues::Float32x3(points)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
             warn!(target: "empire_client::render::canopy", "cannot shade crown: expected float3 positions");
-            return;
+            return Vec::new();
         };
         // The same profile applies to an edge tree and its reduced inner-forest
         // mesh. Keep cutout holes between sprays, in the depth and shadow passes too.
@@ -117,8 +118,10 @@ impl Crown {
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
         // The leaf normals come from the crown, not tangent space. Keep the glTF
         // tangent frame if a future species actually uses a normal or height map.
+        let mut forms = Vec::new();
         if simple {
             mesh.remove_attribute(Mesh::ATTRIBUTE_TANGENT);
+            forms = habit::make(self, mesh);
             if mesh.contains_attribute(Mesh::ATTRIBUTE_UV_0)
                 && !mesh.contains_attribute(Mesh::ATTRIBUTE_UV_1)
                 && !mesh.contains_attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
@@ -126,8 +129,10 @@ impl Crown {
                 && std::env::var("EMPIRE_FOREST_PACKING").as_deref() != Ok("0")
             {
                 pack_crown(mesh);
+                for variant in &mut forms { pack_crown(variant); }
             }
         }
+        forms
     }
 }
 

@@ -10,7 +10,7 @@ import package::daylight::{FOCUS, airlight, skylight, leaf_light, folded_leaf, s
 // cool; never explored is covered in mist.
 import package::veil::{DUSK, memory_light, overcast, veil};
 import bevy_pbr::render::{
-    pbr_fragment::pbr_input_from_standard_material,
+    pbr_fragment::pbr_input_from_standard_material, pbr_bindings,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
     forward_io::{VertexOutput, FragmentOutput},
     mesh_view_bindings::{globals, lights, view},
@@ -18,7 +18,7 @@ import bevy_pbr::render::{
 
 @if(EMPIRE_LEAVES)
 import bevy_pbr::render::{
-    pbr_fragment::pbr_input_from_vertex_output, pbr_bindings,
+    pbr_fragment::pbr_input_from_vertex_output,
     pbr_types::{PbrInput, STANDARD_MATERIAL_FLAGS_EMISSIVE_TEXTURE_BIT},
 };
 @if(EMPIRE_LEAVES && SCREEN_SPACE_AMBIENT_OCCLUSION)
@@ -283,10 +283,24 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         } else if province == 5 {
             mineral = vec3<f32>(0.83, 1.06, 0.94);
         }
-        let bank_shadow = 0.61 + 0.39 * sky_view;
+        // Projected bank silhouettes follow visible/remembered trees. Break
+        // their verticals into thin facets stretched along the surface.
+        let flecks = value_noise(wind*vec2(4.8,27.0)+vec2(-0.41*t,1.08*t));
+        let shift = vec2(0.24,-0.24)*(glint+flecks-1.0)
+            + vec2(0.18,0.18)*(ripple+0.46*cross_wave-0.73);
+        let mirror = textureSampleLevel(pbr_bindings::base_color_texture,
+            pbr_bindings::base_color_sampler, (pos+shift)/fog.map.xy, 0.0).r;
+        let bough = smoothstep(0.04,0.87,mirror + 0.24*(flecks-0.5));
+        let bank_shadow = (0.43 + 0.57 * sky_view)*(1.0-0.44*bough);
         let water = pbr_input.material.base_color;
         let across = mix(vec3<f32>(0.022, 0.049, 0.024), water.rgb, 0.48 + 0.52 * sky_view);
-        pbr_input.material.base_color = vec4<f32>(across * mineral * bank_shadow, water.a);
+        let clear = smoothstep(0.1,0.87,deep);
+        let shoal_light = smoothstep(0.45,0.77,0.57*ripple+0.43*cross_wave);
+        let silt = mix(vec3(0.91,1.18,0.90),vec3(1.52,1.23,0.77),shoal_light*bank);
+        let tint = mix(silt,vec3(0.53,1.02,1.18),clear);
+        let channel = across * mineral * bank_shadow * tint;
+        pbr_input.material.base_color = vec4<f32>(channel,
+            min(0.98,water.a*(0.88+0.19*clear+0.13*bough)));
         // Short foam arcs catch only the projecting bar, skipping the
         // calmer dark pools. Keep the reeds legible in front of them.
         let rim = (1.0 - smoothstep(0.0, 0.165, abs(wash - 0.22)))
@@ -295,6 +309,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             + vec3<f32>(0.081, 0.11, 0.097) * rim * lights.ambient_color.rgb * view.exposure
             + vec3<f32>(0.40, 0.35, 0.23) * shine * gust * sky_view
             * lights.ambient_color.rgb * view.exposure;
+        let sky = vec3(0.026,0.062,0.088) * (0.44+0.61*swell+0.24*flecks);
+        let grove = vec3(0.011,0.026,0.019)*(0.58+0.62*crest);
+        let silk = smoothstep(0.68,0.90,0.46*glint+0.40*flecks+0.14*stroke);
+        let silver = vec3(0.59,0.65,0.54)*silk*(0.21+0.73*gust);
+        let gleam = mix(sky,grove,bough) * (0.13+0.66*sky_view) + silver;
+        reflection = reflection * (0.74-0.56*bough)
+            + gleam * lights.ambient_color.rgb * view.exposure;
     }
     // Keep bounced skylight on timber, even where the baked crevice map and SSAO overlap.
 @if(!EMPIRE_LEAVES)

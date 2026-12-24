@@ -7,6 +7,7 @@ use empire_contracts::map::{MapDocument, TerrainType};
 use std::f32::consts::TAU;
 
 mod marsh;
+pub(super) mod fringe;
 pub(super) mod quay;
 
 struct Stream(u32);

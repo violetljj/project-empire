@@ -13,7 +13,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, CompareFunction, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
 use bevy::shader::{Shader, ShaderRef};
 
-use super::canopy::{foliage::Sprigs, soil};
+use super::canopy::{foliage::Sprigs, habit::Habit, soil};
 use super::fog::FogImage;
 use super::wind::Sway;
 use empire_client_core::BattlefieldMap;
@@ -143,11 +143,12 @@ impl Plugin for FogMaterialPlugin {
 }
 
 type ModelAssets<'w> = (Res<'w, Assets<StandardMaterial>>, ResMut<'w, Assets<Mesh>>, ResMut<'w, Assets<Image>>);
-type Scenery<'a> = (Entity, &'a MeshMaterial3d<StandardMaterial>, Option<(&'a GltfMaterialName, &'a Mesh3d)>, Has<soil::Trunk>);
+type Scenery<'a> = (Entity, &'a MeshMaterial3d<StandardMaterial>, Option<(&'a GltfMaterialName, &'a Mesh3d)>, Has<soil::Trunk>, Option<&'a Habit>);
 
 #[derive(Default)]
 pub(crate) struct SceneryCache {
     leaves: Sprigs,
+    forms: HashMap<AssetId<Mesh>, Vec<Handle<Mesh>>>,
     materials: HashMap<AssetId<StandardMaterial>, Handle<FoggedMaterial>>,
 }
 
@@ -164,8 +165,9 @@ pub(crate) fn fog_scenery<const STUDIO: bool>(
     mut scenery: Local<SceneryCache>,
 ) {
     let Some(fog) = fog else { return };
-    let SceneryCache { leaves, materials: cache } = &mut *scenery;
+    let SceneryCache { leaves, forms, materials: cache } = &mut *scenery;
     if fog.is_changed() {
+        forms.clear();
         cache.clear();
     }
     let map = if STUDIO {
@@ -176,7 +178,7 @@ pub(crate) fn fog_scenery<const STUDIO: bool>(
         let Some(field) = field else { return };
         Vec4::new(field.document.width as f32, field.document.height as f32, 0.0, 0.0)
     };
-    for (entity, material, primitive, trunk) in &unswapped {
+    for (entity, material, primitive, trunk, habit) in &unswapped {
         let id = material.id();
         let handle = match cache.get(&id) {
             Some(handle) => handle.clone(),
@@ -195,12 +197,15 @@ pub(crate) fn fog_scenery<const STUDIO: bool>(
                 if let Some((slot, mesh)) = primitive
                     && let Some(crown) = super::canopy::Crown::from_slot(&slot.0)
                 {
-                    let Some(mut mesh) = meshes.get_mut(mesh.id()) else { continue };
-                    crown.finish(&mut mesh, &mut base);
+                    let source = mesh.id();
+                    let Some(mut mesh) = meshes.get_mut(source) else { continue };
+                    let variants = crown.finish(&mut mesh, &mut base);
                     if single_leaf_texture(&base) && !super::canopy::generic_foliage() {
                         leaves.dress(&crown, &mesh, &mut base, &mut images);
                         cut = Vec4::NEG_Y;
                     }
+                    drop(mesh);
+                    forms.insert(source, variants.into_iter().map(|m| meshes.add(m)).collect());
                 }
                 let handle = fogged.add(FoggedMaterial {
                     base,
@@ -211,6 +216,11 @@ pub(crate) fn fog_scenery<const STUDIO: bool>(
             }
         };
         let mut part = commands.entity(entity);
+        if let (Some(habit), Some((_, mesh))) = (habit, primitive)
+            && let Some(variant) = forms.get(&mesh.id()).and_then(|variants| variants.get(habit.0))
+        {
+            part.insert(Mesh3d(variant.clone()));
+        }
         if primitive.is_some_and(|(slot, _)| slot.0 == "MAT_FORD_MOORED") {
             part.insert(super::afloat::Moored);
         }

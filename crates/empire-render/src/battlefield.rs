@@ -46,6 +46,7 @@ impl Plugin for BattlefieldPlugin {
                 .add_systems(Update, ecotones::spawn.after(build_battlefield).run_if(resource_exists_and_changed::<BattlefieldMap>))
                 .add_systems(PostUpdate, ecotones::mow.after(bevy::asset::AssetEventSystems))
                 .add_systems(Update, terrain_props::weather)
+                .add_systems(PostUpdate, shore::mirror::update)
                 .add_systems(Update, ecotones::pasture::grow.after(settlement::refresh))
                 // Retire displaced props before SpawnScene and the PostUpdate wind/fog
                 // swaps can queue material writes to a child that is being despawned.
@@ -332,13 +333,34 @@ fn build_battlefield(
     if let Some(water) = shore::mesh(map) {
         // Water has no construction cut. Carry the landscape key there,
         // leaving y and w zero so no building or foliage branch can fire.
+        if preset.0 != super::look::Preset::WinterNight
+            && let Some(fringe) = settlement::fringe(map)
+        {
+            commands.spawn((
+                BattlefieldSurface,
+                Mesh3d(meshes.add(fringe)),
+                bevy::light::NotShadowCaster,
+                MeshMaterial3d(fogged.add(FoggedMaterial {
+                    base: StandardMaterial {
+                        double_sided: true, cull_mode: None,
+                        perceptual_roughness: 0.86, reflectance: 0.18, ..default()
+                    },
+                    extension: FogExtension {
+                        params: FogParams { map: Vec4::new(map.width as f32, map.height as f32, -1., harvest), cut: Vec4::ZERO },
+                        fog: fog.clone(),
+                    },
+                })),
+            ));
+        }
+        let mirror = shore::mirror::Mirror::new(map, &mut images);
         let province = terrain.get(&kit.material).map_or(0., |m| m.extension.params.landscape.z);
         commands.spawn((
             BattlefieldSurface,
             Mesh3d(meshes.add(water)),
             MeshMaterial3d(fogged.add(FoggedMaterial {
                 base: StandardMaterial {
-                    perceptual_roughness: 0.33,
+                    base_color_texture: Some(mirror.texture()),
+                    perceptual_roughness: 0.39,
                     reflectance: 0.28,
                     alpha_mode: AlphaMode::Blend,
                     // One translucent sheet spans all channels. Without a sort bias
@@ -352,6 +374,7 @@ fn build_battlefield(
                     fog,
                 },
             })),
+            mirror,
         ));
     }
     // Frame the local opening once, not whenever another house goes up.

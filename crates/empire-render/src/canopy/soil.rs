@@ -12,7 +12,8 @@ use crate::wind::Sway;
 /// Remains on the actor when a felled neighbour promotes its interior mesh.
 #[derive(Component)]
 pub(crate) struct Root {
-    bed: [u8; 2],
+    pub(crate) bed: [u8; 2],
+    habit: super::habit::Habit,
     banks: u32,
 }
 
@@ -32,7 +33,7 @@ impl Root {
         };
         let bed = [(radius * scale * 255.).round() as u8, litter];
         let banks = drops(|x, z| at.y - ground_height(map, at.x + x, at.z + z));
-        Some(Self { bed, banks })
+        Some(Self { bed, banks, habit: super::habit::Habit::at(at.xz().floor().as_ivec2()) })
     }
 }
 
@@ -66,11 +67,12 @@ pub(crate) fn settle(
     roots: Query<&Root>,
 ) {
     for (entity, slot) in &added {
-        if super::Crown::from_slot(&slot.0).is_some() {
-            continue;
-        }
         if let Some(root) = parents.iter_ancestors(entity).find_map(|a| roots.get(a).ok())
         {
+            if super::Crown::from_slot(&slot.0).is_some() {
+                commands.entity(entity).insert(root.habit);
+                continue;
+            }
             if slot.0 == "Empire PBR/wood_bark" {
                 commands.entity(entity).insert(Trunk);
             }
@@ -143,7 +145,7 @@ mod tests {
         image.data.as_mut().unwrap().fill(109);
         let id = images.add(image);
         app.insert_resource(FogImage(id.clone())).insert_resource(images).add_systems(Update, impressions);
-        let tree = app.world_mut().spawn((Root { bed: [56, 6], banks: 0 }, Transform::from_xyz(1.5, 0., 0.5))).id();
+        let tree = app.world_mut().spawn((Root { bed: [56, 6], banks: 0, habit: super::super::habit::Habit(0) }, Transform::from_xyz(1.5, 0., 0.5))).id();
         app.update();
         let sample = |app: &App| app.world().resource::<Assets<Image>>().get(&id).unwrap().data.clone().unwrap();
         assert_eq!(&sample(&app)[4..8], &[109, 109, 56, 6]);

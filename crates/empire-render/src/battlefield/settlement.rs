@@ -17,6 +17,7 @@ use crate::placeholder;
 
 mod stamps;
 mod banks;
+pub(super) use banks::fringe::fringe;
 #[cfg(test)]
 mod density;
 #[cfg(test)]
@@ -302,10 +303,16 @@ impl Paint<'_> {
             // Pinch between doorways, open out at intersections. Cart grooves fade
             // before the turn so crossing paths don't stamp circles at their ends.
             let pinch = 1.14 - 0.29 * arc + arc * 0.115 * (p.x * 1.84 + p.y * 1.17).sin();
-            let track = (1.33 - d / (width * pinch)).clamp(0.0, 1.0);
-            let stone = stone_amount * (1.55 - d * stone_falloff).clamp(0.0, 1.0);
-            let rut = wheels * (1.0 - (d - 0.225).abs() * 6.5).max(0.0);
-            Vec4::new(track, stone, 0.0, rut * (1.0 - stone) * (arc * len * 0.34).min(1.0))
+            // Cart wheels polish two uneven tracks. The middle grows back
+            // first; a footpath or a paved square keeps an unbroken centre.
+            let stage = (arc * len * 0.34).min(1.0);
+            let wear = (p.x * 3.41 - p.y * 2.05).sin() * (p.y * 1.74 + p.x * 1.79).cos();
+            let crown = (1.0 - d * 5.1).max(0.) * stage * wheels * (1. - stone_amount);
+            let track = (1.33 - d / (width * pinch) + 0.084 * stage * wear).clamp(0.0, 1.0)
+                * (1. - crown * (0.37 + 0.15 * wear));
+            let stone = stone_amount * (1.55 - d * stone_falloff + 0.105 * stage * wear).clamp(0.0, 1.0);
+            let rut = wheels * (1.0 - (d - (0.251 + 0.025 * wear)).abs() * 5.88).max(0.0);
+            Vec4::new(track, stone, 0.0, rut * (1.0 - stone) * stage)
         });
     }
 }

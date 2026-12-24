@@ -13,6 +13,7 @@ mod orchard;
 mod plaza;
 mod margins;
 mod garden;
+mod kerbs;
 mod stores;
 pub(super) use plaza::Plaza;
 
@@ -54,7 +55,7 @@ impl MeshBuilder {
         self.face([a, b, c, d], colour);
     }
 
-    fn finish(self) -> Mesh {
+    pub(in crate::battlefield::settlement) fn finish(self) -> Mesh {
         Mesh::new(
             PrimitiveTopology::TriangleList,
             RenderAssetUsages::RENDER_WORLD,
@@ -150,6 +151,7 @@ impl Landscape<'_, '_> {
         let mut fittings = MeshBuilder::default();
         if !harvest {
             garden::dress(&mut fittings, paint, (lots, fixed), shops);
+            kerbs::dress(&mut batch, paint, (lots, fixed));
         }
         if !harvest
             && fittings.len() == 0

@@ -1,5 +1,6 @@
 //! A continuous, scalloped waterline. The simulation still owns the tile, depth and water level.
 //! Only mixed land/water vertices move, and a centre sample keeps narrow channels and fords open.
+pub(super) mod mirror;
 use super::{ELEVATION_STEP, WATER_SURFACE, is_water};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};

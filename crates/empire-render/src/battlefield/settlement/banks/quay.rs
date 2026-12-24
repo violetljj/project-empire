@@ -73,7 +73,7 @@ fn fishery(out: &mut MeshBuilder, foot: Vec3, tangent: Vec2, side: f32) {
 // Follow the bilinear bank rather than the four tile axes. On a diagonal
 // the two sampling points straddle the bend. Opposite banks share the same
 // drift direction even though their outward normals point opposite ways.
-fn contour(map: &super::MapDocument, lip: Vec2, dir: Vec2) -> (Vec2, Vec2) {
+pub(super) fn contour(map: &super::MapDocument, lip: Vec2, dir: Vec2) -> (Vec2, Vec2) {
     let height = |q: Vec2| ground_height(map, q.x, q.y);
     let tangent = dir.perp();
     let rise = height(lip + tangent * 0.4) - height(lip - tangent * 0.4);

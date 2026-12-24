@@ -14,7 +14,7 @@ pub(super) fn rank((x, y): (i32, i32)) -> f32 {
 
 // A tilted lattice of four-to-five-tile stands. Interpolate through the
 // cell boundaries rather than assigning a uniform height to each block.
-fn age((x, y): (i32, i32)) -> f32 {
+pub(super) fn age((x, y): (i32, i32)) -> f32 {
     let (x, y) = (x as f32, y as f32);
     let u = (2. * x + y) / 11. + 0.15;
     let v = (2. * y - x) / 9. + 0.32;
@@ -39,8 +39,8 @@ impl Form {
             // Keep isolated resources full-sized and easy to pick out.
             return Self {
                 girth: 1.,
-                height: 0.89 + 0.14 * seed,
-                oval: 0.93 + 0.14 * seed,
+                height: 0.72 + 0.32 * seed,
+                oval: 0.85 + 0.30 * rank((!at.0, at.1)),
             };
         }
         let grove = age(at);
@@ -62,11 +62,11 @@ impl Form {
         let width = 0.64 + 0.15 * grove + 0.12 * seed + 0.12 * elder
             - 0.20 * crowd * (1. - grove)
             - 0.34 * opening;
-        let height = 0.63 + 0.28 * grove + 0.16 * seed + 0.19 * elder - 0.23 * opening;
+        let height = 0.54 + 0.29 * grove + 0.23 * seed + 0.28 * elder - 0.22 * opening;
         Self {
             girth: (width * shelter).max(0.365),
             height: (height * shelter).clamp(0.50, 1.06),
-            oval: 0.89 + 0.22 * rank((at.1, !at.0)),
+            oval: 0.83 + 0.34 * rank((at.1, !at.0)),
         }
     }
 

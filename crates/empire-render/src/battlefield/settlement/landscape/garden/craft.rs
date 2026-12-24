@@ -10,7 +10,7 @@ const LEAF: Vec3 = Vec3::new(0.29, 0.49, 0.19);
 const INDIGO: Vec3 = Vec3::new(0.235, 0.37, 0.59);
 
 impl Site {
-    fn bar(&self, m: &mut MeshBuilder, a: Vec3, b: Vec3, r: f32, c: Vec3) {
+    pub(super) fn bar(&self, m: &mut MeshBuilder, a: Vec3, b: Vec3, r: f32, c: Vec3) {
         let d = (b - a).normalize_or(Vec3::Y);
         let across = if d.y.abs() > 0.85 {
             self.right
@@ -28,7 +28,7 @@ impl Site {
         let [p, q, s, t] = rim.map(|v| b + v);
         m.quad(p, q, s, t, c * 1.18);
     }
-    fn pot(&self, m: &mut MeshBuilder, at: Vec3, r: f32, tint: Vec3) {
+    pub(super) fn pot(&self, m: &mut MeshBuilder, at: Vec3, r: f32, tint: Vec3) {
         let size = r * self.scale;
         let ring = |i: usize| {
             let (s, c) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
@@ -60,7 +60,14 @@ impl Site {
         }
     }
 
-    fn rosette(&self, m: &mut MeshBuilder, at: Vec3, r: f32, n: u32, petal: Option<Vec3>) {
+    pub(super) fn rosette(
+        &self,
+        m: &mut MeshBuilder,
+        at: Vec3,
+        r: f32,
+        n: u32,
+        petal: Option<Vec3>,
+    ) {
         let size = r * self.scale;
         for i in 0..9 {
             let (s, c) = (2.4 * i as f32 + self.random(30 + n) * 5.).sin_cos();
@@ -340,6 +347,10 @@ impl Site {
             Use::Rail => self.rail(mesh),
             Use::Pots => self.urns(mesh),
             Use::Produce => self.counter(mesh),
+            Use::Paling => self.paling(mesh),
+            Use::Dray => self.dray(mesh),
+            Use::Bales => self.bales(mesh),
+            Use::Armoury => self.armoury(mesh),
         }
     }
 }

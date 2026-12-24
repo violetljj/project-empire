@@ -8,6 +8,7 @@ use bevy::prelude::*;
 use empire_contracts::map::TerrainType;
 
 mod craft;
+mod enclosure;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Use {
@@ -16,6 +17,10 @@ enum Use {
     Kitchen,
     Rail,
     Pots,
+    Paling,
+    Dray,
+    Bales,
+    Armoury,
 }
 
 struct Site {
@@ -42,6 +47,10 @@ impl Site {
             Use::Rail => Vec2::new(0.36, 0.17),
             Use::Kitchen => Vec2::new(0.71, 0.28),
             Use::Pots => Vec2::new(0.42, 0.18),
+            Use::Paling => Vec2::new(0.79, 0.16),
+            Use::Dray => Vec2::new(0.70, 0.35),
+            Use::Bales => Vec2::new(0.49, 0.23),
+            Use::Armoury => Vec2::new(0.63, 0.24),
         }
     }
     fn fits(&self, lot: Lot, paint: &Paint, (lots, fixed): Neighbours<'_>) -> bool {
@@ -188,12 +197,17 @@ pub(super) fn dress(
     neighbours: Neighbours<'_>,
     shops: &Fronts,
 ) {
+    let mut reserved = Vec::new();
     for &lot in neighbours.0 {
         if let Some(site) = plan(lot, paint, neighbours, shops.occupied(lot.root)) {
             site.stamp(paint);
             site.build(mesh);
+            reserved.push(site);
         }
     }
+    // Choose the second frontage only after every main worksite
+    // has claimed its space. Never squeeze out a neighbour's trade.
+    enclosure::dress(mesh, paint, neighbours, shops, &mut reserved);
 }
 
 #[cfg(test)]

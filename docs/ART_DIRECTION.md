@@ -1,4 +1,4 @@
-# 《代号：帝国》美术方向与风格圣经（v0.24）
+# 《代号：帝国》美术方向与风格圣经（v0.25）
 
 负责人：主代理。新画风下的资产、着色、光照、后处理和界面，都以本文为准。修订时更新版本号，并在文末写一行修订记录。
 
@@ -84,6 +84,8 @@
 * 生活痕迹靠位置讲清用途。[柴架、货包和麦束](../crates/empire-render/src/battlefield/settlement/landscape/stores.rs)靠墙、靠田边，和路面、坡坎、既有道具冲突就不摆。西欧早期主屋的[晾布](../crates/empire-render/src/life/craft/wash.rs)只挂在有挂点的侧墙，顶边随绳下垂，风只带起下摆。看[炊烟](../crates/empire-render/src/life/motion.wesl)先贴住烟囱，再随高度拉开、偏折和散去，别把炊烟做成着火信号。
 * **把草种在路外。** [近景草带](../crates/empire-render/src/battlefield/ecotones/pasture.rs)从地形三角面生长，用同一张街道遮罩避开石板、墙脚和车辙。高画质近景能看到花瓣、草尖和偶尔掠过的蝶；拉远至视高 21 格只留稀疏层，38 格起只读地表色块。中档跳过细层，低档和冬夜不生成这层草。复核时沿林缘推拉镜头，再建造、拆除，空地应恢复原来的花色和位置。近看草叶按中脊收窄，避免被放大成一片片宽三角。
 * **门口留给人。** [日常陈设](../crates/empire-render/src/battlefield/settlement/landscape/garden.rs)贴着已完工的墙边布置：市集有挑棚果摊，住家晾布或种菜，短栏只收田角，留出田边中央的收割通道。转角过窄时换成陶盆或直接留空，不把摊位摆在大门、桥面或车辙上。只依赖本席可见或记住的地块，陈设没有碰撞、产量和选取框，不代替村民工作动画。
+* **看一片林，不只看一棵树。** 松、桦、橡分别共享五种[树冠变体](../crates/empire-render/src/canopy/habit.rs)，由林片和树位共同选形。松枝分层，阔叶聚团，树心留暗。砍去一排后，留下的树不能集体换形。水边用[已知树木剪影](../crates/empire-render/src/battlefield/shore/mirror.rs)近似倒影，不复制一遍场景；[岸草、湿石和浮叶](../crates/empire-render/src/battlefield/settlement/banks/fringe.rs)间断成簇。用种子 1221 看黑林隘口的林窗，再看双河渡口的深浅水和通行口。
+* **沿街看人走过。** [路肩](../crates/empire-render/src/battlefield/settlement/landscape/kerbs.rs)留缺口，车辙间留草。第二处[庭院陈设](../crates/empire-render/src/battlefield/settlement/landscape/garden/enclosure.rs)先找空墙，住宅用花栏，工坊用板车，军营用兵器架。沿街下令、折返、停下，原速看脚掌过渡、肩腕先后和制动回稳。[长短步](../crates/empire-render/src/actors/motion/momentum.rs)只改变程序步态和重心，不移动选取根节点，不用变速播放掩盖滑步。
 * 开局盯住林道岔口，市集看墙脚，拉远看军阵；固定模拟刻和机位对看。冻结审片跳过[玩家入场等待](../crates/empire-client/src/host/lobby/opening.rs)，要核对地面、叶片和两军是否画全，不能只看帧率或冻结信号。再以原速看[交锋扬尘](../crates/empire-render/src/regiments/impacts/dust.rs)。脚下先擦起暗土，倒地后才散开第二层薄尘，浅滩不应冒干土。
 
 ## 7. 镜头语言与后处理
@@ -207,6 +209,7 @@
 
 ## 修订记录
 
+- v0.25（2026-12-24）：补充成片树冠、岸线倒影、沿街庭院和步态的动态验收。
 - v0.24（2026-12-24）：补充路肩草带、近景野花和院落陈设的层次与让路规则。
 - v0.23（2026-12-23）：区分薄布透光、马披与旧木瓦的受光，统一远景分级与帧时验收说明。
 - v0.22（2026-12-23）：补充步骑分级、手部握持、鞍布和跑动肌肉的验收。
