@@ -419,7 +419,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
     // on crests. Follow the existing wind and soil fields at every zoom.
     let fresh = mix(vec3(0.66, 0.90, 1.02), vec3(0.99, 1.02, 0.91),
         smoothstep(0.13, 0.88, 0.52 * lay + 0.31 * drift + 0.17 * clump));
-    let sward = mix(vec3(1.0), fresh, temperate * (1.0 - terrain.look.w));
+    // Keep the colour masses readable after the near grass folds away.
+    // Granular edges interrupt the long sweeps; the darkest rosettes
+    // favour the shaded side of a swale, not the bare cart lane.
+    let grove = smoothstep(0.31, 0.71, streak * 0.36 + clump * 0.46 + 0.18 * sweep);
+    let herbs = mix(vec3(0.68, 0.80, 0.88), vec3(1.18, 1.12, 0.96), grove);
+    let sward = mix(vec3(1.0), fresh * herbs, temperate * (1.0 - terrain.look.w));
     let grass_colour = grass.colour * cover * light * (1.0 - shoulder) * sward
         * mix(vec3<f32>(1.0), fold, temperate * (1.0 - max(moss, damp)));
     // Sand and river beds reuse the earth layer, bleached and warmed.

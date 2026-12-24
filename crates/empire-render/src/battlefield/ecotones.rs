@@ -13,6 +13,7 @@ use crate::wind::Sway;
 
 mod bank;
 mod specimens;
+pub(super) mod pasture;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Form {

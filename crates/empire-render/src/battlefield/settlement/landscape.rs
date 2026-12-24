@@ -12,6 +12,7 @@ mod leaves;
 mod orchard;
 mod plaza;
 mod margins;
+mod garden;
 mod stores;
 pub(super) use plaza::Plaza;
 
@@ -91,6 +92,7 @@ struct Built {
 struct Batches {
     blocks: BTreeMap<Block, Built>,
     margins: Option<Entity>,
+    fittings: Option<Entity>,
     shore: banks::Shore,
     reeds: Option<Entity>,
     bank_leaves: Vec<leaves::Spray>,
@@ -113,7 +115,7 @@ impl Landscape<'_, '_> {
     pub(super) fn rebuild(
         &mut self,
         commands: &mut Commands,
-        paint: &Paint,
+        paint: &mut Paint,
         (lots, fixed): Neighbours<'_>,
         shops: &super::ward::Fronts,
         fog: Handle<Image>,
@@ -121,6 +123,9 @@ impl Landscape<'_, '_> {
     ) {
         let saved = &mut *self.saved;
         if let Some(entity) = saved.margins.take() {
+            commands.entity(entity).try_despawn();
+        }
+        if let Some(entity) = saved.fittings.take() {
             commands.entity(entity).try_despawn();
         }
         if reset {
@@ -142,7 +147,12 @@ impl Landscape<'_, '_> {
         let mut batch = MeshBuilder::default();
         margins::dress(&mut batch, paint, lots, &self.beds);
         stores::dress(&mut batch, paint, (lots, fixed), shops);
+        let mut fittings = MeshBuilder::default();
+        if !harvest {
+            garden::dress(&mut fittings, paint, (lots, fixed), shops);
+        }
         if !harvest
+            && fittings.len() == 0
             && batch.len() == 0
             && saved.blocks.is_empty()
             && saved.reeds.is_none()
@@ -171,6 +181,13 @@ impl Landscape<'_, '_> {
 
             self.materials.add(material)
         });
+        if fittings.len() > 0 {
+            // The stall canopy and drying line cast real sun shadows.
+            saved.fittings = Some(commands.spawn((
+                Mesh3d(self.meshes.add(fittings.finish())),
+                MeshMaterial3d(material.clone()),
+            )).id());
+        }
         let mut spawn = |commands: &mut Commands, batch: MeshBuilder| {
             let mut block = commands.spawn((
                 Mesh3d(self.meshes.add(batch.finish())),

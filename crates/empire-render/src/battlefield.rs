@@ -46,6 +46,7 @@ impl Plugin for BattlefieldPlugin {
                 .add_systems(Update, ecotones::spawn.after(build_battlefield).run_if(resource_exists_and_changed::<BattlefieldMap>))
                 .add_systems(PostUpdate, ecotones::mow.after(bevy::asset::AssetEventSystems))
                 .add_systems(Update, terrain_props::weather)
+                .add_systems(Update, ecotones::pasture::grow.after(settlement::refresh))
                 // Retire displaced props before SpawnScene and the PostUpdate wind/fog
                 // swaps can queue material writes to a child that is being despawned.
                 .add_systems(

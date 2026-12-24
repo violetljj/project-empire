@@ -22,7 +22,34 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     let wind = vec3<f32>(0.8, 0.0, 0.6);
     let crosswind = vec3<f32>(-0.6, 0.0, 0.8);
     let gust = sin(t * 1.1 - dot(p.xz, wind.xz) * 0.32);
-    if w > 1.5 {
+    if w >= 8.0 {
+        tint.a = 1.0;
+        let height = 2.0 / max(view.clip_from_view[1][1], 0.001);
+        let hinge = p - vec3(vertex.uv.x, 0.0, vertex.uv.y);
+        let seed = dot(hinge.xz, vec2(4.2, 2.1));
+        let a = 1.66*t + seed;
+        let flight = 0.5 + 0.5 * sin(1.35*t + seed);
+        let angle = 0.74 + 0.69 * sin(39.0*t + seed + 1.2 * sin(a));
+        let wing = vec3(vertex.uv.x * cos(angle), abs(vertex.uv.x) * sin(angle), vertex.uv.y);
+        p = hinge + vec3(0.34*sin(a), 0.22*flight + 0.06*sin(3.0*a), 0.23*cos(1.7*a))
+            + wing * (1.0 - smoothstep(9.0, 16.0, height));
+    } else if w >= 4.0 {
+        // The low meadow is batched in world space. Fold each spray
+        // back into its own root as the blades become subpixel.
+        let height = 2.0 / max(view.clip_from_view[1][1], 0.001);
+        let detail = w >= 6.0;
+        let shrink = select(smoothstep(25.0, 38.0, height), smoothstep(12.0, 21.0, height), detail);
+        // Wide enough to survive minification, fine enough not to read as
+        // triangular paddles when the lens resolves an individual blade.
+        let close = 1.0 - smoothstep(1.0, 9.0, height);
+        let edge = vec3(w - select(4.5, 6.5, detail), 0.0, tint.a - 0.5);
+        p = p - edge * (0.74 * close);
+        tint = vec4(tint.rgb * mix(vec3(1.0), vec3(0.65,0.79,0.84), close), 1.0);
+        let tip = clamp(phase * 5.0, 0.0, 1.0);
+        let bend = 0.026 * tip * tip * (0.43 + gust + 0.24 * sin(4.1*t - dot(p.xz, vec2(1.7, 2.3))));
+        p = p - vec3(vertex.uv.x, phase, vertex.uv.y) * shrink
+            + (wind * bend - vec3(0.0, abs(bend)*0.28, 0.0)) * (1.0 - shrink);
+    } else if w > 1.5 {
         // Two hand-keyed poses. UV0 holds lateral/reach offsets in world
         // space. The untextured fittings don't need those coordinates.
         let seconds = f32(mesh_functions::get_tag(vertex_in.instance_index)) / 256.0;
