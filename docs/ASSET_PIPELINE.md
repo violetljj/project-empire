@@ -359,6 +359,22 @@ uv run --python 3.12 --with numpy==2.3.5 python -B "$art/contacts.py" $stage cra
 | v2_monk_east_asia | 36188 / 13999 / 6659 / 4502 | 259 |
 | v2_knight_east_asia | 54279 / 17606 / 11037 / 9519 | 269 |
 
+#### 4.5.1 第 03–09 批 · 50 套与近景调度
+
+从 [设计目录](../packages/assets-gen/concepts/) 的同名分组查稿，在 [作者源](../packages/assets-gen/blender/v2/authoring/sources/) 用以下入口派生。只把已验过的四档 GLB、VAT 和 form-guard/reference 验收记录转入作者目录。高模母版、审片网页不进入运行包。逐 ID 跑 `pnpm assets:build --only <逗号分隔 ID> --skip-previews`，在部署目录复核模型、动作图、源摘要和上节三视角剪影。
+
+| 目录与入口 | 套数 | 动态复核重点 |
+|---|---:|---|
+| form-civic / issue.ps1 | 8 | 八文明通用村民：空手、劳动、负重与卸货。圣盾男女专用模型优先，单测通用回退时用隔离资产根。 |
+| form-frontier / commission.py | 11 | 玄曜步骑与坊吏：投掷时的护膝、火铳托肩、骑射拉弦、缰绳与副手。 |
+| form-khan / campaign.py | 13 | 苍穹步军与随军角色：盾背握柄、刃向、双手握距、旗杆。工兵和医官也已转入四档合同。 |
+| form-steeds / atelier.py | 10 | 苍穹骑兵及掌旗变体：双峰驼鞍位、马镫、搭箭与撒放、披毯边界。 |
+| form-purple / produce.py | 8 | 紫宸甲骑具装和步军：枪锋、甲片层次、刀盾相位和弩机。 |
+
+- `qa/vat-bounds.mjs` 对已发行批次查四档和动作记录。保留手掌、握柄等小部件不能单靠整体剪影判断。旗手按军团成组实拍；近景单兵检查和密集镜头检查分开，不用首档截图代替后者。
+- `empire-render/src/vat/formation/focus.rs` 按画面内人数和每格物理像素判断密集近战，进出阈值分开。中心及小组选择保留首档，外圈用第二档，屏外预留长兵器余量再切最远档。只换索引，不重启动作。完整烘焙的角色使用 EMPIRE_DIRECT 顶点变体，颜色、深度、阴影都不再重复算旧程序步态。旧资产仍走原路径。
+- 近景回归：RTX 5060 Laptop / Vulkan，高画质 1920×1080，圣盾 8 兵种各 125 人，500 对 500，种子 1221，视高 7.8 格。测试副本生命值 ×40，AI 关，自动接战，HUD 和声音开。预热到 tick 200，再采约 12 秒，不录屏、关插桩。正反顺序两轮分别 28.7 → 82.2、28.5 → 82.1 FPS。场内千人，不是同屏千人；外圈细饰会简化，不是等质或最低帧承诺。
+
 ## 5. 2D 视觉、原声音乐与三语配音资产规范
 
 * **桌面环境声**：Sound 素材分层混制，48 kHz 双声道 Vorbis、−24 LUFS。林地 97 秒、流水 101 秒、草原 93 秒、城镇 103 秒，整段循环，错开相邻地貌重复的时刻。换片时同步 [曲表](../crates/empire-client/assets/audio/music/cues.json) 的每声道帧数；解码后跨首尾复听，核对单声道折叠，并在地图移动镜头验收。[可见地貌权重](../crates/empire-audio/src/terrain.rs) 每秒采样四次，沿用 1.2 秒平滑时间常数，不根据隐藏单位推测活动。

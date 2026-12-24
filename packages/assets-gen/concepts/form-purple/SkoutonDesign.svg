@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 770" width="920" height="770">
+    <defs><linearGradient id="s"><stop stop-color="#493936"/><stop offset=".46" stop-color="#fff2c9"/><stop offset="1" stop-color="#b5a084"/></linearGradient>
+    <pattern id="scale" width="16" height="12" patternUnits="userSpaceOnUse"><rect width="16" height="12" fill="#413531"/><path d="M1 0V5Q8 17 15 5V0" fill="#b5a084" stroke="#efd49d" stroke-width="1.3"/></pattern>
+    <pattern id="linen" width="12" height="18" patternUnits="userSpaceOnUse"><rect width="12" height="18" fill="#b5a084"/><path d="M0 9L6 18L12 9L6 0Z" fill="none" stroke="#573628"/></pattern></defs>
+    <rect width="920" height="770" fill="#f1e8d5"/><path d="M526 38V731M35 710H490M552 289H883" stroke="#b4996f"/>
+    <g stroke="#392839" stroke-width="1.9" stroke-linejoin="round"><g transform="translate(282,0) scale(-1,1)">
+        <path d="M9 390L17 544L67 541L79 388Z" fill="#453a39"/>
+        <path d="M17 514L23 666Q13 675 24 689H104Q105 666 66 652L72 514Z" fill="#653b2d"/>
+        <path d="M20 522H69M24 545H68M25 633H68" stroke="#c38d49" stroke-width="6"/>
+        <path d="M55 232Q112 214 120 318L140 365L106 385L70 324Z" fill="#674364"/>
+        <path d="M94 310L126 307L146 361L113 371Z" fill="url(#s)"/>
+        <path d="M46 208Q117 191 125 268L77 281Z" fill="url(#scale)"/>
+        <path d="M70 264L121 254" stroke="#f1c371" stroke-width="6"/>
+        </g><g transform="translate(282,0) scale(1,1)">
+        <path d="M9 390L17 544L67 541L79 388Z" fill="#453a39"/>
+        <path d="M17 514L23 666Q13 675 24 689H104Q105 666 66 652L72 514Z" fill="#653b2d"/>
+        <path d="M20 522H69M24 545H68M25 633H68" stroke="#c38d49" stroke-width="6"/>
+        <path d="M55 232Q112 214 120 318L140 365L106 385L70 324Z" fill="#674364"/>
+        <path d="M94 310L126 307L146 361L113 371Z" fill="url(#s)"/>
+        <path d="M46 208Q117 191 125 268L77 281Z" fill="url(#scale)"/>
+        <path d="M70 264L121 254" stroke="#f1c371" stroke-width="6"/>
+        </g>
+    <path d="M222 218L338 213L376 312L353 357L384 470L180 470L206 356L184 279Z" fill="#674364"/>
+    <path d="M203 227Q273 183 361 227L350 350L211 350Z" fill="url(#scale)"/>
+    <path d="M213 217L278 293L347 215L326 213L280 251L235 208Z" fill="#305075" stroke="#dca55e" stroke-width="4"/>
+    <path d="M214 231L337 339" stroke="#74402c" stroke-width="14"/>
+    <path d="M188 449L378 449L384 467H181Z" fill="#365a84" stroke="#ebb658" stroke-width="4"/>
+    <path d="M215 357l-22 90h18l19 -90" fill="#b5a084" stroke="#744330"/><path d="M232 357l-16 90h18l13 -90" fill="#b5a084" stroke="#744330"/><path d="M249 357l-10 90h18l7 -90" fill="#b5a084" stroke="#744330"/><path d="M266 357l-4 90h18l1 -90" fill="#b5a084" stroke="#744330"/><path d="M283 357l2 90h18l-5 -90" fill="#b5a084" stroke="#744330"/><path d="M300 357l8 90h18l-11 -90" fill="#b5a084" stroke="#744330"/><path d="M317 357l14 90h18l-17 -90" fill="#b5a084" stroke="#744330"/><path d="M334 357l20 90h18l-23 -90" fill="#b5a084" stroke="#744330"/><path d="M201 337H354V365H201Z" fill="#542e27"/><rect x="259" y="335" width="39" height="34" rx="8" fill="#c09458"/><path d="M271 340l9 10-9 10M288 340l-9 10 9 10" stroke="#814535" fill="none" stroke-width="4"/>
+    <path d="M237 121L331 119L342 203L293 224L219 208Z" fill="url(#scale)"/>
+    <path d="M251 118Q230 188 284 198Q315 185 313 127Z" fill="#bd815d"/>
+    <path d="M254 152L269 154M293 153L304 152M282 156L276 169L283 170M270 181H292" fill="none"/>
+    <path d="M232 138Q226 85 280 72Q340 83 330 137Z" fill="url(#s)"/>
+    <path d="M278 73Q254 89 251 131M282 73Q306 89 311 131M281 75V130" fill="none" stroke="#b37f39" stroke-width="4"/>
+    <path d="M233 131H331" stroke="#c89446" stroke-width="9"/>
+    <path d="M113 355Q91 372 119 387L184 360L173 334Z" fill="#582e1a"/><path d="M393 365L404 389L411 407L418 406L422 417L431 415L432 390L425 358Z" fill="#784839"/><path d="M417 409L414 390M428 411L423 388" stroke="#4b291f" stroke-width="3"/><path d="M119 112L106 164V335H77V344H110V410H127V344H163V335H131V161Z" fill="url(#s)"/><path d="M124 355Q90 362 118 382L137 379V359Z" fill="#784839"/><path d="M112 362L130 361M110 369L133 368M112 376L131 375" stroke="#3e2725" stroke-width="2"/>
+    <g fill="#efc462"><circle cx="280" cy="277" r="14"/><circle cx="280" cy="277" r="9" fill="#9c3744"/><path d="M276 270L283 270V284H276Z" fill="#f3de9d"/></g>
+    <g transform="translate(401 370) scale(1.17)"><circle r="100" fill="#395579" stroke="#e1b569" stroke-width="9"/>
+        <circle r="81" fill="none" stroke="#d4a15c" stroke-width="5"/>
+        <path d="M-93 0H93M0 -93V93" stroke="#9e3d48" stroke-width="24"/>
+        <circle r="30" fill="url(#s)" stroke="#e4bb6e" stroke-width="8"/></g></g>
+    <g font-family="Microsoft YaHei, sans-serif" fill="#4b293e">
+    <text x="566" y="91" font-size="22">紫 宸 拜 占 庭　 /　 04</text>
+    <text x="565" y="172" font-size="51" font-weight="bold">重盾剑士</text>
+    <text x="567" y="222" font-family="Georgia" font-size="26" letter-spacing="4">SKOUTON</text>
+    <text x="568" y="339" font-size="19">圆盾镀带 · 沉肩鳞 · 双刃剑</text>
+    <text x="568" y="400" font-size="15" letter-spacing="4">CHROMA　/　THEMES</text>
+    <text x="35" y="743" font-size="17" letter-spacing="2">V2　 /　 装具分解　·　正面设色</text></g>
+    <rect x="568" y="417" width="55" height="40" fill="#b5a084"/><rect x="628" y="417" width="55" height="40" fill="#674364"/><rect x="688" y="417" width="55" height="40" fill="#dca55e"/><rect x="748" y="417" width="55" height="40" fill="#365a84"/><rect x="808" y="417" width="55" height="40" fill="#392839"/></svg>
