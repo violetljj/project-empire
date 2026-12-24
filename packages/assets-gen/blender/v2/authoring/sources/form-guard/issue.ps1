@@ -13,10 +13,11 @@ $work = [IO.Path]::GetFullPath($Stage, $PWD.Path)
 $issued = Join-Path $work 'issued'
 $tools = @('run','--python','3.12','--with','embreex==4.4.0.post1','--with','xatlas==0.0.11',
     '--with','numpy==2.3.5','--with','scipy==1.18.1','--with','pillow==12.2.0',
-    '--with','fast-simplification==0.2.0','python','-B')
+    '--with','meshoptimizer==0.2.30a0','--with','fast-simplification==0.2.0','python','-B')
 $flags = @('-b','-t','5','--factory-startup','--python-exit-code','1','-P')
 & $Blender @flags "$src/extract.py" -- (Resolve-Path $Masters).Path $work
 & uv @tools "$src/retopo.py" $work
+& uv @tools "$src/ranks.py" $work
 & uv @tools "$src/transfer.py" $work
 & $Blender @flags "$src/field.py" -- $work $issued
 $changes = 0

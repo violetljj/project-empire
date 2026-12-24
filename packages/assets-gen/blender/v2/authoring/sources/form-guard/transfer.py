@@ -10,6 +10,7 @@ from embreex.rtcore_scene import EmbreeScene
 from PIL import Image
 from scipy.ndimage import distance_transform_edt
 
+from finish import finish
 from retopo import unit
 
 
@@ -31,7 +32,9 @@ def frame(p, n, t, uv):
     small = np.linalg.norm(a, axis=1) < 1e-6
     a[small] = np.cross(n[small], np.eye(3)[np.abs(n[small]).argmin(1)])
     a = unit(a)
-    return np.column_stack((a, np.where(dot(np.cross(n, a), b) > 0, 1.0, -1.0))).astype("f")
+    return np.column_stack((a, np.where(dot(np.cross(n, a), b) > 0, 1.0, -1.0))).astype(
+        "f"
+    )
 
 
 def pixels(uv, t, size):
@@ -39,7 +42,9 @@ def pixels(uv, t, size):
     lo = np.maximum(0, np.ceil(coords.min(axis=1)).astype(int))
     hi = np.minimum(size - 1, np.floor(coords.max(axis=1)).astype(int))
     out = []
-    for i, ((x0, y0), (x1, y1), (a, b, c)) in enumerate(zip(lo, hi, coords, strict=True)):
+    for i, ((x0, y0), (x1, y1), (a, b, c)) in enumerate(
+        zip(lo, hi, coords, strict=True)
+    ):
         if x0 > x1 or y0 > y1:
             continue
         x, y = np.meshgrid(np.arange(x0, x1 + 1) - a[0], np.arange(y0, y1 + 1) - a[1])
@@ -52,9 +57,19 @@ def pixels(uv, t, size):
         k = (y * u - x * v) / det
         yy, xx = np.nonzero((j >= 0) & (k >= 0) & (j + k <= 1))
         if len(yy):
-            out.append(np.stack((xx + x0, yy + y0, np.full_like(xx, i), j[yy, xx], k[yy, xx]), axis=1))
+            out.append(
+                np.stack(
+                    (xx + x0, yy + y0, np.full_like(xx, i), j[yy, xx], k[yy, xx]),
+                    axis=1,
+                )
+            )
     x, y, face, j, k = np.vstack(out).T
-    return x.astype(int), y.astype(int), face.astype(int), np.stack((1 - j - k, j, k), axis=1).astype("f")
+    return (
+        x.astype(int),
+        y.astype(int),
+        face.astype(int),
+        np.stack((1 - j - k, j, k), axis=1).astype("f"),
+    )
 
 
 def families(name):
@@ -96,7 +111,9 @@ class Surface:
 
     def project(self, p, n, distance, default):
         hit = self.scene.run(
-            np.ascontiguousarray(p + n * distance, "f"), np.ascontiguousarray(-n, "f"), output=1
+            np.ascontiguousarray(p + n * distance, "f"),
+            np.ascontiguousarray(-n, "f"),
+            output=1,
         )
         exists = (hit["primID"] >= 0) & (hit["tfar"] < distance * 2.2)
         paint = default.copy()
@@ -113,7 +130,9 @@ class Surface:
             paint[ix] = colors[m]
             if name.endswith(".Body"):
                 skin = m == 0
-                paint[ix[skin], :3] = (self.skin[tri[skin]] * weights[skin, :, None]).sum(axis=1)
+                paint[ix[skin], :3] = (
+                    self.skin[tri[skin]] * weights[skin, :, None]
+                ).sum(axis=1)
             q = unit((ns[tri] * weights[:, :, None]).sum(axis=1))
             q[dot(n[ix], q).ravel() < 0] *= -1
             normal[ix] = q
@@ -128,7 +147,9 @@ def contact(p, n, t, arrow):
     for _ in range(48):
         d = unit(n + unit(rng.normal(size=p.shape)))
         dist = scene.run(
-            np.ascontiguousarray(p + n * 0.004, "f"), np.ascontiguousarray(d, "f"), query="DISTANCE"
+            np.ascontiguousarray(p + n * 0.004, "f"),
+            np.ascontiguousarray(d, "f"),
+            query="DISTANCE",
         )
         occ += np.maximum(0, 1 - dist / 0.22)
     assert geo is not None
@@ -136,12 +157,14 @@ def contact(p, n, t, arrow):
     return np.maximum(0.42, 1 - 0.94 * occ / 48)
 
 
-def transfer(folder, role, size=1536):
+def transfer(folder, role, size=2048):
     path = folder / (role + "Source")
     src = np.load(path.with_suffix(".npz"))
     files = json.loads(path.with_suffix(".json").read_text(encoding="utf8"))
     low = np.load(folder / (role + ".npz"))
-    p, n, t, uv, obj, mat, groups = [low[k] for k in ("p", "n", "f", "uv", "obj", "mat", "groups")]
+    p, n, t, uv, obj, mat, groups = [
+        low[k] for k in ("p", "n", "f", "uv", "obj", "mat", "groups")
+    ]
     tan = frame(p, n, t, uv)
     bitan = np.cross(n, tan[:, :3]) * tan[:, 3:]
     ao = contact(p, n, t, groups == "arrow")
@@ -161,16 +184,26 @@ def transfer(folder, role, size=1536):
     for i, (name, bone, mats) in enumerate(files):
         ix = obj == i
         paint[ix] = np.array([r[1:] for r in mats])[mat[ix]]
-        if any(key in name for key in ("Parted tabard", "gathered surcoat", "cross and mantle")):
+        if any(
+            key in name
+            for key in ("Parted tabard", "gathered surcoat", "cross and mantle")
+        ):
             team[ix & (mat == 0)] = True
         for j, a in enumerate(mats):
             if "appliqué" in a[0] or "ivory" in a[0]:
                 applique[ix & (mat == j)] = True
         buckets.setdefault(families(name), []).append(i)
+    paint[obj == -2] = [0.022, 0.014, 0.013, 0.83, 0.0]  # dark cloth lining
     paint[obj == -1] = np.array(
-        [[0.045, 0.022, 0.009, 0.53, 0], [0.34, 0.18, 0.065, 0.5, 0], [0.92, 0.83, 0.6, 0.6, 0]]
+        [
+            [0.045, 0.022, 0.009, 0.53, 0],
+            [0.34, 0.18, 0.065, 0.5, 0],
+            [0.92, 0.83, 0.6, 0.6, 0],
+        ]
     )[mat[obj == -1]]
+    fixed = low["fixed"][ids[:, 0]]
     paint = paint[ids[:, 0]]
+    raw = paint[fixed].copy()
     srcid = obj[ids[:, 0]]
     for family, keys in buckets.items():
         ix = np.flatnonzero(np.isin(srcid, keys))
@@ -190,41 +223,37 @@ def transfer(folder, role, size=1536):
         }.get(family, 0.016)
         source = Surface(files, src, keys)
         paint[ix], high[ix] = source.project(q[ix], normal[ix], distance, paint[ix])
-    # Albedo carries fabric tooth and the contact crease of raised high-poly ornament.
+    paint[fixed] = raw
+    high[fixed] = normal[fixed]
     rgb = paint[:, :3]
     tint = team[ids[:, 0]]
 
-    # Multiply a medium gray dyed panel by the live team colour. Separate
-    # linen appliqués prevent white crosses picking up red or blue tint.
-    rgb[tint] = [0.071, 0.082, 0.115]
-    for i, (name, _, _) in enumerate(files):
-        if "Parted tabard" in name:
-            rgb[(srcid == i) & (~tint)] = [0.59, 0.31, 0.079]
-    rgb[applique[ids[:, 0]]] = [0.87, 0.74, 0.55]
-    paint[tint, 4] = 0
-    paint[tint, 3] = 0.75
-    metal = paint[:, 4] > 0.6
-    rgb[metal] *= 0.51
-    rng = np.random.default_rng(2702)
-    grain = rng.normal(1, 0.039, len(paint))
-    crease = 0.73 + 0.27 * np.clip(dot(normal, high).ravel(), 0, 1)
     ambient = sample(ao[:, None]).ravel()
-    rgb *= (grain * crease * (0.46 + 0.54 * ambient))[:, None]
-    rgb = np.clip(rgb * 1.14, 0, 1)
+    finish(
+        files, srcid, paint, q, normal, high, tint, applique[ids[:, 0]], ambient, role
+    )
+    rgb = np.clip(rgb, 0, 1)
     rgb = np.where(rgb <= 0.0031308, 12.92 * rgb, 1.055 * rgb ** (1 / 2.4) - 0.055)
     tx = unit(sample(tan[:, :3]))
     ty = unit(sample(bitan))
-    bump = unit(np.hstack((dot(high, tx), dot(high, ty), dot(high, normal) + 0.56)))
-    orm = np.column_stack((ambient, np.clip(paint[:, 3], 0.32, 0.92), np.clip(paint[:, 4], 0, 0.68)))
+    bump = unit(np.hstack((dot(high, tx), dot(high, ty), dot(high, normal) + 0.31)))
+    orm = np.column_stack(
+        (ambient, np.clip(paint[:, 3], 0.32, 0.92), np.clip(paint[:, 4], 0, 0.85))
+    )
     holes = np.ones((size, size), bool)
     holes[y, x] = False
     near = distance_transform_edt(holes, return_distances=False, return_indices=True)
     for label, a in [("color", rgb), ("normal", 0.5 + 0.5 * bump), ("surface", orm)]:
         image = np.zeros((size, size, 3), "B")
         image[y, x] = np.rint(np.clip(a, 0, 1) * 255).astype("B")
-        mask = holes & ((near[0] - np.arange(size)[:, None]) ** 2 + (near[1] - np.arange(size)) ** 2 < 100)
+        mask = holes & (
+            (near[0] - np.arange(size)[:, None]) ** 2 + (near[1] - np.arange(size)) ** 2
+            < 100
+        )
         image[mask] = image[near[0, mask], near[1, mask]]
-        Image.fromarray(image).save(folder / (role + "-" + label + ".png"), compress_level=3)
+        Image.fromarray(image).save(
+            folder / (role + "-" + label + ".png"), compress_level=3
+        )
     assert not np.ptp(team[t].astype("i"), axis=1).any()
     np.savez(folder / (role + "Map.npz"), tan=tan, team=team)
     print(role, len(x), len(p), len(t), flush=True)

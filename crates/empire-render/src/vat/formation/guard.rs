@@ -1,0 +1,238 @@
+//! Authored silhouettes for directly baked infantry. Each GLB supplies three
+//! index buffers in LOD0 vertex space. Copy the *prepared* vertex streams,
+//! including VAT track numbers, rather than numbering the compact vertices.
+use super::pack;
+use bevy::{
+    gltf::{Gltf, GltfMesh},
+    mesh::PrimitiveTopology,
+    prelude::*,
+};
+use empire_client_core::GraphicsQuality;
+
+#[derive(Default)]
+pub(super) struct Tiers {
+    pending: Vec<Pending>,
+    ready: Vec<Family>,
+    level: usize,
+}
+
+struct Pending {
+    name: String,
+    near: Handle<Mesh>,
+    faces: [usize; 4],
+    reduced: [Mesh; 3],
+}
+
+struct Family {
+    name: String,
+    meshes: [Handle<Mesh>; 4],
+    faces: [usize; 4],
+}
+
+fn reduce(vat: &Mesh, source: &Mesh) -> Option<Mesh> {
+    let indices = source.indices()?;
+    let count = vat.count_vertices();
+    if source.primitive_topology() != PrimitiveTopology::TriangleList
+        || source.attribute(Mesh::ATTRIBUTE_POSITION) != vat.attribute(Mesh::ATTRIBUTE_POSITION)
+        || indices.is_empty()
+        || !indices.len().is_multiple_of(3)
+        || indices.iter().any(|i| i >= count)
+    {
+        return None;
+    }
+    let mut compact = vat.clone();
+    compact.insert_indices(indices.clone());
+    pack::referenced(&mut compact);
+    Some(compact)
+}
+
+impl Pending {
+    fn read(
+        name: &str,
+        near: &Handle<Mesh>,
+        gltf: &Gltf,
+        primitives: &Assets<GltfMesh>,
+        meshes: &Assets<Mesh>,
+    ) -> Option<Self> {
+        let vat = meshes.get(near)?;
+        let load = |label: &str| {
+            let group = primitives.get(gltf.named_meshes.get(label)?)?;
+            let [primitive] = group.primitives.as_slice() else {
+                return None;
+            };
+            reduce(vat, meshes.get(&primitive.mesh)?)
+        };
+        let reduced = [load("GuardLOD1")?, load("GuardLOD2")?, load("GuardLOD3")?];
+        let faces = [vat, &reduced[0], &reduced[1], &reduced[2]]
+            .map(|mesh| mesh.indices().map_or(0, |ix| ix.len() / 3));
+        if !faces.windows(2).all(|pair| pair[0] > pair[1]) {
+            return None;
+        }
+        Some(Self {
+            name: name.to_owned(),
+            near: near.clone(),
+            faces,
+            reduced,
+        })
+    }
+
+    fn upload(self, meshes: &mut Assets<Mesh>) -> Family {
+        let [mid, far, distant] = self.reduced.map(|mesh| meshes.add(mesh));
+        Family {
+            name: self.name,
+            meshes: [self.near, mid, far, distant],
+            faces: self.faces,
+        }
+    }
+}
+
+impl Tiers {
+    pub(super) fn register(
+        &mut self,
+        name: &str,
+        near: &Handle<Mesh>,
+        gltf: &Gltf,
+        primitives: &Assets<GltfMesh>,
+        meshes: &Assets<Mesh>,
+    ) {
+        // Render-only meshes lose their CPU data after extraction. Prepare
+        // while loading the kind; publish from choose with write access.
+        if let Some(set) = Pending::read(name, near, gltf, primitives, meshes) {
+            self.pending.push(set);
+        } else {
+            warn!(target: "empire_client::render::formation", "invalid guard tiers for {name}, retaining LOD0");
+        }
+    }
+
+    pub(super) fn prepare(
+        &mut self,
+        quality: GraphicsQuality,
+        density: f32,
+        meshes: &mut Assets<Mesh>,
+    ) -> bool {
+        if self.pending.is_empty() && self.ready.is_empty() {
+            return false;
+        }
+        let next = level(quality, self.level, density);
+        if self.pending.is_empty() && next == self.level {
+            return false;
+        }
+        self.ready
+            .extend(self.pending.drain(..).map(|set| set.upload(meshes)));
+        self.level = next;
+        for set in &self.ready {
+            debug!(target: "empire_client::render::formation",
+                "guard {} tier={} faces={} pixels_per_tile={density:.2} levels={:?}",
+                set.name, next, set.faces[next], set.faces);
+        }
+        true
+    }
+
+    pub(super) fn reduced(&self) -> bool {
+        self.level != 0
+    }
+
+    // Look up any current level: a wheel jump can cross several thresholds,
+    // and a reinforcement always enters the world with the near handle.
+    pub(super) fn swap(&self, current: AssetId<Mesh>) -> Option<&Handle<Mesh>> {
+        self.ready.iter().find_map(|family| {
+            let target = &family.meshes[self.level];
+            (target.id() != current && family.meshes.iter().any(|m| m.id() == current))
+                .then_some(target)
+        })
+    }
+}
+
+fn level(quality: GraphicsQuality, previous: usize, density: f32) -> usize {
+    if !density.is_finite() || density <= 0. {
+        return previous;
+    }
+    let scale = match quality {
+        GraphicsQuality::High => 1.,
+        GraphicsQuality::Medium => 1.12,
+        GraphicsQuality::Low => 1.25,
+    };
+    // 1080p at the player zoom limit (eight tiles) must reach LOD0.
+    // When zooming back in, demand 10% more pixels to restore the finer tier.
+    [118., 72., 38.]
+        .into_iter()
+        .enumerate()
+        .filter(|&(i, limit)| density <= limit * scale * if previous > i { 1.10 } else { 1. })
+        .count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vat::ATTRIBUTE_VAT_ID;
+    use bevy::{
+        asset::RenderAssetUsages,
+        mesh::{Indices, VertexAttributeValues as V},
+    };
+
+    #[test]
+    fn zoom_bands_resist_jitter_and_accept_multi_level_jumps() {
+        use GraphicsQuality::*;
+        for previous in 0..=3 {
+            for (density, tier) in [(500., 0), (1080. / 8., 0), (100., 1), (57., 2), (27.69, 3)] {
+                assert_eq!(level(High, previous, density), tier);
+            }
+            assert_eq!(level(High, previous, f32::NAN), previous);
+        }
+        for (i, edge) in [118., 72., 38.].into_iter().enumerate() {
+            assert_eq!(level(High, i, edge * 1.05), i);
+            assert_eq!(level(High, i + 1, edge * 1.05), i + 1);
+            assert_eq!(level(Low, i, edge * 1.15), i + 1);
+        }
+    }
+
+    #[test]
+    fn compact_lods_keep_vat_indices_and_reject_bad_topology() {
+        let vat = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.; 3]; 5])
+        .with_inserted_attribute(ATTRIBUTE_VAT_ID, vec![12u32, 13, 14, 15, 16]);
+        let mut source = vat
+            .clone()
+            .with_inserted_indices(Indices::U16(vec![3, 4, 1]));
+        let lower = reduce(&vat, &source).expect("valid tier");
+        assert_eq!(
+            lower.attribute(ATTRIBUTE_VAT_ID),
+            Some(&V::Uint32(vec![15, 16, 13]))
+        );
+        source.insert_indices(Indices::U16(vec![3, 4, 5]));
+        assert!(reduce(&vat, &source).is_none());
+    }
+
+    #[test]
+    fn switching_levels_also_covers_spawns_and_skips_unrelated_meshes() {
+        let mut assets = Assets::<Mesh>::default();
+        let create = || {
+            Mesh::new(
+                PrimitiveTopology::TriangleList,
+                RenderAssetUsages::default(),
+            )
+        };
+        let near = assets.add(create());
+        let other = assets.add(create());
+        let mut tiers = Tiers::default();
+        tiers.pending.push(Pending {
+            name: "archer".into(),
+            near: near.clone(),
+            faces: [40, 30, 20, 10],
+            reduced: std::array::from_fn(|_| create()),
+        });
+        let high = GraphicsQuality::High;
+        assert!(tiers.prepare(high, 28., &mut assets));
+        let far = tiers.swap(near.id()).expect("fresh recruit").id();
+        assert!(tiers.swap(far).is_none() && tiers.swap(other.id()).is_none());
+        assert!(!tiers.prepare(high, 29., &mut assets));
+        assert!(tiers.prepare(high, 100., &mut assets));
+        let mid = tiers.swap(far).expect("direct jump").id();
+        assert_eq!(tiers.swap(near.id()).expect("new recruit").id(), mid);
+        assert!(tiers.prepare(high, 500., &mut assets));
+        assert_eq!(tiers.swap(mid).expect("return").id(), near.id());
+    }
+}

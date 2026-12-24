@@ -22,6 +22,7 @@ struct VatParams {
     cut: u32,
     thrust: u32,
     actions: u32,
+    guard_atlas: u32,
 }
 
 struct Step {

@@ -11,11 +11,13 @@ use bevy::{
 use empire_client_core::GraphicsQuality;
 use std::{collections::HashMap, time::Instant};
 
+mod guard;
 mod indices;
 mod pack;
 
 #[derive(Resource, Default)]
 pub(crate) struct Formation {
+    guard: guard::Tiers,
     waiting: Vec<Source>,
     outward: HashMap<AssetId<Mesh>, Handle<Mesh>>,
     inward: HashMap<AssetId<Mesh>, Handle<Mesh>>,
@@ -44,12 +46,19 @@ impl Formation {
         primitives: &Assets<GltfMesh>,
         meshes: &Assets<Mesh>,
     ) {
-        if kind.bake.params.waist <= 0. || std::env::var_os("EMPIRE_LAB_FULL_FORMATION").is_some() {
+        if std::env::var_os("EMPIRE_LAB_FULL_FORMATION").is_some() {
             return;
         }
         let [(near, _)] = kind.parts.as_slice() else {
             return;
         };
+        if gltf.named_meshes.contains_key("GuardLOD1") {
+            self.guard.register(name, near, gltf, primitives, meshes);
+            return;
+        }
+        if kind.bake.params.waist <= 0. {
+            return;
+        }
         let [(index, offset)] = kind.bake.primitives.as_slice() else {
             return;
         };
@@ -193,18 +202,22 @@ pub(super) fn choose(
     };
     let density = pixels_per_tile(camera, projection).unwrap_or_default();
     let far = distant(*quality, state.far, density);
-    if !far && !state.far {
+    let guard_changed = state.guard.prepare(*quality, density, &mut meshes);
+    let guard_active = guard_changed || state.guard.reduced();
+    if !far && !state.far && !guard_active {
         return;
     }
-    let refresh = state.far != far || state.warm.is_some();
+    let refresh = guard_changed || state.far != far || state.warm.is_some();
     if far && (!state.waiting.is_empty() || state.warm.is_some()) {
         state.build(&mut meshes);
     }
     let swaps = if far { &state.outward } else { &state.inward };
-    if !swaps.is_empty() {
+    if !swaps.is_empty() || guard_active {
         for mut mesh in &mut parts {
             if (refresh || mesh.is_changed())
-                && let Some(next) = swaps.get(&mesh.id())
+                && let Some(next) = swaps
+                    .get(&mesh.id())
+                    .or_else(|| state.guard.swap(mesh.id()))
             {
                 mesh.0 = next.clone();
             }

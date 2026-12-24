@@ -82,7 +82,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     } else if any(paint.rgb < vec3<f32>(0.999)) {
         let atlas = pbr_input.material.base_color;
         let pigment = dot(atlas.rgb, vec3<f32>(1.0)) / max(dot(paint.rgb, vec3<f32>(1.0)), 0.001);
-        let weave = clamp(0.34 + 1.22 * sqrt(max(pigment, 0.0)), 0.51, 1.19);
+        // The guard atlas stores neutral optical density, not a finished
+        // dye. The linear ramp keeps the shadow inside each gathered pleat.
+        let legacy = clamp(0.34 + 1.22 * sqrt(max(pigment, 0.0)), 0.51, 1.19);
+        // Physical pixels per map tile, independent of the mesh switch.
+        // The heraldry becomes a handful of pixels on a wide battlefield.
+        let density = 0.5 * abs(view.clip_from_view[1][1]) * view.viewport.w;
+        let close = smoothstep(31.0, 116.0, density);
+        let woven = mix(0.75 + 0.48 * legacy, clamp(3.15 * pigment, 0.085, 0.92), close);
+        let weave = select(legacy, woven, vat.guard_atlas != 0u);
         let fold = mix(0.57, 1.04, pbr_input.diffuse_occlusion.r);
         pbr_input.material.base_color = vec4<f32>(paint.rgb * weave * fold, atlas.a);
         pbr_input.material.metallic = 0.0;
@@ -284,6 +292,26 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let bounce = skylight(out.color.rgb, pbr_input.material.base_color.rgb,
             pbr_input.N, pbr_input.diffuse_occlusion.r);
         out.color = vec4<f32>(mix(out.color.rgb, bounce, 1.0 - pbr_input.material.metallic), out.color.a);
+    }
+    if vat.guard_atlas != 0u {
+        // A broad, view-dependent environment lobe for burnished plate.
+        // Use the live sun and sky, including their exposure at dusk; the
+        // warm horizon is deliberately much darker than the open sky.
+        let normal = normalize(pbr_input.N);
+        let reflection = reflect(-normalize(pbr_input.V), normal);
+        let occlusion = saturate(pbr_input.diffuse_occlusion.r);
+        let base = pbr_input.material.base_color.rgb;
+        let roof = smoothstep(-0.12, 0.48, reflection.y);
+        let ambient = lights.ambient_color.rgb * view.exposure;
+        let direct = lights.directional_lights[0].color.rgb * view.exposure;
+        let horizon = mix(vec3<f32>(0.11, 0.08, 0.06), vec3<f32>(0.64, 0.78, 1.02), roof);
+        let env = ambient * horizon + direct * (0.038 + 0.20 * roof);
+        let polish = smoothstep(0.29, 0.74, pbr_input.material.metallic);
+        let exposed = mix(0.45, 1.0, occlusion);
+        let steel = out.color.rgb * (0.44 + 0.27 * roof) + base * env * exposed;
+        let wrap = saturate(dot(normal, normalize(vec3<f32>(-0.32, 0.77, 0.55))) * 0.5 + 0.5);
+        let diffuse = out.color.rgb * (0.61 + 0.31 * wrap) * (0.63 + 0.37 * occlusion);
+        out.color = vec4<f32>(mix(diffuse, steel, polish), out.color.a);
     }
     // A soft floor for the diffuse cloth return. Preserve lit folds and leave
     // faces, leather, mounts and the rest of the atlas entirely untouched.

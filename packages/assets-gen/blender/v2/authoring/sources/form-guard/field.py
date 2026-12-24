@@ -41,7 +41,15 @@ def glb(stage, role, p, n, mesh, skin):
         return len(views) - 1
 
     def store(arr, typ, ct=5126, **kw):
-        acc.append(dict(bufferView=view(arr.tobytes()), componentType=ct, type=typ, count=len(arr), **kw))
+        acc.append(
+            dict(
+                bufferView=view(arr.tobytes()),
+                componentType=ct,
+                type=typ,
+                count=len(arr),
+                **kw,
+            )
+        )
         return len(acc) - 1
 
     attrs = {
@@ -81,20 +89,43 @@ def glb(stage, role, p, n, mesh, skin):
             "empireFrontTriangles": len(t),
         },
     }
+    # Alternate index lists are not nodes: there is still only one visible
+    # mesh, material, animation clock and VAT track per authored vertex.
+    meshes = [{"primitives": [prim]}]
+    with np.load(stage / (role + "Ranks.npz")) as ranks:
+        for level in range(1, 4):
+            indices = ranks[f"lod{level}"]
+            assert len(p) <= 65535 and indices.max() < len(p)
+            index = store(indices.astype("<u2"), "SCALAR", 5123)
+            meshes.append(
+                {
+                    "name": f"GuardLOD{level}",
+                    "primitives": [
+                        {
+                            "attributes": attrs,
+                            "indices": index,
+                            "material": 0,
+                            "mode": 4,
+                        }
+                    ],
+                }
+            )
     buf.extend(bytes(-len(buf) % 4))
     obj = {
         "asset": {"version": "2.0", "generator": "Empire / Aegis V2"},
         "scene": 0,
         "scenes": [{"nodes": [0]}],
         "nodes": [{"mesh": 0, "name": role}],
-        "meshes": [{"primitives": [prim]}],
+        "meshes": meshes,
         "accessors": acc,
         "bufferViews": views,
         "buffers": [{"byteLength": len(buf)}],
         "materials": [mat],
         "images": images,
         "textures": textures,
-        "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}],
+        "samplers": [
+            {"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}
+        ],
     }
     js = json.dumps(obj, separators=(",", ":")).encode()
     js += b" " * (-len(js) % 4)
@@ -152,7 +183,9 @@ def bake(stage, out, role):
     lo = a.min((0, 1))
     hi = a.max((0, 1))
     packed = encode_positions(a, lo, hi - lo)
-    frame_hashes = [digest(np.ascontiguousarray(frame, "<u2").tobytes()) for frame in packed]
+    frame_hashes = [
+        digest(np.ascontiguousarray(frame, "<u2").tobytes()) for frame in packed
+    ]
     width, lanes, height = atlas_shape(len(a), len(p))
     for name, img in [("positions.png", packed), ("normals.png", encode_normals(b))]:
         save_atlas(folder / name, img)
@@ -189,7 +222,9 @@ def bake(stage, out, role):
             "vertexLanes": lanes,
             "layout": "x=vertexIndex%width, y=(vertexIndex/width)*frames+frameIndex",
         },
-        "textureBytes": {k: (folder / k).stat().st_size for k in ["positions.png", "normals.png"]},
+        "textureBytes": {
+            k: (folder / k).stat().st_size for k in ["positions.png", "normals.png"]
+        },
         "gpuBytesRgba16PlusRg16": width * height * 12,
         "clips": clips,
     }
@@ -203,7 +238,9 @@ def bake(stage, out, role):
             "metadata": save(folder / "vat.json", meta),
             "normals": digest((folder / "normals.png").read_bytes()),
             "samples": frame_hashes,
-            "extents": np.round(np.concatenate((a.min(1), a.max(1)), axis=1).astype(float), 6).tolist(),
+            "extents": np.round(
+                np.concatenate((a.min(1), a.max(1)), axis=1).astype(float), 6
+            ).tolist(),
         },
     )
     print(asset, len(p), len(low["f"]), len(a), lo, hi, flush=True)

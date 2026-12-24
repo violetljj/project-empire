@@ -197,6 +197,9 @@ def summarize(out, options, start, finish, pid_samples, match, actions, log):
                    adapter=re.findall(r"\bgpu: ([^\r\n]+)",log)[:1],
                    errors=[l for l in log.splitlines() if re.search(r"ERROR|panicked|Shader error",l)][:6])
     summary["formation"] = dict(
+        tiers=[dict(mesh=mesh, tier=int(tier), faces=int(faces), pixelsPerTile=float(density))
+               for mesh, tier, faces, density in re.findall(
+                   r"guard (\S+) tier=([0-3]) faces=(\d+) pixels_per_tile=([\d.]+)", log)],
         variants=[dict(mesh=mesh, fullFaces=int(near), farFaces=int(far), cpuUs=int(cost))
                   for mesh, near, far, cost in re.findall(r"formation detail (\S+) (\d+) -> (\d+) faces cpu_us=(\d+)", log)],
         changes=re.findall(r"formation far=\w+ pixels_per_tile=[\d.]+", log))

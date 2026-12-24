@@ -76,6 +76,8 @@ pub struct VatParams {
     pub thrust: u32,
     /// One motion family per clip, four bits each. See clock::configure_motion.
     pub actions: u32,
+    /// Atlas with baked weave and separate reflected sky response.
+    pub guard_atlas: u32,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -207,6 +209,7 @@ impl VatBake {
                 cut: u32::MAX,
                 thrust: u32::MAX,
                 actions: 0,
+                guard_atlas: 0,
             },
             strike: clock::strike_style(v["assetId"].as_str().unwrap_or_default()),
             clip_names,
@@ -459,6 +462,7 @@ pub fn build_unit_kind(
         }
     }
     let mut params = bake.params;
+    params.guard_atlas = u32::from(gltf.named_meshes.contains_key("GuardLOD1"));
     if gltf.named_nodes.contains_key("Waterline rig") && gltf.named_nodes.contains_key("Hull") {
         let half = (bake.bounds.1.z - bake.bounds.0.z) * 0.5;
         // On the six rigs the midships deck lies at 0.12–0.25 tiles

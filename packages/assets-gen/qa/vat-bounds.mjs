@@ -5,7 +5,7 @@ import { availableParallelism } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { guardActions, guardFrames } from './guard-frames.mjs';
+import { checkGuardRanks, guardActions, guardFrames } from './guard-frames.mjs';
 import { Worker } from 'node:worker_threads';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
@@ -60,7 +60,8 @@ export function checkSingleMesh(bytes, gltf, meta) {
   const node = gltf.nodes[bind?.node];
   const meshNodes = gltf.nodes.filter(entry => entry.mesh !== undefined);
   const material = gltf.materials?.[0];
-  if (gltf.meshes.length !== 1 || gltf.meshes[0].primitives.length !== 1 || gltf.materials.length !== 1 ||
+  const guard = /^v2_(spearman|archer)_west_europe$/u.test(meta.assetId);
+  if (gltf.meshes.length !== (guard ? 4 : 1) || gltf.meshes[0].primitives.length !== 1 || gltf.materials.length !== 1 ||
       material?.name !== 'MAT_VAT_ATLAS' || material.doubleSided !== false ||
       meshNodes.length !== 1 || node !== meshNodes[0] || node?.mesh !== 0 || prim.material !== 0 ||
       meta.primitives.length !== 1 || bind.mesh !== 0 || bind.primitive !== 0 || bind.vertexOffset !== 0 ||
@@ -90,6 +91,7 @@ export function checkSingleMesh(bytes, gltf, meta) {
     mask[i] = value & 255;
   }
   if (!mask.includes(0) || !mask.includes(255)) throw new Error('Expected both team and ordinary vertices');
+  if (guard) checkGuardRanks(bytes, gltf, prim, accessor, mask);
   const indices = accessor(prim.indices, 'SCALAR');
   const indexType = indices.acc.componentType;
   if (![5123, 5125].includes(indexType) || (prim.mode ?? 4) !== 4 ||

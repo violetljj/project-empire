@@ -4,6 +4,40 @@ import { join } from 'node:path';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
+// Only the first mesh has a scene node. The other three may change
+// indices but must reuse every vertex stream (including the VAT address).
+export function checkGuardRanks(bytes, gltf, prim, accessor, mask) {
+  let previous = gltf.accessors[prim.indices].count;
+  for (let tier = 1; tier <= 3; tier++) {
+    const mesh = gltf.meshes[tier];
+    const alt = mesh?.primitives?.[0];
+    if (mesh?.name !== 'GuardLOD' + tier || mesh.primitives.length !== 1 ||
+        alt.mode !== 4 || alt.material !== prim.material ||
+        Object.keys(alt.attributes).length !== Object.keys(prim.attributes).length ||
+        Object.entries(prim.attributes).some(([name, i]) => alt.attributes[name] !== i)) {
+      throw new Error('Guard LOD vertex stream mismatch: ' + tier);
+    }
+    const { offset, acc } = accessor(alt.indices, 'SCALAR');
+    const count = acc.count;
+    if (acc.componentType !== 5123 || !Number.isSafeInteger(count) || count % 3 || count <= 0 ||
+        count >= previous || offset + 2 * count > bytes.length ||
+        gltf.bufferViews[acc.bufferView].byteLength < (acc.byteOffset ?? 0) + 2 * count) {
+      throw new Error('Invalid guard index stream: ' + tier);
+    }
+    previous = count;
+    let flags = 0;
+    for (let i = 0; i < count; i += 3) {
+      const a = bytes.readUInt16LE(offset + i * 2);
+      const b = bytes.readUInt16LE(offset + i * 2 + 2);
+      const c = bytes.readUInt16LE(offset + i * 2 + 4);
+      if (a === b || b === c || a === c || mask[a] === undefined ||
+          mask[a] !== mask[b] || mask[a] !== mask[c]) throw new Error('Invalid guard LOD triangle');
+      flags |= mask[a] ? 1 : 2;
+    }
+    if (flags !== 3) throw new Error('Missing cloth or base on guard LOD');
+  }
+}
+
 export function guardActions(assetId) {
   const required = ['idle', 'walk', 'run', 'attack', 'death'];
   if (assetId.startsWith('v2_spearman_')) required.push('brace');

@@ -5,6 +5,7 @@ import {
   SkinnedMesh, Uint16BufferAttribute,
 } from '../../client/node_modules/three/build/three.module.js';
 import { poseBounds } from './vat-pose.mjs';
+import { checkGuardRanks } from './guard-frames.mjs';
 import { checkSingleMesh } from './vat-bounds.mjs';
 
 function character() {
@@ -92,4 +93,25 @@ test('front-only checks keep masks, and reversed backs require an exact vertex m
   check();
   bytes.writeUInt32LE(0xffffffff, at(color));
   assert.throws(check, /mixes team/);
+});
+
+test('alternate guard indices cannot change VAT addresses, masks or tier order', () => {
+  const attributes = { POSITION: 5, NORMAL: 6, COLOR_0: 7 };
+  const accessors = [15, 12, 9, 6].map(count => ({ count, componentType: 5123, bufferView: 0 }));
+  const meshes = accessors.map((_, i) => ({ name: 'GuardLOD' + i,
+    primitives: [{ material: 0, mode: 4, indices: i, attributes: { ...attributes } }] }));
+  const gltf = { meshes, accessors, bufferViews: [{ byteLength: 24 }] };
+  const bytes = Buffer.alloc(24);
+  [0,1,2,3,4,5,1,2,6,4,5,7].forEach((v, i) => bytes.writeUInt16LE(v, 2 * i));
+  const check = () => checkGuardRanks(bytes, gltf, meshes[0].primitives[0],
+    i => ({ acc: accessors[i], offset: 0 }), [0,0,0,255,255,255,0,255]);
+  check();
+  meshes[1].primitives[0].attributes.POSITION++;
+  assert.throws(check, /stream mismatch/);
+  meshes[1].primitives[0].attributes.POSITION--;
+  accessors[3].count = 9;
+  assert.throws(check, /index stream/);
+  accessors[3].count = 6;
+  bytes.writeUInt16LE(4, 0);
+  assert.throws(check, /triangle/);
 });
