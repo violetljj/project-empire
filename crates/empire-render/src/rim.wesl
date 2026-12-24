@@ -285,6 +285,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
     }
 }
+    // Broaden highlights only where a pixel spans changing normals.
+    // Preserve a polished continuous plate and suppress distant sparkles.
+    let dn = fwidth(pbr_input.N);
+    let variance = min(0.17, 0.13 * dot(dn, dn));
+    let gloss = pbr_input.material.perceptual_roughness;
+    pbr_input.material.perceptual_roughness = min(1.0, sqrt(gloss * gloss + variance));
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
 @if(VERTEX_COLORS) {
@@ -301,11 +307,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let reflection = reflect(-normalize(pbr_input.V), normal);
         let occlusion = saturate(pbr_input.diffuse_occlusion.r);
         let base = pbr_input.material.base_color.rgb;
-        let roof = smoothstep(-0.12, 0.48, reflection.y);
+        let blur = pbr_input.material.perceptual_roughness;
+        let roof = smoothstep(-0.36 * blur, 0.53 * blur, reflection.y);
         let ambient = lights.ambient_color.rgb * view.exposure;
         let direct = lights.directional_lights[0].color.rgb * view.exposure;
         let horizon = mix(vec3<f32>(0.11, 0.08, 0.06), vec3<f32>(0.64, 0.78, 1.02), roof);
-        let env = ambient * horizon + direct * (0.038 + 0.20 * roof);
+        let sunward = saturate(dot(reflection, lights.directional_lights[0].direction_to_light));
+        let bank = smoothstep(0.12, 0.65, reflection.y) * (1.0 - smoothstep(0.65, 1.0, reflection.y));
+        let glint = (0.48 * bank + 0.74 * sunward * sunward) * (1.0 - blur);
+        let env = ambient * horizon * (0.84 + glint) + direct * (0.025 + 0.23 * roof);
         let polish = smoothstep(0.29, 0.74, pbr_input.material.metallic);
         let exposed = mix(0.45, 1.0, occlusion);
         let steel = out.color.rgb * (0.44 + 0.27 * roof) + base * env * exposed;

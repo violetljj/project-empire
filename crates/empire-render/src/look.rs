@@ -63,21 +63,21 @@ fn look(preset: Preset) -> Look {
         Preset::GoldenHour => Look {
             sun_dir_from: Vec3::new(51.0, 35.0, -13.0),
             sun_colour: Color::srgb(1.0, 0.815, 0.638),
-            sun_lux: 28_700.0,
-            ambient: Color::srgb(0.722, 0.773, 0.923),
-            ambient_brightness: 3080.0,
+            sun_lux: 32_600.0,
+            ambient: Color::srgb(0.647, 0.774, 0.978),
+            ambient_brightness: 2830.0,
             ground: Color::srgb(0.30, 0.36, 0.18),
             ground_roughness: 0.95,
             ev100: 10.4,
-            mist_density: 0.0063,
+            mist_density: 0.0046,
             mist_colour: Color::srgb(1.0, 0.86, 0.68),
-            bloom: 0.035,
-            vignette: 0.175,
+            bloom: 0.026,
+            vignette: 0.135,
             grading: ColorGrading {
-                global: ColorGradingGlobal { post_saturation: 1.015, ..default() },
-                shadows: ColorGradingSection { saturation: 0.94, ..default() },
-                midtones: ColorGradingSection { contrast: 1.093, ..default() },
-                highlights: ColorGradingSection { gain: 0.985, saturation: 0.955, ..default() },
+                global: ColorGradingGlobal { post_saturation: 1.082, ..default() },
+                shadows: ColorGradingSection { saturation: 0.98, ..default() },
+                midtones: ColorGradingSection { contrast: 1.142, ..default() },
+                highlights: ColorGradingSection { gain: 0.975, saturation: 0.986, ..default() },
             },
             practicals: false,
         },
@@ -145,6 +145,7 @@ fn look(preset: Preset) -> Look {
 
 mod casters;
 mod climate;
+mod contact;
 mod mist;
 mod receivers;
 
@@ -154,6 +155,7 @@ impl Plugin for LookPlugin {
     fn build(&self, app: &mut App) {
         if super::scene() == super::Scene::Battlefield {
             mist::install(app);
+            contact::install(app);
             receivers::install(app);
             app.add_systems(Update, (
                 climate::relight.run_if(resource_exists_and_changed::<empire_client_core::BattlefieldMap>),
@@ -275,8 +277,8 @@ fn stage(
             contact_shadows_enabled: false,
             // A boot or sill should meet its own shadow. Retain normal bias
             // for sloping roofs and for the cutout sprays at grazing angles.
-            shadow_normal_bias: 1.38,
-            shadow_depth_bias: 0.012,
+            shadow_normal_bias: 1.16,
+            shadow_depth_bias: 0.005,
             ..default()
         },
         VolumetricLight,

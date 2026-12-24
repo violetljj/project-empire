@@ -195,6 +195,23 @@ fn relief_slope(p: vec2<f32>, height: f32) -> vec2<f32> {
     return clamp(n.xy * sign(n.z) / max(abs(n.z), 0.0000001), vec2<f32>(-0.24), vec2<f32>(0.24));
 }
 
+// Small fans of bent stubble, with a darker root and a taper at the
+// tip. Thin strokes fade before a cell falls below a few pixels.
+fn sheaf(ground: vec2<f32>, wind: f32, width: f32) -> vec2<f32> {
+    let grid = ground * 5.9;
+    let seed = hash(floor(grid));
+    let pivot = vec2(0.35 + 0.30 * seed, 0.16 + 0.39 * fract(seed * 17.73));
+    let local = fract(grid) - pivot;
+    let t = local.y * (1.76 + 1.63 * fract(37.73 * seed));
+    let bend = (wind - 0.5) * 0.27 + (fract(21.71 * seed) - 0.5) * 0.31;
+    let dx = local.x - bend * t * t;
+    let blade = min(abs(dx), abs(abs(dx) - 0.14 * t));
+    let aa = clamp(width * 2.0, 0.008, 0.084);
+    let weight = (1.0 - smoothstep(0.01, 0.045 + aa, blade)) * 0.046 / (0.046 + aa);
+    let stem = weight * smoothstep(-0.05, 0.15, t) * (1.0 - smoothstep(0.44, 0.97, t));
+    return vec2(stem * (t - 0.33), stem);
+}
+
 // Half-buried flints. Compute a bevel in local ground space, not a
 // painted bright dot. Erode them on the travelled side of the shoulder.
 fn flint(p: vec2<f32>, aa: f32) -> vec4<f32> {
@@ -398,7 +415,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
     let bank = max(way.z, meadow) * smoothstep(0.23, 0.63, clump);
     let swale = mix(vec3<f32>(0.75, 0.86, 0.94), vec3<f32>(1.14, 1.10, 1.01), lay);
     let fold = mix(swale, vec3<f32>(0.61, 0.80, 0.69), bank * 0.68);
-    let grass_colour = grass.colour * cover * light * (1.0 - shoulder)
+    // Let fresh turf collect in moist troughs; keep sun-cured heads
+    // on crests. Follow the existing wind and soil fields at every zoom.
+    let fresh = mix(vec3(0.66, 0.90, 1.02), vec3(0.99, 1.02, 0.91),
+        smoothstep(0.13, 0.88, 0.52 * lay + 0.31 * drift + 0.17 * clump));
+    let sward = mix(vec3(1.0), fresh, temperate * (1.0 - terrain.look.w));
+    let grass_colour = grass.colour * cover * light * (1.0 - shoulder) * sward
         * mix(vec3<f32>(1.0), fold, temperate * (1.0 - max(moss, damp)));
     // Sand and river beds reuse the earth layer, bleached and warmed.
     let dye = mix(land.clay, vec3<f32>(1.08, 0.98, 0.74), sandiness);
@@ -443,6 +465,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
     let growth = temperate * (1.0 - frost) * (1.0 - damp) * w.x * detail;
     let bristles = growth * (0.36 + 0.60 * smoothstep(0.21, 0.67, clump));
     surface_n += vec3<f32>(tuft_slope * bristles, 0.0);
+    let fringe = bristles * (1.0 - smoothstep(0.019, 0.048, footprint));
+    if fringe > 0.01 {
+        let blades = sheaf(brush, tuft, footprint)
+            + sheaf(vec2(brush.y, -brush.x) * 1.32 + 7.7, streak, footprint);
+        colour *= vec3(1.0) + fringe * blades.x * vec3(1.58, 1.17, 0.59);
+        surface_n += vec3(0.21, 0.16, 0.0) * blades.y * fringe;
+    }
     if street_surface {
         // Weed tufts interrupt the dirt at the verge. Chips of the gravel scan
         // catch the sun along it, not over the entire street or the turf beyond.
@@ -539,7 +568,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
         colour = mix(colour, tone * (1.0 - alluvium.b * 0.62), strength);
         surface_n = mix(surface_n, gravel.normal, strength * scree_bed);
     }
-    let n_ts = normalize(vec3<f32>(surface_n.xy * (1.10 - 0.20 * max(w.x, w.y) - 0.12 * way.x), surface_n.z));
+    let n_ts = normalize(vec3<f32>(surface_n.xy * (1.17 - 0.10 * max(w.x, w.y) - 0.12 * way.x), surface_n.z));
 
     // Macro variation (sun-bleached and lush areas) and the environment's restrained saturation.
     colour = colour * (1.0 + variation) * vec3<f32>(1.0 + variation * 0.25, 1.0, 1.0 - variation * 0.3);

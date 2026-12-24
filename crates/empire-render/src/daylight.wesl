@@ -21,14 +21,18 @@ fn airlight(rgb: vec3<f32>, world: vec3<f32>, focus: f32) -> vec3<f32> {
     let depth = dot(view.world_position - world, view.world_from_view[2].xyz);
     // A little more separation on the far side of the town. Avoid a
     // constant wash over the centre, even at close zoom.
-    let air = 0.245 * smoothstep(0.5, 20.0, depth - focus);
+    let air = 0.26 * smoothstep(1.8, 21.0, depth - focus);
     let sky = lights.ambient_color.rgb * vec3<f32>(0.159, 0.164, 0.177);
     let haze = lights.directional_lights[0].color.rgb * 0.007;
     // Do not give moonlit snow or dark occluded surfaces a second shadow.
     let day = smoothstep(1800.0, 12000.0, lights.directional_lights[0].color.r);
     let opening = sunbreak(world);
-    let direct = max(rgb - sky * view.exposure * 0.42, vec3(0.0));
-    let light = rgb + direct * day * mix(vec3(-0.31, -0.26, -0.18), vec3(0.047, 0.035, 0.022), opening);
+    // Cloud shade removes direct irradiance, not diffuse sky. The soft
+    // knee keeps a channel from switching abruptly on tinted materials.
+    let fill = max(sky * view.exposure * 0.57, vec3(0.0001));
+    let direct = rgb * rgb / (rgb + fill);
+    let shade = vec3(-0.46, -0.365, -0.21);
+    let light = rgb + direct * day * mix(shade, vec3(0.095, 0.067, 0.038), opening);
     return mix(light, (sky + haze) * view.exposure, air);
 }
 
@@ -39,7 +43,7 @@ fn skylight(rgb: vec3<f32>, base: vec3<f32>, n: vec3<f32>, ao: f32) -> vec3<f32>
     let sky = lights.ambient_color.rgb;
     let earth = lights.directional_lights[0].color.rgb * vec3(0.042, 0.035, 0.023);
     let hemisphere = mix(earth, sky, saturate(0.53 + 0.47 * n.y));
-    let bounce = base * (sky * 0.067 + hemisphere * 0.15) * view.exposure;
+    let bounce = base * (sky * 0.035 + hemisphere * 0.22) * view.exposure;
     let return_light = bounce * (0.42 + 0.58 * ao);
     return rgb + return_light * return_light / (rgb + return_light + vec3(0.001)) * 0.79;
 }
@@ -66,13 +70,16 @@ fn folded_leaf(normal: vec3<f32>, pigment: vec3<f32>) -> vec3<f32> {
 // downward-facing eaves dark, even on the same atlas.
 fn sky_return(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, ao: f32) -> vec3<f32> {
     let sky = lights.ambient_color.rgb * view.exposure;
-    let upper = smoothstep(0.23, 0.85, n.y);
+    let upper = smoothstep(0.16, 0.80, n.y);
     let mineral = 1.0 - smoothstep(0.002, 0.052, base.r - base.b);
-    let reflected = smoothstep(-0.67, 0.48, reflect(-v, n).y);
+    let ray = reflect(-v, n);
+    let reflected = smoothstep(-0.24, 0.60, ray.y);
+    let fresnel = 1.0 - saturate(dot(n, v));
+    let grazing = fresnel * fresnel;
     let exposed = upper * mineral * ao * ao;
     // Keep the mineral colour and the seams under the reflection.
     let tint = base / (base + vec3(0.075));
-    return sky * (0.003 + 0.024 * reflected) * exposed * tint;
+    return sky * (0.002 + (0.052 + grazing * 0.12) * reflected) * exposed * tint;
 }
 
 // Translucent sprouts on the shoulder of a bough. Crown normals point
@@ -85,5 +92,10 @@ fn leaf_light(rgb: vec3<f32>, base: vec3<f32>, n: vec3<f32>, ao: f32) -> vec3<f3
     let through = base * vec3(0.87, 1.0, 0.44) * sun.color.rgb * view.exposure;
     let pigment = smoothstep(0.027, 0.155, base.g) - 0.42;
     let volume = 1.0 + 0.34 * pigment * smoothstep(0.0, 0.035, base.g - base.r);
-    return (skylight(rgb, base, n, ao) + through * (0.003 + 0.031 * shoulder * shoulder) * open) * volume;
+    // Blue spruce cores and lime tips share the live sun. Keep the
+    // contribution green-selective: no new tint on russet or pink leaves.
+    let green = smoothstep(0.003, 0.05, base.g - base.r);
+    let crown = mix(vec3(0.64, 0.86, 1.06), vec3(1.05, 1.10, 0.80), open);
+    let needles = skylight(rgb, base, n, ao) * mix(vec3(1.0), crown, green);
+    return (needles + through * (0.004 + 0.057 * shoulder * shoulder) * open) * volume;
 }

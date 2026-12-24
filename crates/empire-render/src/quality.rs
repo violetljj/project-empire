@@ -5,6 +5,7 @@
 //! 1080p, see docs/PROJECT_BOARD.md): the low mist's ray march and SSAO's sampling are the large
 //! fixed costs and read least at play zoom; shadows stay at every setting, the low one keeps a
 //! single coarser cascade, because a miniature without shadows no longer stands on the table.
+use bevy::anti_alias::smaa::{Smaa, SmaaPreset};
 use bevy::light::{DirectionalLightShadowMap, VolumetricFog, VolumetricLight};
 use bevy::core_pipeline::prepass::{DepthPrepass, NormalPrepass};
 use bevy::pbr::{ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel};
@@ -48,7 +49,7 @@ struct Setting {
 
 fn setting(quality: GraphicsQuality) -> Setting {
     match quality {
-        GraphicsQuality::High => Setting { mist_steps: Some(24), ssao: Some(ScreenSpaceAmbientOcclusionQualityLevel::High), shadow_map: 2048, cascades: 2 },
+        GraphicsQuality::High => Setting { mist_steps: Some(24), ssao: Some(ScreenSpaceAmbientOcclusionQualityLevel::High), shadow_map: 4096, cascades: 2 },
         GraphicsQuality::Medium => Setting { mist_steps: Some(16), ssao: Some(ScreenSpaceAmbientOcclusionQualityLevel::Low), shadow_map: 2048, cascades: 2 },
         GraphicsQuality::Low => Setting { mist_steps: None, ssao: None, shadow_map: 1024, cascades: 1 },
     }
@@ -63,6 +64,9 @@ fn apply(
     let s = setting(*quality);
     for camera in &cameras {
         let mut camera = commands.entity(camera);
+        camera.insert(Smaa {
+            preset: if *quality == GraphicsQuality::High { SmaaPreset::Ultra } else { SmaaPreset::High },
+        });
         match s.mist_steps {
             Some(steps) => camera.insert(volumetric_fog(steps)),
             None => camera.remove::<VolumetricFog>(),

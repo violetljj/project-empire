@@ -50,7 +50,7 @@ fn hour(template: &str) -> Daylight {
         _ => Daylight {
             sun: Vec3::new(51., 35., -13.),
             direct: Color::srgb(1., 0.815, 0.638),
-            sky: Color::srgb(0.722, 0.773, 0.923),
+            sky: Color::srgb(0.647, 0.774, 0.978),
             haze: Color::srgb(1., 0.86, 0.68),
         },
     }
