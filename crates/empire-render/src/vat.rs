@@ -76,7 +76,7 @@ pub struct VatParams {
     pub thrust: u32,
     /// One motion family per clip, four bits each. See clock::configure_motion.
     pub actions: u32,
-    /// Atlas with baked weave and separate reflected sky response.
+    /// Baked weave and sky response. 1: spear, 2: bow (different grip masks).
     pub guard_atlas: u32,
 }
 
@@ -461,8 +461,23 @@ pub fn build_unit_kind(
             bake.bounds = (bake.bounds.0 - margin, bake.bounds.1 + margin);
         }
     }
+    let direct_guard = gltf.named_meshes.contains_key("GuardLOD1");
+    if gltf.skins.is_empty() && (direct_guard || gltf.named_nodes.contains_key("FieldWorker")) {
+        // Direct bakes still need the action codes and loop clocks;
+        // zero waist keeps the procedural skeleton disabled.
+        bake.configure_motion(0.);
+    }
     let mut params = bake.params;
-    params.guard_atlas = u32::from(gltf.named_meshes.contains_key("GuardLOD1"));
+    if direct_guard {
+        params.guard_atlas = if bake.find("brace").is_some() { 1 } else { 2 };
+    }
+    // Directly baked guard LODs have no skeleton. Drive their walk by
+    // distance on the CPU, but keep the GPU gait sentinel so it samples
+    // the authored keys (including the weapon) rather than the IK rig.
+    if params.guard_atlas != 0 && let Some(walk) = bake.find("walk") {
+        bake.params.gait = walk;
+        style = stride::Style::guard(params.guard_atlas == 1, bake.clip_timing(walk).0);
+    }
     if gltf.named_nodes.contains_key("Waterline rig") && gltf.named_nodes.contains_key("Hull") {
         let half = (bake.bounds.1.z - bake.bounds.0.z) * 0.5;
         // On the six rigs the midships deck lies at 0.12–0.25 tiles

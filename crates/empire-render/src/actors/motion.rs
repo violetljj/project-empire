@@ -5,6 +5,7 @@ use super::{
 };
 use bevy::{mesh::MeshTag, prelude::*};
 mod footing;
+mod shift;
 pub(super) use footing::Footing;
 mod momentum;
 mod release;
@@ -53,7 +54,7 @@ impl Actor {
         e: &EntityView,
         rig: Option<&VatUnitKind>,
     ) -> f32 {
-        let target = facing(e);
+        let target = frame.workstation(e).map_or_else(|| facing(e), |(_, aim)| aim);
         let mut rotation = transform.rotation.slerp(target, frame.turn);
         let mut distance = 0.;
         if let Some(kind) = rig {
@@ -81,8 +82,11 @@ impl Actor {
                 || self.momentum.active()
                 || (!self.dying && transform.rotation.dot(target).abs() < 0.99)
             {
-                if stepping {
-                    translation -= delta * (0.026 / (0.026 + frame.dt));
+                if stepping || self.momentum.coasting() {
+                    let advance = self.momentum.approach(
+                        delta, transform.rotation.dot(target).abs(), frame.dt, e.carrying.is_some(),
+                    );
+                    translation = transform.translation + advance;
                 }
                 let travel = (translation - transform.translation).xz();
                 distance = travel.length();
@@ -139,6 +143,9 @@ impl Actor {
     ) {
         let mut response = self.momentum.output;
         response.grade = self.footing.grade;
+        if e.carrying.is_none() || kind.bake.find("gather").is_some() {
+            self.momentum.counterweight(&mut response, e.carrying, frame.dt);
+        }
         if frame.paused {
             if self.footing.changed {
                 parts.update(response, Clone::clone);
@@ -155,6 +162,7 @@ impl Actor {
         self.blocked = blocked;
         let clip = recoil
             .filter(|_| !self.dying && now_s < self.recoil_until)
+            .or_else(|| frame.workstation(e).and_then(|(work, _)| kind.bake.find(work)))
             .or_else(|| regiment_clip(state, e.activity).and_then(|name| kind.bake.find(name)))
             .unwrap_or_else(|| kind.bake.clip(unit_clip(activity_of(e), grazer, e.id)));
         // Preserve the same hoof clock across walk/run. Charge, blocked
@@ -208,7 +216,10 @@ impl Actor {
                     Some((pending, at)) if pending == clip => at,
                     _ => self.pending.insert((clip, now_s)).1,
                 };
-                now_s - since < if self.clip == gait || mounted_stride.is_some() { 0.055 } else { 0.12 }
+                let grace = if mounted_stride.is_some() { 0.055 }
+                    else if self.clip == gait { self.momentum.landing(self.feet.phase, kind.style) }
+                    else { 0.12 };
+                now_s - since < grace
             };
         let change = (clip != self.clip && !settling) || swing_again;
         if change {
@@ -225,6 +236,10 @@ impl Actor {
         if let Some(stride) = mounted_stride {
             self.feet.advance(distance, stride, frame.dt);
         } else if walking && change {
+            if kind.style.direct {
+                // Push off from near mid-stance rather than resuming a suspended kick.
+                self.feet.phase = kind.style.launch(self.feet.phase);
+            }
             self.feet
                 .advance(distance, kind.figure_scale * kind.style.travel, frame.dt);
         }

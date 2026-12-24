@@ -51,6 +51,9 @@ struct Response {
     brace: f32,
     offset: vec2<f32>,
     grade: vec4<f32>,
+    focus: f32,
+    pivot: f32,
+    reserved_pair: vec2<f32>,
 }
 
 struct Pair {
@@ -380,7 +383,7 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
     let clip = vat.clips[index];
     let action = action_of(index);
     var sample_t = phase;
-    if action == 9u { sample_t = collapse(phase, vat.waist > 0.5); }
+    if action == 9u && vat.waist > 0.0 { sample_t = collapse(phase, vat.waist > 0.5); }
     let ticks = sample_t * clip.z * vat.fps;
     let left = min(u32(ticks), u32(clip.y) - 2u);
     let frame = u32(clip.x) + left;
@@ -468,6 +471,16 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
     return pose;
 }
 
+// In bind space the bowstring overlaps the spearman's toe. Test
+// each kit separately across all three meshes. The loose arrow rests
+// on the centreline until drawn; neither it nor the bow takes a step.
+fn equipment(rest: vec3<f32>) -> bool {
+    let bow = vat.guard_atlas == 2u && (
+        (rest.x > 0.084 && rest.z > 0.086 && rest.y > 0.043)
+        || (abs(rest.x) < 0.007 && rest.y < 0.008));
+    return bow || (vat.guard_atlas != 0u && rest.z > 0.14);
+}
+
 fn blend_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32, brace: f32) -> Pose {
     // CPU clip transitions and both drawing passes share one action clock.
     let dt = select(rewind, 0.0, vat.playback.x > 0.5);
@@ -492,7 +505,9 @@ fn blend_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32, brace: f32) -> P
         }
     } else if clip.w > 0.5 {
         let clock = loop_clock(tag, clip.w - 1.0);
-        phase = fract(elapsed * clock.y / duration + clock.x);
+        let task = action_of(index);
+        let working = previous != index && (task == 2u || task == 6u);
+        phase = fract(elapsed * clock.y / duration + select(clock.x, 0.045 * clock.x, working));
     }
     let pose = clip_pose(vertex, index, phase, brace);
     let old_phase = f32((tag >> 9u) & 31u) / 31.0;
@@ -509,7 +524,8 @@ fn blend_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32, brace: f32) -> P
     // Let the outgoing limb finish its arc, braking to rest through the fade
     // instead of freezing its last sample. Before the stagger use full speed.
     let old = vat.clips[previous];
-    let advance = select(age - 0.5 * max(age, 0.0) * max(age, 0.0) / fade, 0.0, previous == vat.gait);
+    let stopped = previous == vat.gait || (vat.waist == 0.0 && action_of(previous) == 3u);
+    let advance = select(age - 0.5 * max(age, 0.0) * max(age, 0.0) / fade, 0.0, stopped);
     let outgoing = old_phase + advance / max(old.z, 0.0001);
     // Changing gear keeps the same supporting hoof instead of blending
     // towards an unrelated, wall-clock sample of a different gait.
@@ -521,6 +537,10 @@ fn blend_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32, brace: f32) -> P
         // Transfer support to the hooves before the rider and mantle settle.
         let load = f32(max(vertex.gait_mask.x, vertex.gait_mask.z)) / 255.0;
         t += (0.32 - load) * 0.65 * t * (1.0 - t);
+    } else if vat.guard_atlas != 0u && (stepping || stopped) {
+        // Catch the step with the legs before the heavy kit settles.
+        let leg = select(1.0 - smoothstep(0.20, 0.46, vertex.position.y), 0.0, equipment(vertex.position));
+        t += (leg - 0.36) * 0.88 * t * (1.0 - t);
     } else if previous == vat.gait || index == vat.gait || engaging || striking(action_of(previous)) {
         // Put the foot down before the harness comes to rest. Hold both
         // hands on their equipment through the transition into a strike.
@@ -549,6 +569,39 @@ fn support(p: Pose, grade: vec4<f32>, fallen: bool) -> Pose {
     return supported;
 }
 
+// Baked bodies have no skeleton weights. Establish the supports from
+// rest coordinates; the long shaft and pennant must not bend with a knee.
+fn carried_pose(input: Pose, rest: vec3<f32>, m: Response) -> Pose {
+    var p = input;
+    let guard = vat.guard_atlas != 0u;
+    let side = sign(rest.x);
+    let radius = length(rest.xz);
+    let hardware = equipment(rest);
+    let upper = select(smoothstep(0.235, 0.477, rest.y), 1.0, hardware);
+    let leg = select(1.0 - smoothstep(0.085, 0.349, rest.y), 0.0, hardware);
+    // Foreshorten passing steps in the same proportion as the CPU
+    // advances the gait. Never scale the foot itself about the world origin.
+    if guard && m.tag >= 0xc0000000u {
+        p.position.z -= (p.position.z - rest.z) * (0.40 * m.brace * leg);
+    }
+    let outside = max(0.0, side * m.pivot);
+    p.position.y += 0.049 * outside * leg - m.sink * (1.0 - leg);
+    p.position.x += side * (0.024 * outside * leg);
+    let hip = vec3<f32>(0.0, 0.31, -0.015);
+    let turn = vec3<f32>(m.pitch, m.shoulder, 0.34 * m.shoulder);
+    p = pivot_pose(p, hip - vec3(0.0,m.sink,0.0), turn * upper);
+    // Follow the displaced collar. A rest-space test excludes the spear,
+    // bow and quiver even as they cross the face in a swing.
+    let gaze = smoothstep(0.637,0.718,rest.y) * (1.0 - smoothstep(0.090,0.139,radius));
+    if gaze > 0.0 && !hardware {
+        let neck = hip + vec3<f32>(0.,0.355 - m.sink,0.024) + cross(turn,vec3(0.,0.355,0.024));
+        let level = vec3(-0.73 * m.pitch, m.focus - m.shoulder, -0.22 * m.shoulder);
+        p = pivot_pose(p, neck, level * gaze);
+    }
+    p.position += vec3(m.offset.x, 0.0, m.offset.y);
+    return p;
+}
+
 fn animated_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
     if (tag >> 28u) != 11u {
         return blend_pose(vertex, tag, wall, rewind, 0.0);
@@ -562,6 +615,9 @@ fn animated_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
     var pose = blend_pose(vertex, motion.tag, wall - dt, 0.0, motion.brace);
     let fallen = action_of(motion.tag & 7u) == 9u;
     if vat.waist > 0.5 || fallen { return support(pose, motion.grade, fallen); }
+    if vat.gait >= vat.clip_count {
+        return support(carried_pose(pose, vertex.position, motion), motion.grade, false);
+    }
     let head = vertex.gait_mask.w == 255u;
     let arm = select((f32(vertex.gait_mask.w) - 127.0) / 127.0, 0.0, head);
     let upper = max(abs(arm), smoothstep(0.28, 0.51, vertex.position.y));
@@ -583,7 +639,7 @@ fn animated_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
         let twist = vec3<f32>(motion.pitch, motion.shoulder, motion.shoulder * 0.34);
         pose = pivot_pose(pose, hip, twist * upper);
         if head {
-            pose = pivot_pose(pose, hip + vec3<f32>(0.0, 0.26, 0.04), -1.52 * twist);
+            pose = pivot_pose(pose, hip + vec3<f32>(0.0, 0.26, 0.04), vec3(-0.83 * twist.x, motion.focus - twist.y, -twist.z));
         }
     }
     if vat.gait < vat.clip_count {

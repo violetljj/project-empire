@@ -6,8 +6,16 @@ use crate::vat::{
 };
 use bevy::prelude::*;
 
+mod transfer;
+
 #[derive(Default)]
 pub(in crate::actors) struct Momentum {
+    velocity: Vec3,
+    lag: Vec3,
+    catch: f32,
+    burden: f32,
+    trim: f32,
+    press: f32,
     rate: f32,
     pace: f32,
     cruise: f32,
@@ -46,6 +54,7 @@ impl Momentum {
 
     pub(super) fn active(&self) -> bool {
         self.output != Response::default() || self.rate != 0. || self.cruise != 0.
+            || self.coasting() || self.burden != 0.
     }
 
     pub(super) fn update(
@@ -76,8 +85,8 @@ impl Momentum {
         }
         // Exact critically damped yaw response to a fixed heading. In contrast
         // to a slerp it builds angular velocity before reaching full speed.
-        let weight = style.inertia * (1. - 0.12 * cadence);
-        let frequency = 24. / weight.sqrt();
+        let weight = style.inertia * (1. - 0.12 * cadence) * (1. + 0.44 * self.burden);
+        let frequency = (24. - 4.6 * (error.abs() / 2.6).min(1.)) / weight.sqrt();
         let decay = (-frequency * dt).exp();
         let impulse = (frequency * error - self.rate) * dt;
         let turn = error - (error + impulse) * decay;
@@ -91,8 +100,12 @@ impl Momentum {
 
         let old = self.output;
         let out = &mut self.output;
-        let steer = (turn / (dt * 19.)).clamp(-1., 1.);
-        out.shoulder = smooth(old.shoulder, -0.38 * steer, dt, 31. / weight);
+        let steer = (turn / (dt * 17.)).clamp(-1., 1.);
+        // The eyes lead the hips into a cut, the grip arrives last. Store
+        // relative neck rotation, not an angle in world coordinates.
+        let look = error.clamp(-1., 1.) * 0.52;
+        out.focus = smooth(old.focus, look, dt, 36. / weight);
+        out.shoulder = smooth(old.shoulder, -0.31 * steer, dt, 31. / weight);
         // Drive the load from the shoulder's midpoint over this frame, not
         // its endpoint. At 30 Hz the latter advances it by half a frame.
         let carrying = 0.5 * (old.shoulder + out.shoulder) * weight;
@@ -112,7 +125,7 @@ impl Momentum {
         self.recovery = smooth(self.recovery, stop, dt, 9. / weight);
         out.pitch = smooth(
             old.pitch,
-            0.33 * push + 0.30 * (stop - self.recovery) + 0.085 * corner,
+            0.29 * push + 0.28 * (stop - self.recovery) + 0.061 * corner,
             dt,
             27.,
         );
@@ -133,7 +146,7 @@ impl Momentum {
         } else {
             0.
         };
-        let brace = (corner * 1.4 + stop * 1.9 + push * 0.55).clamp(walk, 1.);
+        let brace = (corner * 1.35 + stop * 1.9 + push * 0.55 + 0.21 * self.burden).clamp(walk, 1.);
         out.brace = smooth(
             old.brace,
             brace,
@@ -145,13 +158,20 @@ impl Momentum {
         // outside foot can stay on the ground while the other comes through.
         let mut correction = old.offset * (-dt * 19.).exp();
         if let Some(feet) = feet {
-            let length = |brace| style.travel + (SHORT - style.travel) * brace;
+            let shortened = if style.direct { style.travel * 0.60 } else { SHORT };
+            let length = |brace| style.travel + (shortened - style.travel) * brace;
+            let stance = |phase: f32| if style.direct { (phase - 0.177).rem_euclid(1.) } else { phase };
             let stride = length(out.brace);
-            let (before, age) = support(feet.phase, length(old.brace));
+            let (before, age) = support(stance(feet.phase), length(old.brace));
             let forward = travel.dot((rotation * Vec3::Z).xz()).max(0.);
-            let distance = travel.length().lerp(forward, out.brace);
+            let mut distance = travel.length().lerp(forward, out.brace);
+            // During an about-face, let the outside boot come through even
+            // while the centre is braking. Never run the walk cycle backwards.
+            if style.direct {
+                distance = distance.max(turn.abs() * 0.082 * corner);
+            }
             feet.advance(distance, stride, dt);
-            let (after, next_age) = support(feet.phase, stride);
+            let (after, next_age) = support(stance(feet.phase), stride);
             if (corner > 0. || old.offset != Vec2::ZERO)
                 && age.max(next_age) < 0.14 + out.brace * 0.06
                 && before.x == after.x
@@ -163,6 +183,10 @@ impl Momentum {
                     .clamp_length_max(0.095);
             }
         }
+        // A short step around the supporting boot. Release when a normal
+        // stride takes over; no periodic fidget in the idle pose.
+        let swivel = steer * corner * (1. - 0.44 * self.pace.min(1.));
+        out.pivot = smooth(old.pivot, swivel, dt, 28.);
         out.offset = if correction.length_squared() < 0.00000025 {
             Vec2::ZERO
         } else {

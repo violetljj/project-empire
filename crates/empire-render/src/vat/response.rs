@@ -16,10 +16,12 @@ pub(crate) struct Response {
     pub brace: f32,
     pub offset: Vec2,
     pub grade: Vec4,
+    pub focus: f32,
+    pub pivot: f32,
 }
 
 impl Response {
-    fn row(self, tag: u32) -> [u32; 12] {
+    fn row(self, tag: u32) -> [u32; 16] {
         [
             tag,
             self.shoulder.to_bits(),
@@ -33,6 +35,9 @@ impl Response {
             self.grade.y.to_bits(),
             self.grade.z.to_bits(),
             self.grade.w.to_bits(),
+            self.focus.to_bits(),
+            self.pivot.to_bits(),
+            0, 0,
         ]
     }
 }
@@ -55,7 +60,7 @@ impl PoseClock {
         }
     }
 
-    fn publish(&mut self, rows: &mut Vec<[[u32; 12]; 2]>, paused: bool) -> u32 {
+    fn publish(&mut self, rows: &mut Vec<[[u32; 16]; 2]>, paused: bool) -> u32 {
         let tag = self.tag.value;
         let old = std::mem::replace(&mut self.previous_tag, tag);
         if self.response == Response::default() && self.previous == Response::default() {
@@ -76,13 +81,13 @@ impl PoseClock {
 
 pub(super) fn setup(mut buffers: ResMut<Assets<ShaderBuffer>>) {
     buffers
-        .insert(BUFFER.id(), ShaderBuffer::with_size(96 * 64, default()))
+        .insert(BUFFER.id(), ShaderBuffer::with_size(128 * 64, default()))
         .expect("a UUID asset has no stale generation");
 }
 
 pub(super) fn publish(
     mut parts: Query<(&mut PoseClock, &mut MeshTag)>,
-    mut rows: Local<Vec<[[u32; 12]; 2]>>,
+    mut rows: Local<Vec<[[u32; 16]; 2]>>,
     playback: Res<super::Playback>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {

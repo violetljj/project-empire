@@ -127,7 +127,7 @@ impl VatBake {
             // Never add breathing or wind to a death or stopped charge.
             let action = match name.as_str() {
                 "attack" if clip.w < 0.5 => self.strike,
-                "gather" => 2,
+                "gather" | "mine" | "forage" => 2,
                 "walk" => 3,
                 "charge" => 4,
                 "run" => 5,
@@ -143,7 +143,7 @@ impl VatBake {
                 // to the authored gait. One-shots always keep their real timing.
                 clip.w = 1.0 + match name.as_str() {
                     "idle" => 0.13,
-                    "gather" | "build" => 0.065,
+                    "gather" | "mine" | "forage" | "build" => 0.065,
                     "walk" | "run" => 0.025,
                     _ => 0.0,
                 };
@@ -170,7 +170,16 @@ impl VatBake {
         }
         if clip.w > 0.5 {
             let (offset, rate) = loop_clock(tag.value, clip.w - 1.0);
-            (elapsed * rate / duration + offset).rem_euclid(1.0)
+            // A working loop begins in recovery, never mid impact. Keep
+            // the wrist, tool and freight socket on the same clock.
+            let action = (self.params.actions >> (4 * (tag.value & 7))) & 15;
+            let entering = (tag.value >> 6) & 7 != tag.value & 7;
+            let start = if entering && matches!(action, 2 | 6) {
+                0.045 * offset
+            } else {
+                offset
+            };
+            (elapsed * rate / duration + start).rem_euclid(1.0)
         } else {
             (elapsed / duration).clamp(0.0, 1.0)
         }
@@ -197,6 +206,15 @@ mod tests {
         };
         bake.configure_motion(0.34);
         bake
+    }
+
+    #[test]
+    fn direct_work_starts_in_recovery_not_mid_strike() {
+        let mut bake = figure();
+        bake.clip_names[1] = "mine".into();
+        bake.configure_motion(0.);
+        let tag = retag(&vat_tag(0, 0, 0.), &bake, 1, 2., 2., 3600.);
+        assert!(bake.phase(&tag, 2., 3600.) < 0.05);
     }
 
     #[test]

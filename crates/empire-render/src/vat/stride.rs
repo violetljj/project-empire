@@ -15,6 +15,7 @@ use bevy::{
 pub(crate) struct Style {
     pub travel: f32,
     pub inertia: f32,
+    pub direct: bool,
     // Forward tilt, counter-rotation, left and right arm excursions.
     carry: Vec4,
     // Zero for an unencumbered forearm. A shield lifts from the upright guard.
@@ -26,6 +27,7 @@ pub(crate) struct Style {
 impl Style {
     const LIGHT: Self = Self {
         travel: 0.84,
+        direct: false,
         inertia: 0.85,
         carry: Vec4::new(0.17, 0.21, 0.36, 0.34),
         guard: 0.,
@@ -34,6 +36,7 @@ impl Style {
     };
     const SHIELD: Self = Self {
         travel: 0.83,
+        direct: false,
         inertia: 1.,
         carry: Vec4::new(0.24, 0.24, 0.12, 0.38),
         guard: 0.56,
@@ -42,6 +45,7 @@ impl Style {
     };
     const PIKE: Self = Self {
         travel: 0.88,
+        direct: false,
         inertia: 0.94,
         carry: Vec4::new(0.115, 0.12, 0.41, 0.075),
         guard: 0.,
@@ -50,6 +54,7 @@ impl Style {
     };
     const BOW: Self = Self {
         travel: 0.80,
+        direct: false,
         inertia: 0.78,
         carry: Vec4::new(0.155, 0.16, 0.15, 0.34),
         guard: 0.,
@@ -58,12 +63,28 @@ impl Style {
     };
     const WORK: Self = Self {
         travel: 0.73,
+        direct: false,
         inertia: 0.74,
         carry: Vec4::new(0.12, 0.195, 0.46, 0.25),
         guard: 0.,
         lift: 0.046,
         contact: 0.185,
     };
+
+    // form-guard/motion.py: a full cycle is 16 keys at 30 Hz.
+    pub(super) fn guard(pike: bool, duration: f32) -> Self {
+        Self {
+            direct: true,
+            travel: duration * if pike { 2.0 } else { 1.92 },
+            inertia: if pike { 1.13 } else { 0.91 },
+            ..if pike { Self::PIKE } else { Self::BOW }
+        }
+    }
+
+    pub(crate) fn launch(self, phase: f32) -> f32 {
+        let side = (phase * 2.).floor();
+        side * 0.5 + 0.148 + 0.060 * (phase * 2.).fract()
+    }
 
     pub(super) fn for_action(mut self, action: u32) -> Self {
         if matches!(action, 11 | 12) {
