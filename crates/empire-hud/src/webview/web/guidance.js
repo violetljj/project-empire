@@ -7,6 +7,7 @@ import { marchTracker, openingPlan, placementPlan } from './lesson-plan.js';
 import { createExpedition } from './lesson-road.js';
 import { household, postFor, postStatus, selectedRoute } from './city-facts.js';
 import { marketPlan, siteImpact } from './city-streets.js';
+import { firstReturnTracker, hunterRecruitment } from './realm-start.js';
 
 // Resolve each signpost against the actual command desk. The player may
 // change tabs, select a building, or use a shortcut while the clock is paused.
@@ -74,7 +75,7 @@ export function fieldPlan(state, advice, cartStay = 0, homeKey = 'H') {
   const race = hegemonyClocks(state).find(c => c.relation === 'enemy');
   if (race) return { title: race.route === 'economy' ? '打断敌方商路' : '争回控制区',
     text: race.route === 'economy' ? '敌方经济称霸已开始计时。截击商车，或压低对方库存。'
-      : '对方正在争取外交胜利。派部队驻守争夺中的地区，赶走守军。',
+      : '对手正累计控地时间。收复失地或夺旗，留下守军保住旗权。追平可让对手进度回退。',
     target: 'hegemony-chip', open: 'victory', label: '查看倒计时' };
   const retreat = retreatPlan(state);
   if (retreat) return retreat;
@@ -116,10 +117,13 @@ export function fieldPlan(state, advice, cartStay = 0, homeKey = 'H') {
     title: '新兵训练中', text: '查看左下方队列。等新兵出营后，拖框选中他们，右键点空地出发。',
     building: item.defId, note: '不必重复下令，切换选择不影响训练。',
   };
-  if (ours && item.kind === 'building' && state.actions.some(a => a.kind === 'train')) return {
-    title: '从这里征募', text: '悬停查看费用，再点击兵种加入队列。选中部队后，用右键下令。',
-    note: '训练进度显示在左下角。', building: item.defId,
-  };
+  if (ours && item.kind === 'building' && state.actions.some(a => a.kind === 'train')) {
+    const hunt = hunterRecruitment(state);
+    return hunt ? { ...hunt, building: item.defId } : {
+      title: '从这里征募', text: '悬停查看费用，再点击兵种加入队列。选中部队后，用右键下令。',
+      note: '训练进度显示在左下角。', building: item.defId,
+    };
+  }
   const action = advice.site ? state.actions.find(a => a.enabled && a.id === 'build/' + advice.site) : advice.action;
   return { ...advice, action, note: advice.short ?? advice.note,
     building: action?.kind === 'build' ? action.id.slice(6) : null };
@@ -140,6 +144,7 @@ export function createGuidance({ $, put, putHtml, send, session, city, hudIcon, 
   progress.className = 'guide-progress';
   $('guide-title').after(progress);
   const march = marchTracker(), expedition = createExpedition();
+  const firstReturn = firstReturnTracker();
   let state, pending, lesson, tool, current, lit, marched, finished;
   const preference = 'empire.fieldGuide.enabled';
   let enabled = false, practiceGame = false;
@@ -334,6 +339,8 @@ export function createGuidance({ $, put, putHtml, send, session, city, hudIcon, 
         if (state) tool = null;
       }
       state = next;
+      const message = firstReturn(state, reset);
+      if (message && !guide.hidden && !state.trial) session.toast(message);
       lesson = pending?.tick === state.tick && pending.playerId === state.playerId ? pending : null;
       pending = null;
       if (!practiceGame && lesson) { practiceGame = true; enabled = true; }

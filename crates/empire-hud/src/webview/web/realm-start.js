@@ -63,6 +63,49 @@ export function redemptionTip(state, id) {
   if (id.endsWith('/labor')) return '需人口名额和出殿空地。劳役采石，运回才入库。' + choice;
 }
 
+// The command card, rather than the full roster, tells us which hunters
+// the selected building can actually field at the current age.
+export function hunterRecruitment(state) {
+  const capture = state.civMechanics?.capture;
+  if (!capture || state.age !== 'dark' || state.mechanics?.captives?.length
+    || state.mechanics?.temples?.some(t => t.targetAge)) return;
+  const options = state.actions.filter(a => a.kind === 'train'
+    && capture.captorDefIds?.includes(a.id.split('/').at(-1)));
+  const train = options.find(a => a.enabled) ?? options[0];
+  if (!train) return;
+  const name = state.names?.[train.id.split('/').at(-1)] ?? train.label;
+  const health = Math.round(capture.hpThresholdBps / 100);
+  return { title: '先用' + name + '俘敌', firstGain: true, highlight: train,
+    text: '让' + name + '把敌步兵打到生命不足 ' + health + '%。押回金字塔后，选神殿「献贡加层」升代。',
+    note: train.enabled ? '民兵能掩护，不能代替猎手俘敌。' : '悬停查看征募条件。' };
+}
+
+// Announce the first escort and first return once. A save may open with
+// prisoners already in transit or in a temple; that isn't a new success.
+export function firstReturnTracker() {
+  let ready = false, captured = false, delivered = false;
+  return (state, reset) => {
+    const active = state.civMechanics?.capture && state.mechanics && state.age === 'dark' && !state.observing && !state.matchEnded;
+    if (reset || !active) ready = captured = delivered = false;
+    if (!active || delivered) return;
+    const group = state.mechanics?.captives ?? [];
+    const held = group.some(c => c.status === 'held');
+    const moving = group.some(c => c.status === 'escorting');
+    const message = held ? '俘虏已押回 · 选中神殿查看「献贡加层」'
+      : moving && !captured ? '猎手已俘敌 · 护住归路' : undefined;
+    captured ||= moving;
+    delivered = held;
+    if (ready) return message;
+    ready = true;
+  };
+}
+
+export function altarQueue(state, id = state.selection?.[0]?.entityId) {
+  if (id == null) return '';
+  const waiting = state.productionQueue?.filter(q => q.buildingId === id).length;
+  return waiting ? `神殿生产中 · 等队列清空后献贡（剩 ${waiting} 项）` : '';
+}
+
 function firstCaptive(state, m, rule) {
   const board = state.settlement;
   const stages = rule.stagedBuilding?.stages ?? [];
@@ -87,22 +130,24 @@ function firstCaptive(state, m, rule) {
   if (held && when && held >= when.captives) {
     const price = [when.captives + ' 名俘虏', bill(when.resources)].filter(Boolean).join('、');
     const choice = held === when.captives ? '本殿正好 ' + held + ' 人，换物资就不够了。' : '本殿已押回 ' + held + ' 人。';
-    return { templeId: temple.entityId, tribute: true, title: '献贡加层',
-      text: '加层消耗 ' + price + '。\n' + choice,
+    const waiting = altarQueue(state, temple.entityId);
+    return { templeId: temple.entityId, tribute: true, title: waiting || '已押回 · 献贡加层',
+      text: '选中神殿，点「献贡加层」。需 ' + price + '。\n' + choice,
       point: site, label: '定位神殿' };
   }
   if (moving) return {
-    title: '护送俘虏', point: place, label: '定位押送队',
+    escort: true, title: temple ? '已俘敌 · 护住归路' : '已俘敌 · 先建神殿', point: place, label: '定位押送队',
     text: temple ? '猎手正押俘回殿。派人护住归路，别让敌方增援围住押送者。'
       : '已有俘虏在途。先建太阳神金字塔，猎手才能把俘虏交回来。',
   };
   if (!board?.hunter) return {
-    title: '先备猎手', text: '用' + hunter + '击伤敌步兵，俘获后押回金字塔。骑兵、器械和商车不算。',
+    title: '升代先征募猎手', text: '用' + hunter + '击伤敌步兵，俘获后押回金字塔。骑兵、器械和商车不算。',
   };
   const health = Math.round(rule.capture.hpThresholdBps / 100);
   const text = '用' + hunter + '把敌步兵打到生命不足 ' + health + '%，押回金字塔再献贡。';
   if (!board.quarry) return {
-    title: '探路找敌步兵', text: text + '先侦察，骑兵和商车抓不了。',
+    title: '升代靠' + (state.names?.[rule.capture.captorDefIds?.[0]] ?? '猎手') + '俘敌步兵',
+    text: text + '先侦察，骑兵和商车抓不了。',
     ...at(board.hunter, '定位猎手'),
   };
   return {

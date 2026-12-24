@@ -3,6 +3,18 @@ import { engraving } from './engraving.js';
 import { ticksPerSecond } from './race-reading.js';
 import { firstGain, encounterHint } from './realm-start.js';
 
+// The first tribute can be many minutes after the first scouting order.
+// Keep its route on the margin; after the first age only show live escorts
+// and deliveries. No old victim or escort location survives a state update.
+export function openingBrief(state) {
+  if (state.age === 'imperial') return;
+  const capture = state.civMechanics?.capture;
+  if (state.tick > 90 * ticksPerSecond(state)
+    && !(capture && (state.age === 'dark' || state.mechanics?.captives?.length))) return;
+  const hint = firstGain(state);
+  if (!capture || state.age === 'dark' || hint?.escort || hint?.tribute) return hint;
+}
+
 // This is a glance, not an overlay that opens a ledger or a camera by itself.
 // A counter disappears the moment that enemy type leaves this seat's sight.
 export function createBrief(guide, { send, put }) {
@@ -69,7 +81,7 @@ export function createBrief(guide, { send, put }) {
       if (enemy) { seen.add(enemy); since = state.tick; }
     }
     const encounter = visible[enemy];
-    const opening = !closed && state.tick <= 90 * tps && state.age !== 'imperial' && firstGain(state);
+    const opening = !closed && !encounter && openingBrief(state);
     if (!encounter && !opening) { note.hidden = true; preview = false; return; }
     if (encounter) {
       preview = false;
@@ -83,6 +95,7 @@ export function createBrief(guide, { send, put }) {
       tip = { ...opening, open, label };
     }
     note.toggleAttribute('data-encounter', !!encounter);
+    note.toggleAttribute('data-captive', !!(tip.escort || tip.tribute));
     // Hide only a repeated quote. The first-raid hint adds advice about
     // home defence, and an encounter must still be able to take its place.
     note.toggleAttribute('data-ledger', !!tip.ledger);

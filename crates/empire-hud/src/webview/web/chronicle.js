@@ -1,5 +1,6 @@
 // The last page of a campaign. The host owns the result and the totals; there
 // is no invented score, rank, comparison to hidden opponents or animated counter.
+import { flagRecap } from './flag-recap.js';
 import { civName } from './court.js';
 import { engraving } from './engraving.js';
 import { seal } from './heraldry.js';
@@ -60,10 +61,18 @@ export function outcomeText(state) {
       c.playerId === state.playerId && c.diplomacy === 0)) {
     return `领土称霸 · 控地进度达标，藩属贡献了 ${raceReading.vassalMilli / 1000} 区旗权。`;
   }
-  return REASON[outcome.result]?.[outcome.reason] ?? '本局已结束。';
+  const summary = REASON[outcome.result]?.[outcome.reason] ?? '本局已结束。';
+  const control = state.hegemonyProgress?.diplomacy;
+  if (outcome.reason === 'diplomatic_hegemony' && outcome.result === 'defeat'
+    && control?.controlledRegionMilli != null && state.regions && !state.observing) {
+    const unknown = Math.max(0, control.totalRegions - state.regions.length);
+    return summary + `我方终局旗权 ${control.controlledRegionMilli / 1000} 区`
+      + (unknown ? `，还有 ${unknown} 处旗位未探明。` : '。');
+  }
+  return summary;
 }
 
-export function createChronicle({ put, putHtml, onOrder, send, onLayout, review }) {
+export function createChronicle({ survey, put, putHtml, onOrder, send, onLayout, review }) {
   const $ = id => document.getElementById(id);
   const panel = $('match-end'), chip = $('match-end-chip');
   const title = $('match-end-title'), reason = $('match-end-reason'), ledger = $('match-end-ledger');
@@ -107,7 +116,9 @@ export function createChronicle({ put, putHtml, onOrder, send, onLayout, review 
   headline.className = 'chronicle-headline';
   headline.append(title);
   headline.insertAdjacentHTML('beforeend', sprig);
-  front.append(headline, reason);
+  const flags = document.createElement('div');
+  flags.className = 'flag-recap';
+  front.append(headline, reason, flags);
   const stats = document.createElement('div');
   stats.className = 'chronicle-stats';
   ledger.before(stats);
@@ -184,6 +195,7 @@ export function createChronicle({ put, putHtml, onOrder, send, onLayout, review 
       const credit = Math.floor(trial.held / tps), target = Math.ceil(trial.target / tps);
       put(reason, (won ? trial.title : '时间已到') + '　' + label + ' ' + credit + ' / ' + target + ' 秒');
     } else put(reason, outcomeText(state));
+    putHtml(flags, flagRecap(state, survey?.()));
     stats.hidden = emptyResignation(state);
     if (!stats.hidden) totals(state);
     if (opening) {

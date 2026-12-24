@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { firstGain, branchCost, encounterHint, raidAdvice, redemptionTip } from '../../crates/empire-hud/src/webview/web/realm-start.js';
+import { firstGain, branchCost, encounterHint, raidAdvice, redemptionTip, firstReturnTracker } from '../../crates/empire-hud/src/webview/web/realm-start.js';
+import { openingBrief } from '../../crates/empire-hud/src/webview/web/realm-note.js';
 import { nextResearch } from '../../crates/empire-hud/src/webview/web/city-tech.js';
 import { cityAdvice } from '../../crates/empire-hud/src/webview/web/city-advice.js';
 import { fieldPlan } from '../../crates/empire-hud/src/webview/web/guidance.js';
@@ -11,6 +12,37 @@ const initial = {
   selection: [], actions: [], needGaps: [], residentCounts: {}, population: 7, populationCap: 12,
   settlement: board,
 };
+
+test('first hunt survives the 90s briefing, highlights a legal hunter and reports the actual return once', () => {
+  const state = { ...initial, tick: 7200, age: 'dark', names: { scout: '猎鹰' },
+    civMechanics: { capture: { captorDefIds: ['scout'], hpThresholdBps: 1800 },
+      stagedBuilding: { stages: [{ captives: 1 }] } },
+    mechanics: { temples: [{ entityId: 50, level: 0 }] },
+    selection: [{ kind: 'building', ownerId: 0, entityId: 25 }],
+    actions: [{ kind: 'train', id: 'train/25/militia' }, { kind: 'train', id: 'train/25/scout', enabled: true }],
+    settlement: { hunter: [71, 5000, 8000] } };
+  assert.match(openingBrief(state).title, /猎鹰.*俘敌/);
+  const plan = fieldPlan(state, cityAdvice(state)[0]);
+  assert.match(plan.text, /猎鹰.*18%.*献贡/);
+  assert.equal(plan.highlight, state.actions[1]);
+  assert.equal(plan.action, undefined, 'no auto-purchase');
+  state.actions.pop();
+  assert.equal(fieldPlan(state, cityAdvice(state)[0]).title, '从这里征募');
+  const update = firstReturnTracker();
+  assert.equal(update(state, true), undefined);
+  state.mechanics.captives = [{ status: 'escorting', targetEntityId: 71 }];
+  assert.match(update(state), /护住归路/);
+  assert.equal(update(state), undefined);
+  assert.equal(openingBrief(state).escort, true);
+  state.mechanics.captives = [{ status: 'held', buildingId: 50 }];
+  assert.equal(openingBrief(state).tribute, true);
+  assert.match(update(state), /已押回/);
+  assert.equal(update(state), undefined);
+  assert.equal(update(state, true), undefined, 'loading an existing prisoner is not a delivery');
+  state.mechanics.captives = [];
+  state.age = 'feudal';
+  assert.equal(openingBrief(state), undefined);
+});
 
 test('capture instruction follows the visible victim, the escort and the correct temple layer', () => {
   const rule = { capture: { captorDefIds: ['hunter'], hpThresholdBps: 2000 }, stagedBuilding: {

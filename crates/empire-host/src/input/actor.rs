@@ -53,7 +53,10 @@ impl Actor<'_> {
     }
 
     pub fn live(self) -> bool {
+        // The host poses prisoners with their captor's colour. They have
+        // no live seat record and must not fall through to the demo default.
         self.view.death_tick.is_none()
+            && !matches!(self.view.look, ActorLook::Captive { .. })
             && self
                 .value(
                     |entity| entity.hp > 0 && entity.action != EntityActionState::Dead,

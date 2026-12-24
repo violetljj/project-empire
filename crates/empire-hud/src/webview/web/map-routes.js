@@ -257,11 +257,14 @@ export function createRoutes(canvas, send, onLayout, ink, repaint) {
     const route = reading.field.march;
     if (!route?.length || route.length < 2) return;
     ctx.save();
-    ctx.setLineDash([3,3]);
-    ctx.strokeStyle=ink('ink',.9);
-    ctx.lineWidth=1.4;
+    ctx.strokeStyle=ink('night',.86);
+    ctx.lineWidth=3.8;
     ctx.beginPath();
     route.forEach(([x,y],i) => i ? ctx.lineTo(x*scale, y*scale) : ctx.moveTo(x*scale,y*scale));
+    ctx.stroke();
+    ctx.setLineDash([4,2.5]);
+    ctx.strokeStyle=ink('ink');
+    ctx.lineWidth=1.9;
     ctx.stroke();
     ctx.restore();
     const [x,y]=route.at(-1), [prevX,prevY]=route.at(-2);

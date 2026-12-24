@@ -140,5 +140,5 @@ test('ordinary military hints yield to an unfavorable engagement and enemy victo
   assert.match(fieldPlan(state, {}).text, /撤回/);
   state.hegemony = { clocks: [{ relation: 'own', economy: 10 }, { relation: 'enemy', diplomacy: 20 }] };
   assert.equal(fieldPlan(state, {}).target, 'hegemony-chip');
-  assert.match(fieldPlan(state, {}).text, /外交/);
+  assert.match(fieldPlan(state, {}).text, /控地.*夺旗.*回退/);
 });

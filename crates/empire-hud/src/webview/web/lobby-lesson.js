@@ -4,7 +4,7 @@ import { facade } from './facades.js';
 import { engraving } from './engraving.js';
 
 export const mapOpenings = {
-  blackwood_pass: '先探林间岔口，守住一路；小心敌军绕林袭城。',
+  blackwood_pass: '隘口之外，两翼牧场也能夺旗。小地图问号标出搜索方向。',
   twin_river_crossings: '分兵看住渡口；只守一座桥，侧翼可能被切断。',
   golden_basin_highlands: '先占坡口再下盆地采金；撤路比金矿更要紧。',
   grass_sea: '伐木场靠城便于送木；草原开阔，留心敌骑绕后。',

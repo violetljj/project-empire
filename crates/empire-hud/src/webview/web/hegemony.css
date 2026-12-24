@@ -31,16 +31,16 @@
 .heg-cells em { position: absolute; width: 2px; top: -3px; bottom: -3px; background: var(--ink); }
 #hegemony-ledger .heg-guide { text-wrap: balance; margin-top: 5px; line-height: 1.45; }
 .heg-warning { color: var(--alert); margin-block: 5px; }
-#hegemony-ledger button:is([data-region],[data-cart]) {
+#hegemony-ledger button:is([data-region],[data-cart],[data-scout]) {
   width: 100%; min-height: 32px; justify-content: space-between; gap: 12px; color: var(--ink);
 }
-#hegemony-ledger button:is([data-region],[data-cart]) span { color: var(--muted); }
-#hegemony-ledger button:is([data-region],[data-cart]):is(:hover,:focus-visible) {
+#hegemony-ledger button:is([data-region],[data-cart],[data-scout]) span { color: var(--muted); }
+#hegemony-ledger button:is([data-region],[data-cart],[data-scout]):is(:hover,:focus-visible) {
   color: var(--gold); background: linear-gradient(90deg, transparent, rgb(var(--line-rgb) / .10), transparent);
 }
-#hegemony-ledger button:is([data-region],[data-cart]):is(:hover,:focus-visible) span { color: inherit; }
+#hegemony-ledger button:is([data-region],[data-cart],[data-scout]):is(:hover,:focus-visible) span { color: inherit; }
 .heg-frontier { display: flex; gap: 26px; margin-top: 4px; }
-#hegemony-ledger .heg-frontier button[data-region] { flex: 1; flex-wrap: wrap; gap: 0 6px; }
+#hegemony-ledger .heg-frontier button:is([data-region],[data-scout]) { flex: 1; flex-wrap: wrap; gap: 0 6px; }
 .heg-frontier button span { white-space: nowrap; }
 .heg-runner {
   display: grid; grid-template-columns: 34px minmax(0, 1fr) auto auto; align-items: center;

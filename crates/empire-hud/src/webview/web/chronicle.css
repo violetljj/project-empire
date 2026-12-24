@@ -44,6 +44,16 @@
   font-size: var(--fs-lg); line-height: 1.7;
 }
 
+.flag-recap { display: flex; align-items: center; gap: 16px; margin-top: 10px; color: var(--muted); line-height: 1.9; }
+.flag-recap:empty { display: none; }
+.flag-recap svg { width: 156px; flex: 0 0 auto; color: var(--gold); font: bold 16px Georgia; }
+.flag-recap b { color: var(--ink); }
+.flag-recap span { margin-right: 14px; white-space: nowrap; }
+.flag-recap .own { color: var(--cool); }
+.flag-recap .other { color: var(--gold); }
+.flag-recap .open { color: var(--ink); }
+@container recap (height < 610px) or (width < 950px) { .flag-recap { display: none; } }
+
 /* All figures belong to the same instant. No hidden resource breakdown or
    invented zeroes for observers; keep comparative quantities on one row. */
 .chronicle-stats {

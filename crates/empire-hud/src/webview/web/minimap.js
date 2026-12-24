@@ -6,6 +6,7 @@
 // marks, view, fog?, neutral?, memory?}; setRegions(state.regions) with owners and capture progress. Out: {type:'jump', x, y} in tiles; a right click sends {type:'order', x, y, queue}
 // (queue with Shift) to move the selection there, and rings the spot.
 
+import { createCompass } from './field-compass.js';
 import { createSurvey, surveyInk } from './survey.js';
 import { createSiteGuide } from './map-sites.js';
 import { createRoutes, ownerShape } from './map-routes.js';
@@ -50,6 +51,7 @@ export function createMinimap(canvas, send, onLayout = () => {}) {
   };
   const neutralMark = [paint('neutral'), 1.25];
   const outline = ink('map-umber', .94);
+  const compass = createCompass(canvas, draw, ink);
   const sites = createSiteGuide(canvas, ink);
   const routes = createRoutes(canvas, send, onLayout, ink, draw);
   let contrast = false, routeKey = '', active = true;
@@ -134,6 +136,7 @@ export function createMinimap(canvas, send, onLayout = () => {}) {
     drawCaptures();
     routes.sync(map, fog, regions, playerId, home());
     routes.plot(ctx, scale);
+    compass.plot(ctx, scale);
     ctx.restore();
     if (view) drawView();
     if (pings.length) drawPings();
@@ -467,6 +470,7 @@ export function createMinimap(canvas, send, onLayout = () => {}) {
     neutral = []; marks = []; memory = []; regions = [];
     pings.length = 0;
     release();
+    compass.reset();
     routes.reset();
     dirty = true;
     draw();
@@ -528,7 +532,7 @@ export function createMinimap(canvas, send, onLayout = () => {}) {
       const footprint = message.view ?? null;
       const moved = footprint == null ? view != null : footprint.some((v, i) => v !== view?.[i]);
       const next = layer(message, 'marks', marks);
-      const changed = next !== marks || moved || overlayDirty || focus || pings.length;
+      const changed = compass.casualties(message.fallen, playerId) || next !== marks || moved || overlayDirty || focus || pings.length;
       marks = next;
       view = footprint;
       if (message.neutral || message.memory || message.splice?.neutral || message.splice?.memory) dirty = true;
@@ -542,10 +546,12 @@ export function createMinimap(canvas, send, onLayout = () => {}) {
       if (dirty || changed) draw();
     },
     setPlayer(id) {
-      if (playerId !== id) overlayDirty = true;
+      if (playerId !== id) { compass.reset(); overlayDirty = true; }
       playerId = id;
     },
-    setRegions(next) {
+    sectors: compass.sectors,
+    survey: () => map && ({ w: map.w, h: map.h, regionIds: map.regionIds }),
+    setRegions(next, state) {
       // Compare only inputs read by drawCaptures. The site lens receives
       // the complete current rows regardless of changes in this key.
       const pins = (next ?? []).filter(g => g.captureTile);
@@ -557,6 +563,7 @@ export function createMinimap(canvas, send, onLayout = () => {}) {
           || p.capture?.contested !== old.capture?.contested || p.capture?.playerId !== old.capture?.playerId
           || p.capture?.tradeGuarded !== old.capture?.tradeGuarded;
       })) overlayDirty = true;
+      if (compass.sync(map, regions, pins, state)) overlayDirty = true;
       regions = pins;
       if (survey?.setRegions(regions)) dirty = true;
       if (map && (dirty || overlayDirty)) draw();

@@ -17,7 +17,7 @@ import { createIndex } from './index-book.js';
 import { createMinimap } from './minimap.js';
 import { coverRestore, restoreMap, uncover } from './archive-curtain.js';
 import { createCity } from './city.js';
-import { branchCost, redemptionTip } from './realm-start.js';
+import { altarQueue, branchCost, redemptionTip } from './realm-start.js';
 import { createGuidance } from './guidance.js';
 import { createSortie } from './sortie.js';
 import { createRoster } from './roster.js';
@@ -462,7 +462,7 @@ function renderAgeChooser() {
     const branch = commandSubject(a).branch;
     const name = branch ? oathName(state, branch, a.label.split('・')[1] ?? a.label) : ageName(state, target);
     const rewards = unlockNames(state, target, branch);
-    const alternative = branchCost(state, target, branch, landmark);
+    const alternative = temple && !a.enabled ? altarQueue(state) : branchCost(state, target, branch, landmark);
     return `<section class="age-branch"><strong class="age-branch-name">${esc(name)}</strong>
       ${rewards.length ? `<small class="age-unlocks">解锁　${esc(rewards.join('、'))}</small>` : ''}
       ${alternative ? `<small class="age-cost-line">${esc(alternative)}</small>` : ''}
@@ -528,7 +528,7 @@ function showTip(button) {
 function blockedOrder(action) {
   if (state.observing) return '观战中，不能下令';
   if (action.id === 'order/stop') return '暂无可停止的行动';
-  const note = state.orderNotes?.[action.id];
+  const note = (action.tribute && altarQueue(state)) || state.orderNotes?.[action.id];
   const progress = action.id === 'age' && state.mechanics?.ageProgress;
   const reason = progress && progress.current < progress.threshold
     ? `晋升进度 ${progress.current}/${progress.threshold}` : note;
@@ -658,7 +658,7 @@ function renderIdle() {
 
 
 const { scheduleRegions, refreshRegions } = observeHitRegions(send, host);
-const chronicle = createChronicle({ put, putHtml, send, onOrder, onLayout: scheduleRegions,
+const chronicle = createChronicle({ survey: () => minimap.survey?.(), put, putHtml, send, onOrder, onLayout: scheduleRegions,
   review: () => session.open.archive('review') });
 const court = createCourt({ ages: AGE_ORDER });
 const book = createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages: AGE_ORDER,
@@ -707,6 +707,7 @@ function render(next) {
   session.render(state);
   forecast.render(state);
   fieldInput.render(state);
+  minimap.setRegions(state.regions, state);
   hegemony.render(state);
   diplomacy.render(state, reset && !state.matchEnded);
   mechanics.render(state);
@@ -714,7 +715,6 @@ function render(next) {
   realm.render(state);
   guidance.render(state, reset);
   sortie(state, reset);
-  minimap.setRegions(state.regions);
   if (reset) refreshRegions();
   if (!previous) {
     $('viewport-root').style.removeProperty('opacity');
@@ -726,7 +726,7 @@ for (const k of ['food', 'wood', 'gold', 'stone', 'pop']) $(`ico-${k}`).innerHTM
 const city = createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement });
 const roster = createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, send, resources: RESOURCE_ZH });
 const forecast = createForecast({ esc, putHtml });
-const hegemony = createHegemony({ esc, send, onLayout: scheduleRegions });
+const hegemony = createHegemony({ esc, send, onLayout: scheduleRegions, sectors: () => minimap.sectors?.() ?? [] });
 const mechanics = createMechanics({ esc, send, onLayout: scheduleRegions, icon: glyph, toast: (...args) => session.toast(...args) });
 const network = createNetworkStatus({ esc, send, onLayout: scheduleRegions });
 const diplomacy = createDiplomacy({ esc, send, onLayout: scheduleRegions, report: item => session.report(item),

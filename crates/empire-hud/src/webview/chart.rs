@@ -15,7 +15,7 @@ use bevy::prelude::*;
 use empire_contracts::generated::MapDocument;
 use serde_json::{Value, json};
 
-use empire_host::runner::{RememberedView, WorldView};
+use empire_host::runner::{ActorLook, RememberedView, WorldView};
 
 /// Seat-owned marks move; they refresh five times a second.
 const MARKS_INTERVAL: Duration = Duration::from_millis(200);
@@ -44,6 +44,7 @@ pub(super) struct Chart {
     neutral: delta::Layer,
     memory: delta::Layer,
     scratch: Vec<i32>,
+    loss_cursor: Option<(i32, u32)>,
     marks_at: Option<Instant>,
     marks_frame: Weak<WorldView>,
     neutral_at: Option<Instant>,
@@ -107,6 +108,22 @@ impl Chart {
         let mut new_fog = None;
         if self.marks_frame.as_ptr() != Arc::as_ptr(frame) {
             self.marks_frame = Arc::downgrade(frame);
+            // Corpses persist for several snapshots. Never interpret deselection,
+            // a fog transition or a retreat into shelter as a death.
+            if let Some(player) = frame.player_view.as_deref() {
+                let seat = player.player_id;
+                if let Some((previous, tick)) = self.loss_cursor
+                    && previous == seat && tick < frame.tick && !frame.observing
+                {
+                    let losses = recent_losses(frame, seat, tick);
+                    if !losses.is_empty() {
+                        chart["fallen"] = json!({ "seat": seat, "at": losses });
+                    }
+                }
+                self.loss_cursor = Some((seat, frame.tick));
+            } else {
+                self.loss_cursor = None;
+            }
             self.marks
                 .refresh(&mut self.scratch, marks(frame, false), &mut chart, "marks");
             if let Some(player) = frame.player_view.as_deref()
@@ -211,7 +228,11 @@ fn marks(frame: &WorldView, neutral: bool) -> impl Iterator<Item = i32> {
     frame
         .entities
         .iter()
-        .filter(move |e| (e.owner_id == GAIA) == neutral && e.hp_permille > 0)
+        .filter(move |e| {
+            (e.owner_id == GAIA) == neutral
+                && e.hp_permille > 0
+                && !matches!(e.look, ActorLook::Captive { .. })
+        })
         .flat_map(|e| {
             [
                 e.x / 100,
@@ -221,6 +242,13 @@ fn marks(frame: &WorldView, neutral: bool) -> impl Iterator<Item = i32> {
                 e.model_index as i32,
             ]
         })
+}
+
+fn recent_losses(frame: &WorldView, seat: i32, after: u32) -> Vec<[i32; 2]> {
+    frame.entities.iter()
+        .filter(|e| e.owner_id == seat && e.death_tick.is_some_and(|t| t > after && t <= frame.tick))
+        .map(|e| [e.x / 100, e.y / 100])
+        .collect()
 }
 
 fn tenth(value: f32) -> i32 {

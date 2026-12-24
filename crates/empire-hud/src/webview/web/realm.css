@@ -30,14 +30,16 @@
 .realm-brief button:is(:hover,:focus-visible) { color: var(--bright); }
 .realm-brief p { margin-top: 4px; text-wrap: pretty; white-space: pre-line; }
 .realm-brief[data-encounter] [aria-expanded] { color: var(--alert); }
+.realm-brief[data-captive] [aria-expanded] { color: var(--gold); font-weight: 600; }
+#advisor-guide[data-gain-advice]:not(.coaching) .realm-brief:not([data-encounter]),
 #terms-card:has(details[open]):not([hidden]) ~ #advisor-guide .realm-brief:not([data-encounter]),
 #age-ledger:not([hidden]) ~ #advisor-guide .realm-brief[data-ledger],
 #realm-sheet:not([hidden]):has([data-disclose][aria-expanded=true]) ~ #advisor-guide .realm-brief:not([data-encounter]),
 #advisor-guide.coaching:has(#guide-body[data-advance]:not([hidden])) .realm-brief[data-quote],
 #advisor-guide.coaching:has(#guide-body[data-first-gain]:not([hidden])) .realm-brief:not([data-encounter]),
 #advisor-guide.coaching.practice .realm-brief:not([data-encounter]),
-#advisor-guide.coaching:has(.city-register:not([hidden])) .realm-brief:not([data-encounter]),
-#advisor-guide[data-tone=alarm]:not(.coaching) .realm-brief:not([data-encounter],:focus-within),
+#advisor-guide.coaching:has(.city-register:not([hidden])) .realm-brief:not([data-encounter],[data-captive]),
+#advisor-guide[data-tone=alarm]:not(.coaching) .realm-brief:not([data-encounter],[data-captive],:focus-within),
 #advisor-guide:has(.city-register[open]) .realm-brief,
 #advisor-guide:has(.site-impact:not([hidden])) .realm-brief,
 #advisor-guide:has(#advisor-detail:not([hidden])):not(.coaching) .realm-brief:not([data-encounter]) { display: none; }

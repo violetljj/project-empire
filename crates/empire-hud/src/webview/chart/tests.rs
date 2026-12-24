@@ -129,3 +129,28 @@ fn reference_byte_counter_matches_former_floating_point_wire() {
     let sparse = json!({"type": "chart", "view": null, "marks": []});
     assert_eq!(sparse.to_string().len(), usage::full(&[], None, None, None));
 }
+
+#[test]
+fn temple_prisoners_are_not_reinforcements_on_the_chart() {
+    let guard = EntityView { owner_id: 1, hp_permille: 1000, ..default() };
+    let prisoner = EntityView {
+        look: ActorLook::Captive { kneeling: true, former_owner: 2 },
+        ..guard
+    };
+    let frame = WorldView { entities: vec![guard, prisoner], ..default() };
+    assert_eq!(marks(&frame, false).count(), 5);
+    assert_eq!(marks(&frame, true).count(), 0);
+}
+
+#[test]
+fn chart_counts_only_new_witnessed_own_deaths() {
+    let frame = WorldView {
+        tick: 31,
+        entities: [(0, Some(31)), (1, Some(31)), (0, Some(30)), (0, None)]
+            .map(|(owner_id, death_tick)| EntityView { owner_id, death_tick, x: 3500, y: 4100, ..default() })
+            .into(),
+        ..default()
+    };
+    assert_eq!(recent_losses(&frame, 0, 30), [[35, 41]]);
+    assert!(recent_losses(&frame, 0, 31).is_empty());
+}

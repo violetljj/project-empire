@@ -549,6 +549,50 @@ fn context_orders_preserve_target_precedence_and_command_wire_shape() {
 }
 
 #[test]
+fn prisoners_neither_take_marquee_priority_nor_receive_march_orders() {
+    let captive = |id, kneeling| EntityView {
+        look: crate::runner::ActorLook::Captive {
+            kneeling,
+            former_owner: 2,
+        },
+        ..entity(id, 1, 1, -500, 0)
+    };
+    let current = Arc::new(WorldView {
+        model_ids: vec!["villager".into(), "spearman".into()].into(),
+        entities: vec![
+            entity(1, 1, 0, -500, 0),
+            captive(2, false),
+            captive(3, true),
+            entity(4, 1, 1, 500, 0),
+        ],
+        map_width_tiles: 20,
+        map_height_tiles: 20,
+        ..WorldView::default()
+    });
+    let sample = ViewSample {
+        previous: current.clone(),
+        current,
+        alpha: 1.0,
+    };
+    let context = BattlefieldContext::default();
+    let frame = Frame::new(&sample.current, &context);
+    let full = ScreenRect::from_corners(Vec2::ZERO, Vec2::splat(100.));
+    let left = ScreenRect::from_corners(Vec2::ZERO, Vec2::new(49., 100.));
+    let projection = ScreenProjection::new(glam::Mat4::IDENTITY, full);
+    let mut selection = Selection::default();
+    selection.marquee(&frame, &sample, &projection, left, Modifiers::default());
+    assert_eq!(selection.ids, [1].into());
+    selection.marquee(&frame, &sample, &projection, full, Modifiers::default());
+    assert_eq!(selection.ids, [4].into());
+    // Even a stale selection captured before the transition must be safe.
+    selection.ids.extend([2, 3]);
+    let command = super::targeting::minimap_move(&frame, &selection, Vec2::splat(8.), false);
+    assert!(matches!(command, Some(SimCommand::Move { entity_ids, .. }) if entity_ids == [4]));
+    selection.retain_live(&frame);
+    assert_eq!(selection.ids, [4].into());
+}
+
+#[test]
 fn held_corpse_cannot_be_selected_after_leaving_the_live_seat_view() {
     let view = EntityView {
         death_tick: Some(4),

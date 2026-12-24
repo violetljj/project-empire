@@ -2,7 +2,7 @@
 // separate from orders: a camera link cannot hire, demolish or dispatch a cart.
 import { district, homeBenefits, movement } from './city-streets.js';
 import { ticksPerSecond } from './race-reading.js';
-import { camera, postFor, recoveryTracker } from './city-facts.js';
+import { camera, postFor, recoveryTracker, reopeningTracker } from './city-facts.js';
 
 export function createRegister(guide, { hudIcon, esc, put, putHtml, send }) {
   const panel = document.createElement('details');
@@ -11,7 +11,8 @@ export function createRegister(guide, { hudIcon, esc, put, putHtml, send }) {
   panel.innerHTML = '<summary>' + hudIcon('home') + '<span></span></summary><section></section>';
   guide.append(panel);
   const heading = panel.firstElementChild, body = panel.lastElementChild;
-  const track = recoveryTracker();
+  const track = recoveryTracker(), reopen = reopeningTracker();
+  let back = [];
   let state, recovering = [], oldMarkets, market, resident, move, benefits;
   let openedAt = new Map(), targets = new Map();
 
@@ -49,8 +50,15 @@ export function createRegister(guide, { hudIcon, esc, put, putHtml, send }) {
         if (!task.key) lines.push('<p>' + esc(task.text) + '</p>');
       }
     }
+    if (back.length) {
+      lines.push('<h4>工场复工</h4>');
+      for (const job of back) {
+        const status = job.crew?.hauling ? '正在运货' : '已复工';
+        lines.push(link(job.name, job.id, camera(job.at), status + ' · 配员 ' + job.assigned + '/' + job.slots));
+      }
+    }
     if (move) {
-      if (recovering.length) lines.push('<h4>' + esc(move.title) + '</h4>');
+      if (recovering.length || back.length) lines.push('<h4>' + esc(move.title) + '</h4>');
       lines.push('<p>' + esc(move.text) + '</p>');
       lines.push('<div>' + move.links.map(([name, site]) => stop(name, site)).join('') + '</div>');
     }
@@ -65,7 +73,7 @@ export function createRegister(guide, { hudIcon, esc, put, putHtml, send }) {
       const tick = openedAt.get(market[0]);
       const seconds = Math.floor(tick / ticksPerSecond(state));
       const when = tick == null ? '' : ' · ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') + ' 开市';
-      if (when || recovering.length || move) lines.push('<h4>' + esc((district(board, market) || '市街') + when) + '</h4>');
+      if (when || recovering.length || back.length || move) lines.push('<h4>' + esc((district(board, market) || '市街') + when) + '</h4>');
       if (benefits.length) {
         lines.push('<p>最近记录 · 推进计时，不直接发钱。</p>');
         benefits.forEach((r, i) => lines.push(stop('住户 ' + (i + 1), r.site, r.summary)));
@@ -90,6 +98,7 @@ export function createRegister(guide, { hudIcon, esc, put, putHtml, send }) {
       const consecutive = state && next.tick >= state.tick && next.tick - state.tick <= 2 * ticksPerSecond(next);
       state = next;
       recovering = track(state, reset);
+      back = reopen(state, reset);
       const board = state.settlement;
       if (reset || !board || guide.hidden) {
         panel.open = false;
@@ -113,10 +122,13 @@ export function createRegister(guide, { hudIcon, esc, put, putHtml, send }) {
       market = own && board.markets.find(m => m[0] === item.entityId);
       benefits = market ? homeBenefits(state, market[0]) : [];
       move = movement(board);
-      const headingText = recovering.every(r => r.key === 'shelter') ? '受影响工场' : '城内待办';
-      const caption = recovering.length ? headingText + ' · ' + recovering.length + ' 处'
-        : move ? move.title : market ? (district(board, market) || '市场') + (benefits.length ? ' · 沿街明细' : ' · 商路')
-        : resident?.home || resident?.job ? '查看住处与工场' : '';
+      const first = recovering[0];
+      const issue = first && (first.key === 'shelter' ? postFor(state, first.id).name + '有人避难' : first.title);
+      const recovery = issue ? issue + (recovering.length > 1 ? '，另 ' + (recovering.length - 1) + ' 处' : '') : '';
+      const restored = back.length === 1 && !issue ? back[0].name + '已复工' : back.length + ' 处复工';
+      const caption = [recovery, back.length && restored].filter(Boolean).join(' · ') ||
+        (move ? move.title : market ? (district(board, market) || '市场') + (benefits.length ? ' · 沿街明细' : ' · 商路')
+        : resident?.home || resident?.job ? '查看住处与工场' : '');
       panel.toggleAttribute('hidden', !caption);
       if (!caption) { panel.open = false; return; }
       put(heading.lastElementChild, caption);

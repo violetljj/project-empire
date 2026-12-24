@@ -1,3 +1,4 @@
+import { lastWatch } from './race-reading.js';
 import { binding, guardNames, placeStrip, reading, stances } from './field-reading.js';
 
 const TARGET = {
@@ -172,7 +173,9 @@ export function createFieldInput({ send, hudIcon, onLayout }) {
   function signal() {
     const cramped = reading.field.crossesBarrier || reading.field.blockedSlots;
     const echo = !cramped || flashed?.[2] ? flashed : null;
-    const data = playing() && (echo || intentions(reading.field, placement, !!steps));
+    const watch = playing() && !state.review && !placement?.building && lastWatch(state);
+    const data = playing() && (echo || intentions(reading.field, placement, !!steps)
+      || (watch && ['最后一队', watch, true]));
     cue.hidden = !data;
     if (data) {
       if (label.textContent !== data[0]) label.textContent = data[0];

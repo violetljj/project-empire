@@ -95,3 +95,18 @@
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-motion="reduced"]) .map-lens { transition: opacity .09s; }
 }
+
+/* Borrow the map caption briefly, leaving its home button accessible. */
+#minimap-panel:has(.field-dispatch:not([hidden])) #map-name,
+#minimap-panel:has(.field-dispatch:not([hidden])) .map-caption::before,
+#minimap-panel:has(.field-dispatch:not([hidden])) .map-caption::after { visibility: hidden; }
+#minimap-panel:has(.field-dispatch:not([hidden])) #btn-center-tc:not(:hover,:focus-visible) .hud-svg { visibility: hidden; }
+.field-dispatch {
+  position: absolute; bottom: 100%; left: 50%; translate: -50% 0;
+  width: max-content; max-width: 78%; min-height: 40px; align-content: center;
+  text-align: center; pointer-events: none;
+  color: var(--gold); font: 600 var(--fs-md)/1.35 var(--font-sans);
+  background: linear-gradient(90deg, transparent, var(--night) 15% 85%, transparent);
+}
+.field-dispatch[data-casualty] { color: #ffb299; }
+#minimap-panel:has(#btn-center-tc:is(:hover,:focus-visible)) .field-dispatch { visibility: hidden; }

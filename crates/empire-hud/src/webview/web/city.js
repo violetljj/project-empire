@@ -157,6 +157,7 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
       } else list.unshift({ ...urgent, short: undefined });
     } else if (market && list[0]?.tone !== 'alarm') list.unshift(market);
     current = list[0];
+    guide.toggleAttribute('data-gain-advice', !!current.firstGain);
     opening = current.opening;
     put(toggle.querySelector('small'), current.title);
     const tone = current.tone ?? 'need';

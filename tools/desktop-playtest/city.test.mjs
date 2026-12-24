@@ -4,7 +4,7 @@ import { createExpedition } from '../../crates/empire-hud/src/webview/web/lesson
 import { blockedOrder, openingPlan, placementPlan } from '../../crates/empire-hud/src/webview/web/lesson-plan.js';
 import { fieldPlan } from '../../crates/empire-hud/src/webview/web/guidance.js';
 import { cityAdvice } from '../../crates/empire-hud/src/webview/web/city-advice.js';
-import { household, laborRisk, postStatus, recoveryTracker } from '../../crates/empire-hud/src/webview/web/city-facts.js';
+import { household, laborRisk, postStatus, recoveryTracker, reopeningTracker } from '../../crates/empire-hud/src/webview/web/city-facts.js';
 import { district, movement, homeBenefits, marketPlan, siteImpact } from '../../crates/empire-hud/src/webview/web/city-streets.js';
 import { firstGain } from '../../crates/empire-hud/src/webview/web/realm-start.js';
 import { clock, wardReadout } from '../../crates/empire-hud/src/webview/web/realm-parts.js';
@@ -356,6 +356,26 @@ test('sheltering is one city-wide headcount, not the first workshop or all idle 
   assert.equal(warning.title, '4 人避难');
   assert.match(warning.text, /复工/);
   assert.equal(postStatus(job).key, warning.key);
+});
+
+test('post-raid receipts require a witnessed shelter and actual output at that workplace', () => {
+  const track = reopeningTracker();
+  const step = (tick, jobs, sheltered = 0, reset = false) => track({
+    ...initial, tick, residentCounts: { ...initial.residentCounts, sheltered }, settlement: { ...board, jobs },
+  }, reset).map(job => job.id);
+  const closed = { ...mill, output: 'stopped', crew: { ...crew, sheltered: 2 } };
+  assert.deepEqual(step(0, [farm, closed], 2), []);
+  assert.deepEqual(step(5, [farm, { ...mill, crew: { ...crew, walking: 2 } }]), []);
+  assert.deepEqual(step(8, [farm, { ...mill, output: 'stopped', stopReason: 'blocked' }]), []);
+  assert.deepEqual(step(15, [farm, mill]), [mill.id]);
+  assert.deepEqual(step(30, [farm, closed], 2), []);
+  assert.deepEqual(step(40, [farm, mill]), [mill.id]);
+  assert.deepEqual(step(400, [farm, mill]), []);
+  step(405, [farm, closed], 2);
+  assert.deepEqual(step(406, [farm]), []);
+  assert.deepEqual(step(410, [farm, mill]), []);
+  step(415, [farm, closed], 2);
+  assert.deepEqual(step(0, [farm, mill], 0, true), []);
 });
 
 test('shelter, blocked road, witnessed loss and actual rebuild update one recovery queue', () => {

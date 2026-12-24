@@ -47,7 +47,7 @@ export function hegemonyClocks(state) {
   return rows.sort((a, b) => a.left - b.left || a.playerId - b.playerId || Number(a.route === 'diplomacy') - Number(b.route === 'diplomacy'));
 }
 
-export function createHegemony({ esc, send, onLayout }) {
+export function createHegemony({ esc, send, onLayout, sectors = () => [] }) {
   const $ = id => document.getElementById(id);
   const chip = $('hegemony-chip'), banner = $('victory-countdown'), ledger = $('hegemony-ledger');
   ledger.insertAdjacentHTML('afterbegin', rulesHeading('霸业'));
@@ -60,7 +60,7 @@ export function createHegemony({ esc, send, onLayout }) {
       if (html === previous) return;
       const key = node.querySelector(':focus')?.dataset;
       const focus = key?.cart != null ? `[data-cart="${key.cart}"]` : key?.region != null ? `[data-region="${key.region}"]`
-        : key?.quota != null ? '[data-quota]' : null;
+        : key?.scout != null ? `[data-scout="${key.scout}"]` : key?.quota != null ? '[data-quota]' : null;
       node.hidden = !html;
       node.innerHTML = html;
       previous = html;
@@ -73,7 +73,7 @@ export function createHegemony({ esc, send, onLayout }) {
   const updateWatch = section('.heg-watch');
   const updateDiplomacy = section('[data-route="diplomacy"]');
   const updateClocks = section('.heg-clocks');
-  let timers = [], bannerFace, bannerClock;
+  let timers = [], bannerFace, bannerClock, retreatUntil = 0;
   let state = null;
   const clockOf = ticks => timeAt(ticks, state, true);
   const elapsed = ticks => timeAt(ticks, state);
@@ -114,7 +114,7 @@ export function createHegemony({ esc, send, onLayout }) {
     if (chip.getAttribute('aria-label') !== label) chip.setAttribute('aria-label', label);
   }
 
-  function renderBanner(rows, { t, gap, noCaravan, convened }) {
+  function renderBanner(rows, { t, gap, noCaravan, convened, held, needRegions }) {
     const first = rows[0], TPS = ticksPerSecond(state);
     const urgent = first?.relation === 'enemy' && first.left <= 60 * TPS;
     const final = String(urgent && first.left <= 15 * TPS);
@@ -123,6 +123,13 @@ export function createHegemony({ esc, send, onLayout }) {
     if (urgent) banner.style.setProperty('--remaining', String(Math.max(0, first.left) / (60 * TPS)));
     const watching = state.observing || state.review;
     if (!first && watching) { banner.hidden = true; return; }
+    if (!first && state.tick < retreatUntil && !state.matchEnded && !state.outcome && !state.defeated) {
+      banner.hidden = false;
+      if (banner.dataset.tone !== '') banner.dataset.tone = '';
+      const html = `${flag}<span id="victory-objective">对手计时中断</span><small>进度逐步回退 · 继续守旗</small>`;
+      if (bannerFace !== html) { bannerFace = html; banner.innerHTML = html; bannerClock = null; }
+      return;
+    }
     if (!first && gap) {
       // The linked right-hand alert (or the escort path) already names this
       // post. Reserve the central dial for a countdown, not a second alarm.
@@ -141,6 +148,13 @@ export function createHegemony({ esc, send, onLayout }) {
       const control = controlRace(t) || (noCaravan && t.regionPermille && t.diplomacyHold);
       const open = playing && (trade || control)
         ? (state.regions ?? []).filter(trade ? openTradePost : openPoint) : [];
+      if (playing && !state.trial && open.length !== 1 && held > 1000 && held < needRegions && sectors().length) {
+        banner.hidden = false;
+        if (banner.dataset.tone !== '') banner.dataset.tone = '';
+        const html = `${flag}<span id="victory-objective">控地还差 ${units(needRegions-held)} 区</span><small>派兵探查「?」牧场</small>`;
+        if (bannerFace !== html) { bannerFace = html; banner.innerHTML = html; bannerClock = null; }
+        return;
+      }
       banner.toggleAttribute('hidden', open.length !== 1 || !!state.trial);
       if (!banner.hidden) {
         if (banner.dataset.tone !== '') banner.dataset.tone = '';
@@ -161,8 +175,13 @@ export function createHegemony({ esc, send, onLayout }) {
     const sameFront = first.route === 'diplomacy' && first.relation === 'enemy' && state.diplomacy
       && !state.trial ? visibleFronts(state)[0] : undefined;
     const move = raceCounter(state, first, sameFront);
+    const target = urgent && move?.name && counterFlag(state, first);
+    const march = target && state.hegemony.march?.[target.id];
+    // Straight line to the flag centre, not an ETA or a claim that
+    // entering the capture radius sooner is impossible.
+    const late = march && march[0] > Math.ceil(first.left / TPS);
     const title = move?.name ? ` title="${esc(move.verb + move.name)}"` : '';
-    const reply = move ? `<small class="missing-watch"${title}>${esc(dialAction(move, first.route))}</small>` : '';
+    const reply = move ? `<small class="missing-watch"${title}>${esc(late ? `旗心直线 ${march[0]} 秒 · 换近军` : dialAction(move, first.route))}</small>` : '';
     const nextRace = rows[1];
     const second = nextRace ? (nextRace.playerId === first.playerId ? '' : leaderTitle(state, nextRace) + ' · ')
       + ROUTE[nextRace.route] + (rows.length > 2 ? ' 等 ' + (rows.length - 1) + ' 项' : '') : '';
@@ -193,6 +212,17 @@ export function createHegemony({ esc, send, onLayout }) {
       <span class="heg-cells">${Array.from({ length: total }, (_, i) =>
         `<i style="--fill:${share(held - i * 1000, 1000)}">${need > i * 1000 && need <= (i + 1) * 1000
           ? `<em style="left:${(need - i * 1000) / 10}%"></em>` : ''}</i>`).join('')}</span></div>`;
+
+  function survey(total) {
+    if (!total || state.trial || state.observing || state.review) return '';
+    const known = state.regions?.length ?? 0;
+    if (known >= total) return '';
+    const flanks = sectors();
+    const links = flanks.map(s =>
+      `<button type="button" data-scout="${s.id}">? ${s.label}<span>查看概位 ↗</span></button>`).join('');
+    return `<p class="heg-guide">已探明 ${known}/${total} 处旗位 · ${links ? '问号仅指搜索方向' : '派斥候探查迷雾'}</p>`
+      + (links ? `<div class="heg-frontier">${links}</div>` : '');
+  }
 
   function frontier(rows, linked) {
     const me = state.playerId;
@@ -281,7 +311,7 @@ export function createHegemony({ esc, send, onLayout }) {
     const control = t.leadDecay ? `${advice}${claim}`
       : `本国与藩属合计。${advice}`;
     const adviceFor = r => underPeace(state, r) ? '目前和平，先调兵警戒。' : r.route === 'diplomacy' && t.leadDecay
-      ? '夺旗追平，让对手进度回落。' : HINT.enemy[r.route];
+      ? '夺旗追平，敌方进度逐步回退，不会立刻清零。' : HINT.enemy[r.route];
     // A known flag and a possible trading post can be the same place.
     // Reserve the confirmed flag first, irrespective of which clock leads.
     const linked = new Set(rows.map(r => counterFlag(state, r)).filter(Boolean));
@@ -316,7 +346,7 @@ export function createHegemony({ esc, send, onLayout }) {
     const diplomacy = t.regionPermille ? route('diplomacy', cells(s.held, s.total, s.needRegions, t.regionPermille) +
       `<p class="heg-status">${shareMark}<b>${status}</b></p>` +
       `<p class="heg-guide sheet-rule">${control}${council ? '<br>' + council : ''}</p>` +
-      frontier(rows, linked), t.diplomacyHold) : '';
+      frontier(rows, linked) + survey(s.total), t.diplomacyHold) : '';
     economyRoute.hidden = !economy;
     updateBudget(economy);
     // A deposit between mouse-down and mouse-up must not remove the map link.
@@ -352,6 +382,14 @@ export function createHegemony({ esc, send, onLayout }) {
   ledger.addEventListener('click', e => {
     if (e.target.closest('[data-disclose]')) return toggleRules(ledger, onLayout);
     if (e.target.closest('[data-close]')) return closeSheet(ledger, chip, toggle);
+    const scout = e.target.closest('button[data-scout]')?.dataset.scout;
+    if (scout) {
+      const sector = sectors().find(s => s.id === scout);
+      if (!sector) return render(state);
+      send({ type: 'jump', x: sector.x, y: sector.y });
+      toggle(false);
+      return;
+    }
     const seen = e.target.closest('button[data-cart]')?.dataset;
     if (seen) {
       const row = hegemonyClocks(state).find(r => r.playerId === Number(seen.seat) && r.route === 'economy');
@@ -373,11 +411,18 @@ export function createHegemony({ esc, send, onLayout }) {
   });
 
   function render(next) {
+    const rows = hegemonyClocks(next);
+    if (!state || !next?.hegemony?.targets?.leadDecay || state.playerId !== next.playerId
+      || next.tick < state.tick || next.trial || next.observing || next.review || rows.length) {
+      retreatUntil = 0;
+    } else if (state.hegemony?.clocks?.some(c => c.relation === 'enemy' && Number.isFinite(c.diplomacy))) {
+      retreatUntil = next.tick + 12 * ticksPerSecond(next);
+    }
     state = next;
     const on = !!state?.hegemony?.targets;
     chip.toggleAttribute('hidden', !on);
     if (!on) { banner.toggleAttribute('hidden', true); if (!ledger.hidden) toggle(false); return; }
-    const s = standing(), rows = hegemonyClocks(state);
+    const s = standing();
     renderChip(s, rows);
     renderBanner(rows, s);
     renderLedger(s, rows);

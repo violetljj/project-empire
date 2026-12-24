@@ -87,6 +87,36 @@ export function laborRisk(state, post) {
   return post && post.assigned < post.slots ? vacancy(state, post).risk ?? '' : '';
 }
 
+// A falling shelter count alone can mean redeployment or casualties. Follow
+// the same posts back to work and never infer deposits from their output.
+export function reopeningTracker() {
+  const watched = new Map();
+  return (state, reset) => {
+    const jobs = state.settlement?.jobs, now = state.tick, rate = ticksPerSecond(state);
+    const active = jobs && !state.observing && !state.matchEnded;
+    if (reset || !active) watched.clear();
+    if (!active || (!watched.size && !state.residentCounts?.sheltered)) return [];
+    for (const [id, row] of watched) {
+      const expired = row.back == null ? now - row.last >= 60 * rate : now - row.back >= 16 * rate;
+      if (expired || !jobs.some(job => job.id === id)) watched.delete(id);
+    }
+    const reopened = [];
+    for (const job of jobs) {
+      if (job.crew?.sheltered || job.stopReason === 'sheltered') {
+        watched.set(job.id, { last: now });
+      } else {
+        const row = watched.get(job.id);
+        if (!row || job.output !== 'normal' || !job.assigned || job.stopReason) continue;
+        const crew = job.crew ?? {};
+        if (job.assigned <= (crew.away ?? 0) + (crew.walking ?? 0) + (crew.drafted ?? 0) + (crew.blocked ?? 0)) continue;
+        row.back ??= now;
+        reopened.push(job);
+      }
+    }
+    return reopened;
+  };
+}
+
 export function household(state, item) {
   const c = state.residentCounts;
   const people = c && c.working + c.hauling + c.idle + c.drafted + c.sheltered;
@@ -210,7 +240,7 @@ export function recoveryTracker() {
     const recovering = threatAt != null && now - threatAt < 60 * tps;
     const pending = [];
     for (const post of board.jobs) {
-      const status = postStatus(post);
+      const status = postStatus(post, state);
       if (!status || status.wait || status.key === 'closed') continue;
       const rank = { shelter: 1, blocked: 2, draft: 4, vacant: 5, away: 6, reserved: 6 }[status.key];
       if (rank > 2 && (!recovering || post.output === 'normal')) continue;

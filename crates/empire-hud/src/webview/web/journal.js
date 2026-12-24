@@ -34,7 +34,19 @@ function ranked(entries, outcome) {
     : outcome.reason === 'diplomatic_hegemony' ? ['lead', 'lost', 'receded', 'gained', 'defended', 'enemyLead', 'deed']
     : ['challenge', 'challenge_timeout'].includes(outcome.reason) ? ['chapter', 'escortPaused', 'escortResumed']
     : ['attack', 'loss', 'defended', 'accord'];
-  const score = e => (RANK[e.kind] ?? 0) + (route.includes(e.kind) ? 4 : 0);
+  // Pair the last flag loss with its recovery, rather than implying the
+  // player never fought back when the opponent won elsewhere on the map.
+  const lost = outcome.reason === 'diplomatic_hegemony' && entries.findLast(e =>
+    e.kind === 'lost' && e.tick <= outcome.tick && e.at?.length === 2);
+  const recovery = lost && entries.find(e => e.kind === 'gained' && e.tick > lost.tick
+    && e.at?.[0] === lost.at[0] && e.at[1] === lost.at[1]);
+  // In a territorial win, prefer the capture which actually restarted
+  // our final lead over a later exchange that left the clock unchanged.
+  const victory = outcome.reason === 'diplomatic_hegemony' && outcome.result === 'victory';
+  const lead = victory && entries.findLast(e => e.kind === 'lead' && e.tick <= outcome.tick);
+  const turningPoint = lead && (entries.find(e => e.tick === lead.tick && e.kind === 'gained') ?? lead);
+  const score = e => (RANK[e.kind] ?? 0) + (route.includes(e.kind) ? 4 : 0)
+    + (e === turningPoint ? 6 : e === recovery ? 3 : 0);
   return entries.filter(e => e.tick <= outcome.tick && Object.hasOwn(RANK, e.kind))
     .sort((a,b) => score(b) - score(a) || b.tick - a.tick);
 }
