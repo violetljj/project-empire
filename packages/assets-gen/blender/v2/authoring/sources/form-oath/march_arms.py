@@ -7,7 +7,7 @@ from the authored grasp frames is never recomputed from the LOD geometry.
 from math import cos, sin
 
 import numpy as np
-from motion_math import Bone, V, chain, mix, rx, ry, rz, smooth, unit
+from motion_math import Bone, V, align, chain, mix, rx, ry, rz, smooth, unit
 
 # Each row: shoulder, elbow, wrist, edited palm socket, direction to business end.
 POINTS = {
@@ -56,6 +56,19 @@ def frame(axis, palm):
     return np.array([x, np.cross(z, x), z]).T
 
 
+def forward(plate):
+    # The shared tailoring block uses a reverse grip. Change the hand pose
+    # separately from the blade: the thumb, not the fifth digit, leads.
+    limb = POINTS[plate, -1].copy()
+    _, _, wrist, grip, reverse = limb
+    axis = unit(V([-0.21, -0.91, 0.36] if plate else [-0.14, -0.95, 0.25]))
+    carried = frame(axis, V([0.12, -0.56, -1.0]))
+    offset = carried @ frame(-reverse, grip - wrist).T @ (grip - wrist)
+    limb[3] = wrist + offset
+    limb[4] = axis
+    return limb
+
+
 def through(keys, t):
     """Time-aware Hermite interpolation with low overshoot on reversals."""
     for i in range(len(keys) - 1):
@@ -79,18 +92,18 @@ def cut(q, limb):
     start = np.r_[wrist - shoulder, axis]
     if q.plate:
         arc = [
-            (0.13, V([-0.198, -0.171, -0.392, -0.831, -0.49, -0.32])),
+            (0.13, V([-0.198, -0.171, -0.392, -0.64, -0.73, 0.30])),
             (0.30, V([-0.258, -0.173, 0.107, -0.842, -0.042, 0.56])),
             (0.38, V([-0.224, -0.161, 0.219, -0.614, 0.040, 0.813])),
             (0.464, V([-0.148, -0.411, 0.232, -0.336, -0.671, 0.68])),
             (0.550, V([0.023, -0.508, 0.014, 0.202, -0.972, -0.123])),
             (0.645, V([0.097, -0.417, -0.226, 0.368, -0.764, -0.56])),
             (0.735, V([0.041, -0.367, -0.316, 0.203, -0.663, -0.747])),
-            (0.849, V([-0.122, -0.304, -0.372, -0.233, -0.599, -0.773])),
+            (0.849, V([-0.122, -0.304, -0.372, -0.564, -0.815, -0.23])),
         ]
     else:
         arc = [
-            (0.135, V([-0.216, -0.194, -0.341, -0.972, 0.089, -0.283])),
+            (0.135, V([-0.216, -0.194, -0.341, -0.78, -0.54, 0.31])),
             (0.249, V([-0.239, -0.193, 0.023, -0.788, -0.087, 0.601])),
             (0.359, V([-0.148, -0.071, 0.297, -0.362, 0.448, 0.801])),
             (0.426, V([-0.101, -0.264, 0.321, -0.263, -0.184, 0.94])),
@@ -98,21 +111,35 @@ def cut(q, limb):
             (0.598, V([0.122, -0.459, -0.151, 0.293, -0.830, -0.519])),
             (0.705, V([0.094, -0.337, -0.352, 0.167, -0.381, -0.926])),
             (0.791, V([-0.178, -0.301, -0.347, -0.424, -0.434, -0.797])),
-            (0.876, V([-0.217, -0.208, -0.354, -0.67, 0.082, -0.725])),
+            (0.876, V([-0.217, -0.208, -0.354, -0.79, -0.566, -0.19])),
         ]
     k = through([(0, start), *arc, (1, start)], q.t)
     palm = grip - wrist
+    # Lead with the blade, not the flat. Align the knuckles with the
+    # tangent of the cut through the contact window. Use a separate
+    # roll guide while chambering and recovering (speed approaches zero).
     guide = through(
         [
             (0, unit(palm)),
-            (0.193, V([0.02, -0.93, -0.16])),
-            (0.38, V([0.416, -0.856, 0.286])),
-            (0.568, V([0.974, -0.192, -0.432])),
-            (0.716, V([0.721, -0.724, -0.025])),
+            (0.13, V([0.08, -0.73, -0.65])),
+            (0.30, V([0.18, -0.96, -0.29])),
+            (0.38, V([0.22, -0.98, -0.06])),
+            (0.49, V([0.43, -0.5, -0.81])),
+            (0.56, V([0.41, 0.06, -0.88])),
+            (0.69, V([0.26, 0.74, -0.61])),
+            (0.81, V([0.72, 0.19, -0.49])),
+            (0.915, V([0.6, -0.63, -0.69])),
             (1, unit(palm)),
         ],
         q.t,
     )
+    if 0.40 < q.t < 0.68:
+        def station(t):
+            row = through(arc, t)
+            return row[:3] + (0.74 if q.plate else 0.35) * unit(row[3:])
+
+        tangent = unit(station(q.t + 0.007) - station(q.t - 0.007))
+        guide = mix(guide, tangent, smooth(0.40, 0.48, q.t) * smooth(0.68, 0.59, q.t))
     rotation = frame(k[3:], guide) @ frame(axis, palm).T
     return k[:3], rotation
 
@@ -176,14 +203,14 @@ def swing(q, s, limb):
         r = fore.r @ rx(0.12 * sin(q.wave - 0.65))
     elif q.plate:
         # Carry the sword forward rather than scraping its point.
-        r = rz(-0.054 * sin(q.wave)) @ rx(-0.49 + 0.215 * swing) @ ry(0.087)
+        r = rz(-0.054 * sin(q.wave)) @ rx(0.11 + 0.185 * swing) @ ry(0.087)
     else:
         r = fore.r @ rx(0.066 * sin(q.wave - 0.61))
     return upper, fore, Bone(wrist, fore(wrist), r)
 
 
 def arms(q, s):
-    limb = POINTS[q.plate, s]
+    limb = forward(q.plate) if s < 0 else POINTS[q.plate, s]
     shoulder, elbow, wrist, *_ = limb
     start = q.chest(shoulder)
     if q.moving and (s < 0 or not q.plate):
@@ -195,6 +222,8 @@ def arms(q, s):
         if s < 0:
             offset, rot = cut(q, limb)
             pole = mix(pole, V([-0.87, 0.59, -0.49]), q.ready)
+            if q.plate:
+                pole = mix(pole, V([-0.44, 0.16, 0.17]), q.pulse(0.351, 0.54, 0.653, 0.826))
         elif q.plate:
             offset, rot = guard(q, limb)
             pole = mix(pole, V([0.908, 0.448, -0.922]), q.ready if q.attack else 1)
@@ -235,6 +264,13 @@ def arms(q, s):
                 f,
             )
             rot = q.chest.r @ rz(-0.336 * f if q.plate else 0.0) @ ry(-s * 0.98 * f)
+        if s < 0:
+            # The released arm falls outboard. Do not leave the new
+            # forward guard pointing into the air above a fallen unit.
+            flat = frame(V([-0.84, -0.54, 0.04]), V([0.55, -0.84, -0.12]))
+            rest = flat @ frame(limb[4], limb[3] - wrist).T
+            u, _, vt = np.linalg.svd(mix(rot, rest, smooth(0.265, 0.743, q.t)))
+            rot = u @ vt
         settle = smooth(0.427, 0.759, q.t)
         elbow_plane = V([0.23 * s, 0.21, -1.0]) if q.plate and s < 0 else V([0.27 * s, 0.49, -1.0])
         pole = q.chest.r @ mix(pole, elbow_plane, settle)
@@ -243,6 +279,20 @@ def arms(q, s):
         offset = q.chest.r @ (wrist - shoulder) + V([s * 0.004 * breath, 0.009 * breath, 0.004 * breath])
         rot = q.chest.r @ rx(0.019 * breath)
         pole = q.chest.r @ pole
+    if s < 0 and q.plate and not q.death:
+        # Keep the pommel outside the flared hem at rest and on recovery.
+        clear = 1 - q.pulse(0, 0.15, 0.818, 1) if q.attack else 1
+        offset += V([-0.024, -0.003, 0.012]) * clear
     target = start + offset
     upper, fore = chain(limb[:3], start, target, pole, q.chest.r)
+    if s < 0 and q.attack:
+        # Stop the palm folding back over the cuff. Clamp after IK since
+        # the elbow plane changes with the shoulder and the planted foot.
+        knuckles = unit(rot @ (limb[3] - wrist))
+        reach = unit(target - upper(elbow))
+        bend = np.arccos(np.clip(knuckles @ reach, -1.0, 1.0))
+        limit = 0.45 + 0.16 * q.pulse(0.40, 0.55, 0.653, 0.802)
+        if bend > limit:
+            side = unit(knuckles - (knuckles @ reach) * reach)
+            rot = align(knuckles, cos(limit) * reach + sin(limit) * side) @ rot
     return upper, fore, Bone(wrist, target, rot)

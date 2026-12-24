@@ -83,6 +83,8 @@ pub(super) fn stride(kind: &VatUnitKind, clip: u32) -> Option<f32> {
         2.60
     } else if bake.find("walk") != Some(clip) && bake.find("run") != Some(clip) {
         return None;
+    } else if let Some(speed) = kind.saddle_speed {
+        speed
     } else if bake.params.waist > 0.8 {
         3.12
     } else if bake.find("charge").is_some() {

@@ -9,7 +9,7 @@ import numpy as np
 
 here = Path(__file__).resolve().parent
 sys.path[:0] = [str(here), str(here.parent / "form-guard")]
-from march_arms import POINTS
+from march_arms import POINTS, forward, frame
 from canter_rider import GRIP, REIN, SHAFT
 
 # Reuse the same 16-bit PNG reader as vat-bounds.mjs.
@@ -28,6 +28,29 @@ def transfer(src, dst, center):
     u, _, vt = np.linalg.svd((src - a).T @ (dst - b))
     u[:, :, -1] *= np.sign(np.linalg.det(u @ vt))[:, None]
     return ((center - a) @ (u @ vt)) + b[:, 0]
+
+
+def check_arm(low, role, count):
+    """Watch the full chain, not just the position of the grip."""
+    from march import Step
+    from march_arms import arms
+    from arm_review import review
+
+    p, n, g = (low[key] for key in ("p", "n", "groups"))
+    shoulder, elbow, wrist, center, _ = forward(role == "Warden")
+    vectors = []
+    for t in np.linspace(0, 1, count):
+        step = Step(p, n, g, role, "attack", t)
+        upper, fore, hand = arms(step, -1)
+        vectors.append([upper(shoulder), upper(elbow), fore(wrist), hand(center)])
+
+    checks = review(
+        *np.asarray(vectors).transpose(1, 0, 2),
+        limits=dict(wrist_max=36, elbow_min=55, elbow_max=175, step_max=22, spike_max=8),
+    )
+    peaks = checks["overall"]["peaks"]
+    print(role, "attack", {key: round(row["value"], 2) for key, row in peaks.items()})
+    assert not checks["violations"], checks["violations"]
 
 
 def audit(stage, folder, role):
@@ -77,12 +100,38 @@ def audit(stage, folder, role):
     else:
         heavy = role == "Warden"
         measure(
-            "sword" if heavy else "axe", *POINTS[heavy, -1][-2:], "Sword" if heavy else "Lower | prop_r"
+            "sword" if heavy else "axe", *forward(heavy)[-2:], "Sword" if heavy else "Lower | prop_r"
         )
+        # Sample the actual cutting side, not the wrist transform. The axe
+        # has a broad single edge; the sword has two symmetric bevels.
+        _, _, wrist, center, axis = forward(heavy)
+        edge = frame(axis, center - wrist)[:, 1]
+        blade = np.char.startswith(g, "Sword • hollow" if heavy else "Lower | prop_r | Hewing")
+        distance = (p - center) @ axis
+        side = (p - center) @ edge
+        assert distance[blade].min() > 0.08 and side[blade].max() > (0.028 if heavy else 0.14)
+        if not heavy:
+            assert side[blade].min() > -0.02
+        clip = next(c for c in meta["clips"] if c["name"] == "attack")
+        first, n = clip["firstFrame"], clip["frameCount"]
+        check_arm(low, role, n)
+        sample = read(blade)[first : first + n]
+        span = center + axis * (0.74 if heavy else 0.35)
+        cut = transfer(p[blade], sample, span)
+        outward = transfer(p[blade], sample, span + edge) - cut
+        length = transfer(p[blade], sample, span + axis) - cut
+        velocity = np.gradient(cut, axis=0)
+        velocity -= length * (length * velocity).sum(1, keepdims=True)
+        impact = (velocity * outward).sum(1) / np.maximum(1e-8, np.linalg.norm(velocity, axis=1))
+        contact = impact[round(0.47 * (n - 1)) : round(0.59 * (n - 1)) + 1]
+        print(role, "edge vs sweep", contact.round(3))
+        assert contact.min() > 0.90
         if heavy:
             measure("shield", *POINTS[True, 1][-2:], "Escutcheon")
 
 
 if __name__ == "__main__":
     for role, kind in [("Warden", "shield_swordsman"), ("Levy", "militia"), ("Knight", "knight")]:
+        if len(sys.argv) > 3 and role not in sys.argv[3:]:
+            continue
         audit(Path(sys.argv[1]), Path(sys.argv[2]) / f"v2_{kind}_west_europe", role)

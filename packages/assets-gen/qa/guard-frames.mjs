@@ -40,8 +40,8 @@ export function checkGuardRanks(bytes, gltf, prim, accessor, mask) {
 
 export function guardActions(assetId) {
   const required = ['idle', 'walk', 'run', 'attack', 'death'];
-  if (assetId.startsWith('v2_spearman_')) required.push('brace');
-  if (assetId.startsWith('v2_knight_')) required.push('charge', 'recoil');
+  if (/^v2_(?:spearman|halberdier)_/u.test(assetId)) required.push('brace');
+  if (/^v2_(?:knight|templar_paladin|scout_cavalry|hussar_raider)_/u.test(assetId)) required.push('charge', 'recoil');
   return required;
 }
 

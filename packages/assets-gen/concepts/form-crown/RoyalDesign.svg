@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1480" height="940" viewBox="0 0 1480 940">
+<defs>
+<linearGradient id="lapis"><stop stop-color="#132847"/><stop offset=".33" stop-color="#284f88"/><stop offset=".57" stop-color="#142d58"/><stop offset=".76" stop-color="#315a88"/><stop offset="1" stop-color="#0c1938"/></linearGradient>
+<linearGradient id="steel"><stop stop-color="#262335"/><stop offset=".46" stop-color="#b4ada0"/><stop offset=".64" stop-color="#656274"/><stop offset="1" stop-color="#332729"/></linearGradient>
+<path id="cross" d="M-19-43Q0-36 19-43Q10-29 9-9Q29-10 43-19Q36 0 43 19Q29 10 9 9Q10 29 19 43Q0 36-19 43Q-10 29-9 9Q-29 10-43 19Q-36 0-43-19Q-29-10-9-9Q-10-29-19-43" fill="#fff3cd" stroke="none"/>
+<g id="leg" stroke="#35242a" stroke-width="3"><path fill="#3c3333" d="M-53 480H-2L-10 644L-57 648Z"/><path fill="#453028" d="M-68 621L-3 614L-23 755Q-26 773-18 799H-96Q-93 784-69 772Z"/><path fill="url(#steel)" d="M-60 616L-39 597L-12 610L-27 724L-49 758Z"/><path fill="none" stroke="#cca05c" d="M-67 625L-40 605L-7 616M-60 669L-16 661M-55 721L-22 715"/></g>
+<g id="plume"><path d="M0 0Q-26-86 90-111Q71-102 62-75L44-69L57-68Q30-33 13-32L17-24Z" fill="#fff5d8" stroke="#856b52" stroke-width="2"/><path d="M0 0Q4-70 90-111" fill="none" stroke="#b68d50" stroke-width="3"/></g>
+<g id="body" stroke="#382f35" stroke-width="3"><use xlink:href="#leg"/><use xlink:href="#leg" transform="scale(-1,1)"/>
+<path fill="url(#lapis)" d="M-68 394L-91 570L-29 614L0 485L33 614L93 570L70 396Z"/>
+<path fill="#e7d7b7" d="M-94 265L-69 409L-103 501L-38 517L-30 421L34 417L44 516L101 493L73 410L91 267Z"/>
+<path fill="url(#lapis)" d="M-61 288H67L31 410L61 503L0 541L-61 503L-30 410Z" stroke="#d9aa53" stroke-width="5"/>
+<path fill="#4f352c" d="M-78 390L75 396L72 422L-79 415Z"/>
+<rect x="-24" y="390" width="46" height="29" rx="4" fill="#362e32" stroke="#cd9549" stroke-width="5"/>
+<path d="M-104 284L-143 439M103 287L133 403L200 386" fill="none" stroke="#493328" stroke-width="48" stroke-linecap="round"/>
+<path d="M-119 341L-139 417M134 405L174 390" fill="none" stroke="url(#steel)" stroke-width="42"/>
+<path fill="#e2d5ba" stroke="#bf8439" stroke-width="5" d="M-77 212L-151 341L-61 311L0 326L67 312L151 341L79 207Z"/>
+<path fill="url(#lapis)" d="M-30 207Q-119 197-153 309Q-69 290 0 311Q67 284 151 307Q138 219 41 203Z" stroke="#c79544" stroke-width="6"/>
+<use xlink:href="#plume" transform="translate(-38,161) scale(-1,1)"/><use xlink:href="#plume" transform="translate(-38,162) rotate(-18) scale(-.85,.83)"/>
+<path fill="url(#lapis)" d="M-54 235Q-71 185-41 132L-6 87L36 132Q71 176 49 237L0 266Z"/>
+</g>
+<g id="bow" fill="none"><path d="M0 66Q103 210 98 420T0 790" stroke="#423130" stroke-width="18"/>
+<path d="M-9 57Q99 211 90 420T-9 804" stroke="#c99c50" stroke-width="5"/>
+<path d="M0 66V790" stroke="#6b4a2a" stroke-width="2"/><path d="M97 367L97 453M37 126L60 181M43 726L62 673" stroke="#b88d49" stroke-width="19"/></g>
+<g id="quiver"><path d="M-28 197L-41 68M-17 197L-22 52M0 197L0 79M21 197L33 64" stroke="#815936" stroke-width="5"/>
+<path d="M-40 70L-36 116M-22 56L-20 103M0 81L0 127M32 67L27 114" stroke="#fff4d6" stroke-width="13"/>
+<path d="M-49 174H47L24 441L0 467L-26 441Z" fill="url(#lapis)" stroke="#cd9f50" stroke-width="6"/>
+<use xlink:href="#cross" transform="translate(0,250) scale(.67)"/></g>
+</defs>
+<rect width="100%" height="100%" fill="#ebe2d2"/>
+<g font-family="Microsoft YaHei" fill="#172b46">
+<text x="62" y="72" font-size="35" letter-spacing="4">圣盾王国   /   皇家重长弓</text><text x="1073" y="68" font-size="19" letter-spacing="5">I   /   BLUE MERLIN</text>
+<path stroke="#aa8a5d" d="M57 98H1420M57 867H1420"/>
+<g transform="translate(339,127) scale(.9)"><use xlink:href="#quiver" transform="translate(-65,66) rotate(-18) scale(.8)"/><use xlink:href="#body"/><use xlink:href="#bow" x="111" y="-21"/>
+<path fill="#774d38" stroke="#201e25" stroke-width="4" d="M-41 203L-33 153H35L36 203L0 227Z"/><path d="M-51 177L0 136L49 177" fill="none" stroke="#d6a454" stroke-width="8"/><path d="M-32 204L0 215L32 201L0 232Z" fill="#223d5d"/><use xlink:href="#cross" transform="translate(0,331) scale(.89)"/></g>
+<g transform="translate(826,127) scale(-.9,.9)"><use xlink:href="#body"/><path fill="url(#lapis)" stroke="#cca45d" stroke-width="6" d="M-81 249L-127 557L-67 526L0 617L67 536L124 556L87 252Z"/><use xlink:href="#cross" transform="translate(0,465) scale(1.3)"/><use xlink:href="#quiver" transform="translate(-81,25) rotate(-20)"/></g>
+<g transform="translate(1080,207)"><text font-size="27">猎隼羽冠</text><text y="43" font-size="18">乳白对羽 · 尖顶猎兜</text><text y="166" font-size="27">翼状披领</text><text y="209" font-size="18">金线双层滚边 · 胸前十字</text><text y="332" font-size="27">王家黑弓</text><text y="375" font-size="18">明金弭 · 乌木弓身 · 白羽箭</text>
+<g transform="translate(0,502)"><rect width="55" height="55" fill="#162841"/><rect x="61" width="55" height="55" fill="#34588c"/><rect x="122" width="55" height="55" fill="#fff0cd"/><rect x="183" width="55" height="55" fill="#bd8f51"/><rect x="244" width="55" height="55" fill="#553629"/></g></g>
+<text x="58" y="909" font-size="17" letter-spacing="3">概念轮廓稿    /    正面与背面</text><text x="1150" y="909" font-size="17" letter-spacing="3">FORM II   ·   01</text></g></svg>

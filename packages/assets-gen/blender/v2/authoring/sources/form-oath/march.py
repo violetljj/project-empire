@@ -3,7 +3,7 @@
 from math import cos, pi, sin, tau
 
 import numpy as np
-from march_arms import POINTS, arms
+from march_arms import POINTS, arms, forward
 from motion_math import Bone, V, chain, limbs, mix, rx, ry, rz, smooth, unit
 
 seconds = {
@@ -243,7 +243,7 @@ class Step:
         self.v[idx] = mix(mix(n @ self.hip.r.T, self.v[idx], low[:, None]), n @ self.chest.r.T, top)
 
     def arm(self, s, side):
-        arm = POINTS[self.plate, s]
+        arm = forward(self.plate) if s < 0 else POINTS[self.plate, s]
         shoulder, elbow, wrist = arm[:3]
         upper, fore, hand = arms(self, s)
         idx = self.g["upperarm" + side]
@@ -263,10 +263,10 @@ class Step:
             self.transform(self.g["prop" + side], hand)
         skin = self.g["skin"]
         x, _, z = self.p[skin].T
-        idx = skin[(s * x > 0.19) & (z < 1.28) & (z > (0.845 if self.plate else 0.69))]
+        idx = skin[(s * x > 0.19) & (z < 1.28) & (z > 0.69)]
         # On the turned sword wrist the forearm axis cuts through the knuckles.
         # End the cuff blend before the palm, measured along the socket instead.
-        along = arm[3] - wrist if self.plate and s < 0 else wrist - elbow
+        along = arm[3] - wrist if s < 0 else wrist - elbow
         distal = (self.p[idx] - wrist) @ unit(along)
         self.transform(idx, fore, hand, smooth(-0.034, 0.013, distal))
 

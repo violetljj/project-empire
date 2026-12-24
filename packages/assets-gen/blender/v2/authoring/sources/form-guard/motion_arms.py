@@ -3,8 +3,7 @@
 from math import cos, sin, tau
 
 import numpy as np
-
-from motion_math import Bone, V, X, Y, Z, chain, mix, rx, ry, rz, smooth
+from motion_math import Bone, V, X, Y, Z, align, chain, mix, rx, ry, rz, smooth, unit
 
 STAFF = V([-0.3600, -0.3492, 1.1538])
 GRIP = V([0.3417, -0.2695, 1.0371])
@@ -90,7 +89,8 @@ def bow(q):
         lift = q.pulse(0.232, 0.484, 0.62, 0.855)
         release = smooth(0.541, 0.58, q.t)
         draw = smooth(0.262, 0.486, q.t) * (1.0 - release)
-        flex = q.pulse(0.528, 0.584, 0.59, 0.69)
+        # Keep the sight line level until the nock has cleared the draw hand.
+        flex = q.pulse(0.58, 0.635, 0.648, 0.726)
         grip = mix(GRIP, V([0.043, -0.477, 1.215]), nock)
         grip = mix(grip, V([-0.147, -0.672, 1.365]), lift)
         grip[0] = mix(grip[0], -0.147, q.pulse(0.228, 0.383, 0.637, 0.794))
@@ -136,6 +136,31 @@ def string_pose(q, b, nock, lift, draw):
     return latch
 
 
+def loose(q, latch, rotation):
+    """At 30 Hz the arrow travels with the string for two whole frames.
+    Handoff to the campaign projectile must not pull the tip back to the face.
+    At frame 30 close only the cross section. Fold the invisible line on 31.
+    """
+    arrow = q.g == "arrow"
+    shape = q.p[arrow].copy()
+    if q.t >= 0.60 and len(shape):
+        # Two coincident rings stay degenerate even after 16-bit encoding.
+        shape[:, [0, 2]] = 0.0
+        shape[:, 1] = np.where(shape[:, 1] < -0.35, shape[:, 1].min(), 0.0)
+    span = q.pulse(0.182, 0.245, 0.60, 0.62)
+    q.u[arrow] = latch + span * (shape @ rotation.T)
+    q.v[arrow] = q.n[arrow] @ rotation.T
+
+
+def release_hand(latch, t):
+    # After the fingers open the hand moves off the jaw independently of
+    # the accelerating string. Never interpolate from a flying nocking point.
+    if t <= 0.54:
+        return latch
+    seat = V([-0.141, -0.119, 1.434])
+    return mix(seat, V([-0.171, -0.061, 1.448]), smooth(0.54, 0.616, t))
+
+
 def bow_arms(q, s, limb):
     b, nock, lift, draw = bow(q)
     if s > 0:
@@ -158,7 +183,29 @@ def bow_arms(q, s, limb):
     hand = mix(hand, V([-0.162, -0.106, 1.385]), follow)
     hand += V([-0.177, -0.135, -0.055]) * sin(tau * 0.5 * anchor)
     rot = rz(0.22 * anchor) @ ry(-0.165 * lift) @ rx(-1.476 * anchor)
+    # Derived rigs (royal_motion) supply their own fitted shelf and release
+    # via a temporary bow_arms override. Never load the string twice.
+    if bow_arms is _field_archer:
+        # The shaft points down local -Y. Fit it above the index knuckle,
+        # on the left of the stave, rather than world-aligning it through the grip.
+        right = unit(V([0.414, 0.91, 0.0]))
+        rest = b(GRIP + Z * 0.061 - right * 0.022)
+        shift = (b.r @ (Z * 0.054 - right * 0.021)) * q.pulse(0.095, 0.217, 0.633, 0.838)
+        latch = latch + shift
+        line = q.g == "string"
+        dz = q.p[line, 2] - NOCK[2]
+        w = np.clip(1 - abs(dz) / np.where(dz > 0, 0.8428, 0.91013), 0, 1)
+        q.u[line] += shift * w[:, None]
+        axis = align(-Y, unit(rest - latch))
+        loose(q, latch, axis)
+        pin = smooth(0.182, 0.248, q.t) * smooth(0.714, 0.639, q.t)
+        target = release_hand(latch, q.t)
+        hand = mix(hand, target + V([-0.003, -0.007, 0.001]), pin)
+        anchor *= 1 - 0.76 * q.pulse(0.54, 0.606, 0.713, 0.847)
     return Bone(DRAW, hand, rot), anchor
+
+
+_field_archer = bow_arms
 
 
 def spear_arms(q, s, limb):

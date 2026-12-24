@@ -388,6 +388,7 @@ pub enum VatSurface {
 pub struct VatUnitKind {
     pub bake: VatBake,
     pub(crate) style: stride::Style,
+    pub(crate) saddle_speed: Option<f32>,
     /// Visual scale about the feet, shared by every pose, carried load and shadow.
     pub figure_scale: f32,
     fit: Option<live::Fit>,
@@ -468,7 +469,13 @@ pub fn build_unit_kind(
         }
     }
     let direct_guard = gltf.named_meshes.contains_key("GuardLOD1");
-    let courser = direct_guard && gltf.named_nodes.contains_key("Knight");
+    let saddle_speed = if !direct_guard { None }
+        else if gltf.named_nodes.contains_key("Knight") { Some(2.79) }
+        else if gltf.named_nodes.contains_key("Paladin") { Some(2.64) }
+        else if gltf.named_nodes.contains_key("Scout") { Some(2.90) }
+        else if gltf.named_nodes.contains_key("Hussar") { Some(3.24) }
+        else { None };
+    let courser = saddle_speed.is_some();
     if gltf.skins.is_empty() && (direct_guard || gltf.named_nodes.contains_key("FieldWorker")) {
         // Direct bakes still need the action codes and loop clocks;
         // zero waist keeps the procedural skeleton disabled.
@@ -477,6 +484,11 @@ pub fn build_unit_kind(
     let mut params = bake.params;
     if direct_guard {
         params.guard_atlas = if courser { 5 }
+            else if gltf.named_nodes.contains_key("Regent") { 1 }
+            else if gltf.named_nodes.contains_key("Friar") { 7 }
+            else if gltf.named_nodes.contains_key("Skirmisher") { 8 }
+            else if gltf.named_nodes.contains_key("Arbalest") { 9 }
+            else if gltf.named_nodes.contains_key("Pavise") { 6 }
             else if gltf.named_nodes.contains_key("Warden") { 3 }
             else if gltf.named_nodes.contains_key("Levy") { 4 }
             else if bake.find("brace").is_some() { 1 } else { 2 };
@@ -487,7 +499,10 @@ pub fn build_unit_kind(
     // the authored keys (including the weapon) rather than the IK rig.
     if direct_guard && !courser && let Some(walk) = bake.find("walk") {
         bake.params.gait = walk;
-        style = stride::Style::guard(params.guard_atlas, bake.clip_timing(walk).0);
+        // The staff has a spear-style automatic fitting, but the shorter
+        // loop was authored for a faster road pace.
+        let kit = if gltf.named_nodes.contains_key("Regent") { 10 } else { params.guard_atlas };
+        style = stride::Style::guard(kit, bake.clip_timing(walk).0);
     }
     if gltf.named_nodes.contains_key("Waterline rig") && gltf.named_nodes.contains_key("Hull") {
         let half = (bake.bounds.1.z - bake.bounds.0.z) * 0.5;
@@ -509,7 +524,7 @@ pub fn build_unit_kind(
     let fit = match params.guard_atlas {
         1 => Some(live::Fit::Spear),
         2 => Some(live::Fit::Bow),
-        3 => Some(live::Fit::Warden),
+        3 | 6..=9 => Some(live::Fit::Warden),
         4 => Some(live::Fit::Levy),
         5 => Some(live::Fit::Knight),
         _ if gltf.named_nodes.contains_key("FieldWorker") => {
@@ -574,7 +589,7 @@ pub fn build_unit_kind(
         base: StandardMaterial { base_color: colour, perceptual_roughness: 0.75, ..default() },
         extension: extension.clone(),
     })).collect();
-    Ok(VatUnitKind { bake, style, figure_scale, fit, parts, team })
+    Ok(VatUnitKind { bake, style, saddle_speed, figure_scale, fit, parts, team })
 }
 
 /// Review scenes already supply a different start time per figure.

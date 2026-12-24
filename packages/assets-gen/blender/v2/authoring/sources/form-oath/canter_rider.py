@@ -75,14 +75,16 @@ def arm(a, s, chest):
         place = chest(anchor)
         place += a.back.r @ V(
             [
-                -0.07 * a.set - 0.04 * a.hit - 0.044 * sin(a.pitch * 1.71),
-                0.043 * a.wind - 0.094 * a.hit,
+                -0.13 * a.set - 0.04 * a.hit - 0.044 * sin(a.pitch * 1.71),
+                0.043 * a.wind - 0.04 * a.hit + 0.04 * a.set,
                 -0.131 * a.set - 0.046 * a.hit,
             ]
         )
         # Roll the wrist around the shaft rather than swinging it through the fist.
         basis = align(Z, SHAFT)
-        pronation = 1.52 * smooth(0.0, 1.43, a.pitch)
+        # Neutral thumb-up carry, with the shaft outside the vambrace.
+        # Keep the couched grip near the elbow; reach comes from the torso.
+        pronation = 0.65 + 0.36 * smooth(0.0, 1.43, a.pitch)
         rotation = direction(a) @ basis @ rz(-pronation) @ basis.T
     else:
         # The rein hand follows the neck independently of the torso.

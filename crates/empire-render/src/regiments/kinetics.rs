@@ -2,6 +2,7 @@
 //! clocks: the visible weapon's own wind-up, and a witnessed loss of HP.
 //! Neither supplies a target for the other.
 
+mod clearance;
 mod crowd;
 mod duel;
 mod spacing;
@@ -190,6 +191,7 @@ struct Company {
     groups: HashMap<i32, (RegimentState, RegimentArchetype)>,
     floor: duel::Floor,
     crowd: crowd::Crowd,
+    clearance: clearance::Clearance,
     posed: EntityHashSet,
     expired: EntityHashSet,
     last: Option<(i32, bool, u32, f32)>,
@@ -208,6 +210,7 @@ impl Company {
             return now - then;
         }
         self.units.clear();
+        self.clearance.reset();
         0.
     }
 }
@@ -253,6 +256,7 @@ fn perform(
             reports.reloaded || field.is_changed() || host.is_added(),
         );
         state.crowd.clear();
+        state.clearance.begin();
         let engaged = view.entities.iter().any(|unit| unit.activity == Action::Attack);
         state.groups.clear();
         state.groups.extend(
@@ -308,6 +312,18 @@ fn perform(
             let charging = order == Some(RegimentState::Charging) && unit.activity == Action::Move;
             let blocked = order == Some(RegimentState::ChargeBlocked);
             let attacking = unit.activity == Action::Attack && !blocked;
+            let Some((tag, material)) = children.into_iter().find_map(|&id| {
+                let (_, _, clock, slot, _) = parts.get(id).ok()?;
+                Some((clock.tag.value, &materials.get(slot.id())?.extension))
+            }) else {
+                continue;
+            };
+            let params = &material.params;
+            if engaged && (params.waist > 0. || params.guard_atlas != 0)
+                && let Ok(base) = roots.get(root)
+            {
+                state.clearance.add(root, base, params.waist > 0.5, attacking);
+            }
             if !charging
                 && !attacking
                 && !blocked
@@ -321,13 +337,6 @@ fn perform(
                 }
                 continue;
             }
-            let Some((tag, material)) = children.into_iter().find_map(|&id| {
-                let (_, _, clock, slot, _) = parts.get(id).ok()?;
-                Some((clock.tag.value, &materials.get(slot.id())?.extension))
-            }) else {
-                continue;
-            };
-            let params = &material.params;
             if params.waist <= 0. {
                 continue;
             }
@@ -370,6 +379,10 @@ fn perform(
                 let t = progress(tag, clip, clock, wrap.as_secs_f32());
                 committed = commitment(t);
                 let mut cut = accent(mark.id, t, mounted, ranged);
+                // Courser takes already include the forehand extension.
+                if params.guard_atlas == 5 {
+                    cut.z = cut.z.min(0.);
+                }
                 if !ranged && !mounted {
                     let index = tag & 7;
                     let blade = index == params.cut;
@@ -458,6 +471,34 @@ fn perform(
                 &mut parts,
             );
         }
+        state.clearance.resolve(dt, view.tick, |root, shift| {
+            if !state.units.get(&root).is_some_and(|b| b.seen) { return; }
+            let (Ok(base), Ok((_, _, _, children))) = (roots.get(root), actors.get(root)) else { return };
+            let pos = base.translation();
+            let height = |x, z| crate::battlefield::deck_height(&field.document, x, z)
+                .unwrap_or_else(|| crate::battlefield::ground_height(&field.document, x, z));
+            let dy = height(pos.x + shift.x, pos.z + shift.y) - height(pos.x, pos.z);
+            let offset = GlobalTransform::from_xyz(shift.x, dy.clamp(-0.08, 0.08), shift.y);
+            for &id in children {
+                if let Ok((_, local, pose, slot, mut world)) = parts.get_mut(id) {
+                    let fresh = if !state.posed.insert(id) {
+                        *world
+                    } else if let Some(mat) = materials.get(slot.id())
+                        && matches!(mat.extension.params.guard_atlas, 3 | 4 | 6)
+                    {
+                        let tag = pose.tag.value;
+                        let clip = mat.extension.params.clips[(tag & 7) as usize];
+                        let phase = progress(tag, clip, clock, wrap.as_secs_f32());
+                        let lean = clearance::check_step(base, shift, phase);
+                        (*base * planted(lean)).mul_transform(*local)
+                    } else {
+                        base.mul_transform(*local)
+                    };
+                    world.set_if_neq(offset * fresh);
+                    state.expired.remove(&id);
+                }
+            }
+        });
         state.units.retain(|_, b| std::mem::take(&mut b.seen));
     } else {
         state.last = None;

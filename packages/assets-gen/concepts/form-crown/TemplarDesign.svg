@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 840" width="1600" height="840">
+<defs>
+<g id="fl" stroke="#49341f" stroke-width="2">
+<path fill="#ce9d40" d="M-69 63 Q-144 13 -176 -142 Q-135 -104 -63 -12Z"/>
+<path fill="#fff5dc" d="M-76 52 Q-135 -16 -168 -126 Q-112 -58 -84 -29Z"/>
+<path fill="#fff5dc" d="M-75 55 Q-154 11 -202 -99 Q-136 -40 -91 -26Z"/>
+<path fill="#fff5dc" d="M-75 55 Q-154 35 -209 -48 Q-122 -14 -91 2Z"/>
+<path fill="#fff5dc" d="M-75 55 Q-138 57 -195 -3 Q-132 16 -91 23Z"/>
+<circle fill="#ab772c" cx="-85" cy="28" r="21"/><circle fill="#18365e" cx="-85" cy="28" r="12"/>
+</g>
+<path id="cross" d="M-18 -58 Q0 -50 18 -58 Q9 -31 9 -9 Q31 -9 58 -18 Q50 0 58 18 Q31 9 9 9 Q9 31 18 58 Q0 50 -18 58 Q-9 31 -9 9 Q-31 9 -58 18 Q-50 0 -58 -18 Q-31 -9 -9 -9Z"/>
+<g id="helm" stroke="#554226" stroke-width="3">
+<path d="M-74 91 L-84 2 Q-84 -65 0 -89 Q84 -65 84 2 L74 91 L0 121Z" fill="#c0c3c3"/>
+<path d="M-86 -15 L0 -29 L86 -15 L77 2 L0 14 L-77 2Z" fill="#111c29"/>
+<path d="M-70 19 L0 8 L70 19 L62 82 L0 111 L-62 82Z" fill="#ddd8c8"/>
+<path d="M-73 19 L-14 25 L0 111 L14 25 L73 19 L10 4 L0 -86 L-10 4Z" fill="#c9953a"/>
+<use href="#fl"/><use href="#fl" transform="scale(-1,1)"/>
+</g></defs>
+<rect width="1600" height="840" fill="#f5efe2"/>
+<g fill="#19335d" font-family="Georgia" font-size="23" letter-spacing="4">
+<text x="50" y="55">AEGIS  /  GRAND MASTER</text><text x="970" y="55">V2     •     TEMPLAR   PALADIN</text></g>
+<path stroke="#b38d54" d="M50 82H1550M50 756H1550M955 110V725"/>
+<g transform="translate(20 4)" fill="#402a20" stroke="#423626" stroke-width="4">
+<path d="M362 478 L371 604 L396 685 L367 709 L422 709 L415 680 L427 545 L446 490 M312 505 L287 600 L233 685 L193 708 L249 711 L270 685 L351 600 L386 520 M634 509 L725 611 L805 688 L801 711 L850 711 L820 667 L757 544 L710 501 M593 536 L639 602 L581 683 L548 710 L597 710 L615 682 L698 602 L659 505"/>
+<path d="M756 458 Q900 482 863 589 L890 656 Q812 617 809 553Z" fill="#241f26"/>
+<path d="M186 374 L234 289 Q279 249 346 317 L419 394 L735 414 L808 474 L747 544 L410 560 L296 531 L278 369 L211 429 L172 421Z"/>
+<path d="M248 304 Q321 267 426 411 L300 472 L265 355 L215 404 L184 381Z" fill="#bbc0c3" stroke="#b67c2a" stroke-width="10"/>
+<path d="M240 306 L212 277 L214 318 M267 294 L255 264 L247 300"/>
+<path d="M237 338 L252 328 L248 343 L230 350" fill="#111b2b"/>
+<path d="M300 411 Q437 354 574 403 Q742 350 784 442 L810 575 L643 598 L450 565 L316 603 L271 562Z" fill="#173765" stroke="#b48031" stroke-width="13"/>
+<g fill="#fbf2d7" stroke="none"><use href="#cross" x="363" y="491"/><use href="#cross" x="694" y="496"/></g>
+<path d="M367 364 L420 399 L380 455 L295 465 L284 501 L253 474 L260 419 Z" fill="#ded8c8" stroke="#946c26" stroke-width="7"/>
+<path d="M441 298 Q539 247 628 336 Q717 438 887 289 Q846 376 892 411 Q651 490 461 348" fill="#fbefd1" stroke="#af7929" stroke-width="7"/>
+<use href="#cross" transform="translate(686 380) scale(.68)" stroke="none" fill="#173765"/>
+<path d="M443 227 Q511 182 563 271 L564 385 L485 386 L411 296 L389 235Z" fill="#f3eacb" stroke="#926925" stroke-width="9"/>
+<use href="#cross" transform="translate(480 298) scale(.78)" stroke="none" fill="#143369"/>
+<path d="M500 256 L421 300 L336 291 L272 262 L256 283 L427 347 L527 297Z M514 384 L417 427 L443 524 L416 551 L470 551 L476 477 L557 410Z" fill="#bdc1c5" stroke="#a37628" stroke-width="7"/>
+<use href="#helm" transform="translate(474 181) scale(.46)"/>
+<path stroke="#975d23" stroke-width="10" d="M100 113L398 665"/>
+<path d="M92 101L104 165L134 145Z" fill="#b7b6b4"/>
+<path d="M121 154L285 123L259 166L336 213L187 256Z" fill="#173765" stroke="#c29142"/>
+<use href="#cross" transform="translate(208 182) scale(.57)" stroke="none" fill="#fbefd8"/>
+</g>
+<use href="#helm" transform="translate(1263 280) scale(1.08)"/>
+<g stroke="#ae802f" stroke-width="7"><path d="M1193 472L1165 441L1180 512L1210 561L1245 701L1294 701L1317 556L1357 512L1365 441L1334 472Z" fill="#b4bbc1"/>
+<path d="M1193 472L1266 456L1334 472L1284 558L1265 670L1244 558Z" fill="#faf0d8"/>
+<path d="M1266 466L1266 633M1228 491L1266 522L1304 491"/>
+</g>
+<use href="#cross" transform="translate(1266 509) scale(.46)" fill="#173765"/>
+<text font-family="Georgia" font-size="22" x="55" y="803" fill="#19335d" letter-spacing="4">01  /  SILHOUETTE                       02   /   WINGED GREAT HELM  +  CHANFRON</text>
+</svg>

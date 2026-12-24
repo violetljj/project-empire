@@ -9,12 +9,20 @@ from extract import extract
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cut import silhouette
+from foregrip import fit
+import bpy
 import json
 import numpy as np
 
-root, stage = map(Path, sys.argv[sys.argv.index("--") + 1 :])
-for role in ("Warden", "Levy", "Knight"):
-    extract(root, stage, role)
+source, target, *roles = sys.argv[sys.argv.index("--") + 1 :]
+root, stage = Path(source), Path(target)
+stage.mkdir(exist_ok=True, parents=True)
+for role in roles or ("Warden", "Levy", "Knight"):
+    if role != "Knight":
+        bpy.ops.wm.open_mainfile(filepath=str(root / (role + ".blend")))
+        fit(role)
+        bpy.ops.wm.save_as_mainfile(filepath=str(stage / (role + ".blend")))
+    extract(root if role == "Knight" else stage, stage, role)
 
     path = stage / (role + "Source.npz")
     parts = json.loads(path.with_suffix(".json").read_text(encoding="utf8"))

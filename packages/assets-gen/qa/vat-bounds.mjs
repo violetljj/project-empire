@@ -8,6 +8,7 @@ import { parseArgs } from 'node:util';
 import { checkGuardRanks, guardActions, guardFrames } from './guard-frames.mjs';
 import { Worker } from 'node:worker_threads';
 
+const guardId = /^v2_(?:spearman|archer|shield_swordsman|militia|knight|templar_paladin|royal_longbowman|halberdier|pavise_warden|scout_cavalry|king|monk|hussar_raider|heavy_crossbowman|skirmisher)_west_europe$/u;
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const authoring = resolve(process.env.EMPIRE_AUTHORING_ROOT || join(root, 'packages/assets-gen/blender/v2/authoring'), 'desktop');
 const legacy = join(root, 'packages/assets-gen/vat/results');
@@ -60,7 +61,7 @@ export function checkSingleMesh(bytes, gltf, meta) {
   const node = gltf.nodes[bind?.node];
   const meshNodes = gltf.nodes.filter(entry => entry.mesh !== undefined);
   const material = gltf.materials?.[0];
-  const guard = /^v2_(spearman|archer|shield_swordsman|militia|knight)_west_europe$/u.test(meta.assetId);
+  const guard = guardId.test(meta.assetId);
   if (gltf.meshes.length !== (guard ? 4 : 1) || gltf.meshes[0].primitives.length !== 1 || gltf.materials.length !== 1 ||
       material?.name !== 'MAT_VAT_ATLAS' || material.doubleSided !== false ||
       meshNodes.length !== 1 || node !== meshNodes[0] || node?.mesh !== 0 || prim.material !== 0 ||
@@ -199,8 +200,10 @@ function validateLayout(meta, info) {
 }
 
 function validateRegimentClips(meta, actions, positions, scale) {
-  const mounted = /^v2_(?:knight|standard_bearer_heavy_cavalry)_(?:west_europe|steppe_nomad)$/u.test(meta.assetId);
-  const spearman = /^v2_(?:standard_bearer_)?spearman_(?:west_europe|steppe_nomad)$/u.test(meta.assetId);
+  const mounted = /^v2_(?:templar_paladin|scout_cavalry|hussar_raider)_west_europe$/u.test(meta.assetId) ||
+    /^v2_(?:knight|standard_bearer_heavy_cavalry)_(?:west_europe|steppe_nomad)$/u.test(meta.assetId);
+  const spearman = meta.assetId === 'v2_halberdier_west_europe' ||
+    /^v2_(?:standard_bearer_)?spearman_(?:west_europe|steppe_nomad)$/u.test(meta.assetId);
   if (!mounted && !spearman) return;
   const { atlas, frames, vertices, primitives } = meta;
   const clips = new Map(meta.clips.map(clip => [clip.name, clip]));
@@ -257,7 +260,7 @@ export async function checkVat(model, folder, legacyId) {
   const { vertices, frames, fps, bounds, atlas } = meta;
   const scale = bounds.max.map((value, axis) => (value - bounds.min[axis]) / 65535);
   if (!scale.every(Number.isFinite)) throw new Error('Nonfinite VAT decode scale');
-  if (!animations.length && /^v2_(spearman|archer|shield_swordsman|militia|knight)_west_europe$/u.test(meta.assetId)) {
+  if (!animations.length && guardId.test(meta.assetId)) {
     validateRegimentClips(meta, guardActions(meta.assetId), positions, scale);
     return guardFrames({ folder, meta, text, positions, scale });
   }

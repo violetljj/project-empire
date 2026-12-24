@@ -51,6 +51,10 @@ def extract(root, out, role):
     out.mkdir(exist_ok=True, parents=True)
     np.savez(out / (role + "Source.npz"), **data)
     (out / (role + "Source.json")).write_text(json.dumps(files, ensure_ascii=False), encoding="utf8")
+    if role == "Spear":
+        from spear_cast import fitted
+
+        fitted(out)
 
 
 if __name__ == "__main__":

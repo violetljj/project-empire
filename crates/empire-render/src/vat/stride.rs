@@ -75,6 +75,11 @@ impl Style {
     pub(super) fn guard(kit: u32, duration: f32) -> Self {
         let (style, speed, inertia) = match kit {
             1 => (Self::PIKE, 2., 1.13),
+            6 => (Self::SHIELD, 1.58, 1.32),
+            7 => (Self::PIKE, 1.44, 1.10),
+            8 => (Self::SHIELD, 1.92, 0.95),
+            9 => (Self::BOW, 1.84, 1.10),
+            10 => (Self::PIKE, 2.90, 1.15),
             3 => (Self::SHIELD, 1.84, 1.22),
             4 => (Self::LIGHT, 1.84, 0.84),
             _ => (Self::BOW, 1.92, 0.91),

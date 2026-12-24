@@ -151,6 +151,10 @@ def save(path, d):
 
 def bake(stage, out, role, *, animation=motion, roster=ids, joints=None):
     asset = roster[role]
+    if asset == "v2_spearman_west_europe" and animation is motion:
+        from spear_cast import Thrust
+
+        animation = Thrust(stage)
     folder = out / "desktop" / "vat" / asset
     folder.mkdir(parents=True, exist_ok=True)
     low = np.load(stage / (role + ".npz"))

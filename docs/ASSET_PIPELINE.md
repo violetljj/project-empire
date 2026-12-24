@@ -289,12 +289,12 @@ node "$art/plates.cjs" $out
 
 #### 动作与部署
 
-[派生入口](../packages/assets-gen/blender/v2/authoring/sources/form-oath/issue.ps1)读取 Warden、Levy、Knight 的最终 .blend。`cut.py` 为游戏镜头加宽盾肩、放大软帽与羽饰、调整枪杆前后配重，保留掌心与握把直径。`cage.py` 分离持具与织物，保留面甲开孔、盾背支架和双面枪旗。`livery.py` 将原表面投射到 2048² 三图，四级索引共享一个 VAT。下表是单实例三角面，不含另行绘制的军团旗。
+[派生入口](../packages/assets-gen/blender/v2/authoring/sources/form-oath/issue.ps1)读取 Warden、Levy、Knight 的裁衣母版。先在独立 Stage 中用 `foregrip.py` 输出剑斧正握版，再提取网格；塔盾与散兵从原裁衣母版派生，不从换握后的文件重复变换。`cut.py` 为游戏镜头加宽盾肩、放大软帽与羽饰、调整枪杆前后配重，保留掌心与握把直径。`cage.py` 分离持具与织物，保留面甲开孔、盾背支架和双面枪旗。`livery.py` 将原表面投射到 2048² 三图，四级索引共享一个 VAT。下表是单实例三角面，不含另行绘制的军团旗。
 
 | west_europe | LOD0 / 1 / 2 / 3 | 30 Hz 采样 | 变形 |
 |---|---|---|---|
-| shield_swordsman | 40531 / 14851 / 6035 / 3162 | 224 帧 | 左手与盾同框架，右腕领剑 |
-| militia | 39332 / 13619 / 5004 / 1996 | 206 帧 | 前臂渐变截止在握区外，斧随右掌 |
+| shield_swordsman | 40532 / 14851 / 5825 / 3225 | 224 帧 | 左手与盾同框架，右腕领剑 |
+| militia | 39332 / 13617 / 4807 / 2067 | 206 帧 | 前臂渐变截止在握区外，斧随右掌 |
 | knight | 59349 / 19654 / 9109 / 3469 | 269 帧 | 四肢、背鞍、骑手、缰绳同钟；冲锋与跑步同相，受阻回待机 |
 
 三套都烘焙待机、行走、奔跑、攻击、倒地。骑士另有 charge 和 recoil。`TEXCOORD_1` 存两枚四位关节索引和混合权重，导入后转成现有四字节关节流。近景沿用已有的骨骼距离渐变，只叠加转身和重心响应，不再次对脚和马蹄求解。骑士用骑兵路程时钟，不套旧骑手二次摇摆。`contacts.py` 从 16 位位置图分别拟合手和持具，核对非倒地帧的握点漂移；不覆盖 GPU 插值与受击穿插。
@@ -307,6 +307,28 @@ pnpm assets:build --only v2_shield_swordsman_west_europe,v2_militia_west_europe,
 pnpm assets:validate
 uv run --python 3.12 --with numpy==2.3.5 python -B "$art/contacts.py" $stage crates/empire-client/assets/vat
 ```
+
+### 4.4 圣盾卫队 · 整体重制与动作验收
+
+旧人形单位逐项完整重制，旧图、旧三视图只作参考；文件名有 `v2_` 不代表已换新。用 `node packages/assets-gen/qa/wardrobe.mjs tmp/fit --list` 盘点当前桌面 **人物** 网格，按节点区分旧骨架、四档卫队和劳动者。换成 `--all` 生成全部正面、侧面、动作反侧面；或给空格分隔的 ID 只渲本批。它是部署几何检查，不是实机光照或连续动作验收。
+
+1. 先做兵种剪影与装备分区，再做高模和动作。[第一组设计](../packages/assets-gen/concepts/form-crown/) · [第二组设计](../packages/assets-gen/concepts/form-court/)；对应作者脚本 [Crown](../packages/assets-gen/blender/v2/authoring/sources/form-crown/) 与 [Court](../packages/assets-gen/blender/v2/authoring/sources/form-court/)。斥候、骠骑和重弩可用 `EMPIRE_ATELIER` 指定母版工作目录（含 Form2、Oath、Crown、Court）。可选 `form-study/stature.py` 从原男模另存 185/190 体格，保留手脚和头部尺度；不得以整人拉伸代替衣甲重裁。
+2. 按正、侧、背核穿衣后的耳肩髋踝、膝线、颈部留白与负重。持具分别定掌心、虎口出柄方向、刃面和柄尾。空手先查肩肘腕发力与关节跳变；持具再看蓄力、接触、过势、回收和换手。刀斧量刃向与挥击切线，弓弩查箭路、弦、脸、手及离弦帧；盾看内握把，骑兵还要从两侧查嚼环—缰绳—拳、鞍、镫和马颈。握点无漂移不能替代这些检查。
+3. 四级索引共用 30 Hz VAT。`form-guard/arm_review.py` 接受等时采样的肩、肘、腕、掌心轨迹与持具状态，分别看角度、速度和单帧折返，空手回收也要查。逐帧检查见 `form-oath/contacts.py`（剑斧腕折、肘张角、帧间跳变、刃向）、`pavise_checks.py`、`scout_contacts.py`、`hussar_contacts.py`、`arbalest_contacts.py`。阈值依动作而定；前臂轴与腕至握心向量夹角不是解剖测量。渲染端对骑步近战做局部避让，武器不算身体碰撞体，不改模拟位置、寻路或命中距离。
+4. 按上节构建，ID 为 `v2_<下表兵种>_west_europe`。即使只动 VAT 也要更新 authoring、reference、跑 `pnpm assets:build --only <逗号分隔ID> --skip-previews` 和 `pnpm assets:validate`；用 `pnpm assets:desktop --models-only --only <逗号分隔ID> --validate --force` 核对运行副本。再用原生端看连续动作与混编交战。
+
+| 兵种 | LOD0 / 1 / 2 / 3 三角面 | 总帧 | 重点 |
+|---|---|---|---|
+| templar_paladin | 74476 / 22037 / 10529 / 5706 | 269 | 圣殿重骑 · 骑枪与鞍座 |
+| royal_longbowman | 47387 / 14692 / 5001 / 3383 | 219 | 皇家长弓 · 过弓与放箭 |
+| halberdier | 38787 / 14215 / 4499 / 3513 | 264 | 长戟 · 接握与劈刺 |
+| pavise_warden | 46818 / 14618 / 6468 / 3459 | 224 | 塔盾 · 腕线与让盾 |
+| scout_cavalry | 53746 / 18498 / 9290 / 6251 | 269 | 斥候 · 护弓与刀锋 |
+| king | 53228 / 14484 / 4912 / 3339 | 243 | 国王 · 长袍屈膝 |
+| monk | 42049 / 15073 / 4340 / 3006 | 259 | 僧侣 · 杖头与抬掌 |
+| hussar_raider | 68893 / 23759 / 13095 / 9546 | 269 | 骠骑 · 挥砍、控缰与披风 |
+| heavy_crossbowman | 38741 / 11668 / 6626 / 5497 | 252 | 重弩 · 肩窝与箭路 |
+| skirmisher | 37677 / 14579 / 5940 / 2817 | 227 | 散兵 · 投枪离手与回收 |
 
 ## 5. 2D 视觉、原声音乐与三语配音资产规范
 
