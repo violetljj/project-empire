@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="zh-Hans"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>苍穹汗国 · 十骑 | 动作审片</title>
+<style>
+*{box-sizing:border-box}body{--ink:#122d3b;--gold:#936325;--edge:#8c774847;margin:0;height:100dvh;display:grid;grid-template-rows:auto 1fr auto;color:var(--ink);font:14px 'Microsoft Yahei',sans-serif;background:radial-gradient(ellipse at 60% 33%,#fffcf4,#f1eee4 65%,#e3dfd1)}
+header,footer{padding:1.8vh 3vw;display:flex;gap:1.4em;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--edge)}
+header small{margin-left:auto}h1,h2{font:600 27px 'SimSun',serif;letter-spacing:.12em;margin:0}h2{margin:6px 0}small,b{font:12px Cambria,serif;letter-spacing:.12em;color:var(--gold)}b{font-size:15px}main{min-height:0;display:grid;grid-template-columns:184px 1fr}aside{border-right:1px solid var(--edge);display:grid;grid-template-rows:repeat(10,1fr);overflow:auto}a:hover,button:hover{color:var(--gold)}a{text-decoration:none;color:var(--ink);display:flex;align-items:center;gap:14px}aside a{padding:6px 10px 6px 3vw}aside .chosen,button[aria-pressed=true]{background:#134353;color:#fff8e7}aside .chosen small{color:#dfbc74}section{position:relative;width:100%;min-height:0;min-width:0}
+canvas{position:absolute;inset:0;cursor:grab}canvas:active{cursor:grabbing}article,summary,address{position:absolute;left:3%;top:4%;pointer-events:none;font-style:normal}summary{right:3%;left:auto;display:grid;gap:9px;pointer-events:auto;text-align:right}summary a{justify-content:flex-end}address{bottom:4%;top:auto;font:14px Consolas,monospace;color:var(--gold)}
+footer{border-top:1px solid var(--edge);gap:12px}button,select{font:inherit;color:inherit;border:1px solid var(--edge);background:transparent;cursor:pointer;padding:.5em .8em;border-radius:3px}#slider{accent-color:#134353;flex:1;min-width:110px}output{min-width:68px;text-align:center;font:14px Consolas}#loading{position:absolute;inset:45% 0 auto;text-align:center;color:var(--gold);letter-spacing:.16em;pointer-events:none}
+@media(max-width:920px){main{grid-template-columns:130px 1fr}aside a{padding:7px;gap:5px}footer{gap:3px}article p,header small,b{display:none}h1,h2{font-size:20px}}
+</style>
+<header><h1>苍穹汗国 · 十骑</h1><b>ORDOS &nbsp;/&nbsp; X</b><small>原始 GLB ＋ VAT &nbsp; / &nbsp; 动作审片　非游戏实机</small></header>
+<main><aside id="units"></aside><section id="stage"><canvas id="canvas"></canvas>
+<article><b id="seal"></b><h2 id="title"></h2><p>拖动旋转　·　滚轮缩放　·　右键平移</p></article>
+<summary><a id="master" target="_blank">高模原图 ↗</a><button id="home">全身</button><button id="hands">握持特写</button><select id="lod" aria-label="模型细节"><option>LOD 0</option><option>LOD 1</option><option>LOD 2</option><option>LOD 3</option></select></summary>
+<address id="stats"></address><div id="loading">正在还原原始烘焙帧…</div></section></main>
+<footer><div id="clips"></div><button id="play">播放</button><button id="prev" title="上一帧">−</button><input id="slider" type="range" min="0" value="0" aria-label="帧"><button id="next" title="下一帧">＋</button><output id="tick"></output><select id="speed" aria-label="速度"><option value=".25">¼ ×</option><option value=".5">½ ×</option><option value="1" selected>1 ×</option></select></footer>
+<script src="Review.js"></script></html>
