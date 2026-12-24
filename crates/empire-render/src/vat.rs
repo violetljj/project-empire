@@ -17,6 +17,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, VertexFormat};
 use bevy::shader::{ShaderRef, load_shader_library};
 
+mod live;
 mod carving;
 mod clock;
 mod contour;
@@ -93,6 +94,8 @@ pub struct VatExtension {
     pub stride: stride::Stride,
     #[storage(104, read_only)]
     pub reactions: Handle<bevy::render::storage::ShaderBuffer>,
+    #[storage(105, read_only)]
+    pub joints: Handle<bevy::render::storage::ShaderBuffer>,
     /// CPU only; the visible duel controls the existing lean matrix.
     pub(crate) tip_set: f32,
     behind: bool,
@@ -233,6 +236,7 @@ pub struct VatPlugin;
 impl Plugin for VatPlugin {
     fn build(&self, app: &mut App) {
         load_shader_library!(app, "vat/body.wesl");
+        load_shader_library!(app, "vat/joints.wesl");
         load_shader_library!(app, "vat/pose.wesl");
         load_shader_library!(app, "vat/carvel.wesl");
         embedded_asset!(app, "vat.wesl");
@@ -242,10 +246,11 @@ impl Plugin for VatPlugin {
         // every mesh using it, so only pause/resume edges change the clock mapping.
         app.add_plugins(MaterialPlugin::<VatMaterial>::default())
             .init_resource::<Playback>()
-            .add_systems(Startup, response::setup)
+            .add_systems(Startup, (response::setup, live::setup))
             .add_systems(PostUpdate, (playback::synchronize, response::publish));
         if crate::scene() == crate::Scene::Battlefield {
             app.init_resource::<formation::Formation>();
+            app.add_systems(PostUpdate, live::update.before(response::publish));
             reveal::install(app);
         }
     }
@@ -385,6 +390,7 @@ pub struct VatUnitKind {
     pub(crate) style: stride::Style,
     /// Visual scale about the feet, shared by every pose, carried load and shadow.
     pub figure_scale: f32,
+    fit: Option<live::Fit>,
     pub parts: Vec<(Handle<Mesh>, VatSurface)>,
     pub team: Vec<Handle<VatMaterial>>,
 }
@@ -488,13 +494,23 @@ pub fn build_unit_kind(
         *slot = colour.to_linear().to_vec4();
     }
     let mut extension = VatExtension {
-        params, positions: textures.0, normals: textures.1,
+        params, positions: textures.0, normals: textures.1, joints: live::BUFFER,
         stride: stride::Stride::new(style, elbows), reactions: response::BUFFER, tip_set, behind: false,
     };
     // Every part keeps its own material (body, heraldry decal, equipment); parts sharing one share it.
     // The eight civilian models have a named asset root, even where the mesh
     // was exported under the name of a prop. Do not infer a villager from colour.
     let villager = gltf.named_nodes.keys().any(|name| name.starts_with("v2_villager_"));
+    let fit = match params.guard_atlas {
+        1 => Some(live::Fit::Spear),
+        2 => Some(live::Fit::Bow),
+        _ if gltf.named_nodes.contains_key("FieldWorker") => {
+            if gltf.named_meshes.contains_key("Orchard") { Some(live::Fit::Orchard) }
+            else if gltf.named_meshes.contains_key("Indigo") { Some(live::Fit::Indigo) }
+            else { None }
+        }
+        _ => None,
+    }.filter(|_| gltf.skins.is_empty() && bake.primitives.len() == 1);
     let mut own: Vec<(AssetId<GltfMaterial>, VatSurface)> = Vec::new();
     let mut parts = Vec::new();
     for &(index, offset) in &bake.primitives {
@@ -503,6 +519,9 @@ pub fn build_unit_kind(
         let id = primitive.material.as_ref().map(|h| h.id());
         let team_mask = atlas.is_some() && id == atlas && source.attribute(Mesh::ATTRIBUTE_COLOR).is_some();
         let Some(mut vat) = vat_mesh(source, offset, team_mask) else { return Err(Box::new(bake)) };
+        if let Some(fit) = fit {
+            fit.skin(&mut vat);
+        }
         if let Some(masks) = rig.take() {
             if let Some(skin) = gltf.skins.first().and_then(|h| skins.get(h))
                 && let Some(pads) = grasp::fit(source, gltf, skin, offset, &mut vat)
@@ -547,7 +566,7 @@ pub fn build_unit_kind(
         base: StandardMaterial { base_color: colour, perceptual_roughness: 0.75, ..default() },
         extension: extension.clone(),
     })).collect();
-    Ok(VatUnitKind { bake, style, figure_scale, parts, team })
+    Ok(VatUnitKind { bake, style, figure_scale, fit, parts, team })
 }
 
 /// Review scenes already supply a different start time per figure.
@@ -575,7 +594,10 @@ pub fn spawn_actor(commands: &mut Commands, kind: &VatUnitKind, mut transform: T
                 VatSurface::Fixed(handle) => handle,
                 VatSurface::Homespun(variants) => &variants[outfit],
             }.clone();
-            unit.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material), tag.clone(), PoseClock::new(tag.clone()), aabb));
+            let mut part = unit.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material), tag.clone(), PoseClock::new(tag.clone()), aabb));
+            if let Some(fit) = kind.fit {
+                part.insert(live::Subject::new(fit));
+            }
         }
     }).id()
 }

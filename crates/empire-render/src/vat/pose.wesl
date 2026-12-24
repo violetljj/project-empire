@@ -1,5 +1,7 @@
 import package::vat::body::{Pose, pivot_pose, effort, hem, follow, ride, rotate_yz, legs, striking, travelling, collapse, pinch};
 
+import package::vat::joints::skin;
+
 // Colour, depth, motion vectors and shadows share a clock and one reaction
 // buffer. Ordinary tags have no extra lookup; the materials remain static.
 struct VatParams {
@@ -53,7 +55,8 @@ struct Response {
     grade: vec4<f32>,
     focus: f32,
     pivot: f32,
-    reserved_pair: vec2<f32>,
+    palette_id: u32,
+    reserved: u32,
 }
 
 struct Pair {
@@ -541,7 +544,7 @@ fn blend_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32, brace: f32) -> P
         // Catch the step with the legs before the heavy kit settles.
         let leg = select(1.0 - smoothstep(0.20, 0.46, vertex.position.y), 0.0, equipment(vertex.position));
         t += (leg - 0.36) * 0.88 * t * (1.0 - t);
-    } else if previous == vat.gait || index == vat.gait || engaging || striking(action_of(previous)) {
+    } else if vat.waist > 0.0 && (previous == vat.gait || index == vat.gait || engaging || striking(action_of(previous))) {
         // Put the foot down before the harness comes to rest. Hold both
         // hands on their equipment through the transition into a strike.
         let leg = saturate(dot(legs(vertex.gait_mask.xyz), vec3<f32>(1.0)));
@@ -616,7 +619,11 @@ fn animated_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
     let fallen = action_of(motion.tag & 7u) == 9u;
     if vat.waist > 0.5 || fallen { return support(pose, motion.grade, fallen); }
     if vat.gait >= vat.clip_count {
-        return support(carried_pose(pose, vertex.position, motion), motion.grade, false);
+        var body = carried_pose(pose, vertex.position, motion);
+        if motion.palette_id != 0u {
+            body = skin(vertex.position, vertex.normal, body, vertex.gait_mask, motion.palette_id, dt > 0.0);
+        }
+        return support(body, motion.grade, false);
     }
     let head = vertex.gait_mask.w == 255u;
     let arm = select((f32(vertex.gait_mask.w) - 127.0) / 127.0, 0.0, head);

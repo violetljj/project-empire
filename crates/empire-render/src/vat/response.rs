@@ -18,6 +18,7 @@ pub(crate) struct Response {
     pub grade: Vec4,
     pub focus: f32,
     pub pivot: f32,
+    pub load: f32,
 }
 
 impl Response {
@@ -46,6 +47,7 @@ impl Response {
 pub(crate) struct PoseClock {
     pub tag: MeshTag,
     pub response: Response,
+    pub(super) palette: u32,
     previous_tag: u32,
     previous: Response,
 }
@@ -53,6 +55,7 @@ pub(crate) struct PoseClock {
 impl PoseClock {
     pub(super) fn new(tag: MeshTag) -> Self {
         Self {
+            palette: 0,
             previous_tag: tag.value,
             tag,
             response: Response::default(),
@@ -63,16 +66,19 @@ impl PoseClock {
     fn publish(&mut self, rows: &mut Vec<[[u32; 16]; 2]>, paused: bool) -> u32 {
         let tag = self.tag.value;
         let old = std::mem::replace(&mut self.previous_tag, tag);
-        if self.response == Response::default() && self.previous == Response::default() {
+        if self.palette == 0 && self.response == Response::default() && self.previous == Response::default() {
             return tag;
         }
         let index = rows.len() as u32;
-        let current = self.response.row(tag);
-        let previous = if paused {
+        let mut current = self.response.row(tag);
+        current[14] = self.palette;
+        let mut previous = if paused {
             current
         } else {
             self.previous.row(old)
         };
+        // Both histories live together at this frame's palette index.
+        previous[14] = self.palette;
         rows.push([current, previous]);
         self.previous = self.response;
         INDIRECT | (index << 6) | (tag & 63)

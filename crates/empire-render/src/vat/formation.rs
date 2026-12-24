@@ -180,7 +180,7 @@ fn distant(quality: GraphicsQuality, previous: bool, density: f32) -> bool {
     density <= limit + if previous { 7. } else { 0. }
 }
 
-fn pixels_per_tile(camera: &Camera, projection: &Projection) -> Option<f32> {
+pub(super) fn pixels_per_tile(camera: &Camera, projection: &Projection) -> Option<f32> {
     let Projection::Orthographic(ortho) = projection else {
         return None;
     };

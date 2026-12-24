@@ -208,6 +208,21 @@ node "$src/studio.mjs"
 
 生成可拖动对比图时，在两版各自的 `FORM_OUT` 下用同一 Blender 命令执行 `proofs.py`，`FORM_RES=1280`、`FORM_SAMPLES=12`、`FORM_DIR=plates`、`FORM_JOBS=M,h25,1 F,h-25,1 M,18,1 F,-18,1 F,-35,31 M,35,61 F,180,1`。手部另设 `FORM_JOBS=M,w74,1 F,w0,91`、`FORM_RES=750`、`FORM_SAMPLES=10`，两版的 `FORM_DIR` 分别指定为 V2 输出下的绝对路径 `hand1`、`hand2`。回到 V2 输出重跑 `studio.mjs`，打开 `Compare.html`。腕部数据测量手掌相对前臂的轴向扭转，不代表整个关节的屈伸角。手部自交和衣物收边处的相交分开记录。
 
+#### 4.1.1 母模的动作控制和近景派生
+
+- **造型全部重制，制作工具复用。** 旧人物网格只作替换前对照，不以换贴图或重新绑定充当新版。每个职业先做设计稿，再从 V2 原型派生，校对体型、装备、阵营色和游戏距离下的轮廓。先在圣盾的枪、弓和男女村民验收；两个早期村民造型使用关节适配，不是从 V2 身体拓扑生成。坐骑单独处理鞍点、手缰和蹄足。
+- 在上一节生成的两份原型上运行 [game_rig.py](../packages/assets-gen/blender/v2/authoring/sources/form-study/game_rig.py)。脚、手目标是非变形控制骨，位于 `Motion · IK`，每个控制骨的 `ik` 默认为 0 保留 FK 动作，调至 1 启用双节逆解。保留原骨层级、衣样权重、试姿和五个挂点。只写独立派生目录，不覆盖源文件。
+
+```powershell
+$env:RIG_OUT = (New-Item -ItemType Directory -Path "tmp/motion-$(Get-Date -Format yyyyMMdd-HHmmss)").FullName
+& $blender -b -t 4 --factory-startup --python-exit-code 1 -P "$src/game_rig.py"
+git diff --no-index --ignore-space-at-eol crates/empire-render/src/vat/live/rest.rs "$env:RIG_OUT/rest.rs"
+```
+
+- 输出 M/F-Motion.blend、Controls.json 和从两份绑定姿势提取的游戏关节表。母模更新时核对关节表差异，同步 [rest.rs](../crates/empire-render/src/vat/live/rest.rs)，再复查服装和鞋楦的[蒙皮适配](../crates/empire-render/src/vat/live/skin.rs)。不按顶点顺序把母模权重直接套到重拓扑成品上。
+- 桌面版以屏幕每格物理像素做连续混合。≤80 保留 VAT，≥123 全权重启用[近景骨架](../crates/empire-render/src/vat/live.rs)。近景与远景共用步相和原动作，近景走路用双腿逆解和脚底支撑点，胸、颈、双臂在原动作上叠加关节变化。不能用作者控制骨测试误差代替实际移动中的脚滑测量。
+- 验收同机位折返、短停、扛木、运矿、滚轮连续拉远拉近。确认切换没有重播动画，近景、远景分别验运行开销。母模工具不写单位 GLB 或 VAT；修改这些资产仍按 ID 重新构建。
+
 ### 4.2 圣盾王国 · V2 步军派生
 
 [长枪兵设计稿](../packages/assets-gen/concepts/form-guard/Spear.png) · [弓箭手设计稿](../packages/assets-gen/concepts/form-guard/Archer.png) · [同尺度模型与特写](../packages/assets-gen/concepts/form-guard/Company.png) · [俯视缩略](../packages/assets-gen/concepts/form-guard/Distance.png)

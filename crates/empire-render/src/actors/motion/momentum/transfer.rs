@@ -73,6 +73,7 @@ impl Momentum {
             self.trim = smooth(self.trim, pitch, dt, rate);
             self.press = smooth(self.press, sink, dt, rate);
         }
+        response.load = self.burden;
         let impulse = self.catch - self.burden;
         response.pitch =
             self.output.pitch + self.trim * 0.58 + self.burden * 0.111 + impulse * 0.078;

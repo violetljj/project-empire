@@ -1,0 +1,213 @@
+//! Form Study V2, game skeleton. Share the animation clock, not the
+//! expensive solver. One palette per visible, close human, not per model
+//! vertex or per soldier on the map. No extra draw or scene hierarchy.
+mod rest;
+mod skin;
+mod solve;
+use super::{Playback, PoseClock, Response};
+use bevy::{prelude::*, render::storage::ShaderBuffer};
+pub(super) const BUFFER: Handle<ShaderBuffer> =
+    bevy::asset::uuid_handle!("63a6f539-3eef-463b-b3c2-9b52e5a670e0");
+
+#[derive(Clone, Copy)]
+struct Bind {
+    pelvis: Vec3,
+    spine_02: Vec3,
+    neck_01: Vec3,
+    upperarm_l: Vec3,
+    lowerarm_l: Vec3,
+    hand_l: Vec3,
+    thigh_l: Vec3,
+    calf_l: Vec3,
+    foot_l: Vec3,
+    ball_l: Vec3,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Fit {
+    Spear,
+    Bow,
+    Orchard,
+    Indigo,
+}
+
+impl Fit {
+    fn worker(self) -> bool {
+        matches!(self, Self::Indigo | Self::Orchard)
+    }
+
+    fn bind(self) -> Bind {
+        let (b, scale) = match self {
+            Self::Spear => (rest::M, 0.50),
+            Self::Bow => (rest::F, 0.50),
+            Self::Indigo => (rest::F, 0.522),
+            Self::Orchard => (rest::M, 0.522 * 1.06 * 0.936),
+        };
+        // The four outfits have lowered arms, narrower stances and
+        // different shoe lasts. Preserve the master's joint lengths.
+        let [x, z] = match self {
+            Self::Spear => [0.068, 0.012],
+            Self::Bow => [0.060, 0.022],
+            Self::Orchard => [0.051, -0.019],
+            Self::Indigo => [0.046, -0.019],
+        };
+        let thigh = b.thigh_l * scale;
+        let ankle = Vec3::new(x, b.foot_l.y * scale, z);
+        let shoulder = b.upperarm_l * scale;
+        let elbow = shoulder + Vec3::new(0.035, -b.upperarm_l.distance(b.lowerarm_l) * scale, 0.);
+        let wrist = elbow + Vec3::new(0.020, -b.lowerarm_l.distance(b.hand_l) * scale, 0.035);
+        Bind {
+            pelvis: b.pelvis * scale,
+            spine_02: b.spine_02 * scale,
+            neck_01: b.neck_01 * scale,
+            upperarm_l: shoulder,
+            lowerarm_l: elbow,
+            hand_l: wrist,
+            thigh_l: thigh,
+            calf_l: Vec3::new((thigh.x + x) * 0.5, b.calf_l.y * scale, b.calf_l.z * scale),
+            foot_l: ankle,
+            ball_l: ankle + (b.ball_l - b.foot_l) * scale,
+        }
+    }
+}
+
+type Palette = [[f32; 8]; 16];
+#[derive(Default)]
+struct State {
+    previous: Palette,
+    feet: [Option<Vec3>; 2],
+    blend: f32,
+    phase: f32,
+    last: Vec3,
+    last_turn: Quat,
+    frame: u64,
+}
+#[derive(Component)]
+pub(super) struct Subject {
+    fit: Fit,
+    state: Option<Box<State>>,
+}
+
+impl Subject {
+    pub(super) fn new(fit: Fit) -> Self {
+        Self { fit, state: None }
+    }
+}
+
+pub(super) fn setup(mut buffers: ResMut<Assets<ShaderBuffer>>) {
+    buffers
+        .insert(BUFFER.id(), ShaderBuffer::with_size(1024, default()))
+        .expect("UUID palette");
+}
+
+fn smooth(a: f32, b: f32, t: f32) -> f32 {
+    let u = ((t - a) / (b - a)).clamp(0., 1.);
+    u * u * (3. - 2. * u)
+}
+
+#[derive(Default)]
+pub(super) struct Batch {
+    rows: Vec<[Palette; 2]>,
+    frame: u64,
+    last: usize,
+}
+
+pub(super) fn update(
+    cameras: Query<(&Camera, &Projection, &GlobalTransform), With<Camera3d>>,
+    roots: Query<&Transform>,
+    mut parts: Query<(&ChildOf, &mut Subject, &mut PoseClock)>,
+    time: Res<Time>,
+    playback: Res<Playback>,
+    mut batch: Local<Batch>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
+) {
+    let Ok((camera, projection, view)) = cameras.single() else {
+        return;
+    };
+    let pixels = super::formation::pixels_per_tile(camera, projection).unwrap_or_default();
+    let detail = smooth(80., 123., pixels);
+    batch.frame += 1;
+    if detail == 0. && batch.last == 0 {
+        return;
+    }
+    batch.rows.clear();
+    let dt = if playback.paused() {
+        0.
+    } else {
+        time.delta_secs().min(0.1)
+    };
+    let now = playback.elapsed(time.elapsed()).as_secs_f32();
+    for (parent, mut subject, mut clock) in &mut parts {
+        let Ok(root) = roots.get(parent.parent()) else {
+            continue;
+        };
+        let visible = detail > 0.
+            && camera
+                .world_to_ndc(view, root.translation + Vec3::Y * 0.45)
+                .is_some_and(|p| p.x.abs() < 1.35 && p.y.abs() < 1.55);
+        if !visible {
+            if clock.palette != 0 {
+                clock.palette = 0;
+            }
+            subject.state = None;
+            continue;
+        }
+        let fit = subject.fit;
+        let state = subject.state.get_or_insert_with(default);
+        let reset = state.frame + 1 != batch.frame
+            || state.frame == 0
+            || root.translation.distance_squared(state.last) > 0.25;
+        let current = if dt == 0. && !reset {
+            let mut pose = state.previous;
+            for (i, row) in pose.iter_mut().enumerate() {
+                row[7] = if i == 0 || (4..7).contains(&i) || (10..13).contains(&i) {
+                    detail * smooth(0., 1., state.blend)
+                } else {
+                    detail
+                };
+            }
+            pose
+        } else {
+            state.solve(
+                fit,
+                root,
+                clock.tag.value,
+                clock.response,
+                now,
+                dt,
+                reset,
+                detail,
+            )
+        };
+        let previous = if reset || dt == 0. {
+            current
+        } else {
+            state.previous
+        };
+        state.previous = current;
+        state.frame = batch.frame;
+        batch.rows.push([current, previous]);
+        clock.palette = batch.rows.len() as u32;
+    }
+    let count = batch.rows.len();
+    if (count == 0) != (batch.last == 0) {
+        debug!(target:"empire_client::render::formation","form skeleton active={count} pixels_per_tile={pixels:.2}");
+    }
+    batch.last = count;
+    if count > 0
+        && let Some(mut buffer) = buffers.get_mut(BUFFER.id())
+    {
+        let capacity = buffer.buffer_size();
+        buffer.clear();
+        buffer.extend_from_slice(&batch.rows);
+        let needed = buffer.buffer_size().next_power_of_two();
+        buffer.resize_buffer(capacity.max(needed));
+    }
+}
+
+#[test]
+fn distance_fade_has_quiet_endpoints() {
+    for (pixels, expected) in [(27., 0.), (80., 0.), (101.5, 0.5), (135., 1.)] {
+        assert_eq!(smooth(80., 123., pixels), expected);
+    }
+}
