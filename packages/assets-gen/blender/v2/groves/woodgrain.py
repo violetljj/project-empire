@@ -109,8 +109,6 @@ def unwrap(wood):
         uv[rings, 1] = centre[0, 0]*1.7
         uv[rings[1:], 1] -= (.53*t+.47*t.mean(axis=1, keepdims=True))/.93
         seam = np.arange(len(p)+len(copies), len(p)+len(copies)+count)
-        if seam[-1] >= 65535:
-            raise ValueError("Too many split vertices")
         j = first+2*(np.arange(count-1)*width+width-1)
         faces[j, 1] = seam[:-1]
         faces[j, 2] = seam[1:]

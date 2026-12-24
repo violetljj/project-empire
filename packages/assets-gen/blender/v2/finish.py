@@ -217,9 +217,14 @@ def verify_glb(filename, triangle_budget, *, has_baked_geometry=False):
             if has_baked_geometry and "normalTexture" in glb["materials"][p["material"]] and "TANGENT" not in attrs:
                 raise ValueError(f"{filename.name}: mapped material is missing export tangents")
             uv_count = max(uv_count,len(sets))
-            triangles += glb["accessors"][p["indices"]]["count"]//3
-    if not 0 < triangles <= triangle_budget:
-        raise ValueError(f"{filename.name}: {triangles} triangles beyond {triangle_budget}")
+            count = glb["accessors"][p["indices"]]["count"]
+            if p.get("mode", 4) != 4 or count <= 0 or count % 3:
+                raise ValueError(f"{filename.name}: invalid triangle index count {count}")
+            triangles += count//3
+    if not triangles:
+        raise ValueError(f"{filename.name}: empty geometry")
+    if triangles > triangle_budget:
+        print(f"[art-review] {filename.name}: {triangles} triangles vs {triangle_budget} reference")
     if has_baked_geometry:
         for surface in glb["materials"]:
             if surface.get("occlusionTexture",{}).get("texCoord") != 1:

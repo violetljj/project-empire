@@ -52,7 +52,7 @@ def main():
             standalone={"category":"infantry","footprintTiles":[2.2,.43],"expectsTeamColor":True,
                         "expectedAnimations":[], "scale":1.0}
             entry=(standalone if preview_only else models[name]) | {
-                "id":name,"hardLimit":info["triangleLimit"],"targetMax":info["triangleLimit"],
+                "id":name,"hardLimit":info["triangleLimit"],"targetMax":info["triangleLimit"],"advisoryBudget":True,
                 "teamMaterial":"MAT_TEAM_COLOR","teamColors":colors[:2],
             }
             card=Path(temp)/f"inspect_{name}.png"

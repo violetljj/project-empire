@@ -275,7 +275,8 @@ def workshirt(glb, beard=0, hat='straw', *, linen=False):
                     faces.extend((f if zdir==1 else f[::-1]) for f in
                                  ((last[i],strip[i],last[i+1]),(last[i+1],strip[i],strip[i+1])))
             last=strip
-    assert len(clean)+len(faces)<=5999,len(faces)
+    if len(clean)+len(faces)>5999:
+        print("[art-review] mantle exceeds the original 5999 triangle reference")
 
 
     points=np.asarray(new["POSITION"])

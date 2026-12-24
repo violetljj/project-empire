@@ -4,7 +4,9 @@ blender -b -t 4 --factory-startup --python-exit-code 1 -P packages/assets-gen/bl
 pnpm assets:build --only v2_market_east_asia --skip-previews
 
 Only the named atlas sources are published. --out <dir> for an isolated proof.
+--ao-rays 100 refines the offline bake without adding runtime samples.
 """
+import argparse
 from hashlib import sha256
 import importlib
 import json
@@ -125,7 +127,7 @@ def identifiers():
                 yield f'v2_{role}_{style}{tail}', (style, role, variant)
 
 
-def ao(verts, normals, centers, faces, flags):
+def ao(verts, normals, centers, faces, flags, rays):
     """Local shadows only. Cost at runtime: a grey factor on existing vertices."""
     from mathutils.bvhtree import BVHTree
 
@@ -133,14 +135,16 @@ def ao(verts, normals, centers, faces, flags):
     # Bring footprint samples just inside their own face to avoid cracks at butt joints.
     start = verts*.946+centers*.054+normals*.0065
     light = np.ones(len(verts))
-    for i in range(25):
-        z = (i+.5)*2./25.-1.
+    # Preserve the original 25-ray exposure, including at higher precision.
+    weight = .095 * (25 / rays)
+    for i in range(rays):
+        z = (i+.5)*2./rays-1.
         xy = math.sqrt(1.-z*z)
         ray = (xy*math.cos(i*2.39996), xy*math.sin(i*2.39996), z)
         for j in np.flatnonzero((normals @ ray > .18) & ~flags):
             hit = bvh.ray_cast(start[j], ray, .46)[-1]
             if hit is not None:
-                light[j] -= .095*(1-hit/.46)
+                light[j] -= weight*(1-hit/.46)
     dirt = np.exp(-np.maximum(0., verts[:, 2]-.07)*7.7)
     # The light floor is deliberately short range; sunlight is evaluated live.
     return np.where(flags, 1., np.clip(light-.34*dirt, .17, 1.))
@@ -162,7 +166,7 @@ def ground(v, triangles, half, canopy):
         raise ValueError(('street blocked', feet.min(0), feet.max(0)))
 
 
-def streams(k, side, centres, dims, canopy, budget=LIMITS['default']):
+def streams(k, side, centres, dims, canopy, rays):
     import bpy
 
     v = np.asarray(k.verts, dtype=float)
@@ -170,8 +174,8 @@ def streams(k, side, centres, dims, canopy, budget=LIMITS['default']):
     limit = half+(PROJECTION if canopy else .006)
     if not np.isfinite(v).all() or np.min(v[:, 2]) < -.06 or (np.abs(v[:, :2]) > limit).any():
         raise ValueError(('off lot', v.min(0), v.max(0)))
-    if 'team' not in k.mats or k.tris() > budget:
-        raise ValueError(('budget', k.tris(), budget, 'team' in k.mats))
+    if 'team' not in k.mats:
+        raise ValueError('Missing team material')
     # The ground rim, not a projecting eave or stray stake, owns the plot bounds.
     if not canopy:
         v[:, :2] = np.clip(v[:, :2], -half, half)
@@ -199,7 +203,7 @@ def streams(k, side, centres, dims, canopy, budget=LIMITS['default']):
     rng = np.random.default_rng(937)
     uv, shading, axis, hand, vegetation = register(k, v, face, normals, centres, dims, origins, side, rng)
     flags = (np.array(k.mats) == 'team')[face]
-    weather = ao(v, normals[face], origins[face], triangles, flags)
+    weather = ao(v, normals[face], origins[face], triangles, flags, rays)
     # A band of wind-blown dust gathers under courses and fades with
     # height. Broad, continuous wear instead of patchwork on each facet.
     x, y, z = v.T
@@ -241,7 +245,7 @@ def encode(name, maps_png, pos, normal, tangent, uv, colour, mask, tris, drive=N
     def put(values, dtype='<f4', **other):
         a = values.astype(dtype)
         desc = dict(bufferView=store(a.tobytes()), count=len(a),
-                    componentType={'<u2':5123, '<f4':5126, 'u1':5121}[dtype],
+                    componentType={'<u2':5123, '<u4':5125, '<f4':5126, 'u1':5121}[dtype],
                     type='SCALAR' if a.ndim == 1 else 'VEC'+str(a.shape[1]))
         accessors.append(dict(desc, **other))
         return len(accessors)-1
@@ -253,12 +257,12 @@ def encode(name, maps_png, pos, normal, tangent, uv, colour, mask, tris, drive=N
     def part(node, take, pick, start=0, pivot=None):
         xyz = pos[take] if pivot is None else pos[take]-pivot
         tri = tris[pick]-start
-        if len(xyz) > 65536 or tri.min() < 0 or tri.max() >= len(xyz):
+        if tri.min() < 0 or tri.max() >= len(xyz):
             raise ValueError(('index range', node, len(xyz), tri.min(), tri.max()))
         attrs = dict(POSITION=put(xyz, min=xyz.min(0).tolist(), max=xyz.max(0).tolist()),
                      NORMAL=put(normal[take]), TANGENT=put(tangent[take]), TEXCOORD_0=put(uv[take]), TEXCOORD_1=put(uv[take]),
                      COLOR_1=put(colour[take]), COLOR_0=put(mask[take], 'u1', normalized=True))
-        prim = dict(attributes=attrs, material=0, indices=put(tri.reshape(-1), '<u2'),
+        prim = dict(attributes=attrs, material=0, indices=put(tri.reshape(-1), '<u2' if tri.max() < 65535 else '<u4'),
                     extras=dict(empireFrontVertices=len(xyz), empireFrontTriangles=len(tri),
                                 empireTeamColorAttribute='COLOR_0.r'))
         nodes.append(dict(name=node, mesh=len(meshes)))
@@ -305,7 +309,7 @@ def encode(name, maps_png, pos, normal, tangent, uv, colour, mask, tris, drive=N
             data+struct.pack('<I4s', len(blob), b'BIN\x00')+blob)
 
 
-def layout(name, style, role, variant):
+def layout(name, style, role, variant, dressing=None):
     """Build a surveyable kit before triangulation, baking and atlas packing."""
     k = Kit()
     side = LOTS.get(name) or (SIZES[role],)*2
@@ -374,24 +378,29 @@ def layout(name, style, role, variant):
         court = footing(k, name, style, side, role)
     limit = LIMITS['byRole'].get(role, LIMITS['default'])
     shell = role in ('castle', 'wonder') and style not in ('west_europe', 'steppe_nomad')
-    author_limit = 26000 if shell else limit
-    settle(k, court, author_limit-k.tris())
+    # Keep the old automatic dressing density reproducible. This is not a
+    # ceiling on authored solids: only the visible exterior goes to the GPU.
+    if dressing is None:
+        dressing = 26000 if shell else limit
+    settle(k, court, max(0, dressing-k.tris()))
     if not drive and role not in CURTAINS and role != 'field_stakes' and variant != 'through':
         extras = min(1560, k.tris()//3) if k.pots else min(1160, k.tris()//7)
-        k = weather_edges(k, min(author_limit-k.tris(), extras))
+        k = weather_edges(k, min(max(0, dressing-k.tris()), extras))
     k.court = court
-    return k, side, drive, canopy, limit, shell, author_limit
+    return k, side, drive, canopy, limit, shell
 
 
-def publish(dest, name, style, role, variant):
-    k, side, drive, canopy, limit, shell, author_limit = layout(name, style, role, variant)
-    pngs, centres, dims = maps(k.mats, cold=variant == 'cold', apron=lambda cell: k.court.bake(k, cell))
-    buffers = streams(k, side, centres, dims, canopy, budget=author_limit)
+def publish(dest, name, style, role, variant, *, ao_rays=25, cell=None, dressing=None):
+    if ao_rays < 1:
+        raise ValueError('AO rays must be positive')
+    k, side, drive, canopy, limit, shell = layout(name, style, role, variant, dressing)
+    pngs, centres, dims = maps(k.mats, cold=variant == 'cold', cell=cell, apron=lambda n: k.court.bake(k, n))
+    buffers = streams(k, side, centres, dims, canopy, ao_rays)
     if shell:
         from castle_shell import exterior
         buffers = exterior(*buffers)
     if len(buffers[-1]) > limit:
-        raise ValueError(('drawn triangles', name, len(buffers[-1]), limit))
+        print(f'[art-review] {name}: {len(buffers[-1])} drawn triangles vs {limit} reference; check dense town')
     blob = encode(name, pngs, *buffers, drive=drive, canopy=canopy, cutout=bool(set(k.mats) & HERBS))
     out = dest/(name+'.glb')
     if not out.exists() or out.read_bytes() != blob:
@@ -400,12 +409,16 @@ def publish(dest, name, style, role, variant):
 
 
 if __name__ == '__main__':
-    args = sys.argv[sys.argv.index('--')+1:]
-    dest = HERE.parent/'authoring/building-atlases'
-    if args[:1] == ['--out']:
-        dest, args = Path(args[1]), args[2:]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--out', type=Path, default=HERE.parent/'authoring/building-atlases')
+    parser.add_argument('--ao-rays', type=int, default=25)
+    parser.add_argument('--cell', type=int, help='Pixels per atlas swatch (multiple of four)')
+    parser.add_argument('--dressing', type=int, help='Triangle target for automatic yard and edge detailing')
+    parser.add_argument('models', nargs='+')
+    args = parser.parse_args(sys.argv[sys.argv.index('--')+1:])
+    dest = args.out
     dest.mkdir(parents=True, exist_ok=True)
     models = dict(identifiers())
-    for model in (models if args == ['all'] else args):
+    for model in (models if args.models == ['all'] else args.models):
         print('Fitting', model, flush=True)
-        publish(dest, model, *models[model])
+        publish(dest, model, *models[model], ao_rays=args.ao_rays, cell=args.cell, dressing=args.dressing)

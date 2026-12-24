@@ -105,8 +105,8 @@ def add_parts(glb,mesh,role,scratch,images):
     cap=25000 if role=='town_center' else 8000 if role.startswith('house') else 6000
     total=sum(glb.source_accessors[p['indices']]['count']//3
               for m in glb.document['meshes'] for p in m['primitives'])
-    if total>cap or not np.isfinite(p).all() or f.max()>=len(p):
-        raise ValueError(f'{role}: invalid buffers or {total} drawn triangles > {cap}')
+    if not np.isfinite(p).all() or f.max()>=len(p):
+        raise ValueError(f'{role}: invalid buffers')
     print(f'[square] {role}: {total-extra} + {extra} = {total} / {cap}',flush=True)
     glb.document['asset']['extras']['empireBuildingAtlas']['frontTriangles']+=extra
     return {vertex_view:p.astype('<f4').tobytes(),index_view:f.astype('<u2').tobytes()+glb.view(index_view)[prefix:].tobytes()}

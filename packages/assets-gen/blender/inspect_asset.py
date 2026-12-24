@@ -131,8 +131,11 @@ def read_geometry(source, entry):
                         np.all(np.abs(points[:, :2]) <= limit + .001) and
                         np.all(np.abs(np.ptp(sole, axis=0) - 2*half) <= .001))
     clips = [anim.get("name", "") for anim in document.get("animations", [])]
+    advisory = entry.get("advisoryBudget", False)
+    if advisory and triangles > entry["hardLimit"]:
+        print(f'[art-review] {entry["id"]}: {triangles} triangles vs {entry["hardLimit"]} reference')
     checks = {
-        "triangles": 0 < triangles <= entry["hardLimit"],
+        "triangles": triangles > 0 and (advisory or triangles <= entry["hardLimit"]),
         "footprint": bool(footprint_ok),
         "grounded": -.08 <= center[1] <= .05,
         "centered": max(abs(center[0]), abs(center[2])) <= .05,

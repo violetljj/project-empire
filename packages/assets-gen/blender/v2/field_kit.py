@@ -205,8 +205,10 @@ def check(key, old, stage):
             data["maxBakedPositionErrorMm"], data["maxBakedNormalErrorDegrees"]) > .1:
         raise ValueError(f"{key}: invalid VAT")
     part, = after.document["meshes"][0]["primitives"]
-    if (len(after.array(part["indices"]))//3 != part["extras"]["empireFrontTriangles"]
-            or part["extras"]["empireFrontTriangles"] > 6000
+    faces = part["extras"]["empireFrontTriangles"]
+    if faces > 6000:
+        print(f"[art-review] {key}: {faces} triangles vs 6000 reference")
+    if (faces <= 0 or len(after.array(part["indices"])) != faces*3
             or any(after.source_accessors[i]["count"] != data["vertices"]
                    for i in part["attributes"].values())):
         raise ValueError(f"{key}: invalid geometry")

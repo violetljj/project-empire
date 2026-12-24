@@ -48,8 +48,10 @@ def check(path, footprint):
             and {"TANGENT", "COLOR_0", "COLOR_1", "TEXCOORD_0", "TEXCOORD_1"} <= attrs.keys()
             and np.allclose(bounds["min"], [-w/2, 0., -d/2], atol=.001)
             and np.allclose(bounds["max"][::2], [w/2, d/2], atol=.001)
-            and 0 < mask < front <= tris <= 6000):
-        raise ValueError(f"{path.name}: invalid atlas, triangle budget or bounds")
+            and 0 < mask < front <= tris):
+        raise ValueError(f"{path.name}: invalid atlas, triangle count or bounds")
+    if tris > 6000:
+        print(f"[art-review] {path.name}: {tris} triangles vs 6000 reference")
     print(f"[exchange] {path.stem}: {tris} tris; {bounds['max'][1]:.2f} high; {mask} team", flush=True)
 
 

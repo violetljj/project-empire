@@ -216,7 +216,7 @@ def build(name, spec, dest, scratch):
     regional = style not in ("west_europe", "steppe_nomad")
     budget = 6000 if regional else (25000 if town else 8000)
     if total > budget:
-        raise ValueError(f"{name}: {total} drawn triangles over {budget}")
+        print(f"[art-review] {name}: {total} drawn triangles over {budget}")
     if np.abs(attrs["POSITION"][:, [0, 2]]).max() > (2.0001 if town else 1.0001):
         raise ValueError(f"{name}: cutwork outside the plot")
     print(f"{name}: +{len(tris)} = {total} triangles", flush=True)

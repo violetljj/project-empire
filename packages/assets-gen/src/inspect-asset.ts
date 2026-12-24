@@ -64,6 +64,7 @@ async function inspect(args: string[]) {
     return {
       source: modelPath(entry.url, ward?.wardEntries.includes(entry) ? path.join(ward.wardRoot, 'assets') : assetsDir),
       entry: { ...entry, ...modelBudget(entry),
+        advisoryBudget: entry.url.startsWith('/assets/models/v2/') || ward?.wardEntries.includes(entry),
         teamColors: TEAM_COLORS.slice(0, 2), teamMaterial: TEAM_COLOR_MATERIAL_NAME },
     };
   });

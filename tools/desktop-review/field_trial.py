@@ -228,14 +228,14 @@ def run(o):
            f"EMPIRE_WEBVIEW2_HUD={int(not o.no_hud)}"]
     if o.case == "fog":
         env.extend(["EMPIRE_MAP_SKELETON=blackwood_pass","EMPIRE_MAP_SEED=1221","EMPIRE_MAP_SEATS=2",
-                    "EMPIRE_MAP_CIVS=aegis_kingdom,random","EMPIRE_LAB_ZOOM=19"])
+                    "EMPIRE_MAP_CIVS=aegis_kingdom,random"])
     else:
         (folder/"scenario.json").write_text(json.dumps(fixture(o.case),ensure_ascii=False),"utf8")
         env.extend(["EMPIRE_CONTENT_REGISTRY="+str(ROOT/"crates/empire-client/src/host/registry.generated.json"),
-                    "EMPIRE_MATCH_CONFIG="+str(folder/"scenario.json"),
-                    "EMPIRE_LAB_ZOOM="+("25" if o.case=="army" else "17")])
+                    "EMPIRE_MATCH_CONFIG="+str(folder/"scenario.json")])
         if o.case=="siege":
             env.append("EMPIRE_SPEED=2")
+    env.append(f"EMPIRE_LAB_ZOOM={o.zoom:g}")
     if o.passes:
         env.append("EMPIRE_GPU_PASSES=1")
     env.append("RUST_LOG=info,wgpu=warn,naga=warn,empire_client::hud=debug,empire_client::render::formation=debug")
@@ -348,12 +348,17 @@ if __name__=="__main__":
     parser.add_argument("--backend", choices=["vulkan","dx12"], help="Require a backend in a clean SDK child")
     parser.add_argument("--quality",choices=["low","medium","high"],default="low")
     parser.add_argument("--motion",choices=["still","orders","pan"],default="still")
+    parser.add_argument("--zoom", type=float, help="Initial orthographic height in tiles (lab only)")
     parser.add_argument("--seconds",type=int,default=12,choices=range(8,91),metavar="8..90")
     parser.add_argument("--outage",help="Simulate no game output e.g. 6000:2500 or 0:2000 (start:duration ms)")
     parser.add_argument("--full-formation", action="store_true", help="A/B control: keep full infantry geometry at distance")
     for option in ("passes","no-hud","mute","png"):
         parser.add_argument("--"+option,action="store_true")
     options=parser.parse_args()
+    if options.zoom is None:
+        options.zoom = {"fog": 19, "army": 25}.get(options.case, 17)
+    if not math.isfinite(options.zoom) or options.zoom <= 0:
+        parser.error("--zoom must be finite and positive")
     if options.adapter is not None and (not options.adapter or not options.adapter.isprintable()):
         parser.error("--adapter needs a nonempty, single-line GPU name")
     if options.outage and options.mute:

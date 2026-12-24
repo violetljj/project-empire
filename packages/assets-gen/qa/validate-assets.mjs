@@ -1,7 +1,7 @@
 import { runValidator } from '../../../tools/asset-validator/src/cli.ts';
 import { readBuildingAtlas } from '../../../tools/asset-validator/src/glb.ts';
 import { readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { modelBudget } from '../src/check-output.ts';
 import { canopyPlan, checkSection } from './ground-plan.mjs';
@@ -110,13 +110,13 @@ function inspectBuilding({ doc, bytes, headers }, entry, id) {
     const role = Object.keys(buildingLimits.byRole).find(key => id.startsWith(`v2_${key}_`));
     const limit = buildingLimits.byRole[role] ?? buildingLimits.default;
     if (drawnTriangles > limit || Math.max(...dims[0]) > 2048) {
-      throw new Error(`Regional atlas budget: ${drawnTriangles}/${limit} drawn triangles, ${dims[0].join('×')} atlas (max 2048)`);
+      console.warn(`[art-review] ${id}: ${drawnTriangles}/${limit} drawn triangles, ${dims[0].join('×')} atlas (reference 2048)`);
     }
+  } else if (entry && drawnTriangles > modelBudget(entry).targetMax) {
+    console.warn(`[art-review] ${id}: ${drawnTriangles} drawn triangles vs ${modelBudget(entry).targetMax} reference`);
   }
   if (entry) {
-    if (totalFronts > modelBudget(entry).hardLimit || (entry.expectsTeamColor && !hasTeamColor)) {
-      throw new Error('Registered building triangle budget or team mask differs');
-    }
+    if (entry.expectsTeamColor && !hasTeamColor) throw new Error('Missing registered building team mask');
     if (court) return { primitives: doc.meshes.length, triangles: totalFronts };
     const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
     for (const node of meshNodes) {
@@ -223,12 +223,21 @@ try {
   const { values } = parseArgs({ options: {
     only: { type: 'string', multiple: true }, quiet: { type: 'boolean', short: 'q', default: false },
     profile: { type: 'string' }, stdin: { type: 'boolean' }, watch: { type: 'boolean' },
-    'public-dir': { type: 'string' },
+    'public-dir': { type: 'string' }, 'atlas-file': { type: 'string' },
   } });
-  if ([values.only, values.profile, values.stdin, values.watch].filter(v => v !== undefined).length > 1) {
-    throw new Error('Choose one of --only, --profile, --stdin or --watch');
+  if ([values.only, values.profile, values.stdin, values.watch, values['atlas-file']].filter(v => v !== undefined).length > 1) {
+    throw new Error('Choose one of --only, --profile, --stdin, --atlas-file or --watch');
   }
-  if (values['public-dir']) {
+  if (values['atlas-file'] !== undefined) {
+    if (values['public-dir']) throw new Error('--atlas-file requires a single standalone atlas');
+    const file = values['atlas-file'];
+    const id = basename(file, '.glb');
+    const { desktopBuildingModels } = await import('../src/desktop-models.ts');
+    const entry = desktopBuildingModels.find(model => model.id === id);
+    if (!entry) throw new Error(`Unknown building atlas: ${id}`);
+    const info = inspectBuilding(await readBuildingAtlas(file), entry, id);
+    console.log(`[building-atlas] candidate only: ${id}, ${info.triangles} original triangles; deployment not checked`);
+  } else if (values['public-dir']) {
     // Standalone Blender review sets have their own manifest and no content registry.
     if (values.profile || values.watch || values.stdin) throw new Error('--public-dir expects a model selection');
     const args = values.only?.flatMap(id => ['--only', id]) ?? [];

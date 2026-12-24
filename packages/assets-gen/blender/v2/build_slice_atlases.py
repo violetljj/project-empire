@@ -93,7 +93,7 @@ def registered_buildings():
     return entries
 
 
-def build(entry, root, work, *, density=.20):
+def build(entry, root, work, *, density=.20, native_size=False):
     identity = entry["id"]
     assembly = native_assemblies().get(identity)
     if assembly:
@@ -170,7 +170,7 @@ def build(entry, root, work, *, density=.20):
     verify_glb(source, limit, has_baked_geometry=True)
     packed = work / source.name
     atlas_building(source, packed, density=density)
-    if bounded_atlas:
+    if bounded_atlas and not native_size:
         limit_material_atlases(packed)
     if identity in FITTED:
         artisan_production.mark_fitted(packed)
@@ -181,8 +181,10 @@ def build(entry, root, work, *, density=.20):
         drive = MILL_DRIVES[identity][0]
         if [n["name"] for n in doc["nodes"] if n["name"] == drive] != [drive]:
             raise ValueError(f"{identity}: missing or duplicate {drive}")
-    if len(parts) != 1 + int(identity in MILL_DRIVES) or triangles > limit:
+    if len(parts) != 1 + int(identity in MILL_DRIVES) or triangles <= 0:
         raise ValueError(f"{identity}: packed {len(parts)} primitives and {triangles}/{limit} triangles")
+    if triangles > limit:
+        print(f"[art-review] {identity}: {triangles} packed triangles vs {limit} reference")
     packed.replace(ATLAS / packed.name)
     print(f"[blender-gen] {identity}: {triangles}/{limit} packed triangles", flush=True)
 
@@ -200,6 +202,7 @@ def main():
         WORKSHOPS[identity] = (module, key + variant)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-root", type=Path, required=True)
+    parser.add_argument("--native-size", action="store_true", help="Keep original legacy atlas dimensions")
     assemblies = native_assemblies()
     parser.add_argument("ids", nargs="+", choices=sorted(k for k, e in entries.items()
         if k in WORKSHOPS or k in assemblies or e["archStyle"] in {"nordic_viking", "meso_sun", "byzantine_med", "ironforge_guild"}))
@@ -209,7 +212,7 @@ def main():
     models.mkdir(parents=True, exist_ok=True)
     for identity in args.ids:
         with TemporaryDirectory(dir=root) as work:
-            build(entries[identity], models, Path(work))
+            build(entries[identity], models, Path(work), native_size=args.native_size)
     # The inspection CLI accepts a standalone AssetManifest via EMPIRE_ASSET_ROOT.
     manifest = {"formatVersion": 1, "generatedAt": datetime.now(timezone.utc).isoformat(),
                 "blenderVersion": bpy.app.version_string, "textures": {}, "icons": {},

@@ -53,7 +53,7 @@ def png(a):
             chunk(b'IDAT', zlib.compress(scan, 7))+chunk(b'IEND', b''))
 
 
-def maps(names, *, cold=False, apron=None):
+def maps(names, *, cold=False, apron=None, cell=None):
     plants = sorted(set(names) & HERBS)
     unique = sorted(set(names)-HERBS)
     coals = sorted(set(unique) & EMBERS)
@@ -61,7 +61,12 @@ def maps(names, *, cold=False, apron=None):
     tiles = (len(unique)+width-1)//width
     height = tiles+(2 if plants else 0)
     dims = (width, height)
-    cell = min(144, (2048//max(dims))//4*4)
+    if cell is None:
+        cell = min(144, max(4, (2048//max(dims))//4*4))
+    if cell < 4 or cell % 4:
+        raise ValueError('Atlas cell size must be a positive multiple of four')
+    if max(dims)*cell > 2048:
+        print(f'[art-review] {width*cell}x{height*cell} atlas vs 2048 reference; check residency')
     out = np.zeros((3, height*cell, width*cell, 3), np.uint8)
     # The ironworks swaps state while visible. Preserve the packing of all
     # swatches, including the clinkers, even when the heat goes out.

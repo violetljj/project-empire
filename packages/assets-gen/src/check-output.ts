@@ -139,7 +139,11 @@ export function checkModelOutput(file: string, entry: ModelAssetEntry): void {
     }
   }
   const limit = modelBudget(entry).hardLimit;
-  if (!triangles || triangles > limit) invalid(file, `triangle count ${triangles} outside 1–${limit}`);
+  if (!triangles) invalid(file, 'empty triangle geometry');
+  if (triangles > limit) {
+    if (!verticalSlice) invalid(file, `triangle count ${triangles} outside 1–${limit}`);
+    console.warn(`[art-review] ${entry.id}: ${triangles} triangles vs ${limit} reference`);
+  }
   // Match the repository validator's POSITION-accessor envelope and tolerances.
   // These are the exported bind-space coordinates for the animated miniatures.
   if (min[1]! < -.15 || min[1]! > .12) invalid(file, `ungrounded minimum Y ${min[1]}`);

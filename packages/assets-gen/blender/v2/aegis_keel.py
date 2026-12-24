@@ -55,7 +55,7 @@ def streams(k, side, columns=4):
     mesh.update()
     mesh.calc_loop_triangles()
     n = len(mesh.loops)
-    assert n == len(p) and n < 65536
+    assert n == len(p)
     ids = np.array([INDEX[key] for key in k.mats])
     face = np.repeat(np.arange(len(k.faces)), [len(f) for f in k.faces])
     normals = np.array([poly.normal[:] for poly in mesh.polygons],dtype=float)
@@ -102,7 +102,7 @@ def streams(k, side, columns=4):
     v[:,14] = ids[face]==INDEX['team']
     # Vary adjacent planks/blocks; preserve dark joints under roof overhangs.
     v[:,15] = rng.uniform(.84,1.,len(ids))[face]
-    triangles = np.array([t.loops[:] for t in mesh.loop_triangles],dtype='<u2')
+    triangles = np.array([t.loops[:] for t in mesh.loop_triangles],dtype='<u4')
     bpy.data.meshes.remove(mesh)
     weather(v,triangles)
     assert np.isfinite(v).all() and (not side or np.any(v[:,14]))
@@ -114,7 +114,7 @@ def pack(role, maps):
     v,f = streams(geometry(role),side)
     limit = 14000 if side==4 else 6000
     if len(f)>limit:
-        raise ValueError((role,len(f),limit))
+        print(f'[art-review] {role}: {len(f)} triangles vs {limit} reference')
     views,acc,blob = [],[],bytearray()
     def write(data):
         i = len(views)
@@ -127,7 +127,7 @@ def pack(role, maps):
         i = len(acc)
         width = a.shape[1] if a.ndim==2 else 1
         acc.append(dict(bufferView=write(a.tobytes()),count=len(a),
-                        componentType={'<u2':5123,'<f4':5126,'u1':5121}[fmt],
+                        componentType={'<u2':5123,'<u4':5125,'<f4':5126,'u1':5121}[fmt],
                         type='SCALAR' if width==1 else 'VEC'+str(width),**more))
         return i
     mask = v[:,14:18].copy()
@@ -137,7 +137,7 @@ def pack(role, maps):
     attrs = dict(POSITION=add(v[:,:3],min=v[:,:3].min(0).tolist(),max=v[:,:3].max(0).tolist()),
                  NORMAL=add(v[:,3:6]), TEXCOORD_0=add(v[:,6:8]), TEXCOORD_1=add(v[:,8:10]),
                  TANGENT=add(v[:,10:14]), COLOR_1=add(wear), COLOR_0=add(mask*255,'u1',normalized=True))
-    primitive = dict(attributes=attrs,material=0,indices=add(f.reshape(-1),'<u2'),
+    primitive = dict(attributes=attrs,material=0,indices=add(f.reshape(-1),'<u2' if f.max() < 65535 else '<u4'),
         extras=dict(empireFrontVertices=len(v), empireFrontTriangles=len(f), empireTeamColorAttribute='COLOR_0.r'))
     images = [dict(bufferView=write(b),mimeType='image/png',name=name)
               for name,b in zip(('Bridgewright mineral pigments','Relief','Occlusion roughness metal'),maps)]

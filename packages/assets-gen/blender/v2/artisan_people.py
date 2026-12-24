@@ -283,7 +283,9 @@ def check(key, old, stage, *, compact=False):
     if not c["normalized"] or not np.array_equal(np.unique(color[:,0]),[0,255]):
         raise ValueError(f"{key}: invalid player dye")
     triangles=len(model.array(part["indices"]))//3
-    if triangles>6000 or triangles!=part["extras"]["empireFrontTriangles"]:
+    if triangles>6000:
+        print(f"[art-review] {key}: {triangles} triangles vs 6000 reference")
+    if triangles<=0 or triangles!=part["extras"]["empireFrontTriangles"]:
         raise ValueError(f"{key}: invalid faces")
     if curr["vertices"]!=part["extras"]["empireFrontVertices"] or any(
         model.source_accessors[a]["count"]!=curr["vertices"] for a in attrs.values()

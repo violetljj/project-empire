@@ -45,7 +45,7 @@ class Part:
         p = np.asarray(self.points, dtype='<f4')
         p = np.column_stack([p[:, 0], p[:, 2], -p[:, 1]])  # glTF, +Y up
         indices = np.asarray(self.faces, dtype=np.int32)
-        if not len(indices) or len(p) > 65535 or indices.min() < 0 or indices.max() >= len(p):
+        if not len(indices) or indices.min() < 0 or indices.max() >= len(p):
             raise ValueError("Invalid index range")
         a, b, c = p[indices].transpose(1, 0, 2)
         field = np.cross(b-a, c-a).astype(np.float64)
@@ -62,7 +62,7 @@ class Part:
         attr = np.asarray(self.data, dtype='<f4')
         if not all(np.isfinite(arr).all() for arr in (p, n, attr)) or attr.min() < 0. or attr.max() > 1.:
             raise ValueError("Invalid coordinates or surface attributes")
-        return p, n, attr, indices.astype('<u2').reshape(-1)
+        return p, n, attr, indices.reshape(-1)
 
 
 def tangents(p, normals, uv, indices):

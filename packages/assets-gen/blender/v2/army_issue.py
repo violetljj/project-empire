@@ -71,12 +71,14 @@ def verify(key,old,stage):
     part,=b.document["meshes"][0]["primitives"]
     triangles=len(b.array(part["indices"]))//3
     # Standard bearers include an explicit reverse on the flag. Count
-    # both sides against the limit and check every index against the donor.
+    # both sides for review and check every index against the donor.
     original,=a.document["meshes"][0]["primitives"]
     source = a.array(original["indices"]).reshape(-1,3)
     result = b.array(part["indices"]).reshape(-1,3)
-    if triangles>6000 or part["extras"]!=original["extras"] or source.shape!=result.shape:
-        raise ValueError("triangle budget")
+    if triangles>6000:
+        print(f"[art-review] {triangles} triangles vs 6000 reference")
+    if triangles<=0 or part["extras"]!=original["extras"] or source.shape!=result.shape:
+        raise ValueError("invalid or mismatched donor geometry")
     expected_weights = a.array(original["attributes"]["WEIGHTS_0"]).copy()
     if not np.array_equal(source, result):
         # Only the two closed grips have new faces. Both must use exactly

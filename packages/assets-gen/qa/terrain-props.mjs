@@ -53,9 +53,11 @@ async function inspectProp(id, family) {
   stream(attributes.TANGENT, 'VEC4', 5126, position.count);
   const uv = stream(attributes.TEXCOORD_0, 'VEC2', 5126, position.count);
   const wind = family.wind ? stream(attributes.TEXCOORD_1, 'VEC2', 5126, position.count) : undefined;
-  const triangle = stream(prim.indices, 'SCALAR', 5123);
+  const component = doc.accessors[prim.indices].componentType;
+  if (![5123, 5125].includes(component)) throw new Error('Expected unsigned terrain indices');
+  const triangle = stream(prim.indices, 'SCALAR', component);
   const triangles = triangle.count / 3;
-  if (!Number.isInteger(triangles) || triangles <= 0 || triangles > family.triangleLimit ||
+  if (!Number.isInteger(triangles) || triangles <= 0 ||
       !Number.isInteger(audit.frontTriangles) || !Number.isInteger(audit.backTriangles) ||
       triangles !== audit.frontTriangles + audit.backTriangles) throw new Error(`Invalid face count ${triangles}`);
   const positions = [];
@@ -79,7 +81,9 @@ async function inspectProp(id, family) {
   if (Math.abs(low) > 1e-5 || (wind && (minWeight !== 0 || maxWeight !== 1))) {
     throw new Error('Missing grounded origin or the 0–1 wind endpoints');
   }
-  const indices = Array.from({ length: triangle.count }, (_, i) => bytes.readUInt16LE(triangle.start + 2*i));
+  if (triangles > family.triangleLimit) console.warn(`[art-review] ${id}: ${triangles} triangles vs ${family.triangleLimit} reference`);
+  const indices = Array.from({ length: triangle.count }, (_, i) => component === 5123 ?
+    bytes.readUInt16LE(triangle.start + 2*i) : bytes.readUInt32LE(triangle.start + 4*i));
   if (indices.some(index => index >= positions.length)) throw new Error('Terrain triangle has an invalid vertex index');
   if (doc.images.length !== 3 || doc.textures.length !== 3) throw new Error('Expected three co-sized embedded atlas maps');
   const images = doc.images.map((image, i) => {

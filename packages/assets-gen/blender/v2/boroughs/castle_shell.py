@@ -61,4 +61,5 @@ def exterior(position, normal, tangent, uv, colour, mask, triangles):
     used, remap = np.unique(triangles[keep].ravel(), return_inverse=True)
     streams = (position, normal, tangent, uv, colour, mask)
     print(f'  exterior: {len(triangles)} -> {keep.sum()} drawn triangles', flush=True)
-    return (*(part[used] for part in streams), remap.astype('<u2').reshape(-1, 3))
+    # The encoder chooses the index width from the final vertex range.
+    return (*(part[used] for part in streams), remap.reshape(-1, 3))

@@ -21,6 +21,16 @@ node tools/job-lock/cli.mjs run --name field-audio --resource gpu -- python -B -
 * **真正在用哪张卡？** `field_trial.py` 可加 `--adapter Intel --backend vulkan`。名称只作不区分大小写的子串匹配，实际型号与后端看 `report.json` 的 `gpuRequest`。指定后端时仅清理测试子进程的 SDK 覆盖并按显式参数选择；不改系统首选显卡。缺日志、名称不符或后端回退均判失败，不能当作该卡成绩。两项都不传则保持默认。
 * **断开后有声吗？** `--outage` 是游戏音频线程的「起点毫秒:断开时长毫秒」，换 `0:2000` 可测初始无设备。不拔插、不改系统音量，不能与 `--mute` 同用。检查新流是否完整、非静音、无削波，并试听 `mix.wav` 和重连后的 `mix.resumed.wav`（初始无设备只有前者）。录制位置是游戏内最终立体声混合、设备格式转换前；不录制麦克风或其他应用，也不代表物理换设备验证。
 
+### 美术改动的帧时对照
+
+每个场景单独比较。固定机器、镜头、地图、种子、输入、分辨率、画质和非试验变量，记录构建与资产版本。按 A1 → B1 → B2 → A2 的顺序分别运行上面的 `field_trial.py`，每次换到对应版本和新目录。正式计时在 job-lock 的 `run` 中加 `--exclusive`，不录屏、不加 `--passes`。近景另测 `--zoom 6`（仅设置审片初始视高，查看实际截图与每格像素）；不写玩家设置。
+
+```powershell
+python -B -X utf8 tools/desktop-review/frame_budget.py --before tmp/A1 tmp/A2 --after tmp/B1 tmp/B2
+```
+
+读取每场 `raw.json` 的计时窗口与 `report.json`。按两组各自时间顺序配对，列每对平均帧时、P95 的增幅及其中位数；`aboveReference` 列出超过 +2% / +3% 的项目，**提示复核，不是退件或自动通过**。样本重复、顺序单一、机位或场景不一致等无法比较的输入才报错。核对 P99、最长帧、超过 33/50 ms 的次数、推进速度、加载和显存，回看异常时刻；看不出差异时增加交替轮次。小样本不能证明没有卡顿，也不能由一个镜头推断全局。
+
 ### 逐路静音和试听
 
 ```powershell

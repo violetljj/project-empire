@@ -161,10 +161,12 @@ function checkWildHorse(gltf, meta) {
   const binding = meta.primitives[0];
   if (gltf.meshes.length !== 1 || mesh.primitives.length !== 1 || gltf.materials.length !== 1 ||
       gltf.materials[0].doubleSided === true || Object.keys(primitive.attributes).some(key => key.startsWith('COLOR_')) ||
-      gltf.accessors[primitive.indices].count / 3 > 2800 ||
       meta.primitives.length !== 1 || binding.mesh !== 0 || binding.primitive !== 0 ||
       binding.vertexOffset !== 0 || binding.vertexCount !== meta.vertices || binding.isTeamColor ||
       meta.fps !== 30 || meta.atlas.vertexLanes !== 1) throw new Error('Invalid neutral wild horse mesh or VAT layout');
+  const faces = gltf.accessors[primitive.indices].count / 3;
+  if (!Number.isSafeInteger(faces) || faces <= 0) throw new Error('Invalid wild horse triangle count');
+  if (faces > 2800) console.warn(`[art-review] ${meta.assetId}: ${faces} triangles vs 2800 reference`);
   const clips = ['idle', 'walk', 'run', 'death'];
   if (meta.clips.length !== clips.length || gltf.animations.length !== clips.length ||
       !meta.clips.every((clip, i) => clip.name === clips[i] && clip.loopByDefault === (clip.name !== 'death'))) {

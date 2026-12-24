@@ -8,7 +8,7 @@ import { readBuildingAtlas } from '../src/glb.js';
 import type { Node } from '../src/placement.js';
 
 function triangleGlb({ triangles = 1, minY = 0, material = TEAM_COLOR_MATERIAL_NAME, padding = 0,
-  nodes = [{ mesh: 0 }] as Node[] } = {}) {
+  nodes = [{ mesh: 0 }] as Node[], uv = false } = {}) {
   const indexCount = 3 * triangles;
   const bin = Buffer.alloc(36 + Math.ceil(indexCount * 2 / 4) * 4 + padding);
   const positions = [0, minY, 0, 1, minY, 0, 0, 1, 1];
@@ -16,12 +16,13 @@ function triangleGlb({ triangles = 1, minY = 0, material = TEAM_COLOR_MATERIAL_N
   for (let i = 0; i < indexCount; i++) bin.writeUInt16LE(i % 3, 36 + i * 2);
   const json = Buffer.from(JSON.stringify({
     asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes,
-    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: uv ? 2 : undefined }, indices: 1, material: 0 }] }],
     buffers: [{ byteLength: bin.length }],
     bufferViews: [{ buffer: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: indexCount * 2 }],
     accessors: [
       { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0, minY, 0], max: [1, 1, 1] },
       { bufferView: 1, componentType: 5123, count: indexCount, type: 'SCALAR' },
+      ...(uv ? [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC2' }] : []),
     ],
     materials: [{ name: material }],
   }));
@@ -185,6 +186,26 @@ it('reuses no model verdict and observes equal-length manifest replacements', as
     expect((await checkCli(root, args)).output).toContain('Unknown asset IDs');
     await fs.writeFile(manifest, text);
     expect((await checkCli(root, args)).code).toBe(0);
+  });
+});
+
+it('reports desktop density without rejecting a valid mesh or waiving UV checks', async () => {
+  await withModels([{ id: 'dense', bytes: triangleGlb() }], async root => {
+    const file = path.join(root, 'assets', 'models', 'v2', 'dense.glb');
+    const manifest = path.join(root, 'assets', 'manifest.json');
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const text = await fs.readFile(manifest, 'utf8');
+    await fs.writeFile(manifest, text.replace('/assets/dense.glb', '/assets/models/v2/dense.glb'));
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await fs.writeFile(file, triangleGlb({ triangles: 4501, uv: true }));
+      expect((await checkCli(root, ['-q'])).code).toBe(0);
+      expect(warning).toHaveBeenCalledWith(expect.stringContaining('4501 triangles vs 4500'));
+      await fs.writeFile(file, triangleGlb({ triangles: 4501 }));
+      expect((await checkCli(root, ['-q'])).output).toContain('contiguous UV sets');
+    } finally {
+      warning.mockRestore();
+    }
   });
 });
 

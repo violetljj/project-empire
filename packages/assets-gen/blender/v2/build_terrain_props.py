@@ -92,9 +92,10 @@ def merge_atlas(source, destination, scratch, *, wind, feather):
                                                    indices, two_sided, offset)
     attrs = {name: glb.accessor(values, 5126, f"VEC{values.shape[1]}", bounds=name == "POSITION")
              for name, values in packed.items()}
+    short = triangles.max() < 65535
     mesh["primitives"] = [{"attributes": attrs, "mode": 4, "material": 0,
-                           "indices": glb.accessor(triangles.astype("<u2").reshape(-1, 1),
-                                                   5123, "SCALAR", index=True, bounds=True)}]
+                           "indices": glb.accessor(triangles.astype("<u2" if short else "<u4").reshape(-1, 1),
+                                                   5123 if short else 5125, "SCALAR", index=True, bounds=True)}]
     doc["asset"].setdefault("extras", {})["empireTerrainProp"] = {
         "sourceSha256": sha256(glb.raw).hexdigest(), "wind": "TEXCOORD_1.u" if wind else None,
         "frontTriangles": len(triangles)//3 - back_count, "backTriangles": back_count,

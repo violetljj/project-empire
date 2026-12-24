@@ -4,6 +4,8 @@
 
 [启动与第一局](../README.md) · [阶段验收与历史数据](./MILESTONES.md) · [桌面规则](./GDD.md) · [工具](./DEV_TOOLKIT.md) · [归档索引](./ARCHIVE_INDEX.md)
 
+**桌面美术验收**：[制作预算](./ASSET_PIPELINE.md#桌面美术预算)以实机效果为准，历史面数和贴图尺寸不作硬上限。看[同机帧时对照](../tools/desktop-review/README.md#美术改动的帧时对照)、卡顿、显存和加载；单纯超参考不判废。
+
 ## 已经能玩到什么
 
 | 体验 | 已合入 | 仍要验证 |

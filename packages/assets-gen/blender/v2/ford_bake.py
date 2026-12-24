@@ -76,7 +76,7 @@ def glb(name,v,f,k):
         blob.extend(bytes(-len(blob)%4))
         width = a.shape[1] if a.ndim==2 else 1
         access.append(dict(bufferView=idx,count=len(a),type='SCALAR' if width==1 else f'VEC{width}',
-            componentType={'<u2':5123,'<f4':5126,'u1':5121}[fmt],**meta))
+            componentType={'<u2':5123,'<u4':5125,'<f4':5126,'u1':5121}[fmt],**meta))
         return idx
     colours = np.ones((len(v),4))
     colours[:,:3] = stain(v,k)
@@ -100,7 +100,6 @@ def glb(name,v,f,k):
     parts = []
     for i, dye in enumerate(dyes):
         used, indices = np.unique(f[group == dye].ravel(), return_inverse=True)
-        assert len(used) <= 65535, (name, dye, len(used))
         vertices = v[used]
         pos = vertices[:, :3]
         if dye==4:
@@ -110,7 +109,8 @@ def glb(name,v,f,k):
             NORMAL=stream(vertices[:, 3:6]), TEXCOORD_0=stream(vertices[:, 6:8]),
             TANGENT=stream(vertices[:, 10:14]),
             COLOR_0=stream(colours[used]*255, 'u1', normalized=True))
-        parts.append(dict(material=0 if dye==4 else i, attributes=attrs, indices=stream(indices, '<u2')))
+        parts.append(dict(material=0 if dye==4 else i, attributes=attrs,
+                          indices=stream(indices, '<u2' if len(used) <= 65535 else '<u4')))
     materials = [dict(name='MAT_FORD',normalTexture=dict(index=1),occlusionTexture=dict(index=2),
         pbrMetallicRoughness=dict(baseColorTexture=dict(index=0),metallicRoughnessTexture=dict(index=2)))]
     if 1 in dyes:
@@ -154,7 +154,8 @@ def emit(family,name,fn,*args):
     assert hi[0]-lo[0] <= w+.01 and hi[1]-lo[1]<=d+.01, (name,lo,hi)
     # Each GLB grounded and centred. Keep the original attachment point separately.
     v,f=streams(kit,None,6)
-    assert len(f)<=budget,(name,len(f))
+    if len(f)>budget:
+        print(f'[art-review] {name}: {len(f)} triangles vs {budget} reference')
     apply_botany(kit,v)
     color=glb(name,v,f,kit)
     catalogue[name]=dict(id=name,url=f'/assets/models/{name}.glb',logicalKey=family,

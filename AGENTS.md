@@ -43,6 +43,7 @@
 
 ### 2.3 资产与可维护性
 
+- **桌面美术不设统一硬上限。** 按[制作与运行预算](./docs/ASSET_PIPELINE.md#桌面美术预算)办。母版精度、离线采样、风格和变体数量由镜头效果决定；单件面数、贴图尺寸、旧工单配额和帧时百分比用于提示复核，不据此拒绝、自动降质或要求特批。比较相同机位的实机效果、帧时、卡顿、显存和加载；不能因取消配额就关闭 LOD 或放宽格式正确性、占地、阵营色、可读性、迷雾和发行检查。
 - 先定设计与游戏镜头，再选制作手段。遵守[资产合同](./docs/ASSET_PIPELINE.md#阵营色按交付形态区分)：区分独立材质槽、建筑图集和 VAT 单位，不给所有模型强加同一个槽。作者源、运行副本、审片样稿不能混用。
 - 浏览器客户端按 `assets/manifest.json` 解析资产，缺件回退通用模型或程序占位，不让未捕获异常阻断游戏。桌面另验部署清单，不能拿浏览器资源代替。
 - 新源码原则上 ≤450 行，数据表按领域拆分；超过 800 行的文件不再塞新子系统。优先提取单一职责模块，避免为凑行数或假想异常层层封装。
@@ -68,6 +69,7 @@ pnpm verify:smart --only crates/empire-sim/src/nav/grid.rs        # 严格检查
 | 桌面 AI | 演武台加 `--repeat` 检查自主复跑。用 `pnpm sim:arena:rs --desktop` 指定局长和独立输出目录，换边检查升代、终局、卡死和胜率。见[桌面回归](./docs/DEV_TOOLKIT.md#桌面回归别把摆拍当实战)。 |
 | 原生输入、渲染、HUD | 用本轮构建。迭代 `pnpm qa:desktop --failed` 或 `--scene battle`，交付跑全矩阵；交互跑 `pnpm qa:play`，未覆盖操作用[独立窗口](./docs/DEV_TOOLKIT.md#windows-桌面版)补验。仅改 WebView 的 `web/` 资源不重编。 |
 | 模型、Blender 脚本 | [按 ID 增量构建与检查](./docs/ASSET_PIPELINE.md)，新 GLB 跑 `pnpm assets:validate`。只换运行资产复用已编客户端，不编 Bevy。 |
+| 桌面美术成本变化 | 对受影响的镜头同机交替复测；[帧时对照](./tools/desktop-review/README.md#美术改动的帧时对照)看平均、P95、长帧和推进速度。只改离线母版且交付物未变，不重跑实机。 |
 | 音频 | 核对[音频清单](./crates/empire-client/assets/audio/manifest.json)或[曲表](./crates/empire-client/assets/audio/music/cues.json)，触发对应事件并试听。改音频运行时同验 Rust。 |
 | 浏览器维护 | 模拟修复跑 `pnpm sim:arena --matches 2 --ticks 600`；UI / Three.js 跑 `pnpm qa:visual --extra-scenarios civ_parade,slope_march`。不代替桌面验证。 |
 | 里程碑合并 | `pnpm verify`（不用 `--retry`）含根工作区、独立 Rust 工具、工具自测、双内容、全资产、演武台与全冻结回放。补慢测和递归构建；可改用 `pnpm verify:full --with-build` 一次覆盖。发行用 [`pnpm verify:release`](./docs/DEV_TOOLKIT.md#发行验收)，不叠跑。 |
