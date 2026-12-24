@@ -208,6 +208,26 @@ node "$src/studio.mjs"
 
 生成可拖动对比图时，在两版各自的 `FORM_OUT` 下用同一 Blender 命令执行 `proofs.py`，`FORM_RES=1280`、`FORM_SAMPLES=12`、`FORM_DIR=plates`、`FORM_JOBS=M,h25,1 F,h-25,1 M,18,1 F,-18,1 F,-35,31 M,35,61 F,180,1`。手部另设 `FORM_JOBS=M,w74,1 F,w0,91`、`FORM_RES=750`、`FORM_SAMPLES=10`，两版的 `FORM_DIR` 分别指定为 V2 输出下的绝对路径 `hand1`、`hand2`。回到 V2 输出重跑 `studio.mjs`，打开 `Compare.html`。腕部数据测量手掌相对前臂的轴向扭转，不代表整个关节的屈伸角。手部自交和衣物收边处的相交分开记录。
 
+### 4.2 圣盾王国 · V2 步军派生
+
+[长枪兵设计稿](../packages/assets-gen/concepts/form-guard/Spear.png) · [弓箭手设计稿](../packages/assets-gen/concepts/form-guard/Archer.png) · [同尺度模型与特写](../packages/assets-gen/concepts/form-guard/Company.png) · [俯视缩略](../packages/assets-gen/concepts/form-guard/Distance.png)
+
+先按 §4.1 生成 V2 两原型。以下从原型另存两个**定姿作者源**，不写部署目录。用同一个 Blender 进程串行计时，分开记录读入摆姿、量裁装配和保存；不含设计、写配方、试穿返修、网页打包及渲染。
+
+```powershell
+$guard = 'packages/assets-gen/blender/v2/authoring/sources/form-guard'
+$out = Join-Path $env:FORM_OUT 'guard'
+& $blender -b -t 6 --factory-startup --python-exit-code 1 -P "$guard/forge.py" -- $env:FORM_OUT $out
+& $blender -b -t 6 --factory-startup --python-exit-code 1 -P "$guard/inspect_guard.py" -- $env:FORM_OUT $out
+node "$guard/gallery.mjs" $out
+& $blender -b -t 6 --factory-startup --python-exit-code 1 -P "$guard/proofs.py" -- $out --height 2048 --samples 24 --poses Spear:24:0:94:163 Archer:-19:0:-92:-162
+& $blender -b -t 6 --factory-startup --python-exit-code 1 -P "$guard/proofs.py" -- $out --height 1260 --samples 20 --poses Spear:h26:p43:p-133 Archer:h-28:p-43:p133
+```
+
+- `fitting.py` 读取 M（power 0.8）和 F（power 0.24、lean 0.26），按各自的指骨摆握姿。`armory.py` 从掌心生成武器；`greaves*.py` 共用腰带、裙摆、裤腿和靴子的版型，`sentinel*.py` 和 `ranger*.py` 分别量裁上装。仅渲染手部检查用 `forge.py` 末尾加 `--hands`，不覆盖作者源。
+- `Validation.json` 记录重开文件与母模的骨架、身体形态、顶点顺序、UV 和蒙皮权重联合指纹，外加可见求值网格三角数与弓弦通道检查。浏览器打开 `Guard.html` 可旋转、切视角和查看线框；网页使用量化网格与顶点色，不是 Cycles 材质。实渲看 `proofs/`。
+- 角色保留原骨架，外层服装是按当前体型裁好的骨骼挂件，不宜直接切回母模试姿动作。量产前需为布料补形变与动作校验，链甲环等细节烘焙至运行网格；目前没有注册运行 ID 或替换现役单位。
+
 ## 5. 2D 视觉、原声音乐与三语配音资产规范
 
 * **桌面环境声**：Sound 素材分层混制，48 kHz 双声道 Vorbis、−24 LUFS。林地 97 秒、流水 101 秒、草原 93 秒、城镇 103 秒，整段循环，错开相邻地貌重复的时刻。换片时同步 [曲表](../crates/empire-client/assets/audio/music/cues.json) 的每声道帧数；解码后跨首尾复听，核对单声道折叠，并在地图移动镜头验收。[可见地貌权重](../crates/empire-audio/src/terrain.rs) 每秒采样四次，沿用 1.2 秒平滑时间常数，不根据隐藏单位推测活动。

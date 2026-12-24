@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-Hans"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>圣盾王国 · 王家步军 | 帝国人物工坊</title>
+<style>
+:root{font:14px "Microsoft YaHei UI",sans-serif;--ink:#18283d;--gold:#966635;--edge:#ccc4b8;color:var(--ink)}
+*{box-sizing:border-box}body,button,a{color:inherit;margin:0}body{background:#f6f3ed;display:grid;grid-template-rows:auto 1fr auto;height:100dvh;overflow:hidden}
+header,footer,nav,aside{display:flex;align-items:center;gap:8px}
+header,footer{padding:14px 3vw;justify-content:space-between;gap:15px;flex-wrap:wrap}
+header{border-bottom:1px solid var(--edge)}footer{border-top:1px solid var(--edge);font-size:13px}
+main{position:relative;overflow:hidden;background:radial-gradient(ellipse at 50% 43%,#fcfaf4,#e7e3d9 80%)}
+canvas{display:block;height:100%;width:100%;outline:0;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}
+button,a{display:inline-flex;align-items:center;justify-content:center;cursor:pointer;border:none;text-decoration:none;background:transparent;font:inherit;border-radius:3px;padding:8px 14px;transition:background .2s}
+button:hover,a:hover{background:#dfd9ce}button.active{color:#fff;background:var(--ink)}
+h1,h2{margin:0;font:600 22px SimSun,serif;letter-spacing:2px}
+h1{display:flex;align-items:center;gap:12px}h1 svg{height:38px}
+small{display:block;letter-spacing:2px;color:var(--gold);font:11px Georgia,serif;margin-top:4px}
+#note{position:absolute;left:3vw;top:5%;pointer-events:none}
+#status{font-size:12px;letter-spacing:.6px;color:#6f685f;line-height:2}
+aside{gap:6px}a{border:1px solid var(--edge)}dialog{border:1px solid var(--edge);width:94vw;max-height:95dvh;padding:0;background:#f6f3ed}
+dialog::backdrop{background:#101823b0}dialog img{width:100%;max-height:77vh;object-fit:contain;display:block}
+@media(max-width:950px){header,footer{padding:6px;justify-content:center;gap:5px}#note h2,aside span,.tips,h1{display:none}button,a{padding:6px 8px}#note{top:0}}
+</style></head>
+<body>
+<header><h1><svg viewBox="0 0 36 42"><path fill="#1b2e52" d="M1 2h34v21Q35 32 18 41Q1 32 1 23Z"/><path fill="#f3dfac" d="M13 7h10l-2 8 9-2v10l-9-2 2 11H13l2-11-9 2V13l9 2Z"/></svg><span>圣盾王国<small>AEGIS &nbsp; / &nbsp; FIELD COMPANY</small></span></h1>
+<nav id="roles"><button data-role="Pair" class="active">编队</button><button data-role="Spear">长枪兵</button><button data-role="Archer">弓箭手</button></nav>
+<aside><button id="concept">设计稿</button><a href="Spear.blend" download>长枪兵 .blend</a><a href="Archer.blend" download>弓箭手 .blend</a></aside></header>
+<main><canvas></canvas><div id="note"><h2>王家步军</h2><div id="status">正在展开网格…</div></div></main>
+<footer><nav id="views"><button data-view="front">正面</button><button data-view="angle" class="active">斜侧</button><button data-view="back">背面</button><button data-view="above">俯视</button><button data-view="detail">半身</button></nav>
+<div class="tips">左键旋转 · 右键平移 · 滚轮缩放</div>
+<nav><button id="clay">灰模</button><button id="wire">线框</button><button id="reset">复位</button></nav></footer>
+<dialog><header><nav><button data-sheet="Spear">长枪兵设计稿</button><button data-sheet="Archer">弓箭手设计稿</button></nav><button id="close">关闭 ×</button></header><img alt="四视图设计稿"></dialog>
+<script>window.parts={}</script><script src="Spear.js"></script><script src="Archer.js"></script><script src="gallery.js"></script>
+</body></html>
