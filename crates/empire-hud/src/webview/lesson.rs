@@ -135,10 +135,18 @@ fn outward([w, h]: [i32; 2], [x, y]: [i32; 2], [a, _]: [i32; 2], road: bool) -> 
     (2 * flank + (2 * y - h).abs()) * 2 - 20 * i32::from(road)
 }
 
+/// A starting chart shows the terrain but not a trade post. On an entirely
+/// charted map the edge of live sight, not the edge of the map, is the next
+/// place to scout. On a partially charted map keep looking for new ground.
+fn scouting_gap(fog: &[u8]) -> impl Fn(usize) -> bool + '_ {
+    let charted = !fog.contains(&0);
+    move |i| fog[i] == 0 || (charted && fog[i] == 1)
+}
+
 /// On Blackwood an unexplored neighbour can be right behind a solid tree
 /// wall. Look for a visible vantage point instead. Do not infer what lies in
 /// the fog, and do not claim to know a path: this is not the order solver.
-fn outer_scout(frame: &WorldView, home: [i32; 2]) -> Option<[i32; 2]> {
+fn outer_scout(frame: &WorldView, home: [i32; 2], gap: impl Fn(usize) -> bool) -> Option<[i32; 2]> {
     let view = frame.player_view.as_ref()?;
     let (w, h) = (view.map_width, view.map_height);
     let inside = |x: i32, y: i32| x >= 0 && x < w && y >= 0 && y < h;
@@ -216,7 +224,7 @@ fn outer_scout(frame: &WorldView, home: [i32; 2]) -> Option<[i32; 2]> {
             for ring in 1..=4 {
                 let step = if dx == 0 || dy == 0 { 2 * ring } else { ring };
                 let (a, b) = (x + dx * step, y + dy * step);
-                if inside(a, b) && !view.is_explored(a, b) {
+                if inside(a, b) && gap(index(a, b)) {
                     gain += 5 - ring;
                 }
             }
@@ -242,13 +250,14 @@ fn frontiers(frame: &WorldView, home: Option<[i32; 2]>) -> [Option<[i32; 2]>; 2]
         return [None, None];
     };
     let (width, height) = (view.map_width, view.map_height);
+    let gap = scouting_gap(&view.fog);
     let mut best = None;
     for y in 1..height - 1 {
         for x in 1..width - 1 {
             if !view.is_visible(x, y)
                 || [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
                     .into_iter()
-                    .all(|(a, b)| view.is_explored(a, b))
+                    .all(|(a, b)| !gap((b * width + a) as usize))
             {
                 continue;
             }
@@ -274,12 +283,23 @@ fn frontiers(frame: &WorldView, home: Option<[i32; 2]>) -> [Option<[i32; 2]>; 2]
     }
     [
         best.map(|(_, tile)| tile),
-        home.and_then(|site| outer_scout(frame, site)),
+        home.and_then(|site| outer_scout(frame, site, gap)),
     ]
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn charted_terrain_does_not_cancel_the_trade_scouting_prompt() {
+        let targets = |fog: &[u8]| {
+            let gap = super::scouting_gap(fog);
+            (0..fog.len()).filter(|&i| gap(i)).collect::<Vec<_>>()
+        };
+        assert_eq!(targets(&[2, 1, 1, 2]), [1, 2]);
+        assert_eq!(targets(&[2, 1, 0, 1]), [2]);
+        assert!(targets(&[2, 2, 2, 2]).is_empty());
+    }
+
     #[test]
     fn trade_scouting_turns_with_the_home_side_on_wide_and_tall_maps() {
         for [w, h] in [[88, 88], [96, 72], [72, 104]] {
