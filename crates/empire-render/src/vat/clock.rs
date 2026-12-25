@@ -84,7 +84,7 @@ pub fn retag(tag: &MeshTag, bake: &VatBake, clip: u32, start_seconds: f32, now: 
 
 /// Match loop_clock in pose.wesl. The previous phase carries individual
 /// differences forward when a whole group changes its activity on one tick.
-fn loop_clock(tag: u32, spread: f32) -> (f32, f32) {
+pub(super) fn loop_clock(tag: u32, spread: f32) -> (f32, f32) {
     let seed = (tag >> 14) ^ ((tag >> 9) & 31).wrapping_mul(0x85eb_ca6b);
     let hash = seed.wrapping_mul(0x9e37_79b9);
     let offset = ((hash ^ (hash >> 16)) & 0xffff) as f32 / 65536.0;

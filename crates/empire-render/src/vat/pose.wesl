@@ -3,7 +3,7 @@ import package::vat::body::{Pose, pivot_pose, effort, hem, follow, ride, rotate_
 import package::vat::joints::skin;
 
 // Colour, depth, motion vectors and shadows share a clock and one reaction
-// buffer. Ordinary tags have no extra lookup; the materials remain static.
+// buffer. Direct bakes always have a row, even at rest (response::publish).
 struct VatParams {
     position_min: vec3<f32>,
     width: u32,
@@ -58,6 +58,14 @@ struct Response {
     pivot: f32,
     palette_id: u32,
     take: f32,
+    frame: u32,
+    weight: f32,
+    arc: u32,
+    old_frame: u32,
+    old_weight: f32,
+    old_arc: u32,
+    fade: f32,
+    mode: u32,
 }
 
 struct Pair {
@@ -100,13 +108,20 @@ fn coord(id: u32, frame: u32) -> vec2<i32> {
     return vec2<i32>(i32(id % vat.width), i32((id / vat.width) * vat.total_frames + frame));
 }
 
+fn position_texel(at: vec2<i32>) -> vec3<f32> {
+    return vat.position_min + textureLoad(vat_positions, at, 0).xyz * vat.position_span;
+}
+
 fn position_at(id: u32, frame: u32) -> vec3<f32> {
-    return vat.position_min + textureLoad(vat_positions, coord(id, frame), 0).xyz * vat.position_span;
+    return position_texel(coord(id, frame));
+}
+
+fn read_texel(at: vec2<i32>) -> Pose {
+    return Pose(position_texel(at), oct_decode(textureLoad(vat_normals, at, 0).xy));
 }
 
 fn read_frame(id: u32, frame: u32) -> Pose {
-    let n = textureLoad(vat_normals, coord(id, frame), 0).xy;
-    return Pose(position_at(id, frame), oct_decode(n));
+    return read_texel(coord(id, frame));
 }
 
 // Small fittings have no independent baked track. Reconstruct their
@@ -377,6 +392,43 @@ fn flex_mount(pose: Pose, rest: vec3<f32>, envelope: u32) -> Pose {
     return Pose(pose.position + d, normalize(pose.normal + cross(turn, pose.normal)));
 }
 
+fn interpolate_keys(vertex: Vertex, frame: u32, w: f32, curved: bool) -> Pose {
+    // All taps are in the same atlas column. No per-tap address division.
+    @if(EMPIRE_DIRECT && !EMPIRE_FORM)
+    let at = coord(vertex.vat_id & 0xffffffu, frame);
+    @if(EMPIRE_DIRECT && !EMPIRE_FORM)
+    let a = read_texel(at);
+    @else
+    let a = fitted_frame(vertex, frame);
+    @if(EMPIRE_DIRECT && !EMPIRE_FORM)
+    let b = read_texel(at + vec2<i32>(0, 1));
+    @else
+    let b = fitted_frame(vertex, frame + 1u);
+    var pose = mix_pose(a, b, w);
+    // Round the corners of fast strikes and tool arcs between their 30 Hz
+    // samples. Never reach into an adjacent clip or overshoot a held pose.
+    if curved {
+        @if(EMPIRE_DIRECT && !EMPIRE_FORM)
+        let before = position_texel(at - vec2<i32>(0, 1));
+        @if(EMPIRE_DIRECT && EMPIRE_FORM)
+        let before = position_at(vertex.vat_id, frame - 1u);
+        @if(!EMPIRE_DIRECT)
+        let before = fitted_frame(vertex, frame - 1u).position;
+        @if(EMPIRE_DIRECT && !EMPIRE_FORM)
+        let after = position_texel(at + vec2<i32>(0, 2));
+        @if(EMPIRE_DIRECT && EMPIRE_FORM)
+        let after = position_at(vertex.vat_id, frame + 2u);
+        @if(!EMPIRE_DIRECT)
+        let after = fitted_frame(vertex, frame + 2u).position;
+        let line = b.position - a.position;
+        let lead = 0.5 * (b.position - before) - line;
+        let trail = 0.5 * (after - a.position) - line;
+        let arc = pose.position + w * (1.0 - w) * mix(lead, -trail, w);
+        pose.position = clamp(arc, min(a.position, b.position), max(a.position, b.position));
+    }
+    return pose;
+}
+
 fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
     let cycle = phase * 6.2831853;
     @if(!EMPIRE_DIRECT)
@@ -399,26 +451,7 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
     let frame = u32(clip.x) + left;
     let width = clamp(clip.z * vat.fps - f32(left), 0.0001, 1.0);
     let w = saturate((ticks - f32(left)) / width);
-    let a = fitted_frame(vertex, frame);
-    let b = fitted_frame(vertex, frame + 1u);
-    var pose = mix_pose(a, b, w);
-    // Round the corners of fast strikes and tool arcs between their 30 Hz
-    // samples. Never reach into an adjacent clip or overshoot a held pose.
-    if vat.waist > 0.0 && index != vat.idle_clip && left > 0u && left + 2u < u32(clip.y) {
-        @if(EMPIRE_DIRECT)
-        let before = position_at(vertex.vat_id, frame - 1u);
-        @else
-        let before = fitted_frame(vertex, frame - 1u).position;
-        @if(EMPIRE_DIRECT)
-        let after = position_at(vertex.vat_id, frame + 2u);
-        @else
-        let after = fitted_frame(vertex, frame + 2u).position;
-        let line = b.position - a.position;
-        let lead = 0.5 * (b.position - before) - line;
-        let trail = 0.5 * (after - a.position) - line;
-        let arc = pose.position + w * (1.0 - w) * mix(lead, -trail, w);
-        pose.position = clamp(arc, min(a.position, b.position), max(a.position, b.position));
-    }
+    var pose = interpolate_keys(vertex, frame, w, vat.waist > 0.0 && index != vat.idle_clip && left > 0u && left + 2u < u32(clip.y));
     @if(!EMPIRE_DIRECT)
     pose = grasp(pose, vertex.vat_id, frame, w, phase, action);
     // A fallen character no longer breathes, braces or drives equipment.
@@ -508,6 +541,7 @@ fn equipment(rest: vec3<f32>, joint: u32) -> bool {
     return bow || (vat.guard_atlas != 0u && rest.z > 0.14);
 }
 
+@if(!EMPIRE_DIRECT)
 fn blend_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32, brace: f32, take_key: f32) -> Pose {
     // CPU clip transitions and both drawing passes share one action clock.
     let dt = select(rewind, 0.0, vat.playback.x > 0.5);
@@ -563,16 +597,28 @@ fn blend_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32, brace: f32, take
     let linked = stepping && travelling(action_of(previous)) && vat.waist > 0.5;
     let old_t = select(select(saturate(outgoing), fract(outgoing), old.w > 0.5), phase, linked);
     let source = clip_pose(vertex, previous, old_t, brace);
-    var t = saturate(age / fade);
+    var mode = 1u;
     if vat.waist > 0.5 {
+        mode = 2u;
+    } else if vat.guard_atlas != 0u && (stepping || stopped) {
+        mode = 3u;
+    } else if vat.waist > 0.0 && (previous == vat.gait || index == vat.gait || engaging || striking(action_of(previous))) {
+        mode = 4u;
+    }
+    return transition(vertex, source, pose, saturate(age / fade), mode);
+}
+
+fn transition(vertex: Vertex, source: Pose, pose: Pose, fade: f32, mode: u32) -> Pose {
+    var t = fade;
+    if mode == 2u {
         // Transfer support to the hooves before the rider and mantle settle.
         let load = select(f32(max(vertex.gait_mask.x, vertex.gait_mask.z)) / 255.0, 0.32, vat.guard_atlas == 5u);
         t += (0.32 - load) * 0.65 * t * (1.0 - t);
-    } else if vat.guard_atlas != 0u && (stepping || stopped) {
+    } else if mode == 3u {
         // Catch the step with the legs before the heavy kit settles.
         let leg = select(1.0 - smoothstep(0.20, 0.46, vertex.position.y), 0.0, equipment(vertex.position, vertex.gait_mask.x));
         t += (leg - 0.36) * 0.88 * t * (1.0 - t);
-    } else if vat.waist > 0.0 && (previous == vat.gait || index == vat.gait || engaging || striking(action_of(previous))) {
+    } else if mode == 4u {
         // Put the foot down before the harness comes to rest. Hold both
         // hands on their equipment through the transition into a strike.
         let leg = saturate(dot(legs(vertex.gait_mask.xyz), vec3<f32>(1.0)));
@@ -633,7 +679,19 @@ fn carried_pose(input: Pose, rest: vec3<f32>, m: Response, joint: u32) -> Pose {
     return p;
 }
 
+// Direct bakes share frame selection across colour, depth, silhouettes and
+// shadow cascades. Only the outgoing weight varies across a body.
+@if(EMPIRE_DIRECT)
+fn sampled_pose(vertex: Vertex, m: Response) -> Pose {
+    let pose = interpolate_keys(vertex, m.frame, m.weight, m.arc != 0u);
+    let mode = m.mode & 7u;
+    if mode == 0u { return pose; }
+    let source = interpolate_keys(vertex, m.old_frame, m.old_weight, m.old_arc != 0u);
+    return transition(vertex, source, pose, m.fade, mode);
+}
+
 fn animated_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
+    @if(!EMPIRE_DIRECT)
     if (tag >> 28u) != 11u {
         return blend_pose(vertex, tag, wall, rewind, 0.0, 0.0);
     }
@@ -643,7 +701,12 @@ fn animated_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
     // The saved tag already encodes the previous stride and its blend age.
     // Only wall-clock clips need to step back in time.
     let dt = select(rewind, 0.0, vat.playback.x > 0.5);
+    @if(EMPIRE_DIRECT)
+    var pose = sampled_pose(vertex, motion);
+    @else
     var pose = blend_pose(vertex, motion.tag, wall - dt, 0.0, motion.brace, motion.take);
+    @if(EMPIRE_DIRECT)
+    if (motion.mode & 8u) != 0u { return pose; }
     let fallen = action_of(motion.tag & 7u) == 9u;
     if vat.guard_atlas == 5u && !fallen && motion.palette_id != 0u {
         pose = skin(vertex.position, vertex.normal, pose, vertex.gait_mask, motion.palette_id, dt > 0.0);

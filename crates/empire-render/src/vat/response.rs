@@ -1,6 +1,10 @@
-//! Only a transient (a launch, pivot or recovery) needs more than the ordinary
-//! VAT tag. Keep both samples together: a GPU row number is not a stable id.
+//! Direct bakes share one set of animation keys across all draws of a part.
+//! Keep both samples together: a GPU row number is not a stable id.
 use bevy::{mesh::MeshTag, prelude::*, render::storage::ShaderBuffer};
+mod keys;
+
+// Response + Keys in pose.wesl, current then previous. No extra bind group.
+type Pair = [[u32; 24]; 2];
 
 pub(super) const BUFFER: Handle<ShaderBuffer> =
     bevy::asset::uuid_handle!("a8d6b152-f14a-45eb-b72a-b9b9e3661b6f");
@@ -22,7 +26,7 @@ pub(crate) struct Response {
 }
 
 impl Response {
-    fn row(self, tag: u32) -> [u32; 16] {
+    fn row(self, tag: u32) -> [u32; 24] {
         [
             tag,
             self.shoulder.to_bits(),
@@ -40,6 +44,14 @@ impl Response {
             self.pivot.to_bits(),
             0,
             0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
         ]
     }
 }
@@ -54,6 +66,7 @@ pub(crate) struct PoseClock {
     old_phase: f32,
     previous_tag: u32,
     previous: Response,
+    previous_keys: Option<keys::Keys>,
 }
 
 impl PoseClock {
@@ -67,6 +80,7 @@ impl PoseClock {
             tag,
             response: Response::default(),
             previous: Response::default(),
+            previous_keys: None,
         }
     }
 
@@ -76,22 +90,32 @@ impl PoseClock {
         pose
     }
 
-    fn publish(&mut self, rows: &mut Vec<[[u32; 16]; 2]>, paused: bool) -> u32 {
+    fn publish(
+        &mut self,
+        rows: &mut Vec<Pair>,
+        paused: bool,
+        direct: Option<(&super::VatParams, f32)>,
+    ) -> u32 {
         let tag = self.score.outgoing(self.tag.value);
         let old = std::mem::replace(&mut self.previous_tag, tag);
         let previous_phase = std::mem::replace(&mut self.old_phase, self.phase);
-        if previous_phase == 0.
+        let plain = previous_phase == 0.
             && self.phase == 0.
             && self.palette == 0
             && self.response == Response::default()
-            && self.previous == Response::default()
-        {
+            && self.previous == Response::default();
+        let plan = direct.map(|(params, time)| keys::sample(params, tag, self.phase, time, plain));
+        let last = std::mem::replace(&mut self.previous_keys, plan);
+        if plain && plan.is_none() {
             return tag;
         }
         let index = rows.len() as u32;
         let mut current = self.response.row(tag);
         current[14] = self.palette;
         current[15] = self.phase.to_bits();
+        if let Some(plan) = plan {
+            current[16..].copy_from_slice(&plan);
+        }
         let mut previous = if paused {
             current
         } else {
@@ -101,6 +125,14 @@ impl PoseClock {
         previous[14] = self.palette;
         if !paused {
             previous[15] = previous_phase.to_bits();
+            if plan.is_some() {
+                if let Some(last) = last {
+                    previous[16..].copy_from_slice(&last);
+                } else {
+                    // First appearance: there is no earlier vertex history.
+                    previous = current;
+                }
+            }
         }
         rows.push([current, previous]);
         self.previous = self.response;
@@ -110,13 +142,21 @@ impl PoseClock {
 
 pub(super) fn setup(mut buffers: ResMut<Assets<ShaderBuffer>>) {
     buffers
-        .insert(BUFFER.id(), ShaderBuffer::with_size(128 * 64, default()))
+        .insert(
+            BUFFER.id(),
+            ShaderBuffer::with_size((size_of::<Pair>() * 64) as u64, default()),
+        )
         .expect("a UUID asset has no stale generation");
 }
 
 pub(super) fn publish(
-    mut parts: Query<(&mut PoseClock, &mut MeshTag)>,
-    mut rows: Local<Vec<[[u32; 16]; 2]>>,
+    mut parts: Query<(
+        &mut PoseClock,
+        &mut MeshTag,
+        &MeshMaterial3d<super::VatMaterial>,
+    )>,
+    materials: Res<Assets<super::VatMaterial>>,
+    mut rows: Local<Vec<Pair>>,
     playback: Res<super::Playback>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     time: Res<Time>,
@@ -127,7 +167,16 @@ pub(super) fn publish(
         .as_secs_f64()
         .rem_euclid(wrap as f64) as f32;
     rows.clear();
-    for (mut pose, mut gpu) in &mut parts {
+    // Use the same wrapped f32 clock and pause mapping as Bevy globals.
+    // Score::sample intentionally keeps its pre-existing higher precision.
+    let shift = playback.uniform(time.wrap_period());
+    let raw = if playback.paused() {
+        shift.y
+    } else {
+        time.elapsed_secs_wrapped() + shift.y
+    };
+    let wall = if raw < 0. { raw + wrap } else { raw };
+    for (mut pose, mut gpu, material) in &mut parts {
         let key = pose
             .score
             .sample(pose.tag.value, now, wrap)
@@ -135,7 +184,11 @@ pub(super) fn publish(
         if pose.phase != key {
             pose.phase = key;
         }
-        let value = pose.publish(&mut rows, playback.paused());
+        let direct = materials
+            .get(material.id())
+            .filter(|m| m.extension.direct)
+            .map(|m| (&m.extension.params, wall));
+        let value = pose.publish(&mut rows, playback.paused(), direct);
         if gpu.value != value {
             *gpu = MeshTag::new(value);
         }
@@ -158,23 +211,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn direct_keys_follow_the_actor_not_its_previous_buffer_slot() {
+        let mut p = super::super::VatParams {
+            fps: 10.,
+            clip_count: 1,
+            ..default()
+        };
+        p.clips[0] = Vec4::new(7., 11., 1., 0.);
+        let mut a = PoseClock::new(MeshTag::new(24));
+        let mut b = PoseClock::new(MeshTag::new(32));
+        let mut rows = Vec::new();
+        assert_eq!(a.publish(&mut rows, false, Some((&p, 0.1))), INDIRECT | 24);
+        let first = rows[0][0];
+        assert_eq!(first[16], 8);
+        assert_eq!(first, rows[0][1]);
+        rows.clear();
+        b.publish(&mut rows, false, Some((&p, 0.5)));
+        a.publish(&mut rows, false, Some((&p, 0.3)));
+        assert_eq!(rows[1][1], first);
+        assert_eq!(rows[1][0][16], 10);
+        a.publish(&mut rows, true, Some((&p, 0.3)));
+        assert_eq!(rows[2][0], rows[2][1]);
+    }
+
+    #[test]
     fn previous_pose_follows_its_owner_across_repacking_pause_and_landing() {
         let mut clock = PoseClock::new(MeshTag::new(0x0012_0018));
         let mut rows = Vec::new();
         clock.tag = MeshTag::new(0xc000_0019);
         clock.response.gear = -0.2;
-        assert_eq!(clock.publish(&mut rows, false), INDIRECT | 25);
+        assert_eq!(clock.publish(&mut rows, false, None), INDIRECT | 25);
         assert_eq!(rows[0][1][0], 0x0012_0018);
         clock.response.gear = -0.3;
-        assert_eq!(clock.publish(&mut rows, false), INDIRECT | 64 | 25);
+        assert_eq!(clock.publish(&mut rows, false, None), INDIRECT | 64 | 25);
         assert_eq!(rows[1][1], rows[0][0]);
         rows.clear();
-        clock.publish(&mut rows, true);
+        clock.publish(&mut rows, true, None);
         assert_eq!(rows[0][0], rows[0][1]);
         clock.tag = MeshTag::new(0x0000_121b);
         clock.response = Response::default();
-        clock.publish(&mut rows, false);
+        clock.publish(&mut rows, false, None);
         assert_eq!(rows[1][1][0], 0xc000_0019);
-        assert_eq!(clock.publish(&mut rows, false), 0x0000_121b);
+        assert_eq!(clock.publish(&mut rows, false, None), 0x0000_121b);
     }
 }

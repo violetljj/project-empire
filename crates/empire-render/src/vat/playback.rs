@@ -31,7 +31,7 @@ impl Playback {
 
     // (held, held position or negative phase shift). Zero is the identity,
     // including in the standalone lab, which does not have a player clock.
-    fn uniform(&self, wrap: Duration) -> Vec2 {
+    pub(super) fn uniform(&self, wrap: Duration) -> Vec2 {
         let phase = |d: Duration| d.as_secs_f64().rem_euclid(wrap.as_secs_f64()) as f32;
         if let Some(t) = self.held_since {
             Vec2::new(1., phase(self.elapsed(t)))
