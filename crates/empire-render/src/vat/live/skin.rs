@@ -38,6 +38,44 @@ fn sole(p: Vec3, mount: bool) -> u8 {
     }
 }
 
+// In the mounted palette the left arm chain is available for the
+// cervical base (7), poll (8) and rein fist (9). Row 13 is the leather
+// between bit and glove. Weights come from the bind mesh, never from
+// a swinging lance or the nearest vertex of the current frame.
+fn tack(p: Vec3, code: u8, t: f32, separate: bool) -> Option<[u8; 4]> {
+    if code == 17 && p.z > 0.15 && p.y > 0.55 {
+        // Behind the withers stay on the saddle. Above the throatlatch
+        // the entire skull, ears and muzzle must rotate as one piece.
+        let reach = p.z.min(0.15 + (p.y - 0.55) * 1.64);
+        let base = smooth(0.15, 0.337, reach);
+        let poll = smooth(0.353, 0.502, reach);
+        if poll > 0. {
+            return Some([7, 8, weight(poll), 0]);
+        }
+        return Some([7, 1, weight(1. - base), 0]);
+    }
+    if code == 33 || (!separate && code == 34 && p.z > 0.26) {
+        // The horse archer's tack runs to a saddle knot, not a free
+        // hand. Its issued mesh has no second joint weight.
+        if !separate {
+            return Some([8, 2, weight(smooth(0.52, 0.26, p.z)), 0]);
+        }
+        let along = smooth(0.10, 0.94, t);
+        return Some(if along < 0.5 {
+            [8, 13, weight(2. * along), 0]
+        } else {
+            [13, 9, weight(2. * along - 1.), 0]
+        });
+    }
+    if code == 34 && separate && p.x > 0. && p.z > 0.055 {
+        // Blend along the forearm, not across the knuckles. The fist,
+        // thumb and end of the leather all reach the same rigid row.
+        let f = smooth(0.055, 0.164, p.z) * smooth(0.008, 0.049, p.x) * smooth(1.073, 1.016, p.y);
+        return Some([2, 9, weight(f), 0]);
+    }
+    None
+}
+
 impl Fit {
     fn sections(self, v: &[[f32; 3]]) -> Option<fn(usize) -> Section> {
         use Section::*;
@@ -79,11 +117,22 @@ impl Fit {
             else {
                 return;
             };
+            // Mounted archers share the bow and chest island. Never pull
+            // their drawing hand off the string to follow a rein.
+            let riding = self == Self::Knight;
+            let separate = riding && links.iter().any(|p| p[0].round() == 33.);
             let joints = links
                 .iter()
                 .zip(vertices)
                 .map(|(&[pair, t], &p)| {
                     let code = pair.round() as u8;
+                    if riding && let Some(link) = tack(Vec3::from(p), code, t, separate) {
+                        // Rigid skull and glove vertices only fetch one row.
+                        if link[2] == 255 && link[1] != 1 {
+                            return [link[1], link[1], 0, 0];
+                        }
+                        return link;
+                    }
                     let joint = code & 15;
                     // The base island alone carries the legs. Exclude the
                     // stirrups, shield rim and blade even below knee level.
@@ -218,4 +267,18 @@ impl Fit {
             .collect();
         mesh.insert_attribute(MASK, VertexAttributeValues::Uint8x4(joints));
     }
+}
+
+#[test]
+fn tack_meets_the_skull_and_fist_but_not_the_blade_or_bow() {
+    let palm = Vec3::new(0.075, 0.956, 0.203);
+    let jaw = Vec3::new(-0.052, 0.812, 0.677);
+    assert_eq!(tack(jaw, 17, 0., true), Some([7, 8, 255, 0]));
+    assert_eq!(tack(jaw, 33, 0., true), Some([8, 13, 0, 0]));
+    assert_eq!(tack(palm, 33, 1., true), Some([13, 9, 255, 0]));
+    assert_eq!(tack(palm, 34, 0., true), Some([2, 9, 255, 0]));
+    assert_eq!(tack(jaw, 34, 0., false), Some([8, 2, 0, 0]));
+    assert_eq!(tack(palm, 34, 0., false), None);
+    assert_eq!(tack(jaw, 255, 0., true), None);
+    assert_eq!(tack(Vec3::new(0.11, 0.02, 0.31), 17, 0., true), None);
 }

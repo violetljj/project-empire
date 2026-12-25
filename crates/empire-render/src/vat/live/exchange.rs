@@ -39,7 +39,7 @@ impl Floor {
         });
     }
 
-    fn opening(&self, root: &Transform, tag: u32) -> Option<Vec3> {
+    pub(super) fn opening(&self, root: &Transform, tag: u32) -> Option<Vec3> {
         let at = root.translation;
         let here = cell(at);
         let team = (tag >> 3) & 7;
@@ -103,9 +103,8 @@ pub(super) fn transform(row: &mut [f32; 8], q: Quat, shift: Vec3) {
     row[4..7].copy_from_slice(&p.to_array());
 }
 
-pub(super) struct Frame<'a> {
-    pub floor: &'a Floor,
-    pub root: &'a Transform,
+pub(super) struct Frame {
+    pub opening: Option<Vec3>,
     pub tag: u32,
     pub mounted: bool,
     pub score: Score,
@@ -116,8 +115,7 @@ pub(super) struct Frame<'a> {
 impl Guard {
     pub fn play(&mut self, view: Frame, phase: Option<f32>, out: &mut Palette) {
         let Frame {
-            floor,
-            root,
+            opening,
             tag,
             mounted,
             score,
@@ -138,11 +136,7 @@ impl Guard {
         let mut draw = 0.;
         let mut lane = 0.;
         let tip = score.point(t);
-        let opening = if (0.18..0.90).contains(&t) {
-            floor.opening(root, tag)
-        } else {
-            None
-        };
+        let opening = opening.filter(|_| (0.18..0.90).contains(&t));
         if let Some(guard) = opening {
             let edge = guard.x - tip.x;
             let centre = 1. - smooth(guard.y * 0.70, guard.y + 0.09, edge.abs());

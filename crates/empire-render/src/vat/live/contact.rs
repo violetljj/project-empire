@@ -19,6 +19,10 @@ pub(super) struct Gait {
 }
 
 impl Gait {
+    pub(super) fn pacing(self) -> bool {
+        self.canter_lag < 0.15
+    }
+
     pub(super) fn new(kind: &VatUnitKind) -> Self {
         let bake = &kind.bake;
         let walk = bake.find("walk").unwrap_or(u32::MAX);
@@ -64,7 +68,7 @@ impl Gait {
 
     fn contact(self, i: usize, clip: u32, phase: f32) -> f32 {
         // Midpoints of the baked 12-key walk and 16-key canter.
-        let pacing = self.canter_lag < 0.15;
+        let pacing = self.pacing();
         let (centre, window) = if !self.mounted {
             (0.16 + 0.5 * i as f32, 0.16)
         } else if clip == self.walk {

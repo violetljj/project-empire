@@ -1,6 +1,7 @@
 //! Form Study V2, game skeleton. Share the animation clock, not the
 //! expensive solver. One palette per visible, close human, not per model
 //! vertex or per soldier on the map. No extra draw or scene hierarchy.
+mod bridle;
 mod contact;
 mod exchange;
 mod hooves;
@@ -89,6 +90,7 @@ struct State {
     previous: Palette,
     contact: contact::Stance,
     guard: exchange::Guard,
+    reins: bridle::Reins,
     feet: [Option<Vec3>; 2],
     blend: f32,
     phase: f32,
@@ -188,7 +190,7 @@ pub(super) fn update(
         }
     }
     for (parent, displayed, mut subject, mut clock) in &mut parts {
-        let Ok((root, _, _)) = roots.get(parent.parent()) else {
+        let Ok((root, mark, visible)) = roots.get(parent.parent()) else {
             continue;
         };
         // The orthographic view is identical for the entire batch.
@@ -214,6 +216,14 @@ pub(super) fn update(
             || state.frame == 0
             || (dt > 0. && time.delta_secs() > 0.20)
             || root.translation.distance_squared(state.last) > 0.25;
+        let horse = fit == Fit::Knight;
+        let health = mark.filter(|m| visible.get() && m.hp > 0).map(|m| m.hp);
+        let turn = if horse && !reset && dt > 0. {
+            let q = state.last_turn.inverse() * root.rotation;
+            q.y * q.w.signum() * 2. / dt
+        } else {
+            0.
+        };
         let mut current = if dt == 0. && !reset {
             let mut pose = state.previous;
             for (i, row) in pose[..16].iter_mut().enumerate() {
@@ -238,10 +248,20 @@ pub(super) fn update(
             )
         };
         if dt > 0. || reset {
+            // One visible neighbour lookup shared by the blade and bridle.
+            let search = (clock.score.steel
+                && gait.strike.is_some_and(|t| (0.18..0.90).contains(&t)))
+                || (horse
+                    && health.is_some()
+                    && (gait.strike.is_some() || state.reins.hurt(health)));
+            let opening = if search && dt > 0. {
+                batch.floor.opening(&root, clock.tag.value)
+            } else {
+                None
+            };
             state.guard.play(
                 exchange::Frame {
-                    floor: &batch.floor,
-                    root: &root,
+                    opening,
                     tag: clock.tag.value,
                     mounted: fit == Fit::Knight,
                     score: clock.score,
@@ -251,10 +271,26 @@ pub(super) fn update(
                 gait.strike,
                 &mut current,
             );
+            state
+                .contact
+                .update(&root, gait, &clock, dt, reset, &mut current);
+            if horse {
+                state.reins.play(
+                    bridle::Frame {
+                        id: clock.score.id,
+                        health,
+                        phase: gait.strike,
+                        opening,
+                        turn,
+                        dt,
+                        reset,
+                        steel: clock.score.steel,
+                        pacing: gait.pacing(),
+                    },
+                    &mut current,
+                );
+            }
         }
-        state
-            .contact
-            .update(&root, gait, &clock, dt, reset, &mut current);
         let previous = if reset || dt == 0. {
             current
         } else {
