@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="962" height="1024" viewBox="0 0 962 1024">
+<defs><linearGradient id="silver" x1="0" y1="0" x2="1" y2=".2"><stop stop-color="#5c5360"/><stop offset=".51" stop-color="#e4cf9f"/><stop offset=".76" stop-color="#88776c"/><stop offset="1" stop-color="#524049"/></linearGradient>
+<pattern id="armor" width="17" height="23" patternUnits="userSpaceOnUse"><path d="M0 0H17V17Q8 29 0 17Z" stroke="#473033" fill="url(#silver)"/><path d="M2 16Q8 24 15 16" fill="none" stroke="#ffd690" stroke-width="2"/><circle cx="8" cy="4" r="2" fill="#493236"/></pattern>
+<g id="rose"><circle r="26" fill="#542640" stroke="#c8954a" stroke-width="3"/>
+<ellipse transform="rotate(0)" cy="-12.5" rx="3" ry="8" fill="#eec889"/>
+<ellipse transform="rotate(45)" cy="-12.5" rx="3" ry="8" fill="#eec889"/>
+<ellipse transform="rotate(90)" cy="-12.5" rx="3" ry="8" fill="#eec889"/>
+<ellipse transform="rotate(135)" cy="-12.5" rx="3" ry="8" fill="#eec889"/>
+<ellipse transform="rotate(180)" cy="-12.5" rx="3" ry="8" fill="#eec889"/>
+<ellipse transform="rotate(225)" cy="-12.5" rx="3" ry="8" fill="#eec889"/>
+<ellipse transform="rotate(270)" cy="-12.5" rx="3" ry="8" fill="#eec889"/>
+<ellipse transform="rotate(315)" cy="-12.5" rx="3" ry="8" fill="#eec889"/>
+<circle r="4" fill="#b8d9ca"/></g></defs>
+<rect width="962" height="1024" fill="#f4eddf"/><path stroke="#bc9355" d="M42 110H920M42 904H920M692 138V878"/>
+<path d="M60 876V415Q60 189 353 131Q650 189 650 415V876Z" fill="#e9dcc4" stroke="#d1bb8c" stroke-width="2"/>
+<g stroke-linejoin="round" stroke-linecap="round">
+<text x="42" y="75" font-family="Microsoft YaHei" font-size="37" fill="#322630">紫宸拜占庭    /    爆破兵</text>
+<text x="697" y="70" font-family="Microsoft YaHei" font-size="23" fill="#603b2a">13    KRATER</text>
+<text x="43" y="965" font-family="Microsoft YaHei" font-size="25" fill="#322630">皮盔缠带 · 铜箍雷桶 · 防焰皮褂与厚手套</text>
+<text x="735" y="961" font-family="Microsoft YaHei" font-size="21" fill="#603b2a">PORPHYRA</text>
+<use href="#rose" transform="translate(891 953) scale(0.76)"/>
+<g transform="translate(32,108) scale(.91)">
+<path d="M229 551h93l-15 249h-75Z" fill="#322630" stroke="#322630" stroke-width="3"/>
+<path d="M235 699h83l-14 94 9 28h-108l29-31Z" fill="#603b2a" stroke="#322630" stroke-width="3"/>
+<path d="M236 724h74m-67 49h59" fill="none" stroke="#cca052" stroke-width="6"/>
+<path d="M375 551h93l-15 249h-75Z" fill="#322630" stroke="#322630" stroke-width="3"/>
+<path d="M381 699h83l-14 94 9 28h-108l29-31Z" fill="#603b2a" stroke="#322630" stroke-width="3"/>
+<path d="M382 724h74m-67 49h59" fill="none" stroke="#cca052" stroke-width="6"/>
+<path d="M226 526L455 512L499 651L383 668L349 595L306 669L188 647Z" fill="#9b492c" stroke="#cca052" stroke-width="5"/>
+<path d="M249 277L331 250L416 270Q492 282 510 398L474 523L439 509L427 356L438 524L249 533L244 362L213 512L152 490L175 352Q190 283 249 277Z" fill="#9b492c" stroke="#322630" stroke-width="3"/>
+<path d="M277 338H416L448 620H239Z" fill="#603b2a" stroke="#cca052" stroke-width="5"/>
+<path d="M240 484H443V530H240Z" fill="#28527a" stroke="#cca052" stroke-width="5"/>
+<use href="#rose" transform="translate(336 507) scale(0.81)"/>
+<path d="M292 157Q326 110 391 145L396 224L371 270L309 249Z" fill="#c29370" stroke="#322630" stroke-width="3"/>
+<path d="M307 199h15m27 0h14M318 235h25" fill="none" stroke="#322630" stroke-width="3"/>
+<path d="M270 180Q274 116 335 113Q405 127 404 179Z" fill="#9b492c" stroke="#322630" stroke-width="3"/>
+<path d="M262 178H410" fill="none" stroke="#cca052" stroke-width="10"/>
+<path d="M284 149L392 178M280 169L393 140" fill="none" stroke="#f7edcf" stroke-width="11"/>
+<use href="#rose" transform="translate(336 161) scale(0.47)"/>
+<use href="#rose" transform="translate(332 292) scale(0.79)"/>
+</g>
+<g transform="translate(805,519)">
+<path d="M-60-139Q-99-20-66 126H66Q96-17 59-139Z" fill="#603b2a" stroke="#322630" stroke-width="3"/>
+<path d="M-70-97H70M-80-18H80M-77 79H77M0-139L15-218" fill="none" stroke="#cca052" stroke-width="13"/>
+<use href="#rose" transform="translate(0 28) scale(1)"/>
+</g>
+<g transform="translate(337,534) scale(.87)">
+<path d="M-60-139Q-99-20-66 126H66Q96-17 59-139Z" fill="#603b2a" stroke="#322630" stroke-width="3"/>
+<path d="M-70-97H70M-80-18H80M-77 79H77M0-139L15-218" fill="none" stroke="#cca052" stroke-width="13"/>
+<use href="#rose" transform="translate(0 28) scale(1)"/>
+</g>
+<path d="M212 534h53v20h-53Z" fill="#603b2a" stroke="#cca052" stroke-width="3"/>
+<path d="M383 534h53v20h-53Z" fill="#603b2a" stroke="#cca052" stroke-width="3"/>
+<path d="M185 505l74 34 -6 40 -87-20ZM465 509l-44 23 7 37 50-14Z" fill="#603b2a" stroke="#cca052" stroke-width="3"/>
+<text x="729" y="849" font-family="Microsoft YaHei" font-size="16" fill="#603b2a">器械   /   DETAIL</text>
+</g></svg>

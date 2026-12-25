@@ -16,12 +16,16 @@ seconds = {
 
 
 class Reader(Step):
+    # Double the world cadence (the client displays at half scale).
+    # East Asian civil units retain their original, slightly shorter step.
+    gait_speed = 4.08
+
     def core(self):
         show = self.attack
         self.attack = False
         super().core()
         self.present = self.pulse(0.039, 0.429, 0.599, 0.947) if show else 0.0
-        self.distance = 4.08 * seconds["Order"][self.clip]
+        self.distance = self.gait_speed * seconds["Order"][self.clip]
         neck = V([0.0, -0.032, 1.532])
         nod = 0.19 * self.present + 0.078 * (1 - self.death) * (1 - self.moving) * (1 + sin(self.a))
         self.head = Bone(neck, self.head(neck), self.head.r @ rx(nod) @ rz(0.067 * self.present))

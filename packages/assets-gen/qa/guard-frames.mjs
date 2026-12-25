@@ -39,12 +39,16 @@ export function checkGuardRanks(bytes, gltf, prim, accessor, mask) {
 }
 
 export function guardActions(assetId) {
+  if (assetId === 'v2_captive') return ['idle', 'walk'];
+  if (assetId === 'v2_solar_captive_laborer_meso_sun') {
+    return ['idle', 'walk', 'run', 'attack', 'death', 'gather', 'build', 'mine'];
+  }
   if (/^v2_villager_/u.test(assetId)) {
     return ['idle', 'walk', 'attack', 'death', 'gather', 'build', 'mine', 'forage'];
   }
   const required = ['idle', 'walk', 'run', 'attack', 'death'];
   if (/^v2_(?:spearman|halberdier|standard_bearer_spearman)_/u.test(assetId)) required.push('brace');
-  if (/^v2_(?:knight|templar_paladin|scout_cavalry|hussar_raider|standard_bearer_(?:heavy|light)_cavalry|carbine_dragoon|cavalry_archer|nomad_horse_archer|steppe_mangudai|cataphract|camel_rider)_/u.test(assetId)) required.push('charge', 'recoil');
+  if (/^v2_(?:knight|templar_paladin|scout_cavalry|hussar_raider|standard_bearer_(?:heavy|light)_cavalry|carbine_dragoon|cavalry_archer|nomad_horse_archer|steppe_mangudai|cataphract|camel_rider|imperial_camel)_/u.test(assetId)) required.push('charge', 'recoil');
   return required;
 }
 

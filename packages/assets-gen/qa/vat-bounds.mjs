@@ -6,12 +6,13 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { checkGuardRanks, guardActions, guardFrames } from './guard-frames.mjs';
+import { checkGuardTravel } from './guard-footing.mjs';
 import { Worker } from 'node:worker_threads';
 
 // New direct bakes must ship their own four LODs and pose receipts.
 // Reuse the exact production IDs, never include an unreleased role by prefix.
 const roster = JSON.parse(await readFile(new URL('./remake-plan.json', import.meta.url), 'utf8'));
-const issued = new Set(roster.filter(row => Number(row.batch) <= 9).flatMap(row => row.ids));
+const issued = new Set(roster.filter(row => Number(row.batch) <= 11).flatMap(row => row.ids));
 const founding = /^v2_(?:spearman|archer|shield_swordsman|militia|knight|templar_paladin|royal_longbowman|halberdier|pavise_warden|scout_cavalry|king|monk|hussar_raider|heavy_crossbowman|skirmisher)_west_europe$/u;
 const isGuard = id => issued.has(id) || founding.test(id);
 const root = fileURLToPath(new URL('../../../', import.meta.url));
@@ -252,7 +253,7 @@ export async function checkVat(model, folder, legacyId) {
   const [text, modules] = await Promise.all([readFile(join(folder, 'vat.json'), 'utf8'), vatRuntime()]);
   const [{ AnimationMixer, Box3, LoopOnce }, { GLTFLoader }, { poseBounds }] = modules;
   const meta = JSON.parse(text);
-  const { scene, animations } = await animatedGeometry(await referenceBytes(model, meta.sourceSha256, legacyId), meta, GLTFLoader);
+  const { scene, animations, parser } = await animatedGeometry(await referenceBytes(model, meta.sourceSha256, legacyId), meta, GLTFLoader);
   let sourceVertices = 0;
   scene.traverse(node => { if (node.isMesh) sourceVertices += node.geometry.getAttribute('position').count; });
   if (sourceVertices !== meta.vertices) throw new Error(`VAT declares ${meta.vertices} vertices; the GLB has ${sourceVertices}`);
@@ -268,6 +269,7 @@ export async function checkVat(model, folder, legacyId) {
   if (isGuard(meta.assetId)) {
     if (animations.length) throw new Error('Direct four-tier bakes must not declare a second animation source');
     validateRegimentClips(meta, guardActions(meta.assetId), positions, scale);
+    checkGuardTravel(parser.json.nodes[meta.primitives[0].node].name, meta, positions, scale);
     return guardFrames({ folder, meta, text, positions, scale });
   }
   validateRegimentClips(meta, animations, positions, scale);

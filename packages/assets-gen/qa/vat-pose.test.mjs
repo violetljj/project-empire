@@ -5,7 +5,8 @@ import {
   SkinnedMesh, Uint16BufferAttribute,
 } from '../../client/node_modules/three/build/three.module.js';
 import { poseBounds } from './vat-pose.mjs';
-import { checkGuardRanks } from './guard-frames.mjs';
+import { checkGuardRanks, guardActions } from './guard-frames.mjs';
+import { checkGuardTravel, guardSpeed } from './guard-footing.mjs';
 import { checkSingleMesh } from './vat-bounds.mjs';
 
 function character() {
@@ -114,4 +115,46 @@ test('alternate guard indices cannot change VAT addresses, masks or tier order',
   accessors[3].count = 6;
   bytes.writeUInt16LE(4, 0);
   assert.throws(check, /triangle/);
+});
+
+test('the contact clock distinguishes light cavalry, shorter lance takes and two-handed axes', () => {
+  const mounted = new Set(['walk', 'run', 'charge']);
+  assert.equal(guardSpeed('Hussar', '', 'charge', mounted), 3.24);
+  assert.equal(guardSpeed('Scout', '', 'charge', mounted), 2.90);
+  assert.equal(guardSpeed('Knight', '', 'charge', mounted), 2.60);
+  assert.equal(guardSpeed('Knight', '', 'walk', mounted), 2.79);
+  assert.equal(guardSpeed('Spear', '', 'walk', new Set(['brace'])), 2);
+  assert.equal(guardSpeed('Spear', '', 'walk', new Set()), 1.92);
+});
+
+test('a second VAT lane must travel backwards under a planted foot', () => {
+  const meta = {
+    assetId: 'v2_example', frames: 5, vertices: 2,
+    atlas: { width: 1 }, bounds: { min: [0, 0, 0] },
+    clips: [{ name: 'idle', firstFrame: 0 },
+      { name: 'walk', firstFrame: 1, frameCount: 4, durationSeconds: .1 }],
+  };
+  const px = new Uint16Array(30);
+  for (let j = 0; j < 5; j++) px[j * 3 + 1] = 1000; // raised hand
+  const testTravel = () => checkGuardTravel('Order', meta, px, [.001, .001, .001]);
+  const travel = mm => {
+    for (let j = 0; j < 4; j++) px[20 + j * 3] = (3 - j) * mm;
+  };
+  travel(70); // 2.10 m/s
+  testTravel();
+  travel(68); // 2.04 m/s is the wrong clock for this rig
+  assert.throws(testTravel, /sole speed/);
+  travel(0);
+  assert.throws(testTravel, /sole speed/);
+  px[16] = 200;
+  assert.throws(testTravel, /insufficient ground contact/);
+});
+
+test('the escort, quarry and imperial mount keep independent action tables', () => {
+  assert.deepEqual(guardActions('v2_captive'), ['idle', 'walk']);
+  const core = ['idle', 'walk', 'run', 'attack', 'death'];
+  assert.deepEqual(guardActions('v2_solar_captive_laborer_meso_sun'), [...core, 'gather', 'build', 'mine']);
+  assert.deepEqual(guardActions('v2_imperial_camel_desert_oasis'), [...core, 'charge', 'recoil']);
+  assert.deepEqual(guardActions('v2_eagle_scout_meso_sun'), core);
+  assert.deepEqual(guardActions('v2_halberdier_nordic_viking'), [...core, 'brace']);
 });
