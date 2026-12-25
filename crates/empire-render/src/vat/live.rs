@@ -6,6 +6,7 @@ mod contact;
 mod exchange;
 mod hooves;
 mod rest;
+mod room;
 mod skin;
 mod solve;
 use super::{Playback, PoseClock, Response};
@@ -90,6 +91,7 @@ struct State {
     previous: Palette,
     contact: contact::Stance,
     guard: exchange::Guard,
+    posture: room::Posture,
     reins: bridle::Reins,
     feet: [Option<Vec3>; 2],
     blend: f32,
@@ -133,6 +135,7 @@ fn smooth(a: f32, b: f32, t: f32) -> f32 {
 pub(super) struct Batch {
     rows: Vec<[Palette; 2]>,
     floor: exchange::Floor,
+    space: room::Space,
     frame: u64,
     last: usize,
 }
@@ -172,6 +175,10 @@ pub(super) fn update(
         .elapsed(time.elapsed())
         .as_secs_f64()
         .rem_euclid(wrap as f64) as f32;
+    // Paired frame-time tests use the same executable, including shaders.
+    static PLAIN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let plain =
+        *PLAIN.get_or_init(|| std::env::var("EMPIRE_LAB_PLAIN_GUARD").as_deref() == Ok("1"));
     batch.floor.begin();
     if detail > 0. && dt > 0. {
         for (parent, displayed, subject, clock) in &parts {
@@ -179,13 +186,22 @@ pub(super) fn update(
             let ndc = clip.transform_point3(p + Vec3::Y * 0.45);
             if ndc.x.abs() < 1.6
                 && ndc.y.abs() < 2.0
-                && let Ok((_, Some(mark), visible)) = roots.get(parent.parent())
+                && let Ok((root, Some(mark), visible)) = roots.get(parent.parent())
                 && visible.get()
                 && mark.hp > 0
             {
-                batch
-                    .floor
-                    .add(p, clock.tag.value, subject.fit == Fit::Knight);
+                let saddle = (subject.fit == Fit::Knight).then(|| {
+                    if plain {
+                        return room::Saddle::default();
+                    }
+                    let pose = subject
+                        .state
+                        .as_ref()
+                        .filter(|s| s.frame + 1 == batch.frame)
+                        .map(|s| &s.previous);
+                    room::Saddle::local(subject.gait.pacing(), pose).map(|v| p + root.rotation * v)
+                });
+                batch.floor.add(p, clock.tag.value, saddle);
             }
         }
     }
@@ -254,8 +270,12 @@ pub(super) fn update(
                 || (horse
                     && health.is_some()
                     && (gait.strike.is_some() || state.reins.hurt(health)));
+            let armed = !plain && horse && health.is_some() && clock.score.steel && dt > 0.;
+            let routing = armed && gait.strike.is_some_and(|t| (0.02..0.97).contains(&t));
+            let Batch { floor, space, .. } = &mut *batch;
+            space.clear();
             let opening = if search && dt > 0. {
-                batch.floor.opening(&root, clock.tag.value)
+                floor.opening(&root, clock.tag.value, routing.then_some(&mut *space))
             } else {
                 None
             };
@@ -289,6 +309,17 @@ pub(super) fn update(
                     },
                     &mut current,
                 );
+                if reset || !armed {
+                    state.posture = default();
+                }
+                if armed {
+                    if routing {
+                        space.own(room::Saddle::local(gait.pacing(), Some(&current)));
+                    }
+                    state
+                        .posture
+                        .play(clock.score, gait.strike, dt, space, &mut current);
+                }
             }
         }
         let previous = if reset || dt == 0. {

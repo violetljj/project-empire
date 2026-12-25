@@ -2,7 +2,11 @@
 //! the original tool, not the bounding box of the rider or his shield.
 //! Sample visible pose centres after crowd separation; no access to orders,
 //! hidden entities or the simulated hit. Only the upper chain is redirected.
-use super::{Palette, smooth};
+use super::{
+    Palette,
+    room::{Saddle, Space},
+    smooth,
+};
 use crate::vat::score::Score;
 use bevy::{platform::collections::HashMap, prelude::*};
 
@@ -10,7 +14,7 @@ use bevy::{platform::collections::HashMap, prelude::*};
 struct Body {
     centre: Vec3,
     side: u32,
-    mounted: bool,
+    saddle: Option<Saddle>,
     next: Option<usize>,
 }
 
@@ -29,17 +33,22 @@ impl Floor {
         self.heads.clear();
         self.rows.clear();
     }
-    pub fn add(&mut self, centre: Vec3, tag: u32, mounted: bool) {
+    pub fn add(&mut self, centre: Vec3, tag: u32, saddle: Option<Saddle>) {
         let next = self.heads.insert(cell(centre), self.rows.len());
         self.rows.push(Body {
             centre,
             side: (tag >> 3) & 7,
-            mounted,
+            saddle,
             next,
         });
     }
 
-    pub(super) fn opening(&self, root: &Transform, tag: u32) -> Option<Vec3> {
+    pub(super) fn opening(
+        &self,
+        root: &Transform,
+        tag: u32,
+        mut space: Option<&mut Space>,
+    ) -> Option<Vec3> {
         let at = root.translation;
         let here = cell(at);
         let team = (tag >> 3) & 7;
@@ -52,11 +61,19 @@ impl Floor {
                 while let Some(i) = next {
                     let b = self.rows[i];
                     next = b.next;
+                    // Friendly columns matter too, even behind the elbow.
+                    // Exclude self and the opposite side of the terrace.
+                    if let (Some(s), Some(room)) = (b.saddle, space.as_deref_mut()) {
+                        let d = b.centre - at;
+                        if d.y.abs() <= 0.38 && (0.0001..4.84).contains(&d.length_squared()) {
+                            room.neighbour(s.map(|p| inv * (p - at)), b.side == team);
+                        }
+                    }
                     if b.side == team {
                         continue;
                     }
                     let v = inv * (b.centre - at);
-                    let radius = if b.mounted { 0.205 } else { 0.135 };
+                    let radius = if b.saddle.is_some() { 0.205 } else { 0.135 };
                     if v.y.abs() > 0.28 || !(0.23..1.60).contains(&v.z) || v.x.abs() > radius + 0.14
                     {
                         continue;
@@ -189,12 +206,12 @@ mod tests {
             (0., 0.4, 0.39, 8),
             (0.32, 0., 0.46, 8),
         ] {
-            floor.add(Vec3::new(x, y, z), tag, false);
+            floor.add(Vec3::new(x, y, z), tag, None);
         }
-        assert!(floor.opening(&Transform::IDENTITY, 0).is_none());
-        floor.add(Vec3::new(0.03, 0., 0.66), 8, false);
+        assert!(floor.opening(&Transform::IDENTITY, 0, None).is_none());
+        floor.add(Vec3::new(0.03, 0., 0.66), 8, None);
         assert_eq!(
-            floor.opening(&Transform::IDENTITY, 0),
+            floor.opening(&Transform::IDENTITY, 0, None),
             Some(Vec3::new(0.03, 0.135, 0.66))
         );
     }

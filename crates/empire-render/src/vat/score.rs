@@ -6,7 +6,8 @@ use std::{collections::HashMap, sync::OnceLock};
 
 type Point = [i16; 3];
 type FourFeet = [i16; 12];
-pub(super) type Guide = (Vec<Point>, Vec<Vec<FourFeet>>);
+type Arm = [i16; 9];
+pub(super) struct Guide(pub Vec<Point>, pub Vec<Vec<FourFeet>>, Vec<Arm>);
 
 pub(super) fn guide(asset: &str) -> Option<&'static Guide> {
     static TAKES: OnceLock<HashMap<String, Guide>> = OnceLock::new();
@@ -15,8 +16,19 @@ pub(super) fn guide(asset: &str) -> Option<&'static Guide> {
     }
     TAKES
         .get_or_init(|| {
-            serde_json::from_str(include_str!("score/trajectories.json"))
-                .expect("compiled V2 motion tracks")
+            type Tracks = HashMap<String, (Vec<Point>, Vec<Vec<FourFeet>>)>;
+            let mut arms: HashMap<String, Vec<Arm>> =
+                serde_json::from_str(include_str!("score/mounted-arms.json"))
+                    .expect("compiled V2 weapon islands");
+            let tracks: Tracks = serde_json::from_str(include_str!("score/trajectories.json"))
+                .expect("compiled V2 motion tracks");
+            tracks
+                .into_iter()
+                .map(|(id, (tips, feet))| {
+                    let arm = arms.remove(&id).unwrap_or_default();
+                    (id, Guide(tips, feet, arm))
+                })
+                .collect()
         })
         .get(asset)
 }
@@ -97,7 +109,7 @@ impl Score {
     }
 
     pub fn point(self, phase: f32) -> Vec3 {
-        let Some((indices, _)) = self.marks else {
+        let Some(Guide(indices, ..)) = self.marks else {
             return Vec3::ZERO;
         };
         let Some(k) = indices.len().checked_sub(1) else {
@@ -106,6 +118,26 @@ impl Score {
         let t = phase * k as f32;
         let point = |i: usize| Vec3::from_array(indices[i].map(f32::from));
         0.001 * point(t as usize).lerp(point((t as usize + 1).min(k)), t.fract())
+    }
+
+    // Elbow, closed fist, ferrule and original tip at the same VAT key.
+    pub fn arm(self, phase: f32) -> Option<[Vec3; 4]> {
+        let Guide(tips, _, arm) = self.marks?;
+        if arm.is_empty() || arm.len() != tips.len() {
+            return None;
+        }
+        let end = arm.len() - 1;
+        let t = phase.clamp(0., 1.) * end as f32;
+        let at = |i: usize, j: usize| {
+            let p = &arm[i];
+            Vec3::new(p[j] as f32, p[j + 1] as f32, p[j + 2] as f32)
+        };
+        let part = |j| 0.001 * at(t as usize, j).lerp(at((t as usize + 1).min(end), j), t.fract());
+        Some([part(0), part(3), part(6), self.point(phase)])
+    }
+
+    pub fn preview(self, phase: f32) -> f32 {
+        (phase + 0.075 / self.duration.max(0.5)).min(1.)
     }
 }
 
@@ -151,10 +183,10 @@ mod tests {
 
     #[test]
     fn two_handed_weapons_and_hooves_keep_their_source_frames() {
-        let (spear, _) = guide("v2_spearman_west_europe").expect("spear");
+        let Guide(spear, ..) = guide("v2_spearman_west_europe").expect("spear");
         assert_eq!(spear.len(), 41);
         assert!(spear[22][2] > 800);
-        let (lance, horse) = guide("v2_knight_west_europe").expect("mounted");
+        let Guide(lance, horse, _) = guide("v2_knight_west_europe").expect("mounted");
         assert_eq!(lance.len(), 46);
         for i in [1, 2, 5] {
             assert_eq!(horse[i].first(), horse[i].last());
