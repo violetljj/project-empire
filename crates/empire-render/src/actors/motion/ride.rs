@@ -23,9 +23,12 @@ impl Ride {
         // stride. Bound the separation from the simulation, and pay back
         // the hold over several hoof beats rather than one long frame.
         let alignment = from.dot(goal);
-        let release = ((alignment * alignment - 0.36) / 0.59).clamp(0., 1.);
-        let step = (delta * (release * dt / (0.026 + dt))).clamp_length_max(dt * 4.4);
-        delta - (delta - step).clamp_length_max(0.235)
+        let release = ((alignment * alignment - 0.54) / 0.415).clamp(0., 1.);
+        let step = (delta * (release * dt / (0.032 + dt))).clamp_length_max(dt * 4.4);
+        // Reserve the first tenth of a stride for changing reins. Leave
+        // enough room below the half-tile teleport gate for the next tick.
+        let hold = (0.50 - 4.4 * dt).clamp(0.235, 0.365);
+        delta - (delta - step).clamp_length_max(hold)
     }
 
     // Use filtered travel and separate entry / exit thresholds. Raw frame
@@ -49,11 +52,12 @@ impl Ride {
         let smooth = |k: f32| 1. - (-dt * k).exp();
         self.pace = self.pace.lerp(speed, smooth(32.));
         self.cruise = self.cruise.lerp(speed, smooth(7.));
-        // A mount can pivot in place. In full stride the forehand
-        // has to take weight on the outside leg before the next turn.
-        let limit = 13. - 5. * self.pace.min(1.) + (1. - self.pace.min(1.)) * 5.;
+        // Open the turn promptly *before* translation. A fixed slow yaw
+        // exhausts the separation allowance and launches the rider sideways.
+        // The outside forefoot needs a wider, slower arc once at speed.
+        let limit = 15.5 - 7.5 * self.cruise.min(1.);
         let desired = (angle * 18.).clamp(-limit, limit);
-        self.rate = self.rate.lerp(desired, smooth(25.));
+        self.rate = self.rate.lerp(desired, smooth(39.)).clamp(-limit, limit);
         let step = self.rate * dt;
         let rotation = if angle.abs() < 0.0005 || (step.abs() >= angle.abs() && step * angle >= 0.)
         {
@@ -123,6 +127,27 @@ mod tests {
         assert_eq!(ride.approach(d, facing, goal, 0.016), Vec3::ZERO);
         let forward = ride.approach(d, goal, goal, 0.016);
         assert!(forward.z < 0. && forward.length() < 0.071);
+    }
+
+    #[test]
+    fn crossing_reins_reserves_the_first_step_for_turning() {
+        for fps in [30, 60, 144, 240] {
+            let dt = 1. / fps as f32;
+            let mut ride = Ride::default();
+            let mut from = Quat::from_rotation_y(2.58);
+            let mut pos = Vec3::ZERO;
+            let mut lateral = 0.;
+            for i in 1..=fps {
+                let delta = Vec3::Z * (3.2 * dt * i as f32) - pos;
+                assert!(delta.length() < 0.5);
+                let step = ride.approach(delta, from, Quat::IDENTITY, dt);
+                from = ride.turn(from, Quat::IDENTITY, step.length(), dt);
+                lateral += (from.inverse() * step).x.abs();
+                pos += step;
+            }
+            assert!(lateral < 0.34, "{fps}: {lateral}");
+            assert!(pos.z > 3.06);
+        }
     }
 
     #[test]

@@ -201,6 +201,7 @@ mod tests {
         let mut bake = VatBake {
             params,
             strike: 1,
+            guide: None,
             civil_step: false,
             clip_names: vec!["idle".into(), "walk".into(), "death".into()],
             primitives: Vec::new(),

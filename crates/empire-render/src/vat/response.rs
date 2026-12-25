@@ -38,7 +38,8 @@ impl Response {
             self.grade.w.to_bits(),
             self.focus.to_bits(),
             self.pivot.to_bits(),
-            0, 0,
+            0,
+            0,
         ]
     }
 }
@@ -48,6 +49,9 @@ pub(crate) struct PoseClock {
     pub tag: MeshTag,
     pub response: Response,
     pub(super) palette: u32,
+    pub(super) score: super::score::Score,
+    phase: f32,
+    old_phase: f32,
     previous_tag: u32,
     previous: Response,
 }
@@ -56,6 +60,9 @@ impl PoseClock {
     pub(super) fn new(tag: MeshTag) -> Self {
         Self {
             palette: 0,
+            score: default(),
+            phase: 0.,
+            old_phase: 0.,
             previous_tag: tag.value,
             tag,
             response: Response::default(),
@@ -63,15 +70,28 @@ impl PoseClock {
         }
     }
 
+    pub(super) fn issued(tag: MeshTag, id: u32, bake: &super::VatBake) -> Self {
+        let mut pose = Self::new(tag);
+        pose.score = super::score::Score::new(id, bake);
+        pose
+    }
+
     fn publish(&mut self, rows: &mut Vec<[[u32; 16]; 2]>, paused: bool) -> u32 {
-        let tag = self.tag.value;
+        let tag = self.score.outgoing(self.tag.value);
         let old = std::mem::replace(&mut self.previous_tag, tag);
-        if self.palette == 0 && self.response == Response::default() && self.previous == Response::default() {
+        let previous_phase = std::mem::replace(&mut self.old_phase, self.phase);
+        if previous_phase == 0.
+            && self.phase == 0.
+            && self.palette == 0
+            && self.response == Response::default()
+            && self.previous == Response::default()
+        {
             return tag;
         }
         let index = rows.len() as u32;
         let mut current = self.response.row(tag);
         current[14] = self.palette;
+        current[15] = self.phase.to_bits();
         let mut previous = if paused {
             current
         } else {
@@ -79,6 +99,9 @@ impl PoseClock {
         };
         // Both histories live together at this frame's palette index.
         previous[14] = self.palette;
+        if !paused {
+            previous[15] = previous_phase.to_bits();
+        }
         rows.push([current, previous]);
         self.previous = self.response;
         INDIRECT | (index << 6) | (tag & 63)
@@ -96,9 +119,22 @@ pub(super) fn publish(
     mut rows: Local<Vec<[[u32; 16]; 2]>>,
     playback: Res<super::Playback>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
+    time: Res<Time>,
 ) {
+    let wrap = time.wrap_period().as_secs_f32();
+    let now = playback
+        .elapsed(time.elapsed())
+        .as_secs_f64()
+        .rem_euclid(wrap as f64) as f32;
     rows.clear();
     for (mut pose, mut gpu) in &mut parts {
+        let key = pose
+            .score
+            .sample(pose.tag.value, now, wrap)
+            .map_or(0., |t| 1. + t);
+        if pose.phase != key {
+            pose.phase = key;
+        }
         let value = pose.publish(&mut rows, playback.paused());
         if gpu.value != value {
             *gpu = MeshTag::new(value);

@@ -2,6 +2,8 @@
 //! expensive solver. One palette per visible, close human, not per model
 //! vertex or per soldier on the map. No extra draw or scene hierarchy.
 mod contact;
+mod exchange;
+mod hooves;
 mod rest;
 mod skin;
 mod solve;
@@ -86,6 +88,7 @@ type Palette = [[f32; 8]; ROWS];
 struct State {
     previous: Palette,
     contact: contact::Stance,
+    guard: exchange::Guard,
     feet: [Option<Vec3>; 2],
     blend: f32,
     phase: f32,
@@ -127,13 +130,18 @@ fn smooth(a: f32, b: f32, t: f32) -> f32 {
 #[derive(Default)]
 pub(super) struct Batch {
     rows: Vec<[Palette; 2]>,
+    floor: exchange::Floor,
     frame: u64,
     last: usize,
 }
 
 pub(super) fn update(
     cameras: Query<(&Camera, &Projection, &GlobalTransform), With<Camera3d>>,
-    roots: Query<&Transform>,
+    roots: Query<(
+        &Transform,
+        Option<&crate::actors::ActorMark>,
+        &InheritedVisibility,
+    )>,
     mut parts: Query<(&ChildOf, &GlobalTransform, &mut Subject, &mut PoseClock)>,
     time: Res<Time>,
     playback: Res<Playback>,
@@ -157,8 +165,30 @@ pub(super) fn update(
     };
     let now = playback.elapsed(time.elapsed()).as_secs_f32();
     let clip = camera.clip_from_view() * Mat4::from(view.affine().inverse());
+    let wrap = time.wrap_period().as_secs_f32();
+    let wall = playback
+        .elapsed(time.elapsed())
+        .as_secs_f64()
+        .rem_euclid(wrap as f64) as f32;
+    batch.floor.begin();
+    if detail > 0. && dt > 0. {
+        for (parent, displayed, subject, clock) in &parts {
+            let p = displayed.translation();
+            let ndc = clip.transform_point3(p + Vec3::Y * 0.45);
+            if ndc.x.abs() < 1.6
+                && ndc.y.abs() < 2.0
+                && let Ok((_, Some(mark), visible)) = roots.get(parent.parent())
+                && visible.get()
+                && mark.hp > 0
+            {
+                batch
+                    .floor
+                    .add(p, clock.tag.value, subject.fit == Fit::Knight);
+            }
+        }
+    }
     for (parent, displayed, mut subject, mut clock) in &mut parts {
-        let Ok(root) = roots.get(parent.parent()) else {
+        let Ok((root, _, _)) = roots.get(parent.parent()) else {
             continue;
         };
         // The orthographic view is identical for the entire batch.
@@ -172,7 +202,8 @@ pub(super) fn update(
             continue;
         }
         let fit = subject.fit;
-        let gait = subject.gait;
+        let mut gait = subject.gait;
+        gait.strike = clock.score.sample(clock.tag.value, wall, wrap);
         // Includes the final two-army clearance, unlike the selection root.
         let root = Transform {
             translation: at,
@@ -206,6 +237,21 @@ pub(super) fn update(
                 detail,
             )
         };
+        if dt > 0. || reset {
+            state.guard.play(
+                exchange::Frame {
+                    floor: &batch.floor,
+                    root: &root,
+                    tag: clock.tag.value,
+                    mounted: fit == Fit::Knight,
+                    score: clock.score,
+                    dt,
+                    reset,
+                },
+                gait.strike,
+                &mut current,
+            );
+        }
         state
             .contact
             .update(&root, gait, &clock, dt, reset, &mut current);

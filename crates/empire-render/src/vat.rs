@@ -26,6 +26,7 @@ pub(crate) mod formation;
 mod playback;
 mod response;
 mod saddle;
+mod score;
 mod sculpt;
 mod reveal;
 pub(crate) use reveal::MatchSilhouettes;
@@ -175,6 +176,7 @@ pub struct VatBake {
     pub clip_names: Vec<String>,
     // Presentation only. The visual family is shared across all cultural skins.
     strike: u32,
+    guide: Option<&'static score::Guide>,
     /// The civil staff and standard share their contacts, not the monk's gait.
     civil_step: bool,
     /// (glTF primitive index, vertex offset in the bake)
@@ -208,6 +210,7 @@ impl VatBake {
             .map(|p| Ok((num(&p["primitive"])? as usize, num(&p["vertexOffset"])? as u32)))
             .collect::<Result<Vec<_>, String>>()?;
         Ok(Self {
+            guide: score::guide(v["assetId"].as_str().unwrap_or_default()),
             params: VatParams {
                 position_min: min,
                 position_span: max - min,
@@ -656,7 +659,7 @@ pub fn spawn_actor(commands: &mut Commands, kind: &VatUnitKind, mut transform: T
                 VatSurface::Fixed(handle) => handle,
                 VatSurface::Homespun(variants) => &variants[outfit],
             }.clone();
-            let mut part = unit.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material), tag.clone(), PoseClock::new(tag.clone()), aabb));
+            let mut part = unit.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material), tag.clone(), PoseClock::issued(tag.clone(), id, &kind.bake), aabb));
             if let Some(fit) = kind.fit {
                 part.insert(live::Subject::new(fit, kind));
             }

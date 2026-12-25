@@ -11,6 +11,7 @@ pub(super) struct Gait {
     stride: [f32; 8],
     walk: u32,
     attack: u32,
+    pub(super) strike: Option<f32>,
     mounted: bool,
     canter_lag: f32,
     ik: bool,
@@ -42,6 +43,7 @@ impl Gait {
             stride,
             walk,
             attack: bake.find("attack").unwrap_or(u32::MAX),
+            strike: None,
             mounted: kind.saddle_speed.is_some(),
             canter_lag: bake.params.canter_lag,
             ik: kind.fit.is_some_and(|f| !f.fitted()),
@@ -94,6 +96,7 @@ pub(super) struct Stance {
     phase: Option<f32>,
     step: Option<Step>,
     next: usize,
+    last_hooves: Option<(u32, [Vec3; 4])>,
 }
 
 struct Step {
@@ -101,7 +104,7 @@ struct Step {
     duration: f32,
     pair: usize,
     from: [Vec2; 4],
-    reach: Vec2,
+    reach: [Vec2; 4],
 }
 
 fn axes(right: Vec2, p: Vec2) -> Vec2 {
@@ -124,6 +127,17 @@ impl Stance {
         let right = (root.rotation * Vec3::X).xz();
         let at = root.translation.xz() + axes(right, clock.response.offset);
         let count = if gait.mounted { 4 } else { 2 };
+        let hooves = if gait.mounted {
+            let mut key = phase.or(gait.strike).unwrap_or(0.);
+            if phase.is_some() && clip != gait.walk {
+                key = (1. + key - gait.canter_lag).fract();
+            }
+            super::hooves::read(clock, clip, key)
+        } else {
+            None
+        };
+        let pivot = |i: usize| hooves.map_or_else(|| gait.pivot(i), |p| p[i].xz());
+        let pivots = std::array::from_fn(pivot);
         if reset {
             *self = Self::default();
         } else if dt > 0. {
@@ -142,14 +156,30 @@ impl Stance {
                 };
                 let forward = right.perp() * (advance * gait.stride[clip as usize] * brace);
                 for (i, offset) in self.offsets[..count].iter_mut().enumerate() {
-                    let residual = delta - forward + axes(turn, gait.pivot(i));
-                    let weight = gait.contact(i, clip, t);
+                    let mut residual = delta - forward + axes(turn, pivots[i]);
+                    let mut weight = gait.contact(i, clip, t);
+                    let mut lead = Vec2::ZERO;
+                    if let (Some(feet), Some((prev, last))) = (hooves, self.last_hooves)
+                        && prev == clip
+                    {
+                        // Exact lateral AND forward travel of this hoof,
+                        // including the larger outside arc in a bend.
+                        let foot = feet[i];
+                        if foot.y < last[i].y && foot.y > 0.012 {
+                            // Reach out during the descending swing. At
+                            // touchdown the planted leg has room to trail.
+                            lead = (residual * (0.046 / dt)).clamp_length_max(0.080);
+                        }
+                        residual = delta + axes(right, foot.xz()) - axes(self.right, last[i].xz());
+                        weight = smooth(0.024, 0.012, foot.y.max(last[i].y));
+                    }
                     let released = (-dt * 32. * (1. - weight)).exp();
                     *offset = if gait.ik {
                         // The live two-link solver already owns these feet.
                         *offset * (-dt * 30.).exp()
                     } else {
-                        (*offset * released - residual * weight).clamp_length_max(0.078)
+                        (lead.lerp(*offset, released) - residual * weight)
+                            .clamp_length_max(if gait.mounted { 0.128 } else { 0.078 })
                     };
                 }
             } else if clip == gait.attack
@@ -159,19 +189,20 @@ impl Stance {
                 // Same frame, same support. Measure only the part due to
                 // translation and yaw, not motion inside the authored take.
                 let (old, height) = (self.offsets, self.lift);
-                self.adjust(gait, delta, turn, dt);
+                self.adjust(gait, delta, turn, dt, pivots);
                 for i in 0..count {
                     if height[i] == 0. && self.lift[i] == 0. {
-                        let raw = delta + axes(turn, gait.pivot(i));
+                        let raw = delta + axes(turn, pivots[i]);
                         let kept = raw + (self.offsets[i] - old[i]);
                         trace!(target: "empire_client::render::foot",
                             "plant {} {} {}", gait.mounted, raw.length(), kept.length());
                     }
                 }
             } else {
-                self.adjust(gait, delta, turn, dt);
+                self.adjust(gait, delta, turn, dt, pivots);
             }
         }
+        self.last_hooves = hooves.map(|v| (clip, v));
         self.phase = phase;
         self.last = at;
         self.right = right;
@@ -187,14 +218,14 @@ impl Stance {
         }
     }
 
-    fn adjust(&mut self, gait: Gait, delta: Vec2, turn: Vec2, dt: f32) {
+    fn adjust(&mut self, gait: Gait, delta: Vec2, turn: Vec2, dt: f32, pivots: [Vec2; 4]) {
         let count = if gait.mounted { 4 } else { 2 };
         let limit = if gait.mounted { 0.148 } else { 0.102 };
+        let travel = pivots.map(|p| delta + axes(turn, p));
         let mut release = 0.;
         let mut pair = self.next;
         for (i, offset) in self.offsets[..count].iter_mut().enumerate() {
-            let travel = delta + axes(turn, gait.pivot(i));
-            *offset = (*offset - travel).clamp_length_max(limit);
+            *offset = (*offset - travel[i]).clamp_length_max(limit);
             let stretch = offset.length_squared();
             // LF/RH then RF/LH. Prefer the last supporting pair on ties.
             let candidate = usize::from(i == 1 || i == 2);
@@ -203,15 +234,21 @@ impl Stance {
                 pair = candidate;
             }
         }
-        if self.step.is_none() && release > (limit * 0.47).powi(2) {
+        let turn_rate = if gait.mounted { turn.length() / dt } else { 0. };
+        let cross = smooth(0.45, 4.6, turn_rate);
+        if self.step.is_none() && release > (limit * (0.47 - 0.30 * cross)).powi(2) {
             let speed = (delta.length() + 0.15 * turn.length()) / dt;
-            let duration = (0.164 - 0.056 * speed).clamp(0.086, 0.16);
+            let duration = (0.164 - 0.056 * speed - 0.052 * cross).clamp(0.076, 0.16);
             self.step = Some(Step {
                 age: 0.,
                 duration,
                 pair,
                 from: self.offsets,
-                reach: (delta * (0.55 * duration / dt)).clamp_length_max(limit * 0.44),
+                // The forehand and haunches cross in opposite directions.
+                // Lead the next support instead of landing under the old hip.
+                reach: travel.map(|v| {
+                    (v * (0.50 * duration / dt)).clamp_length_max(limit * (0.44 + 0.32 * cross))
+                }),
             });
             self.next = 1 - pair;
         }
@@ -224,7 +261,7 @@ impl Stance {
         let arc = 4. * transfer * (1. - transfer);
         for i in [step.pair, 3 - step.pair].into_iter().take(count / 2) {
             self.lift[i] = arc * if gait.mounted { 0.058 } else { 0.042 };
-            self.offsets[i] = step.from[i].lerp(step.reach, transfer);
+            self.offsets[i] = step.from[i].lerp(step.reach[i], transfer);
         }
         if u == 1. {
             self.step = None;

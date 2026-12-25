@@ -57,7 +57,7 @@ struct Response {
     focus: f32,
     pivot: f32,
     palette_id: u32,
-    reserved: u32,
+    take: f32,
 }
 
 struct Pair {
@@ -508,7 +508,7 @@ fn equipment(rest: vec3<f32>, joint: u32) -> bool {
     return bow || (vat.guard_atlas != 0u && rest.z > 0.14);
 }
 
-fn blend_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32, brace: f32) -> Pose {
+fn blend_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32, brace: f32, take_key: f32) -> Pose {
     // CPU clip transitions and both drawing passes share one action clock.
     let dt = select(rewind, 0.0, vat.playback.x > 0.5);
     let raw = select(wall - dt, 0.0, vat.playback.x > 0.5) + vat.playback.y;
@@ -536,6 +536,9 @@ fn blend_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32, brace: f32) -> P
         let working = previous != index && (task == 2u || task == 6u);
         phase = fract(elapsed * clock.y / duration + select(clock.x, 0.045 * clock.x, working));
     }
+    // Choose the original action keys before interpolating vertices.
+    // Hands, shaft, arrow, rider and mount always share this sample.
+    if take_key >= 1.0 { phase = take_key - 1.0; }
     let pose = clip_pose(vertex, index, phase, brace);
     let old_phase = f32((tag >> 9u) & 31u) / 31.0;
     let restart = previous == index && clip.w < 0.5 && old_phase == 1.0;
@@ -632,7 +635,7 @@ fn carried_pose(input: Pose, rest: vec3<f32>, m: Response, joint: u32) -> Pose {
 
 fn animated_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
     if (tag >> 28u) != 11u {
-        return blend_pose(vertex, tag, wall, rewind, 0.0);
+        return blend_pose(vertex, tag, wall, rewind, 0.0, 0.0);
     }
     let pair = reactions[(tag >> 6u) & 0x3fffffu];
     var motion = pair.current;
@@ -640,7 +643,7 @@ fn animated_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
     // The saved tag already encodes the previous stride and its blend age.
     // Only wall-clock clips need to step back in time.
     let dt = select(rewind, 0.0, vat.playback.x > 0.5);
-    var pose = blend_pose(vertex, motion.tag, wall - dt, 0.0, motion.brace);
+    var pose = blend_pose(vertex, motion.tag, wall - dt, 0.0, motion.brace, motion.take);
     let fallen = action_of(motion.tag & 7u) == 9u;
     if vat.guard_atlas == 5u && !fallen && motion.palette_id != 0u {
         pose = skin(vertex.position, vertex.normal, pose, vertex.gait_mask, motion.palette_id, dt > 0.0);
