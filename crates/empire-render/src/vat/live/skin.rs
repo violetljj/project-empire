@@ -9,6 +9,19 @@ fn weight(x: f32) -> u8 {
     (x.clamp(0., 1.) * 255.).round() as u8
 }
 
+// Mounted pole and fly share island 15. The fly trails behind Z=0;
+// the shaft, blade, grip and sewn edge must keep following the hand.
+// A pelisse with authored saddle weights (18) keeps exactly that blend.
+// Keep in sync with drape/contacts.mjs.
+fn cloth(p: Vec3, code: u8, t: f32) -> Option<[u8; 4]> {
+    match code {
+        255 if p.y > 1.17 && p.z < 0. => Some([15, 0, weight(smooth(0., -0.22, p.z)), 0]),
+        34 if p.y > 0.70 && p.z < -0.16 => Some([2, 14, weight(smooth(-0.16, -0.41, p.z)), 0]),
+        18 => Some([2, 14, weight(t), 0]),
+        _ => None,
+    }
+}
+
 // Author sections from the two legacy outfits (groups.json and the obj
 // stream, not the order of the prototype). Hands and apron occupy the
 // same space in bind pose. Check the seam landmarks before using ranges.
@@ -126,6 +139,9 @@ impl Fit {
                 .zip(vertices)
                 .map(|(&[pair, t], &p)| {
                     let code = pair.round() as u8;
+                    if separate && let Some(link) = cloth(Vec3::from(p), code, t) {
+                        return link;
+                    }
                     if riding && let Some(link) = tack(Vec3::from(p), code, t, separate) {
                         // Rigid skull and glove vertices only fetch one row.
                         if link[2] == 255 && link[1] != 1 {
@@ -267,6 +283,26 @@ impl Fit {
             .collect();
         mesh.insert_attribute(MASK, VertexAttributeValues::Uint8x4(joints));
     }
+}
+
+#[test]
+fn flying_cloth_never_lifts_steel_or_seams() {
+    assert_eq!(
+        cloth(Vec3::new(-0.21, 1.31, -0.26), 255, 0.),
+        Some([15, 0, 255, 0])
+    );
+    assert_eq!(cloth(Vec3::new(-0.21, 1.39, 0.062), 255, 0.), None);
+    assert_eq!(cloth(Vec3::new(-0.20, 1.40, 0.004), 255, 0.), None);
+    assert_eq!(cloth(Vec3::new(-0.22, 1.03, -0.02), 255, 0.), None);
+    assert_eq!(cloth(Vec3::new(0.08, 1.13, -0.13), 34, 0.), None);
+    assert_eq!(
+        cloth(Vec3::new(0.11, 0.88, -0.44), 34, 0.),
+        Some([2, 14, 255, 0])
+    );
+    assert_eq!(
+        cloth(Vec3::new(0.11, 0.88, -0.44), 18, 0.4),
+        Some([2, 14, 102, 0])
+    );
 }
 
 #[test]

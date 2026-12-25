@@ -1,7 +1,7 @@
 // Compile the original 30 Hz V2 takes to sparse contact tracks. Keep one
 // blade vertex through the entire cut and the same four sole patches
 // through each gait. Coordinates are signed millitiles in GLB (+Z ahead).
-// From the repo root: node <this file> [--check] [--arms]
+// From the repo root: node <this file> [--check] [--arms | --edges]
 import { createRequire } from 'node:module';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -9,8 +9,9 @@ import { join, resolve } from 'node:path';
 const source = resolve('packages/assets-gen/blender/v2/authoring/desktop');
 const sharp = createRequire(resolve('tools/desktop-assets/package.json'))('sharp');
 const arms = process.argv.includes('--arms');
+const edges = process.argv.includes('--edges');
 const dir = 'crates/empire-render/src/vat/score/';
-const output = dir + (arms ? 'mounted-arms.json' : 'trajectories.json');
+const output = dir + (edges ? 'edges.json' : arms ? 'mounted-arms.json' : 'trajectories.json');
 sharp.cache(false);
 sharp.concurrency(2);
 
@@ -50,12 +51,36 @@ function armTrack(id, vertices, joint, at, attack, keys) {
     Math.round(1000*group.reduce((s,i) => s+at(i,f,k),0)/group.length))));
 }
 
+// Track a patch on the exposed blade or haft, just past the hand.
+// At full extension the first hand is near z=.4. Select only vertices
+// rigid w.r.t. the actual point, never a second arm or a passing shield.
+function forte(id, vertices, joint, at, attack, keys, tip, frame) {
+  const dist = (v,f) => Math.hypot(...[0,1,2].map(k => at(tip,f,k)-at(v,f,k)));
+  const end = attack.firstFrame + attack.frameCount-1;
+  const span = Math.max(.18, at(tip,frame,2)-.413);
+  const found = [];
+  for (let i=0; i<vertices; i++) {
+    const j = joint(i);
+    if (j && j !== 15 && j !== 14) continue;
+    const length = dist(i,frame);
+    const error = Math.abs(length-span);
+    if (length < span*.55 || at(i,frame,2) > .55) continue;
+    if ([attack.firstFrame, end].some(f=>Math.abs(dist(i,f)-length) > .011)) continue;
+    found.push([i,error+.5*Math.abs(at(i,frame,2)-.413),Math.min(1,span/length)]);
+  }
+  const patch = found.sort((a,b)=>a[1]-b[1]).slice(0,12);
+  if (!patch.length) throw Error(id+': missing blade patch');
+  return keys(attack, f => [0,1,2].map(k =>
+    Math.round(1000*patch.reduce((s,[i,,t])=>s+t*at(i,f,k)+(1-t)*at(tip,f,k),0)/patch.length)));
+}
+
 async function extract(id, joint) {
   const folder = join(source, 'vat', id);
   const meta = JSON.parse(readFileSync(join(folder, 'vat.json')));
   const { vertices, frames, clips, bounds, atlas: { width } } = meta;
   const find = name => clips.find(c => c.name === name);
   const attack = find('attack'), riding = !!find('charge');
+  if (edges && (riding || !attack || !/_(spearman|halberdier|militia|shield_swordsman|pavise_warden|eagle_scout|jaguar_warrior|frost_berserker|saga_champion)_/.test(id))) return;
   if (arms && (!riding || !attack || /archer|carbine|mangudai/.test(id))) return;
   if (!attack && !riding) return [[], []];
   const tex = await sharp(join(folder, 'positions.png')).toColourspace('rgb16').raw({depth:'ushort'}).toBuffer();
@@ -81,6 +106,7 @@ async function extract(id, joint) {
         patch[Number(x < 0) + 2*Number(z < 0)].push(v);
     }
   }
+  if (edges) return forte(id, vertices, joint, at, attack, keys, tip, forward);
   const point = tip >= 0 ? keys(attack, f => [0,1,2].map(k => Math.round(at(tip,f,k)*1000))) : [];
   if (!riding) return [point, []];
   if (patch.some(v=>v.length < 3)) throw Error(id + ': unbound hoof');
@@ -107,4 +133,4 @@ if (!mounts || !lines.length || text.includes('null')) throw Error('Incomplete c
 if (process.argv.includes('--check')) {
   if (readFileSync(output, 'utf8').replaceAll('\r\n','\n') !== text) throw Error('Stale combat tracks');
 } else writeFileSync(output, text);
-console.log(arms ? `${lines.length} mounted weapon tracks` : `${lines.length} profiles; ${mounts} four-hoof tracks`);
+console.log(edges ? `${lines.length} foot weapons` : arms ? `${lines.length} mounted weapon tracks` : `${lines.length} profiles; ${mounts} four-hoof tracks`);

@@ -2,7 +2,10 @@
 //! expensive solver. One palette per visible, close human, not per model
 //! vertex or per soldier on the map. No extra draw or scene hierarchy.
 mod bridle;
+mod buckler;
+mod clash;
 mod contact;
+mod drape;
 mod exchange;
 mod hooves;
 mod rest;
@@ -92,6 +95,7 @@ struct State {
     contact: contact::Stance,
     guard: exchange::Guard,
     posture: room::Posture,
+    fencer: clash::Fencer,
     reins: bridle::Reins,
     feet: [Option<Vec3>; 2],
     blend: f32,
@@ -136,6 +140,7 @@ pub(super) struct Batch {
     rows: Vec<[Palette; 2]>,
     floor: exchange::Floor,
     space: room::Space,
+    ring: clash::Ring,
     frame: u64,
     last: usize,
 }
@@ -180,6 +185,7 @@ pub(super) fn update(
     let plain =
         *PLAIN.get_or_init(|| std::env::var("EMPIRE_LAB_PLAIN_GUARD").as_deref() == Ok("1"));
     batch.floor.begin();
+    batch.ring.begin(dt);
     if detail > 0. && dt > 0. {
         for (parent, displayed, subject, clock) in &parts {
             let p = displayed.translation();
@@ -207,6 +213,8 @@ pub(super) fn update(
     }
     for (parent, displayed, mut subject, mut clock) in &mut parts {
         let Ok((root, mark, visible)) = roots.get(parent.parent()) else {
+            clock.palette = 0;
+            subject.state = None;
             continue;
         };
         // The orthographic view is identical for the entire batch.
@@ -322,6 +330,20 @@ pub(super) fn update(
                 }
             }
         }
+        batch.ring.add(
+            clash::Frame {
+                root,
+                score: clock.score,
+                side: (clock.tag.value >> 3) & 7,
+                phase: gait.strike,
+                pacing: gait.pacing(),
+                mounted: horse,
+                alive: health.is_some(),
+                reset,
+            },
+            &mut current,
+            &mut state.fencer,
+        );
         let previous = if reset || dt == 0. {
             current
         } else {
@@ -333,6 +355,21 @@ pub(super) fn update(
         clock.palette = batch.rows.len() as u32;
     }
     let count = batch.rows.len();
+    if count > 0 && batch.ring.active() {
+        let Batch { ring, rows, .. } = &mut *batch;
+        ring.solve(rows);
+        // Pair contacts are resolved against a snapshot, never against
+        // whichever neighbour happened to be visited first by the ECS.
+        for (_, _, mut subject, clock) in &mut parts {
+            if clock.palette != 0
+                && let Some(s) = subject.state.as_mut()
+            {
+                let i = clock.palette as usize - 1;
+                ring.finish(i, &mut s.fencer, &mut rows[i]);
+                s.previous = rows[i][0];
+            }
+        }
+    }
     if (count == 0) != (batch.last == 0) {
         debug!(target:"empire_client::render::formation","form skeleton active={count} pixels_per_tile={pixels:.2}");
     }

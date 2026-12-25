@@ -344,6 +344,11 @@ node "$art/plates.cjs" $out
 
 同构建设 `EMPIRE_LAB_PLAIN_GUARD=1` 对照关闭出招层，正常运行不设置。诊断 `empire_client::render::room=trace` 的 `pass` 依次为单位、出招相位、同帧修正前/后各三类最大侵入深度（马头与颈部、前方及自身骑手、侧后及同色骑手，千分之一格）、偏航与抬臂弧度、端点调整距离（格）。深度为两段兵器中心线与简化包围体的估计，不代表网格碰撞；逐帧检查正面、并排与侧向夹击，注意旗面和透视遮挡，测帧时关闭追踪。
 
+**近景交锋。** [接触层](../crates/empire-render/src/vat/live/clash.rs)在出招避让后读取同一帧的可见姿势，以显示阵营色区分对手。按相同时刻扫两段刃杆，一次接触只给一次起始反冲；有限盾面先接招，再按抬起后的盾沿修正剑路。旗布和披风最后让开，挂点不动。它不判定游戏中的格挡、伤害或命中。镜头外和远景没有这层接触。
+
+- 更换步兵武器时运行上述 `combat-tracks.mjs --edges`，从原动作中提取与尖端保持刚性距离的刃根/杆身。更换盾或骑乘布料时，从仓库根运行 `node crates/empire-render/src/vat/live/buckler/bake.mjs` 或 `node crates/empire-render/src/vat/live/drape/contacts.mjs`。三者均可追加 `--check` 核对。轨迹随渲染包编译；这不替代模型变更后的按 ID 构建。新装备要核对取样范围和顶点绑定，不能把控缰手当盾或让旗杆跟着旗尾形变。
+- 同一构建仅将 `EMPIRE_LAB_PLAIN_STEEL=1` 设给对照组，保留原出招避让。诊断 `empire_client::render::bind=trace`：`bind` 为两段的间距、`guard` 为盾内穿入深度，记录双方 ID、同帧前后值（千分之一格）和接触点；`rim` 为盾间挤压权重（0–1）。`empire_client::render::drape=trace` 为布边采样点最大侵入及偏移（千分之一格）。非攻击期盾和布用静息参考点叠加动态关节。按时间窗和单位/配对去重，不能把连续帧当成命中次数或把采样当成逐三角面检测。
+
 同机位检查急转、突停、侧向挤压和武器换握。`empire_client::render::foot=trace` 的 `plant` 行记录攻击时连续支撑的脚或蹄，依次为是否骑乘、显示位置与朝向引起的支点移动量、修正后剩余量（格）。换步接管时用站立蹄心作基准。比较累计残余路程及其占比时，同时列出连续支撑采样数；旧版用当前动画支点，两者都不是逐像素滑动量。`empire_client::render::action=trace` 的 `take` 依次记录单位、取样相位、修正前后端点 XZ、前方可见异色单位的横向位置/估计半径/纵向位置（无则三项均零）、动作标签。只用于比较同帧的局部穿越趋势，不是网格碰撞或命中统计。性能测试关闭追踪和录屏，按[帧时对照](../tools/desktop-review/README.md#美术改动的帧时对照)交替采样。
 
 ```powershell

@@ -7,7 +7,7 @@ use std::{collections::HashMap, sync::OnceLock};
 type Point = [i16; 3];
 type FourFeet = [i16; 12];
 type Arm = [i16; 9];
-pub(super) struct Guide(pub Vec<Point>, pub Vec<Vec<FourFeet>>, Vec<Arm>);
+pub(super) struct Guide(pub Vec<Point>, pub Vec<Vec<FourFeet>>, Vec<Arm>, Vec<Point>);
 
 pub(super) fn guide(asset: &str) -> Option<&'static Guide> {
     static TAKES: OnceLock<HashMap<String, Guide>> = OnceLock::new();
@@ -20,13 +20,17 @@ pub(super) fn guide(asset: &str) -> Option<&'static Guide> {
             let mut arms: HashMap<String, Vec<Arm>> =
                 serde_json::from_str(include_str!("score/mounted-arms.json"))
                     .expect("compiled V2 weapon islands");
+            let mut edges: HashMap<String, Vec<Point>> =
+                serde_json::from_str(include_str!("score/edges.json"))
+                    .expect("compiled foot weapons");
             let tracks: Tracks = serde_json::from_str(include_str!("score/trajectories.json"))
                 .expect("compiled V2 motion tracks");
             tracks
                 .into_iter()
                 .map(|(id, (tips, feet))| {
                     let arm = arms.remove(&id).unwrap_or_default();
-                    (id, Guide(tips, feet, arm))
+                    let forte = edges.remove(&id).unwrap_or_default();
+                    (id, Guide(tips, feet, arm, forte))
                 })
                 .collect()
         })
@@ -112,6 +116,15 @@ impl Score {
         let Some(Guide(indices, ..)) = self.marks else {
             return Vec3::ZERO;
         };
+        Self::at(indices, phase)
+    }
+
+    pub fn forte(self, phase: f32) -> Option<Vec3> {
+        let Guide(tips, _, _, keys) = self.marks?;
+        (!keys.is_empty() && keys.len() == tips.len()).then(|| Self::at(keys, phase))
+    }
+
+    fn at(indices: &[Point], phase: f32) -> Vec3 {
         let Some(k) = indices.len().checked_sub(1) else {
             return Vec3::ZERO;
         };
@@ -122,7 +135,7 @@ impl Score {
 
     // Elbow, closed fist, ferrule and original tip at the same VAT key.
     pub fn arm(self, phase: f32) -> Option<[Vec3; 4]> {
-        let Guide(tips, _, arm) = self.marks?;
+        let Guide(tips, _, arm, _) = self.marks?;
         if arm.is_empty() || arm.len() != tips.len() {
             return None;
         }
@@ -186,7 +199,7 @@ mod tests {
         let Guide(spear, ..) = guide("v2_spearman_west_europe").expect("spear");
         assert_eq!(spear.len(), 41);
         assert!(spear[22][2] > 800);
-        let Guide(lance, horse, _) = guide("v2_knight_west_europe").expect("mounted");
+        let Guide(lance, horse, ..) = guide("v2_knight_west_europe").expect("mounted");
         assert_eq!(lance.len(), 46);
         for i in [1, 2, 5] {
             assert_eq!(horse[i].first(), horse[i].last());

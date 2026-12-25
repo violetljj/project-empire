@@ -4,7 +4,7 @@ use super::{Palette, exchange::transform, smooth};
 use crate::vat::score::Score;
 use bevy::prelude::*;
 
-fn posed(row: &[f32; 8], p: Vec3) -> Vec3 {
+pub(super) fn posed(row: &[f32; 8], p: Vec3) -> Vec3 {
     Quat::from_xyzw(row[0], row[1], row[2], row[3]) * p + Vec3::from_slice(&row[4..])
 }
 
@@ -12,9 +12,9 @@ fn posed(row: &[f32; 8], p: Vec3) -> Vec3 {
 // Reading already-solved neighbours here would make the result order-dependent.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Saddle {
-    poll: Vec3,
-    muzzle: Vec3,
-    chest: Vec3,
+    pub poll: Vec3,
+    pub muzzle: Vec3,
+    pub chest: Vec3,
 }
 
 impl Saddle {
