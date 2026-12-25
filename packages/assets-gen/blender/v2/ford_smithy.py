@@ -21,16 +21,22 @@ def hearth(k):
                (.524,1.354,'moss_tile'),(.505,1.359,'shade'),(.382,1.827,'clay'),
                (.399,1.834,'shade'),(.383,1.92,'moss_tile'),(.357,1.924,'shade'),
                (.292,2.258,'stone'),(.331,2.302,'quarry'),(.331,2.385,'sill'),
-               (.272,2.41,'fossil'),(.236,2.846,'oxblood'),(.26,2.855,'shade'),
+               (.272,2.41,'fossil'),(.236,2.846,'firebrick'),(.26,2.855,'shade'),
                (.26,2.921,'moss_tile'),(.231,2.932,'tar'),(.229,3.139,'clay'),
                (.271,3.19,'oxblood'),(.271,3.258,'clay'),(.303,3.271,'sill'),
                (.303,top,'quarry'),(.183,top,'fossil'),(.172,3.014,'shade')]
+    # The neck is fired masonry, not a vertical timber plank. Record just
+    # this return so that the other stonework stays cool.
     prev = None
     for w,z,mat in profile:
         ring = octagon(w,z)
         if prev:
+            start=len(k.verts)
+            surface='stone' if mat=='firebrick' else mat
             for j in range(8):
-                k.panel([prev[j-1],prev[j],ring[j],ring[j-1]],mat)
+                k.panel([prev[j-1],prev[j],ring[j],ring[j-1]],surface)
+            if mat=='firebrick':
+                k.flue_neck = slice(start,len(k.verts))
         prev = ring
     k.panel(prev,'shade')
     for s in (-1,1):
@@ -156,19 +162,21 @@ def monitor(k):
     x=.621
     for s in (-1,1):
         a=x+s*.643
-        k.box((a,-.611,1.178),(.116,1.543,.152),'tar')
+        # Sit below the lowest section of the dip, including the outer
+        # corner of the plate, not just the post centreline.
+        k.box((a,-.611,1.107),(.116,1.543,.124),'tar')
         for y in (-1.224,-.463):
-            k.box((a,y,.696),(.109,.115,1.091),'oak')
+            k.box((a,y,.646),(.109,.115,.991),'oak')
             k.box((a,y,.207),(.228,.234,.244),'sill')
             k.box((a,y,.337),(.236,.239,.059),'quarry')
             k.beam((a,y,.786),(a,y+.277,1.15),.072,.078,'cut')
             k.beam((a,y,.853),(a-.291*s,y,1.184),.072,.081,'cut')
             k.box((a,y,1.071),(.157,.157,.091),'shade')
         k.beam((a,-1.224,1.179),(x,-1.224,1.764),.084,.094,'cut')
+        def p(t,r):
+            return x+r*s,-1.399+t*1.629,1.783-.856*r+.088*(2*t-1)**2
         for i in range(4):
             u,v=i/4,(i+1)/4
-            def p(t,r):
-                return x+r*s,-1.399+t*1.629,1.783-.856*r+.088*(2*t-1)**2
             tile=[p(u,.203),p(u,.786),p(v,.786),p(v,.203)][::s]
             k.panel(tile,'slate')
             k.panel([(a,b,z-.055) for a,b,z in tile[::-1]],'tar')
@@ -179,7 +187,18 @@ def monitor(k):
         for j in range(2):
             k.box((x+s*.229,-.624,1.736+.103*j),(.074,1.502,.048),'cut')
         for j in range(4):
-            k.box((x+s*.251,-1.319+.46*j,1.748),(.059,.07,.359),'tar')
+            k.box((x+s*.251,-1.319+.46*j,1.721),(.059,.07,.305),'tar')
+        # The sill of the raised vent follows the dip in the street roof.
+        # Fold the flashing down onto the first slates instead of leaving
+        # a strip of daylight under the louvers.
+        def fold(v):
+            return x+s*.216,p(v,0)[1],1.684
+        def toe(v):
+            a,b,h=p(v,.309)
+            return a,b,h+.014
+        for j in range(4):
+            t,u=j*.25,(j+1)*.25
+            k.panel([fold(t),toe(t),toe(u),fold(u)][::s],'tar')
     k.box((x,-1.234,1.191),(1.411,.151,.127),'oak')
     k.box((x,-1.301,1.412),(.405,.084,.385),'shade')
     def cap(u,v):

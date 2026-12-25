@@ -62,6 +62,18 @@ def jetty(k,x,y,w,d,sill,eave,peak,wall,tiles,*,turn=False,frame="oak",wing=.141
     roof(k,tile,[-1.,-.674,-.22,.314,.727,1.],[-1.,-.754,-.375,0.,.375,.754,1.],.074,material=tiles)
     if isinstance(k,ford_guild.House):
         ford_guild.loft(k,tile,run,span,turn,w)
+        # The plaster returns under the wall plate. A splayed oak fillet
+        # bridges the render and the overhang without stealing window space.
+        for s in (-1,1):
+            for side in (-1,1):
+                k.panel([p(a*s,(end+lip)*side,h) for a,lip,h in [
+                    (half-.099,-.004,eave-.136),(half-.066,.029,eave-.083),
+                    (half-.066,.029,sill+.061),(half-.099,-.004,sill+.082)]][::s*side],
+                    'oak')
+            lip=[p(s*a,b,h) for a,b,h in [
+                (half-.004,-end,eave-.149),(half-.004,end,eave-.149),
+                (half+.033,end,eave-.077),(half+.033,-end,eave-.077)]]
+            k.panel(lip[::s],'tar')
     for v in (-1.,1.):
         for u in (-.853,-.277,.318,.836):
             k.beam(p(v*half*.954,u*run,eave-.162),p(v*.99*span,u*run,tile(u,v)[2]-.051),.052,.061,"oak")

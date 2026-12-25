@@ -132,6 +132,11 @@ def belfry(k):
                 h=3.756-1.038*x
                 k.box((x*side,y,h+.045),(.273,.184,.327),'quarry')
                 k.box((x*side,y,h+.202),(.29,.202,.063),'chalk')
+            # A course of lead let into the steps, resting on the slate
+            # rather than standing proud of the stone silhouette.
+            inner=y+(.109 if y<0 else -.109)
+            k.beam((side*.903,inner,2.842),(side*.075,inner,3.704),
+                   .096,.054,'iron')
         k.box((0,y,3.678),(.186,.189,.372),'sill')
     # A large oxhide escutcheon: ivory chevron below the ridge, sharing
     # the central post with the bell yoke, held by a crosspiece.

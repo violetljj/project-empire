@@ -400,11 +400,16 @@ def publish(dest, name, style, role, variant, *, ao_rays=25, cell=None, dressing
     if ao_rays < 1:
         raise ValueError('AO rays must be positive')
     k, side, drive, canopy, limit, shell = layout(name, style, role, variant, dressing)
-    pngs, centres, dims = maps(k.mats, cold=variant == 'cold', cell=cell, apron=lambda n: k.court.bake(k, n))
+    packing = None
+    if k.guild_cores is not None:
+        from guild_glaze import blocks
+        packing = blocks(k.mats, arcade=role == 'market' and not variant)
+    pngs, centres, dims = maps(k.mats, cold=variant == 'cold', cell=cell,
+                               apron=lambda n: k.court.bake(k, n), guild=packing)
     buffers = streams(k, side, centres, dims, canopy, ao_rays)
     if k.guild_cores is not None:
         from guild_canvas import finish
-        buffers = finish(k, centres, dims, buffers)
+        buffers = finish(k, centres, dims, buffers, packing)
     if shell:
         from castle_shell import exterior
         buffers = exterior(*buffers)

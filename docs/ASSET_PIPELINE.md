@@ -46,6 +46,8 @@
 
 **圣盾公共建筑**：先按实战选模查源。同一市场在不同地块可能是 `lot-market`（树庭）、`lot-weigh`（秤厅）、`v2_market_west_europe_arcade`（廊棚），跨街版为 `v2_market_west_europe_through`。前两者与 `lot-blacksmith`、六款 `lot-hall-*` 由 `ford_bake.py` 烘焙；后两者和 `v2_barracks_west_europe` 由 `boroughs/publish.py` 制作，母版放在 `authoring/building-atlases/`，运行版需折叠顶点通道。不能用展厅里的独立兵营替代实战图集，也不要把图集母版直接复制进客户端。
 
+**瓦面与接缝**：兵营、廊棚和跨街廊市先按逻辑色格投影，再由 [guild_glaze.py](../packages/assets-gen/blender/v2/boroughs/guild_glaze.py) 同步重排 UV、底色、法线和 ORM。小五金与零星点色可四合一，队色、墙木和布面保留整格；连续大格给主瓦面，瓦头、搭口和磨损共用同一条缝。改动后检查各级缩放下是否串色。共享页建筑由 [ford_courses.py](../packages/assets-gen/blender/v2/ford_courses.py) 沿共边划分坡面；天窗与主坡各按实际坡度排瓦，屋脊方向与切线一起校正。柱脚、梁端、炉口的收边以真实接触面定位，配合局部遮蔽，避免以整片涂黑代替接合。
+
 屋面附属件先延续主坡瓦色和尺度，再用木压边、泛水或托臂交代两面如何相接；小件避免使用与屋顶强对比的整片亮色。用 `civic` 同机位核对钟楼与主厅、秤厅篷布与环梁、廊棚二层花箱与垂布的间距、炉身与工棚、兵营盾架与墙肩。另看跨街净空、队色和后期城镇中心，固定布景不代表每种地块和时代都出现。
 
 **圣盾住宅**：十种实战地块的配色与构件见 [ford_guild.py](../packages/assets-gen/blender/v2/ford_guild.py)。瓦行按整坡连续投影，灰泥、木架与檐下湿痕烘进顶点色，沿用街区四张共享页。天窗、压脊和布篷收边在地块缩放前成形。遮蔽烘完后才剔除完全埋在同一实心梁柱或墙块内的三角面，不动队色和花叶。改动后核对原点、外包框、店铺预留带、门位与烟囱，避免装饰件改变整栋的缩放。

@@ -53,12 +53,16 @@ def png(a):
             chunk(b'IDAT', zlib.compress(scan, 7))+chunk(b'IEND', b''))
 
 
-def maps(names, *, cold=False, apron=None, cell=None):
+def grid(names):
     plants = sorted(set(names) & HERBS)
     unique = sorted(set(names)-HERBS)
-    coals = sorted(set(unique) & EMBERS)
     width = max(2*len(plants), int(np.ceil(len(unique)**.5)))
-    tiles = (len(unique)+width-1)//width
+    return unique, width, (len(unique)+width-1)//width, plants
+
+
+def maps(names, *, cold=False, apron=None, cell=None, guild=None):
+    unique, width, tiles, plants = grid(names)
+    coals = sorted(set(unique) & EMBERS)
     height = tiles+(2 if plants else 0)
     dims = (width, height)
     if cell is None:
@@ -74,14 +78,25 @@ def maps(names, *, cold=False, apron=None, cell=None):
     centres = {}
     for i, key in enumerate(unique):
         r, c = divmod(i, width)
-        box = np.s_[r*cell:(r+1)*cell, c*cell:(c+1)*cell]
-        out[(slice(None), *box)] = apron(cell) if key == 'apron' else swatch(key, cell)
+        # Course registration uses the full logical grid. Guild packing
+        # maps these unit cells to physical swatches after projection.
+        centres[key] = c+.5, r+.5
+        c, r, span = guild[key] if guild is not None else (c, r, 1)
+        x, y, size = int(c*cell), int(r*cell), int(span*cell)
+        box = np.s_[y:y+size, x:x+size]
+        if key == 'apron':
+            patch = apron(size)
+        elif guild is not None and key in ('umber_tile', 'slate'):
+            from guild_glaze import fired
+            patch = fired(key, size)
+        else:
+            patch = swatch(key, size)
+        out[(slice(None), *box)] = patch
         if key in EMBERS:
             albedo, glow = cinders(cell, key == 'live_coal', cold)
             out[0][box] = albedo
             if fire is not None:
                 fire[box] = glow
-        centres[key] = c+.5, r+.5
     if not plants:
         return [png(m) for m in out]+([png(fire)] if fire is not None else []), centres, dims
     coverage = np.full((height*cell,width*cell,1),255,np.uint8)

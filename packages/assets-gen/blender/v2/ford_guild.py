@@ -4,6 +4,7 @@ import numpy as np
 from aegis_keel_dyes import INDEX
 from ford_river_kit import lathe
 from artisan_civic import Kit
+import ford_courses
 
 
 # Roof swatch substitutions, sunlight on tiles, and mineral wash of the infill.
@@ -13,12 +14,12 @@ TRADES = {
     'flax':    ({},                       (.63,.85,1.25), (.75,.96,1.09)),
     'potter':  ({},                       (1.18,.70,.58), (1.13,.69,.50)),
     'thatcher':({},                       (1.16,1.01,.69), (1.04,.99,.87)),
-    'oriel':   ({'slate':'copper'},       (.41,1.08,1.02), (.85,1.04,.98)),
+    'oriel':   ({'slate':'moss_tile'},    (.64,.88,.83), (.85,1.04,.98)),
     'vintner': ({},                       (.76,.87,.70), (1.09,.72,.73)),
-    'inn':     ({'moss_tile':'copper'},   (.61,.77,.97), (1.10,.89,.72)),
+    'inn':     ({'moss_tile':'slate'},    (.72,.81,.94), (1.10,.89,.72)),
     'baker':   ({'umber_tile':'clay'},    (1.20,.78,.74), (1.07,.91,.79)),
     'weaver':  ({'moss_tile':'slate'},    (.55,.97,1.12), (.69,.94,1.12)),
-    'grower':  ({'moss_tile':'copper'},   (.69,.96,.53), (1.03,.95,.68)),
+    'grower':  ({},                       (.82,.91,.61), (1.03,.95,.68)),
     'hall-hamlet': ({}, (.87,.89,.82), (1.07,.94,.81)),
     'hall-league': ({}, (1.06,.90,.81), (1.07,.96,.86)),
     'hall-elm':    ({}, (.81,.95,1.04), (.96,.99,1.02)),
@@ -67,45 +68,31 @@ def finish(k, v, ids, rgb):
     very shallow eave has relief. Stay inside the original atlas guard band.
     """
     _, sun, wash = TRADES[k.trade]
-    # Offset the shared patches of lichen between trades and opposite slopes.
-    rng = np.random.default_rng(sum(map(ord,k.trade)))
     body = v[:,14] == 0
     roof = body & np.isin(ids, [INDEX[m] for m in ('clay','slate','moss_tile','umber_tile','copper','reed')])
     wall = body & np.isin(ids, [INDEX[m] for m in ('lime','plaster','honey')])
     frame = body & np.isin(ids, [INDEX[m] for m in ('oak','tar','oxblood')])
-    x, up, z = v[:,:3].T
+    up = v[:,1]
     if k.trade=='blacksmith':
         # Soot on the stone stack, strongest immediately below the flue.
         stone = body & np.isin(ids,[INDEX[m] for m in ('sill','fossil','stone','quarry')])
         ash=np.clip((up[stone]-.71)*.36,0,.84)
         rgb[stone] *= 1.08-ash[:,None]*[.82,.81,.75]
+        neck=k.flue_neck
+        rgb[neck] *= [1.72,.69,.38]
+        # Carry the same bed joints around all eight sides of the stack.
+        v[neck,7]=(INDEX['stone']//6+.5-(up[neck]-up[neck].mean())*.93)/6
+    # Carry a little occluded colour from one finish into the next at
+    # the actual sockets and eaves. Do not stain leaves or heraldry.
+    structural = wall | frame | (body & np.isin(ids,[INDEX[m] for m in ('stone','cut','sill','quarry')]))
+    contact = np.clip((.93-v[structural,15])*2.15,0.,1.)
+    rgb[structural] *= 1.-contact[:,None]**2*[.26,.27,.23]
     if k.trade in ('market','weigh'):
         # Keep the scalloped bays in linen and madder, not team blue.
         rgb[body & (ids==INDEX['madder'])] *= [.87,.78,.75]
         rgb[body & (ids==INDEX['linen'])] *= [1.06,1.04,.99]
         return
-    normal = v[:,3:6]
-    horizontal = normal[:,[0,2]]
-    facet = np.argmax(abs(horizontal), axis=1)
-    for axis in (0,1):
-        for sign in (-1,1):
-            slope = (roof & (facet==axis) & (horizontal[:,axis]*sign>.19)
-                     & (normal[:,1]>.22) & (up>.58))
-            if not slope.any():
-                continue
-            # Tangent is world up cross the outward normal, as on the keel.
-            along = -z if axis==0 else x
-            run = x if axis==0 else z
-            uv = np.column_stack((along*sign, (run*sign-up)*.7071))[slope]
-            extent = np.ptp(uv, axis=0)
-            scale = np.minimum(.88/np.maximum(.001,extent), [.46,.42])
-            cell = np.column_stack((ids[slope]%6, ids[slope]//6))
-            margin = .44-.5*extent*scale
-            shift = rng.uniform(-1.,1.,2)*margin
-            v[slope,6:8] = (cell+.5+shift+(uv-uv.min(0)-.5*extent)*scale)/6
-            # Sun-bleached shoulders, cooler damp skirt under the last courses.
-            wet = np.clip((uv[:,1]-uv[:,1].min())/max(.01,extent[1]),0,1)**2
-            rgb[slope] *= sun*(1.18-wet[:,None]*[.57,.46,.35])
+    ford_courses.lay(k,v,ids,roof,rgb,sun)
     # Deep structural timber against lime, with a thin band of warmer bounce
     # above the splash line. Do not dye team cloth, flower cards or limestone.
     recess = np.clip(1-v[:,15],0,.7)

@@ -33,7 +33,9 @@ def circular_walk(k):
         for d in [0,.513]:
             k.box(p(0,d,1.823),(.082,.082,.482),'chalk')
         k.box(p(0,0,1.637),(.133,.133,.118),'stone')
-        k.box(p(0,0,2.007),(.13,.13,.103),'gold')
+        k.box(p(0,0,2.007),(.13,.13,.103),'oak')
+        # Return the head of each pier into the curve of the cornice.
+        k.beam(p(-.141,0,2.053),p(.141,0,2.053),.149,.053,'cut')
         for a,b in [(0,.19),(.81,1)]:
             k.panel([p(a,0,1.91 if not a else 2.059),p(b,0,2.059 if not a else 1.91),
                      p(a if not a else b,0,2.059)],'chalk')

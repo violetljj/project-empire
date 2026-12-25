@@ -36,9 +36,10 @@ def solid_cores(k):
     return cores
 
 
-def finish(k, centres, dims, buffers):
+def finish(k, centres, dims, buffers, blocks):
     """Project one field across each pitch, including the market's curved rafters."""
-    pos,norm,_,uv,colour,_,_=buffers
+    from guild_glaze import register
+    pos,norm,tangent,uv,colour,_,_=buffers
     labels=np.repeat(k.mats,[len(f) for f in k.faces])
     x,h,z=pos.T
     # Deep russet cloth, not full-strength heraldic red. Preserve the
@@ -47,7 +48,11 @@ def finish(k, centres, dims, buffers):
                          ('oak',(.86,.74,.73)),('cut',(.98,.91,.84)),
                          ('plaster',(1.,.96,.88))]:
         colour[labels==material,:3]*=dye
-    for key,shade in [('umber_tile',(1.06,.89,.76)),('slate',(.78,.96,1.12)),
+    # Ease the cut ends of structural timbers into the AO of the socket.
+    join=np.isin(labels,['oak','cut','quarry','sill','stone','plaster'])
+    dark=np.clip((.83-colour[join,0])*1.65,0,1)
+    colour[join,:3]*=1.-dark[:,None]*[.24,.22,.17]
+    for key,shade in [('umber_tile',(.98,.96,.91)),('slate',(.83,.94,1.01)),
                       ('moss_tile',(.80,.92,.95))]:
         if key not in centres:
             continue
@@ -61,10 +66,17 @@ def finish(k, centres, dims, buffers):
                 run=x if axis==0 else z
                 sheet=np.column_stack((along*sign,(run*sign-h)*.7071))[pitch]
                 extent=np.ptp(sheet,axis=0)
-                scale=np.minimum(.89/np.maximum(.001,extent),[.43,.42])
+                scale=np.minimum(.89/np.maximum(.001,extent),[.43,.38])
                 offset=(sheet-sheet.min(0)-.5*extent)*scale
                 uv[pitch]=(centres[key]+offset)/dims
-                colour[pitch,:3]*=shade*(1.-offset[:,1,None]*[.58,.44,.32])
+                # The U axis is the intersection of the current slope
+                # with a line of constant projected V, even on a bent roof.
+                down=np.array([sign,-1,0] if axis==0 else [0,-1,sign])
+                axis_u=np.cross(norm[pitch],down)
+                tangent[pitch,:3]=axis_u/np.linalg.norm(axis_u,axis=1,keepdims=True)
+                tangent[pitch,3]=-1
+                colour[pitch,:3]*=shade*(1.-offset[:,1,None]*[.51,.42,.34])
+    register(labels,uv,centres,dims,blocks)
     np.clip(colour,0.,1.,out=colour)
     # Strip only triangles with all three corners strictly inside one
     # opaque core. Keep both sides of cloth, ground and every team mask.

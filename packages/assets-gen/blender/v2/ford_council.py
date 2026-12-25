@@ -146,6 +146,7 @@ def stair(k, x, end, level, steps, width):
 
 
 def lantern(k,x,y,z,w,royal,military,small=False):
+    from ford_courses import shoe
     # Tapered, open four-post frame. A bell shows the public purpose of
     # this site long before the last storey is built.
     half=w*.5
@@ -158,6 +159,9 @@ def lantern(k,x,y,z,w,royal,military,small=False):
             k.beam((u,v,z-.034),(u-s*.036,v-t*.036,crown),.124,.133,key)
             k.box((u,v,z+.134),(.19,.202,.279),'quarry')
             k.box((u,v,z+.269),(.206,.217,.063),'fossil')
+            # Offset with the rake of the post rather than the square plinth.
+            shoe(k,u-s*.009,v-t*.009,z+.300,.138,.146,.053,.073,'tar')
+            k.box((u-s*.01,v-t*.01,z+.381),(.154,.164,.034),'cut')
             k.box((u,v,crown-.259),(.161,.156,.082),'gold')
             k.beam((u,v,crown-.596),(x+s*.115,v,crown-.055),.094,.101,'cut')
             k.beam((u,v,crown-.456),(u,y+t*.087,crown-.062),.073,.079,'cut')

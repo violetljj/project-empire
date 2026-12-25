@@ -28,6 +28,7 @@ def bow(k, a, b):
 
 
 def frame(k):
+    from ford_courses import shoe
     # Leave x > 1.004 clear to the height of the live side vendor.
     xs, ys = (-1.142,.805), (-.371,1.017)
     for x in xs:
@@ -36,6 +37,7 @@ def frame(k):
             k.box((x,y,.356),(.279,.285,.174),'quarry')
             k.box((x,y,.456),(.318,.316,.069),'fossil')
             k.box((x,y,1.247),(.169,.177,1.552),'oak')
+            shoe(k,x,y,.49,.179,.185,.105,.061,'tar')
             for h in (.569,1.106,1.873):
                 k.box((x,y,h),(.198,.201,.066),'cut')
             # Outer knee supporting the cantilevered eaves.
