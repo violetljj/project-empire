@@ -23,10 +23,21 @@ fn skin(position: vec3<f32>, normal: vec3<f32>, base: Pose, weights: vec4<u32>, 
     // Most horse, saddle and tunic vertices are rigid VAT islands.
     // No second joint fetch, quaternion rotation or normal on those.
     if weights.x == 1u && weights.y == 1u {
-        if weights.w == 0u { return base; }
+        if weights.w == 0u && weights.z == 0u { return base; }
+        let trunk = palette[start + 1u];
+        if weights.w == 0u {
+            return Pose(base.position + trunk.offset * trunk.influence, base.normal);
+        }
         let foot = sole_shift(start, weights.w >> 6u);
-        let amount = f32(weights.w & 63u) * (1.0 / 63.0) * palette[start + 1u].influence;
-        return Pose(base.position + foot * amount, base.normal);
+        let amount = f32(weights.w & 63u) * (1.0 / 63.0);
+        var adjustment = mix(trunk.offset, foot, amount);
+        // Knee folds forward, hock back. At the shoe the mask is one,
+        // so no part of this curve can shift a supporting hoof.
+        if weights.z == 255u {
+            let fold = amount * (1.0 - amount) * max(0.0, foot.y - trunk.offset.y);
+            adjustment.z += select(1.75, -1.25, weights.w >= 128u) * fold;
+        }
+        return Pose(base.position + adjustment * trunk.influence, base.normal);
     }
     let a = palette[start + weights.x];
     let legs = (weights.x >= 4u && weights.x <= 6u) || (weights.x >= 10u && weights.x <= 12u);

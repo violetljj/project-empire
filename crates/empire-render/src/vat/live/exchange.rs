@@ -96,7 +96,7 @@ pub(super) struct Guard {
     lane: f32,
 }
 
-fn transform(row: &mut [f32; 8], q: Quat, shift: Vec3) {
+pub(super) fn transform(row: &mut [f32; 8], q: Quat, shift: Vec3) {
     let old = Quat::from_xyzw(row[0], row[1], row[2], row[3]);
     let p = q * Vec3::from_slice(&row[4..7]) + shift;
     row[..4].copy_from_slice(&(q * old).to_array());

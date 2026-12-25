@@ -92,7 +92,15 @@ impl Fit {
                     } else {
                         0
                     };
-                    [joint, code >> 4, weight(t), contact]
+                    let other = code >> 4;
+                    // A rigid base island never blends with a second joint.
+                    // Signal the shared saddle offset without a new vertex stream.
+                    let mix = if joint == 1 && other == 1 {
+                        u8::from(self == Self::Knight) * 255
+                    } else {
+                        weight(t)
+                    };
+                    [joint, other, mix, contact]
                 })
                 .collect();
             mesh.insert_attribute(MASK, VertexAttributeValues::Uint8x4(joints));

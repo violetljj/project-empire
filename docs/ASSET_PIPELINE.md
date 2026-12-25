@@ -334,7 +334,9 @@ node "$art/plates.cjs" $out
 
 **战斗动作轨迹。** 更换 V2 关节标记、兵器或动作后，在仓库根运行 `node packages/assets-gen/blender/v2/authoring/sources/form-guard/combat-tracks.mjs`，加 `--check` 只核对。它从作者 GLB 和 16 位位置图集追踪同一持具端点与四块蹄底，按片段保存千分之一格坐标到 [trajectories.json](../crates/empire-render/src/vat/score/trajectories.json)。随渲染包编译，不覆盖图集，也不替代改模后的按 ID 构建。单次攻击在取帧前分别调整蓄力与回收，保留 0、0.56 命中键和 1；近景收势保持双臂与武器同一变换。骑乘走跑按各蹄的实际位移和高度换支撑，不再用统一步幅估计转弯内外侧。
 
-同机位检查急转、突停、侧向挤压和武器换握。`empire_client::render::foot=trace` 的 `plant` 行记录攻击时连续支撑的脚或蹄，依次为是否骑乘、显示位置与朝向引起的支点移动量、修正后剩余量（格）。它不含动画源内部的滑动，不替代连续画面检查。`empire_client::render::action=trace` 的 `take` 依次记录单位、取样相位、修正前后端点 XZ、前方可见异色单位的横向位置/估计半径/纵向位置（无则三项均零）、动作标签。只用于比较同帧的局部穿越趋势，不是网格碰撞或命中统计。性能测试关闭追踪和录屏，按[帧时对照](../tools/desktop-review/README.md#美术改动的帧时对照)交替采样。
+**近身骑乘。** [四蹄换步](../crates/empire-render/src/vat/live/contact/close.rs)只在近景、非行进且有完整蹄底轨迹时接管。支撑蹄留在世界位置，抬起后才重新瞄准落点；下肢先扣掉源动作的同一段位移和抬升，再叠加侧步、退步、转向换蹄或前探接战。先落地的一蹄不等同组另一蹄落下就已承重。鞍、马身和骨盆跟随同一重心，骑手以上从鞍座反向平衡，握点与器械不各自追帧。行进、冲锋、受阻和死亡保留原片段，不改寻路、攻击或伤害。`empire_client::render::riding=trace` 的 `step` 记录单位、步法（Yield / ReinBack / Change / Bind）、先落蹄索引及总时长；它是动画响应，不是四条新的作战指令。
+
+同机位检查急转、突停、侧向挤压和武器换握。`empire_client::render::foot=trace` 的 `plant` 行记录攻击时连续支撑的脚或蹄，依次为是否骑乘、显示位置与朝向引起的支点移动量、修正后剩余量（格）。换步接管时用站立蹄心作基准。比较累计残余路程及其占比时，同时列出连续支撑采样数；旧版用当前动画支点，两者都不是逐像素滑动量。`empire_client::render::action=trace` 的 `take` 依次记录单位、取样相位、修正前后端点 XZ、前方可见异色单位的横向位置/估计半径/纵向位置（无则三项均零）、动作标签。只用于比较同帧的局部穿越趋势，不是网格碰撞或命中统计。性能测试关闭追踪和录屏，按[帧时对照](../tools/desktop-review/README.md#美术改动的帧时对照)交替采样。
 
 ```powershell
 # 接上节，省略 -Publish 只生成并审查候选包。

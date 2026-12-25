@@ -9,6 +9,7 @@ pub(in crate::actors) struct Ride {
     pace: f32,
     cruise: f32,
     lean: Vec3,
+    pub(super) collected: bool,
 }
 
 impl Actor {
@@ -24,7 +25,8 @@ impl Ride {
         // the hold over several hoof beats rather than one long frame.
         let alignment = from.dot(goal);
         let release = ((alignment * alignment - 0.54) / 0.415).clamp(0., 1.);
-        let step = (delta * (release * dt / (0.032 + dt))).clamp_length_max(dt * 4.4);
+        let cap = if self.collected { 1.48 } else { 4.4 };
+        let step = (delta * (release * dt / (0.032 + dt))).clamp_length_max(dt * cap);
         // Reserve the first tenth of a stride for changing reins. Leave
         // enough room below the half-tile teleport gate for the next tick.
         let hold = (0.50 - 4.4 * dt).clamp(0.235, 0.365);
@@ -55,7 +57,13 @@ impl Ride {
         // Open the turn promptly *before* translation. A fixed slow yaw
         // exhausts the separation allowance and launches the rider sideways.
         // The outside forefoot needs a wider, slower arc once at speed.
-        let limit = 15.5 - 7.5 * self.cruise.min(1.);
+        // At blade distance replace the diagonal before bringing the
+        // hindquarters through. Keep the open-field launch for pursuit.
+        let limit = if self.collected {
+            4.65 + 1.25 * self.pace.min(1.)
+        } else {
+            15.5 - 7.5 * self.cruise.min(1.)
+        };
         let desired = (angle * 18.).clamp(-limit, limit);
         self.rate = self.rate.lerp(desired, smooth(39.)).clamp(-limit, limit);
         let step = self.rate * dt;

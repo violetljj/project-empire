@@ -121,6 +121,7 @@ impl Actor {
                 self.ride = Ride::default();
                 rotation = target;
             } else if mounted {
+                self.ride.collected = e.activity == DesktopEntityActivity::Attack;
                 if stepping || giving_ground {
                     translation = transform.translation
                         + self.ride.approach(delta, transform.rotation, target, frame.dt);

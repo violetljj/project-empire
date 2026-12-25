@@ -2,6 +2,7 @@
 //! the selection roots. Keep those last few centimetres in world space.
 //! A boot can yield while the other supports a thrust; a mount changes
 //! diagonals without advancing the attack, the saddle or the rein hand.
+mod close;
 use super::{Palette, PoseClock, smooth};
 use crate::vat::VatUnitKind;
 use bevy::prelude::*;
@@ -96,6 +97,7 @@ pub(super) struct Stance {
     phase: Option<f32>,
     step: Option<Step>,
     next: usize,
+    school: close::School,
     last_hooves: Option<(u32, [Vec3; 4])>,
 }
 
@@ -121,6 +123,9 @@ impl Stance {
         reset: bool,
         rows: &mut Palette,
     ) {
+        if dt <= 0. && !reset {
+            return;
+        }
         let tag = clock.tag.value;
         let clip = tag & 7;
         let phase = (tag >= 0xc000_0000).then_some(((tag >> 14) & 1023) as f32 / 1024.);
@@ -143,6 +148,33 @@ impl Stance {
         } else if dt > 0. {
             let delta = at - self.last;
             let turn = right - self.right;
+            if phase.is_none()
+                && let Some(feet) = hooves
+                && let Some(home) = super::hooves::read(clock, 0, 0.)
+            {
+                self.collect(
+                    close::Contact {
+                        id: clock.score.id,
+                        phase: gait.strike,
+                        melee: clock.score.steel,
+                        right,
+                        delta,
+                        dt,
+                        home,
+                        feet,
+                    },
+                    rows,
+                );
+                self.last_hooves = Some((clip, feet));
+                self.phase = None;
+                self.last = at;
+                self.right = right;
+                return;
+            }
+            if self.school.active {
+                self.school = close::School::default();
+                self.offsets = self.offsets.map(|d| d.clamp_length_max(0.064));
+            }
             if let Some(t) = phase {
                 self.step = None;
                 self.lift = [0.; 4];
