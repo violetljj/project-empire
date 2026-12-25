@@ -73,7 +73,7 @@ async function play(map, preview) {
     seed: map.seed,
     players,
     ruleset: 'desktop_v1',
-    revealMode: preview ? 'visible' : 'normal',
+    revealMode: preview ? 'visible' : 'explored',
   };
   mkdirSync(work, { recursive: true });
   const file = join(work, `play-${process.pid}.json`);

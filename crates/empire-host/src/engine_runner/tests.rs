@@ -331,6 +331,36 @@ fn remembered(frame: &WorldView, id: u32) -> Option<&RememberedView> {
 }
 
 #[test]
+fn opening_chart_changes_only_after_scouting_the_tile() {
+    let (registry, mut config) = blackwood::opening(blackwood::TEST_REGISTRY).unwrap();
+    crate::skeleton_match::chart_opening(&mut config);
+    let engine = Engine::new_live(Arc::new(registry), config).unwrap();
+    let mut runner = EngineRunner::new(engine, 0);
+    let mut start = WorldView::default();
+    runner.write_view(&mut start);
+    let tree = start.remembered.first().expect("charted deposit");
+    let enemy = runner
+        .engine
+        .world()
+        .entities
+        .iter()
+        .find(|e| e.owner_id == 1 && e.def_id == "town_center")
+        .unwrap();
+    let (id, tile) = (enemy.id, [enemy.x / 1000, enemy.y / 1000]);
+    assert!(remembered(&start, id).is_none());
+    assert!(runner.engine.world_mut().entities.remove(tree.id).is_some());
+    let hidden = observe(&mut runner, &[]);
+    assert_eq!(remembered(&hidden, tree.id), Some(tree));
+    assert!(remembered(&hidden, id).is_none());
+    let scouted = observe(&mut runner, &[tile, [tree.x as i32, tree.z as i32]]);
+    assert!(remembered(&scouted, tree.id).is_none());
+    assert!(scouted.entities.iter().any(|actor| actor.id == id));
+    let left = observe(&mut runner, &[]);
+    assert!(remembered(&left, id).is_some());
+    assert!(!left.entities.iter().any(|actor| actor.id == id));
+}
+
+#[test]
 fn desktop_resources_match_the_previous_post_filter_without_changing_order_targets() {
     use empire_contracts::generated::RevealMode;
 

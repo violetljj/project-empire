@@ -30,6 +30,8 @@ struct Observation {
 pub(super) struct LastSeen {
     records: BTreeMap<u32, Observation>,
     #[serde(skip)]
+    opening: bool,
+    #[serde(skip)]
     hidden: OnceLock<Arc<[RememberedView]>>,
 }
 
@@ -38,6 +40,13 @@ pub(super) fn tracks_sight(world: &World, viewer: i32) -> bool {
 }
 
 impl LastSeen {
+    pub(super) fn opening() -> Self {
+        Self {
+            opening: true,
+            ..Self::default()
+        }
+    }
+
     /// Upgrade a pre-plot save from the recorded identity alone. Never read
     /// the current occupant (or even whether that building still exists).
     pub(super) fn restore_plots(&mut self, world: &World) {
@@ -60,6 +69,9 @@ impl LastSeen {
         live_ids: &mut Vec<u32>,
     ) {
         live_ids.clear();
+        let chart = std::mem::take(&mut self.opening)
+            && world.tick == 0
+            && world.config.reveal_mode == Some(RevealMode::Explored);
         if !tracks_sight(world, viewer) {
             if !self.records.is_empty() {
                 self.hidden.take();
@@ -83,16 +95,25 @@ impl LastSeen {
                 && (0..height).contains(&z)
                 && fog[(z * width + x) as usize] == VISIBLE;
             let definition = world.get_def_for_entity(actor);
-            // Same live predicate as live_actor. An objective outside sight
-            // may still be public, but cannot make a new memory there.
-            if (!allied && !seen && memory_kind(definition.kind))
-                || !world.render_visible(viewer, actor)
+            // Seed the starting landscape once, never as live actors. An
+            // unseen harvest must not update this picture on later ticks.
+            let hidden_scenery = !seen && !allied && memory_kind(definition.kind);
+            if hidden_scenery
+                && !(chart
+                    && actor.owner_id == -1
+                    && definition.kind == EntityKind::Resource
+                    && definition.wildlife_behavior.is_none())
             {
                 continue;
             }
-            live_ids.push(actor.id);
-            if !seen && !allied {
+            if !world.render_visible(viewer, actor) {
                 continue;
+            }
+            if !hidden_scenery {
+                live_ids.push(actor.id);
+                if !seen && !allied {
+                    continue;
+                }
             }
             let stationary = definition.wildlife_behavior.is_none() || actor.resource_felled;
             if allied || !memory_kind(definition.kind) || !stationary {
@@ -121,7 +142,7 @@ impl LastSeen {
                 },
             });
             record.tile = tile;
-            record.refreshed = true;
+            record.refreshed = seen;
             let view = &mut record.view;
             if view.def_id.as_ref() != actor.def_id {
                 view.def_id = Arc::from(actor.def_id.as_str());

@@ -1,7 +1,7 @@
 use std::{env, io};
 
 use empire_contracts::generated::{
-    AIDifficulty, MapSkeletonDef, ReplayPlayer, ReplayPlayerAiDifficulty, RulesetId,
+    AIDifficulty, MapSkeletonDef, ReplayPlayer, ReplayPlayerAiDifficulty, RevealMode, RulesetId,
 };
 use empire_sim::{
     content::ContentRegistry, desktop_ai::Persona, engine::MatchConfig, mapgen::skeleton,
@@ -324,9 +324,17 @@ pub fn spawn(
     })
 }
 
+/// Apply at the new-game boundary, not in map generation: network rooms,
+/// authored matches, saves and old command tapes carry their own reveal mode.
+pub(super) fn chart_opening(config: &mut MatchConfig) {
+    if config.ruleset != Some(RulesetId::Legacy) {
+        config.reveal_mode.get_or_insert(RevealMode::Explored);
+    }
+}
+
 fn spawn_local(
     registry: ContentRegistry,
-    config: MatchConfig,
+    mut config: MatchConfig,
     settings: &SkeletonMatch,
     speed: SimSpeed,
     paused: bool,
@@ -335,6 +343,7 @@ fn spawn_local(
         engine_runner::EngineRunner,
         match_files::{create_engine, spawn_runner},
     };
+    chart_opening(&mut config);
     let custom: Vec<_> = settings
         .personas
         .iter()

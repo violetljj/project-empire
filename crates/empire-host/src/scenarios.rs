@@ -130,6 +130,7 @@ fn create_runner(
             ));
         }
     }
+    crate::skeleton_match::chart_opening(&mut config);
     let (engine, viewer) = if name == "city_life" {
         // Observers watch the same command tape as players, with both autonomous AIs disabled.
         let engine = empire_sim::engine::Engine::new_live(std::sync::Arc::new(registry), config)

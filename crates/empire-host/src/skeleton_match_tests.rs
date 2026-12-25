@@ -1,6 +1,52 @@
 use super::*;
 use crate::blackwood::TEST_REGISTRY;
 
+#[test]
+fn new_local_seats_get_the_landscape_but_not_the_enemy() {
+    use empire_sim::rules::{EXPLORED, VISIBLE};
+
+    let settings = SkeletonMatch::default();
+    let (registry, config) = opening_with_ruleset(
+        TEST_REGISTRY,
+        PACKAGED_CATALOG,
+        &settings,
+        Some(RulesetId::DesktopV1),
+    )
+    .unwrap();
+    let (host, _) = spawn_local(registry, config, &settings, SimSpeed::Normal, true).unwrap();
+    let replay = host
+        .request_replay()
+        .unwrap()
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(replay.reveal_mode, Some(RevealMode::Explored));
+    let frame = host.sample_view().current;
+    let seat = frame.player_view.as_ref().unwrap();
+    assert!(seat.fog.iter().all(|&v| matches!(v, EXPLORED | VISIBLE)));
+    assert!(seat.fog.contains(&VISIBLE));
+    assert!(seat.fog.contains(&EXPLORED));
+    assert!(seat.visible_enemies.is_empty());
+    assert!(frame.entities.iter().all(|actor| actor.owner_id != 1));
+    assert!(frame.remembered.iter().any(|a| {
+        seat.resolved_defs[a.def_id.as_ref()]
+            .tags
+            .iter()
+            .any(|t| t == "tree")
+    }));
+    for actor in frame.remembered.iter() {
+        let def = &seat.resolved_defs[actor.def_id.as_ref()];
+        assert_eq!(actor.owner_id, -1);
+        assert_eq!(def.kind, empire_contracts::generated::EntityKind::Resource);
+        assert!(def.wildlife_behavior.is_none());
+        assert!(!seat.is_visible(actor.x as i32, actor.z as i32));
+    }
+    assert!(
+        seat.discovered_resources
+            .iter()
+            .all(|a| seat.is_visible(a.x / 1000, a.y / 1000))
+    );
+}
+
 fn env_config(vars: &[(&str, &str)]) -> io::Result<SkeletonMatch> {
     SkeletonMatch::from_values(|key| {
         Ok(vars

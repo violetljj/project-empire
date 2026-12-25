@@ -26,7 +26,8 @@ pub fn spawn(
     speed: SimSpeed,
     paused: bool,
 ) -> io::Result<(HostRuntime, BattlefieldMap)> {
-    let (registry, config) = opening(registry)?;
+    let (registry, mut config) = opening(registry)?;
+    skeleton_match::chart_opening(&mut config);
     crate::match_files::spawn_engine(registry, config, speed, paused)
 }
 

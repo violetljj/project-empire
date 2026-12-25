@@ -179,7 +179,7 @@ impl EngineRunner {
             packable_building_ids,
             corpses: BTreeMap::new(),
             building_losses: Arc::default(),
-            last_seen: LastSeen::default(),
+            last_seen: LastSeen::opening(),
             live_ids: Vec::new(),
             flights: projectiles::Flights::default(),
             scheduled_commands: BTreeMap::new(),
