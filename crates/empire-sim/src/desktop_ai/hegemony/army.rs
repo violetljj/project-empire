@@ -15,6 +15,7 @@ mod shoulder;
 mod stations;
 mod strike;
 mod window;
+mod wing;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -82,6 +83,8 @@ pub(super) struct Orders {
     rally: Option<muster::Rally>,
     scout: Scout,
     search: breakout::Search,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wing: Option<wing::Sweep>,
     last_intent: Option<Intent>,
     next_plan: u32,
     claimed: BTreeSet<u32>,
@@ -146,6 +149,10 @@ impl Orders {
             field.coordinated && intent.operation == Some(super::strategy::Operation::Breakout);
         if !breakout {
             self.search.clear();
+        }
+        let sweep = wing::needed(view, intent, field.reserve_columns);
+        if !sweep {
+            self.wing = None;
         }
         let stocks = intent.is_stockpiling();
         if view.treaty_remaining_ticks > 0
@@ -256,6 +263,10 @@ impl Orders {
         };
         self.post_guards(view, &groups, posts, intent, &mut result, &mut issued);
         groups.retain(|group| !result.claimed.contains(&group.members[0]));
+        if sweep {
+            self.search_wing(view, &groups, &mut result, &mut issued);
+            groups.retain(|group| !result.claimed.contains(&group.members[0]));
+        }
         if groups.is_empty() || intent.route.is_none() && intent.rival.is_none() {
             self.claimed = result.claimed;
             self.capture = None;
