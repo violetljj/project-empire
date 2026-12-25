@@ -16,8 +16,19 @@ use super::runner::{ActorLook, BuildingLoss, EntityView};
 
 const DEATH_TICKS: u32 = SIM_TPS * 2;
 
-pub(super) fn project(entity: &Entity, definition: &EntityDef, model_index: u32) -> EntityView {
-    let activity = match entity.action {
+// The order is not the pose. Workers keep their job on the road to the next
+// load; a pursuer can keep Attacking until it gets within reach. The sim
+// clears the approach path before doing work or releasing a strike.
+fn visible_activity(action: EntityActionState, approaching: bool) -> Activity {
+    match action {
+        EntityActionState::Attacking
+        | EntityActionState::Gathering
+        | EntityActionState::Building
+        | EntityActionState::Repairing
+            if approaching =>
+        {
+            Activity::Move
+        }
         EntityActionState::Idle | EntityActionState::Packing | EntityActionState::Unpacking => {
             Activity::Idle
         }
@@ -28,7 +39,27 @@ pub(super) fn project(entity: &Entity, definition: &EntityDef, model_index: u32)
         EntityActionState::Gathering => Activity::Gather,
         EntityActionState::Building | EntityActionState::Repairing => Activity::Build,
         EntityActionState::Dead => Activity::Death,
-    };
+    }
+}
+
+#[test]
+fn the_route_to_a_target_is_not_a_hit_or_a_work_cycle() {
+    use EntityActionState::*;
+    for (order, at_target) in [
+        (Attacking, Activity::Attack),
+        (Gathering, Activity::Gather),
+        (Building, Activity::Build),
+        (Repairing, Activity::Build),
+    ] {
+        assert_eq!(visible_activity(order, true), Activity::Move);
+        assert_eq!(visible_activity(order, false), at_target);
+    }
+    assert_eq!(visible_activity(Dead, true), Activity::Death);
+    assert_eq!(visible_activity(Returning, false), Activity::Move);
+}
+
+pub(super) fn project(entity: &Entity, definition: &EntityDef, model_index: u32) -> EntityView {
+    let activity = visible_activity(entity.action, !entity.waypoints.is_empty());
     let carrying = if entity.carry_amount > 0 {
         entity.carry_type
     } else if entity.trade_gold_carried > 0 {
