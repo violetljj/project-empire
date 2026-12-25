@@ -97,10 +97,12 @@ def tailor(parts):
             rack=[746, 238, 140],
             feathers=[347, 134, 70],
             clasp=[231, 102, 43],
-            flag=[522, 260, 121],
-            border=[311, 135, 0],
-            icon=[212, 100, 57],
-            pole=[389, 178, 85],
+            # Front and reverse panels are independent. Reducing both
+            # again at map distance cut the swallowtail and rear cross in half.
+            flag=[522, 260, 260],
+            border=[311, 135, 135],
+            icon=[212, 100, 100],
+            pole=[389, 178, 178],
             weapon=[510, 232, 128],
             arrow=[112] * 3,
             string=[96] * 3,

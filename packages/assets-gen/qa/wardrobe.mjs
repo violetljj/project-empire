@@ -116,7 +116,8 @@ async function load(id) {
     return p;
   }
   const action = ['gather','attack','walk','idle'].find(name => meta.clips.some(c => c.name === name));
-  return {index,tiers,team,action, idle:sample('idle',0), active:sample(action,.55)};
+  const doubleSided = gltf.materials?.[prim.material]?.doubleSided === true;
+  return {index,tiers,team,action,doubleSided, idle:sample('idle',0), active:sample(action,.55)};
 }
 
 // Depth-test triangles rather than projecting a point cloud: a gap at the
@@ -138,7 +139,9 @@ function project(model, p, angle, scale, w, h, mask) {
     const bx=view[b]-ax, by=view[b+1]-ay, bz=view[b+2]-az;
     const cx=view[d]-ax, cy=view[d+1]-ay, cz=view[d+2]-az;
     const cross=bx*cy-by*cx;
-    if (Math.abs(cross)<1e-6) continue;
+    // View Y is down. A positive signed area is a back face, culled
+    // in the desktop pass. Drawing it hid entire missing shield backs.
+    if (Math.abs(cross)<1e-6 || (!model.doubleSided && cross>0)) continue;
     const nx=by*cz-bz*cy, ny=bz*cx-bx*cz;
     const shade=.55+.53*(.43*nx+.72*ny+.54*cross)*Math.sign(cross)/Math.hypot(nx,ny,cross);
     const cloth=team?.[4*index[i]]>0;
@@ -162,6 +165,7 @@ function project(model, p, angle, scale, w, h, mask) {
 for (const id of ids) {
   const model=await load(id);
   const views=[[model.idle,0],[model.idle,Math.PI/2],[model.active,-Math.PI/2]];
+  if (compare) views.push([model.idle,Math.PI]);
   const w=840,h=1080;
   let scale=Infinity;
   for(const [p,angle] of views) {
@@ -191,7 +195,7 @@ for (const id of ids) {
       }
       coverage.push(ratios);
     }
-    await sharp({create:{width:w*2,height:h*1.5,channels:3,background:'#172b45'}})
+    await sharp({create:{width:w*2,height:h*views.length/2,channels:3,background:'#172b45'}})
       .composite(tiles).png().toFile(resolve(dest,id+'.png'));
     const worst = Math.min(...coverage.flat());
     console.log(id,worst,JSON.stringify(coverage));
