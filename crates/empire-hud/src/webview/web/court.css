@@ -1,4 +1,4 @@
-/* The gilt minute sector, its speed controls and the contest immediately below it. */
+/* The national dial, its speed controls and the contest immediately below it. */
 .time-group {
   grid-area: 1 / 4; position: relative; display: grid;
   grid-template: 64px / 42px 106px 42px; justify-content: center; align-items: start;
@@ -14,10 +14,8 @@
   background: radial-gradient(ellipse 54% 83% at 50% 3%, rgb(var(--night-rgb) / .44) 32%, transparent);
   filter: drop-shadow(0 1px 1px rgb(var(--night-rgb) / .92));
 }
-#hud.compact-width .minute-scale { --spread: .5; }
-.vanes {
-  transform: translateX(109px) scaleX(var(--spread, .92)) translateX(-100px);
-}
+#hud.compact-width .minute-scale { transform: scaleX(var(--dial-fit)); }
+#hud.compact-width .speed-btn { font-size: 13px; }
 #match-clock {
   font: 700 26px/1 Cambria, var(--font-number); color: var(--ink); letter-spacing: .035em;
   font-variant-numeric: tabular-nums lining-nums;

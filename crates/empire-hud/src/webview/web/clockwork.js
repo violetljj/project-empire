@@ -1,109 +1,154 @@
-// One half of each national carving, reflected about the clock, and
-// a pair of matching pins. Keep all paint local to the field dial.
-const metal = 'url(#filigree)', gilt = 'url(#sun-gilt)', dark = '#0e1c29';
-const face = (d, fill = metal) => `<path fill="${fill}" fill-rule="evenodd" d="${d}"/>`;
-const thread = (d, stroke = metal, width = 1.4) => `<path stroke="${stroke}" stroke-width="${width}" d="${d}"/>`;
-const star = (x, y, r) => `<path transform="translate(${x} ${y}) scale(${r / 10})" fill="url(#sun-gilt)" d="M0-10 2-2 8 0 2 2 0 10-2 2-8 0-2-2Z"/>`;
-const gem = (light, shade) =>
-  face('M-24 63L0 59 24 63 0 68Z', gilt) +
-  face('M0 55 11 63 0 77-11 63Z', gilt) + face('M0 57 9 63 0 74-9 63Z',dark) +
-  face('M0 59 7 63 0 72-7 63Z', light) + face('M0 72-7 63H7Z', shade) +
-  face('M-7 63L0 59 2 63Z', '#fff7d6');
+// National instruments. Geometry is in the clock's own coordinates, with
+// the centre of the upper screen edge at (0,0). The rail is also the die
+// used to place the scale and the moving hand; there is no generic bezel.
+const gold = 'url(#filigree)', gilt = 'url(#sun-gilt)', ink = '#091723';
+const face = (d, fill = gold) => `<path fill="${fill}" fill-rule="evenodd" d="${d}"/>`;
+const line = (d, stroke = gold, width = 1.4) =>
+  `<path stroke="${stroke}" stroke-width="${width}" d="${d}"/>`;
+const pair = shape => shape + `<g transform="scale(-1 1)">${shape}</g>`;
+const repeat = (n, make) => Array.from({length:n}, (_,i) => make(i)).join('');
+const at = (x,y,shape) => `<g transform="translate(${x} ${y})">${shape}</g>`;
+const radial = (start, step, n, make) => repeat(n, i =>
+  `<g transform="rotate(${start+i*step})">${make(i)}</g>`);
+const star = (x,y,r) => `<path transform="translate(${x} ${y}) scale(${r/10})" fill="${gilt}" d="M0-10 2-2 8 0 2 2 0 10-2 2-8 0-2-2Z"/>`;
+const orb = (x,y,r,fill,stroke = gold) =>
+  `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" stroke="${stroke}" stroke-width="1.3"/>`;
+const enamel = 'url(#enamel)';
+
 const cuts = {
-  // The imperial double eagle. Long vanes are bevelled on the return.
-  aurelian_empire: {
-    accent: '#c8a3ff', index: 'M0-4L2 0 0 3-2 0Z', hand: 'M0-11L4 0 0 6-4 0Z',
-    enamel: '#393254',
-    wing: face('M93 23Q115 20 161 4Q151 22 93 23ZM92 27Q115 25 146 18Q132 31 92 27ZM88 31L132 30Q120 39 88 31ZM83 34L119 39Q107 45 83 34ZM77 38L106 45Q94 50 77 38Z') +
-      face('M94 23Q133 18 156 8Q144 22 94 23ZM93 27L140 22Q128 30 93 27ZM89 31L127 32Q119 38 89 31ZM86 35L113 40Q107 44 86 35Z','#94582c'),
-    pendant: gem('#c0a0df','#794481'),
-  },
-
-  // Paired lily scrolls, with a blue triangular heater shield at the point.
+  // A deep heraldic point, blue cloisonné and gilt fleurs-de-lis.
   aegis_kingdom: {
-    accent: '#68b4ff', index: 'M-2-3H2V1L0 4-2 1Z', hand: 'M0-11L4-1 3 4 0 6-3 4-4-1Z',
-    enamel: '#153858',
-    wing: face('M85 40C104 11 124 30 141 4C141 24 122 23 105 29Q89 35 85 40Z') +
-      face('M93 34C121 14 132 48 149 25Q148 39 131 38C119 38 112 26 93 34Z') +
-      face('M103 25Q94 16 111 8L120 6Q115 20 103 25ZM110 32Q120 34 128 45Q112 45 110 32Z',gilt) +
-      face('M103 25L115 11 111 19ZM111 34L125 43 116 40Z','#af743e') +
-      star(150,17,6) + star(99,42,4),
-    pendant: face('M-12 60L0 56 12 60Q12 71 0 78Q-12 71-12 60Z',gilt) +
-      face('M-10 61L0 58 10 61Q10 70 0 76Q-10 70-10 61Z','#1d405c') +
-      face('M0 59L2 63 1 67Q5 60 7 64L4 67Q5 64 1 68H4V69H1L0 73-1 69H-4V68H-1Q-5 64-4 67L-7 64Q-5 60-1 67L-2 63Z',gilt),
+    compact: .94, color: '#194c83', accent: '#77cfff',
+    rails: ['M-110 6L-104 29C-99 54-42 51 0 72C42 51 99 54 104 29L110 6'],
+    hand: 'M0-10L4-2 3 3 0 6-3 3-4-2Z',
+    index: 'M-2.6-3H2.6V0Q2 3 0 4Q-2 3-2.6 0Z',
+    body: face('M-114 0H114L107 30C102 58 46 54 0 80C-46 54-102 58-107 30Z',enamel) +
+      pair(face('M45 49Q87 46 99 28C96 45 82 48 45 49Z') +
+        line('M2 63C39 45 87 55 98 28L103 1', '#7498c4',1) +
+        face('M109 2H121V11H129V5H136V23L109 40Z') +
+        face('M112 6H118V14H132V21L110 34Z','#1c4672') +
+        face('M119 13L122 19 120 23Q124 16 128 20L126 24Q125 21 121 24H123V26H120L119 29 118 26H115V24H118Q115 21 114 24L113 20Q115 16 118 23L116 19Z',gilt) +
+        line('M103 40L134 23V30L118 44L119 36Z',gold) +
+        star(139,16,5) + star(113,48,4)),
+    foot: face('M-18 71L0 77 18 71 0 84Z') + face('M-7 76L0 79 7 76 0 82Z','#80d4ff'),
   },
 
-  // Twin recurves and a wind knot. The string runs behind the bow.
+  // The bow has stiff recurved tips and a wrapped, straight grip.
   steppe_khanate: {
-    accent: '#4cd2cc', index: 'M-2 3L0-4 2 3', hand: 'M0-11L4-2 1 0 1 5H-1V0L-4-2Z',
-    enamel: '#173b43',
-    wing: thread('M86 42L149 14','#b18d58',1) +
-      face('M84 41C103 40 112 14 135 14Q148 14 156 5Q152 19 137 18C109 22 108 42 84 44Z') +
-      face('M97 34L109 19 129 8 110 15 94 30ZM116 33L145 26 133 32 150 32 120 39 105 37Z',gilt) +
-      face('M101 35L119 28 112 36Z','#65babc'),
-    pendant: face('M0 53L13 65 0 77-13 65ZM0 57L-9 65 0 73 9 65Z',gilt) +
-      thread('M-17 63L-5 70 5 60 10 65 5 70-5 60-10 65-5 70M5 70L17 63','#85dfd6',2),
+    compact: .89, color: '#15474a', accent: '#68e2d6',
+    rails: ['M-151 12C-143 38-122 18-96 39S-53 64-22 61Q0 58 22 61C53 64 70 60 96 39S143 38 151 12'],
+    hand: 'M0-10L5-1 1-3 1 6H-1V-3L-5-1Z', index: 'M-3 2L0-4 3 2 0 0Z',
+    body: face('M-146 0H146L140 27Q112 21 84 49Q64 67 0 60Q-64 67-84 49Q-112 21-140 27Z',enamel) +
+      pair(line('M43 51L147 16', '#d7b97c',1) +
+        face('M86 42L114 16 134 8 116 21 104 33Z') +
+        face('M100 37L120 16 143 6 126 17Z','#78c9bc') +
+        face('M78 58Q103 36 132 37L119 43 132 44 108 50 111 45Z',gilt) +
+        face('M108 51L127 49 121 53 100 54Z','#6bc3be') +
+        line('M17 68L48 74 66 68M27 69L46 73','#8ab9ab',1)),
+    foot: pair(face('M0 67L8 74 16 67 22 67 8 80-4 69Z',gilt)) +
+      face('M-7 71L0 65 7 71 0 78Z','#53d3ca') + face('M-4 71L0 68 4 71 0 74Z',ink),
   },
 
-  // Double flying eave, jade ridge tiles and a small hanging fringe.
+  // A palace clepsydra. The calibrated beam hangs under two tiled eaves.
   xuanyao_dynasty: {
-    accent: '#74deb2', index: 'M-2-3H2V2H-2Z', hand: 'M0-10L4-2 0 5-4-2Z',
-    enamel: '#18403d',
-    wing: face('M92 17Q135 28 156 6L148 21Q120 28 92 20ZM89 29Q125 35 145 23L138 33Q109 37 89 32Z',gilt) +
-      face('M98 22L144 23 137 29 98 30Z','#397c72') +
-      face('M105 36H134L128 39H102ZM139 36H142V41L144 47H137L139 41Z') +
-      thread('M101 24H135M112 24V29M118 24V29M124 24V29M130 24V29','#e1bf81',1),
-    pendant: face('M0 55L11 65 0 76-11 65Z',gilt) +
-      face('M0 57L8 65 0 73-8 65Z','#368f78') + face('M0 60L5 65 0 70-5 65ZM0 63L-2 65 0 67 2 65Z',gilt),
+    compact: .90, color: '#164438', accent: '#96efbc',
+    rails: ['M-117 61H117'], hand: 'M0-10L4-4V3L0 7-4 3V-4Z', index: 'M-2-3H2V3H-2Z',
+    body: face('M-112 0H112V57H-112Z',enamel) +
+      pair(face('M47 50H93V34H100V20H106V12H115V33L108 48H122V56H47Z','#347966') +
+        line('M46 50H93V42H101V34H116M102 47V39H124M102 8V27',gilt,1.6) +
+        line('M52 53H82V46H76V49M64 50V45H59V47M108 41V48H113M120 41V46H116','#f1c987',1.4) +
+        face('M103 7Q136 22 150 1L143 22Q118 23 103 14Z',gilt) +
+        face('M104 15Q124 23 144 20L139 30H107Z','#306759') +
+        repeat(6,i=>line(`M${108+i*6} 21v8`,'#b7d6b7',1)) +
+        face('M93 27Q123 34 151 24L141 35H105ZM112 36H138L132 41H113Z') +
+        line('M141 35V58M113 43H130V51H122',gold,1.6) +
+        face('M141 46L145 51 141 55 137 51ZM139 57H143L145 71 141 68 137 71Z',gilt) +
+        line('M6 68H83L87 65H112M80 68H103V73H97V69M26 68H40L43 71H77','#b4975e',1.3)),
+    foot: orb(0,73,9,'#296853') + orb(0,73,5,'#7ad2a4') + orb(0,73,2,ink),
   },
 
-  // A longship turns up into a carved beast's head, with an ice rune below.
-  frostwolf_jarldom: {
-    accent: '#93e4ff', index: 'M-2-4L0 3 2-4', hand: 'M0-11L4 3 0 1-4 3Z',
-    enamel: '#223949',
-    wing: face('M84 40Q110 38 123 26L112 22 124 16 121 4 135 12 153 15 145 23 137 20Q127 42 84 44Z',gilt) +
-      face('M96 41Q124 37 131 24L139 27 119 40 124 34Z','#85afbf') +
-      face('M125 14L136 16 131 19ZM97 43L123 30 110 40Z',dark) +
-      face('M90 37L103 22 116 14 109 24ZM103 17L99 9 114 6Z','#b6d3da') +
-      thread('M102 46L125 41 145 25','#9bbdc8'),
-    pendant: face('M-13 55L-5 59 0 57 5 59 13 55 10 67 6 66 0 78-6 66-10 67Z','#c7e1e3') +
-      face('M-10 59L-2 63 0 71 2 63 10 59 6 64 4 64 0 75-4 64-6 64Z',dark) + star(0,61,4),
-  },
-
-  // Stepped temple and calendrical disc, inlaid with turquoise.
-  solaris_dominion: {
-    accent: '#ff9b3f', index: 'M-2-2H2V2H-2Z', hand: 'M0-10L3-4V-2H5V2H2V5H-2V2H-5V-2H-3V-4Z',
-    enamel: '#3e2e29',
-    wing: face('M89 33H103V24H116V15H128V6H139V17H132V23H120V32H107V40H89Z') +
-      face('M110 35H124V26H136V20H148L142 29H130V37H118V43H104Z',gilt) +
-      face('M99 26L108 17V22L99 31ZM119 41H128V37H136L128 44H115Z','#58b8b0') +
-      face('M144 14L155 4 152 15 143 18Z',gilt),
-    pendant: face('M0 53L4 58 10 56 9 62 15 65 9 68 10 74 4 72 0 79-4 72-10 74-9 68-15 65-9 62-10 56-4 58Z',gilt) +
-      face('M-8 65A8 8 0 1 0 8 65 8 8 0 1 0-8 65Z',dark) + face('M0 59L6 65 0 71-6 65Z','#71d3c6') + star(0,65,4),
-  },
-
-  // A crescent nested in an open ogee, one star clear of the point.
+  // One off-centre crescent. A fine stellar orbit cuts across its horns.
   crescent_sultanate: {
-    accent: '#80ddc4', index: 'M0-4Q5 0 0 3Q-5 0 0-4Z', hand: 'M0-10L1-3 5 0 1 1 0 6-1 1-5 0-1-3Z',
-    enamel: '#213f40',
-    wing: face('M86 37C107 37 108 10 126 8C116 15 119 26 108 31Q100 37 86 39Z') +
-      face('M93 41Q109 38 121 23Q122 45 149 29C142 45 123 43 116 34Q107 42 93 41Z',gilt) +
-      thread('M102 45C128 46 124 31 139 23Q148 20 157 11') + star(134,16,9) + star(151,29,4),
-    pendant: face('M5 56A11 11 0 1 0 11 69A9 9 0 1 1 5 56Z',gilt) + star(5,63,7),
+    compact: .92, color: '#104659', accent: '#82eedc',
+    rails: ['M-114 10C-97 80 81 89 132 10'],
+    hand: 'M0-10L1.6-3 6 0 1.6 2 0 7-1.6 2-6 0-1.6-3Z',
+    index: 'M0-4Q6 0 0 4Q-6 0 0-4Z',
+    body: face('M-115 0H135Q97 66-5 66Q-95 66-115 0Z',enamel) +
+      face('M-105 0C-102 70 72 116 146 4C104 101-84 120-105 0Z',gilt) +
+      face('M-136 0C-116 97 66 103 138 4C85 100-130 118-136 0Z') +
+      face('M-134 8Q-124 47-73 62Q-121 57-134 8Z','#d8a255') +
+      line('M-148 12C-105 105 65 86 119 4','#77b9be',1) +
+      face('M-98 33Q-83 47-60 45Q-75 54-98 33Z','#c9eedf') +
+      star(-143,35,6)+star(-102,50,4)+star(110,10,7)+star(64,46,4),
+    foot: star(126,46,12) + star(141,33,5) + star(-47,75,6) + star(73,64,4),
+  },
+// A clinker hull with its carved prows, iron shields and exposed keel.
+  frostwolf_jarldom: {
+    compact: .86, color: '#263f56', accent: '#b8e9f6',
+    rails: ['M-130 25L-91 52L-52 60H52L91 52L130 25'],
+    hand: 'M0-10L5 3 0 1-5 3Z', index: 'M-3-4L0 4 3-4 0 0Z',
+    body: face('M-108 0H108L130 21 92 54 56 66H-56L-92 54-130 21Z',enamel) +
+      pair(face('M85 42L113 26 112 14 105 8 120 8 126 1 143 7 153 16 141 21 132 14 128 29 110 47Z','#c0dce4') +
+        face('M98 39L121 24 118 11 142 10 133 14 126 12 126 27Z','#345672') +
+        face('M131 8L140 9 134 12Z',ink) + line('M115 6L131 4 148 13',gilt,1.6) +
+        face('M40 59L97 52 131 30 109 58 77 70 14 70Z','#537487') +
+        line('M14 68H69L107 57 134 29M68 73L104 64 125 50','#bfd5d9') +
+        face('M60 69L80 65 65 79ZM87 64L101 60 94 71Z','#cdebf1') +
+        repeat(3,i=>at(53+i*16,45-i*3,orb(0,0,6, i%2?'#132337':'#537187','#92b5c3') +
+          line('M-3-3L3 3M-3 3L3-3','#dbe9e5',1.2)))),
+    foot: face('M-55 66L-15 71 0 68 15 71 55 66 23 76 12 75 0 83-12 75-23 76Z','#ade0ec') +
+      face('M-12 70L0 74 12 70 0 81Z',ink) + line('M-7 72L0 77 7 72M0 76V68',gilt,2),
   },
 
-  // Riveted iron cheek plates. Hot seams, a small cog and a cut garnet.
+  // A semicircular halo. Alternating tesserae and rays surround the dome;
+  // the two controls sit outside, on separate porphyry roundels.
+  aurelian_empire: {
+    compact: 1, color: '#432b66', accent: '#dab2ff',
+    rails: ['M-60 4C-60 46-45 69 0 69S60 46 60 4'],
+    hand: 'M0-9L4-1 0 6-4-1Z', index: 'M-3-1H-1V-4H1V-1H3V1H1V3H-1V1H-3Z',
+    body: face('M-64 0V4A64 69 0 0 0 64 4V0Z',enamel) +
+      pair(face('M73 4Q98 10 143 1Q125 19 79 13L133 16Q122 29 81 21L121 30Q105 38 75 26L107 42Q92 46 65 30Z') +
+        face('M85 11L135 5Q113 15 85 11ZM84 17L126 18Q113 25 84 17ZM81 24L115 31Q98 33 81 24Z','#974f2c') +
+        orb(76,21,15,'#342444') + orb(76,21,12,'#1c1c31','#7d5e65') + star(103,48,5)) +
+      at(0,8,radial(-60,6,21,i=>
+        face(i%2?'M-2 65V70L0 73 2 70V65Z':'M-3 65L0 76 3 65Z',i%2?'#bc9ddd':gilt)) +
+        line('M-53 0C-52 41-35 54 0 54S52 41 53 0','#c4985c',1.2)),
+    foot: face('M-7 76L0 70 7 76 0 84Z',gilt) + face('M-4 76L0 72 4 76 0 81Z','#9260b9'),
+  },
+
+  // The terraces of the sun temple are the calendar, not its border.
+  solaris_dominion: {
+    compact: .87, color: '#553529', accent: '#ffbe54',
+    rails: ['M-146 12H-131Q-128 12-128 15V31Q-128 34-125 34H-104Q-101 34-101 37V45Q-101 48-98 48H-68Q-65 48-65 51V60Q-65 63-62 63H62Q65 63 65 60V51Q65 48 68 48H98Q101 48 101 45V37Q101 34 104 34H125Q128 34 128 31V15Q128 12 131 12H146'],
+    hand: 'M0-8L4-3V2L0 6-4 2V-3Z', index: 'M-2.3-2.3H2.3V2.3H-2.3Z',
+    body: face('M-127 0H127V33H100V51H68V68H-68V51H-100V33H-127Z',enamel) +
+      pair(face('M47 50H55V37H102V21H116V1H146V5H120V25H106V41H59V54H47Z') +
+        face('M104 5H113V17H104ZM68 30H77V34H68ZM46 40H52V46H46Z','#54bfbb') +
+        face('M158 5V21H140V44H114V58H80V70H46V75H20V68H74V55H109V40H136V16H150V5Z') +
+        face('M148 24H144V47H119V57H87V69L96 61H124V51H148Z','#4db5ad') +
+        line('M26 78H39V72H34V75M54 73H64V77H58',gold,2)),
+    foot: at(0,71,radial(0,45,8,()=>face('M-3 7L0 13 3 7Z',gilt)) +
+      orb(0,0,8,ink) + orb(0,0,5,'#eb8235') + face('M0-4L4 0 0 4-4 0Z','#ffdf6c')),
+  },
+
+  // Two escapements. The left wheel winds for thirty seconds; from
+  // the half-minute the right wheel picks up, turning the opposite way.
   ironforge_guild: {
-    accent: '#ff8746', index: 'M-2-3H2V3H-2Z', hand: 'M0-10L4-3V4H-4V-3Z',
-    enamel: '#363235',
-    wing: face('M88 39L108 14H143L153 22H130L116 38H104L97 44Z','#ab7243') +
-      face('M95 36L110 16H140L144 19H126L112 35Z','#424853') +
-      face('M102 25L109 13H147L155 21 142 17H111ZM117 40L131 25H154L148 30H134L123 42Z',gilt) +
-      face('M111 21H118L110 31H103ZM136 34H147L141 38H132Z','#ed9353') +
-      thread('M104 10H134M122 45H133','#cf8c59'),
-    pendant: face('M-3 54H3V57L8 55 11 60 9 63H12V69H8L10 73 5 76 3 73V77H-3V73L-5 76-10 73-8 69H-12V63H-9L-11 60-8 55-3 57Z',gilt) +
-      face('M-8 65A8 8 0 1 0 8 65 8 8 0 1 0-8 65Z',dark) + face('M0 59L6 65 0 71-6 65Z','#e37a3b') +
-      face('M0 59L6 65H-6Z','#ffdc8e'),
+    compact: .91, color: '#46373a', accent: '#ff9e49',
+    rails: ['M-132 45.42A21 21 0 1 1-116 45.42','M132 45.42A21 21 0 1 0 116 45.42'],
+    hand: 'M0-5L3-1V4H-3V-1Z', index: 'M-2-3H2V3H-2Z',
+    body: face('M-109 0H109V48H79L59 64H-59L-79 48H-109Z',enamel) +
+      pair(face('M4 57H49L69 40H107V56H87L68 72H12Z','#855531') +
+        face('M9 58H52L74 42H102V50H81L63 66H14Z','#25333c') +
+        line('M0 54H48L65 38H94M47 69H65L84 53H105',gilt,2) +
+        repeat(5,i=>face(`M${15+7*i} 59h5l-3 5h-5Z`,i%2?'#b25d27':'#ffae51')) +
+        at(124,26,radial(0,22.5,16,()=>face('M-5 24L-4 29H4L5 24Z','#be8e58')) +
+          orb(0,0,26,'#2c3235') + orb(0,0,15,'#8c4c2e',ink) +
+          radial(0,60,6,()=>face('M-4 2L-2 14H2L4 2Z','#263039')) +
+          orb(0,0,7,'#192431') + orb(0,0,3,'#ff882f'))),
+    foot: face('M-16 54H16L11 72 0 80-11 72Z') +
+      face('M-12 56H12L8 70 0 76-8 70Z',ink) + face('M0 58L7 65 0 74-7 65Z','#ec7231') +
+      face('M0 58L7 65H-7Z','#ffdb89'),
   },
 };
 

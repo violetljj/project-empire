@@ -1,74 +1,63 @@
 import { clockwork } from './clockwork.js';
 
-// An elliptical sector hung from the upper edge. Distribute the divisions
-// by distance along the rim, not angle, so the escapement meets each mark.
-const rx = 105, ry = 73, tilt = 1.38;
-const point = t => [rx * Math.sin(t), ry * Math.cos(t) - 7];
-const outline = Array.from({ length: 301 }, (_, i) => point(tilt * (i / 150 - 1)));
-const lengths = [0];
-for (let i = 1; i < outline.length; ++i) {
-  const [x, y] = outline[i], [a, b] = outline[i - 1];
-  lengths.push(lengths[i - 1] + Math.hypot(x - a, y - b));
-}
-const bearings = Array.from({ length: 61 }, (_, second) => {
-  const travel = lengths.at(-1) * second / 60;
-  const i = Math.max(1, lengths.findIndex(d => d >= travel));
-  const t = tilt * ((i - 1 + (travel - lengths[i-1]) / (lengths[i] - lengths[i-1])) / 150 - 1);
-  const [x, y] = point(t);
-  const angle = Math.atan2(-ry * Math.sin(t), rx * Math.cos(t)) * 180 / Math.PI;
-  return `translate(${x.toFixed(2)} ${y.toFixed(2)}) rotate(${angle.toFixed(2)})`;
-});
-const [right, top] = point(tilt);
-const rail = `M-${right} ${top}A${rx} ${ry} 0 0 0 ${right} ${top}`;
-
-function plate({ enamel, wing, pendant, accent, index, hand }) {
-  const marks = bearings.map((transform, i) => {
-    const d = i % 5 ? 'M0-2V1' : i % 15 ? 'M0-4V2' : index;
-    return `<path transform="${transform}" stroke="${i % 5 ? '#bb9d67' : '#ffedb6'}"
-      fill="${accent}" stroke-width="${i % 5 ? 1 : 1.5}" d="${d}"/>`;
-  }).join('');
-  return `<svg class="minute-scale" aria-hidden="true" viewBox="-164 0 328 84" fill="none">
+function plate({ color, accent, body, rails, foot, hand, compact = .88 }) {
+  const lift = rails.length === 1 ? 3 : 0;
+  const tracks = rails.map(d => `<g>
+    <path d="${d}" stroke="url(#bezel)" stroke-width="11" stroke-linejoin="round"/>
+    <path d="${d}" stroke="#09141f" stroke-width="8" stroke-linejoin="round"/>
+    <path class="sweep" d="${d}" stroke="${accent}" stroke-width="3.8" opacity=".56"
+      pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"/>
+    <g class="graduations"></g>
+  </g>`).join('');
+  return `<svg class="minute-scale" style="--dial-fit:${compact}" aria-hidden="true" viewBox="-164 0 328 84" fill="none">
     <defs>
-      <linearGradient id="filigree" x2="1" y2=".2">
-        <stop stop-color="#9b6937"/><stop offset=".32" stop-color="#fff1bd"/>
-        <stop offset=".6" stop-color="#ce9553"/><stop offset="1" stop-color="#ffeabb"/>
+      <linearGradient id="filigree" x2=".28" y2="1">
+        <stop stop-color="#ffde96"/><stop offset=".26" stop-color="#ae733e"/>
+        <stop offset=".5" stop-color="#fff2c1"/><stop offset=".8" stop-color="#c99148"/>
+        <stop offset="1" stop-color="#ffe4a3"/>
       </linearGradient>
-      <linearGradient id="bezel">
-        <stop stop-color="#ffdd99"/><stop offset=".14" stop-color="#80522e"/>
-        <stop offset=".34" stop-color="#ffe9a9"/><stop offset=".49" stop-color="#af763d"/>
-        <stop offset=".65" stop-color="#f9d591"/><stop offset=".87" stop-color="#8f642e"/>
-        <stop offset="1" stop-color="#ffe5a8"/>
+      <linearGradient id="bezel" gradientUnits="userSpaceOnUse" x1="-140" y1="0" x2="140" y2="50">
+        <stop stop-color="#f4d597"/><stop offset=".17" stop-color="#bd8444"/>
+        <stop offset=".38" stop-color="#fff0ba"/><stop offset=".53" stop-color="#c49051"/>
+        <stop offset=".68" stop-color="#ffebb0"/><stop offset=".84" stop-color="#bb8248"/>
+        <stop offset="1" stop-color="#ffe7ad"/>
       </linearGradient>
-      <radialGradient id="enamel" cx=".5" cy="0" r=".57">
-        <stop stop-color="#0a1420" stop-opacity=".25"/>
-        <stop offset=".75" stop-color="${enamel}" stop-opacity=".67"/>
-        <stop offset="1" stop-color="#08131e"/>
+      <radialGradient id="enamel" cx=".5" cy="0" r=".64">
+        <stop stop-color="#0a1420" stop-opacity=".42"/>
+        <stop offset=".72" stop-color="${color}" stop-opacity=".80"/>
+        <stop offset="1" stop-color="#07131f"/>
       </radialGradient>
-      <g id="dial-ear">
-        <g class="vanes">${wing}</g>
-      </g>
-      <g id="dial-pin" transform="translate(0 -65)">${pendant}</g>
     </defs>
-    <use href="#dial-ear"/><use href="#dial-ear" transform="scale(-1 1)"/>
-    <path d="M-105 0A105 74 0 0 0 105 0Z" fill="url(#enamel)"/>
-    <path d="${rail}" stroke="url(#bezel)" stroke-width="14"/>
-    <path d="${rail}" stroke="#101b24" stroke-width="11"/>
-    <path d="${rail}" stroke="${enamel}" stroke-width="9" opacity=".8"/>
-    <path d="M-92 0A92 56 0 0 0 92 0" stroke="url(#bezel)" opacity=".38"/>
-    ${marks}
-    <path class="sweep" d="${rail}" pathLength="1" stroke-dasharray="1" stroke="#ffe196" stroke-width="1.2"/>
-    <use href="#dial-pin" transform="translate(101 38) scale(.78)"/>
-    <use href="#dial-pin" transform="translate(-101 38) scale(.78)"/>
-    <path d="M-15 72L0 75 15 72 0 82Z" fill="url(#sun-gilt)"/>
-    <path d="M-6 74L0 79 6 74Z" fill="${accent}"/>
-    <g class="needle">
-      <path d="${hand}" fill="${accent}" stroke="#07121a" stroke-width="2.5" stroke-linejoin="round"/>
-      <path d="${hand}" fill="${accent}" stroke="#fff5ce" stroke-width="1.3" stroke-linejoin="round"/>
+    ${body}
+    ${tracks}
+    ${foot}
+    <g class="needle" stroke-linejoin="round">
+      <g transform="translate(0 ${lift}) scale(.88)">
+        <path d="${hand}" fill="${accent}" stroke="#07121a" stroke-width="3"/>
+        <path d="${hand}" fill="${accent}" stroke="#fff5ce" stroke-width="1.3"/>
+      </g>
     </g>
   </svg>`;
 }
 
-
+// Sample each engraving only when it is mounted. Even on the bends a
+// second travels the same distance. The ticks and hand share transforms.
+function graduate(track, count, { accent, index }) {
+  const length = track.getTotalLength();
+  const bearings = Array.from({ length: count + 1 }, (_, i) => {
+    const s = length * i / count;
+    const {x,y} = track.getPointAtLength(s);
+    const a = track.getPointAtLength(s - 1), b = track.getPointAtLength(s + 1);
+    const angle = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+    return `translate(${x.toFixed(2)} ${y.toFixed(2)}) rotate(${angle.toFixed(2)})`;
+  });
+  track.nextElementSibling.innerHTML = bearings.map((transform,i) => {
+    const d = i % 5 ? 'M0-1.6V1' : i % 15 ? 'M0-3.4V2.8' : index;
+    return `<path transform="${transform}" stroke="${i % 5 ? '#dec394' : '#ffefba'}"
+      fill="${accent}" stroke-width="${i % 5 ? 1 : 1.3}" d="${d}"/>`;
+  }).join('');
+  return { track, bearings };
+}
 
 export function mountLaurel() {
   // Paint servers for both the field and the other screens must
@@ -92,24 +81,28 @@ export function mountLaurel() {
 
 export function mountDial(clock) {
   mountLaurel();
-  let dial, sweep, needle, previous, carving;
+  let dial, tracks, needle, previous, carving;
   return (elapsed, civ) => {
     const next = clockwork(civ);
+    const count = 60 / next.rails.length;
     if (carving !== next) {
       carving = next;
       dial?.remove();
       clock.insertAdjacentHTML('beforebegin', plate(carving));
       dial = clock.previousElementSibling;
-      sweep = dial.querySelector('.sweep');
+      tracks = Array.from(dial.querySelectorAll('.sweep'), el => graduate(el, count, carving));
       needle = dial.querySelector('.needle');
       previous = undefined;
     }
     if (previous === elapsed) return;
     const second = elapsed % 60;
-    // Never sweep backwards through a minute on wrap, seek or load.
-    dial.classList.toggle('step', second > 0 && elapsed === previous + 1);
-    sweep.setAttribute('stroke-dashoffset', 1 - second / 60);
-    needle.setAttribute('transform', bearings[second]);
+    // No interpolation across a seek, wrap, or transfer to another wheel.
+    dial.classList.toggle('step', second % count !== 0 && elapsed === previous + 1);
+    tracks.forEach(({ track, bearings }, i) => {
+      const step = second - i * count;
+      track.setAttribute('stroke-dashoffset', 1 - Math.max(0, Math.min(step / count, 1)));
+      if (step >= 0 && step < count) needle.setAttribute('transform', bearings[step]);
+    });
     previous = elapsed;
   };
 }
