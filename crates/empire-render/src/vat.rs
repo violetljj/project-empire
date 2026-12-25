@@ -537,10 +537,15 @@ pub fn build_unit_kind(
     for (slot, colour) in params.teams.iter_mut().zip(team_colours) {
         *slot = colour.to_linear().to_vec4();
     }
+    // Plain bakes (e.g. grazing animals) have neither a fitted skeleton
+    // nor socket vertices. Don't compile the procedural human rig for
+    // each of their colour, shadow and camera-depth pipelines.
+    let plain_bake = rig.is_none() && params.waist == 0.
+        && params.gait == u32::MAX && params.cut == u32::MAX;
     let mut extension = VatExtension {
         params, positions: textures.0, normals: textures.1, joints: live::BUFFER,
         stride: stride::Stride::new(style, elbows), reactions: response::BUFFER, tip_set,
-        direct: direct_guard || direct_worker, behind: false,
+        direct: direct_guard || direct_worker || plain_bake, behind: false,
     };
     // Every part keeps its own material (body, heraldry decal, equipment); parts sharing one share it.
     // The eight civilian models have a named asset root, even where the mesh

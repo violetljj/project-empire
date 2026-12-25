@@ -72,6 +72,9 @@ struct Leaf(
 struct Forest {
     leaves: Vec<Leaf>,
     static_ids: std::collections::HashSet<MainEntity>,
+    meshes: std::collections::HashSet<AssetId<Mesh>>,
+    materials: std::collections::HashSet<AssetId<FoggedMaterial>>,
+    images: std::collections::HashSet<AssetId<Image>>,
     revision: u64,
     compatible: bool,
 }
@@ -134,21 +137,29 @@ fn extract(
         compatible &= *shared.get_or_insert(key) == key;
         next.push(Leaf(entity, *transform, mesh.id(), material.id()));
     }
-    let mut changed = modified(&mut edits, |id| next.iter().any(|l| l.3 == id));
-    changed |= modified(&mut meshes, |id| next.iter().any(|l| l.2 == id));
-    changed |= modified(&mut images, |id| {
-        next.iter().any(|leaf| {
-            materials
-                .get(leaf.3)
-                .and_then(|m| m.base.base_color_texture.as_ref())
-                .is_some_and(|h| h.id() == id)
-        })
-    });
+    // Moving cloth, debris and the live fog image also send asset events.
+    // Check the previous revision's dependencies once per event instead
+    // of walking the forest for each one. New dependencies necessarily
+    // change either a leaf tuple or one of its materials.
+    let mut changed = modified(&mut edits, |id| forest.materials.contains(&id));
+    changed |= modified(&mut meshes, |id| forest.meshes.contains(&id));
+    changed |= modified(&mut images, |id| forest.images.contains(&id));
     if changed || forest.leaves != *next {
         forest.static_ids.clear();
-        forest
-            .static_ids
-            .extend(next.iter().map(|l| MainEntity::from(l.0)));
+        forest.materials.clear();
+        forest.meshes.clear();
+        forest.images.clear();
+        for Leaf(entity, _, mesh, mat) in next.iter() {
+            forest.static_ids.insert(MainEntity::from(*entity));
+            forest.meshes.insert(*mesh);
+            if forest.materials.insert(*mat)
+                && let Some(texture) = materials
+                    .get(*mat)
+                    .and_then(|m| m.base.base_color_texture.as_ref())
+            {
+                forest.images.insert(texture.id());
+            }
+        }
         std::mem::swap(&mut forest.leaves, &mut next);
         forest.revision = forest.revision.wrapping_add(1);
     }
@@ -202,6 +213,17 @@ impl Grove {
         self.active = None;
         self.frame = None;
         self.valid.store(false, Relaxed);
+    }
+
+    // During a pan each surface would be obsolete before its first reuse.
+    // Draw the original meshes until the camera and both phases repeat.
+    fn repeated(&mut self, frame: Frame) -> bool {
+        if self.frame.as_ref() == Some(&frame) {
+            return true;
+        }
+        self.invalidate();
+        self.frame = Some(frame);
+        false
     }
 }
 
@@ -331,14 +353,13 @@ fn prepare(
         bins,
         visible,
     };
+    if !state.repeated(frame) {
+        return;
+    }
     let size = view.viewport.zw();
     if state.surface.as_ref().is_none_or(|s| s.size != size) {
         state.surface = Some(Surface::new(&device, &cache, size));
-        state.invalidate();
-    }
-    if state.frame.as_ref() != Some(&frame) {
         state.valid.store(false, Relaxed);
-        state.frame = Some(frame);
     }
     // Like the ground, do not retain a skipped DrawMesh during startup.
     if !state.valid.load(Relaxed) && cache.waiting_pipelines().next().is_some() {
@@ -390,7 +411,16 @@ mod tests {
         };
         let mut moved = sample();
         moved.transform = GlobalTransform::from_translation(Vec3::X * 0.00001);
-        assert!(sample() != moved);
+        let mut grove = Grove::default();
+        assert!(!grove.repeated(sample()));
+        assert!(grove.repeated(sample()));
+        grove.active = Some(Entity::PLACEHOLDER);
+        grove.valid.store(true, Relaxed);
+        assert!(!grove.repeated(moved));
+        assert_eq!(grove.active, None);
+        assert!(!grove.valid.load(Relaxed));
+        assert!(!grove.repeated(sample()));
+        assert!(grove.repeated(sample()));
         assert!(
             sample()
                 != Frame {

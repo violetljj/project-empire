@@ -33,6 +33,10 @@ use std::{
 mod map;
 use map::{Map, Pipelines};
 
+// Same crossover as the per-view test below. A light cannot see more
+// static instances than exist in the entire scene.
+const MIN_CASTERS: usize = 128;
+
 pub(super) fn install(app: &mut App) {
     if std::env::var("EMPIRE_FOREST_REFERENCE").as_deref() == Ok("1") {
         return;
@@ -74,6 +78,9 @@ fn prepare(
 ) {
     state.active = None;
     let last = state.key.take();
+    if forest.static_ids.len() < MIN_CASTERS {
+        return;
+    }
     let pipes = state.pipes.get_or_insert_with(|| Pipelines::new(&cache));
     if cameras.single().is_err()
         || !pipes.ready(&cache)
@@ -134,7 +141,7 @@ fn prepare(
             bins.push((key.pipeline, key.material_bind_group_index, instances.len()));
         }
         // A full-size depth replay is not worthwhile for a few isolated trees.
-        if visible.len() < 128
+        if visible.len() < MIN_CASTERS
             || state
                 .key
                 .as_ref()

@@ -31,6 +31,7 @@ mod landmarks;
 pub mod fog;
 mod fog_material;
 mod grove;
+mod opaque_ready;
 mod lab;
 mod marks;
 mod survey;
@@ -66,6 +67,7 @@ impl Plugin for RenderPlugin {
         app.add_plugins((wind::WindPlugin, regions::RegionsPlugin, estates::EstatesPlugin, wards::WardsPlugin, mechanic_marks::MechanicMarksPlugin, quality::QualityPlugin));
         app.add_plugins((architecture::ArchitecturePlugin, life::LifePlugin));
         if scene() == Scene::Battlefield {
+            opaque_ready::install(app);
             street_life::install(app);
             siege_life::install(app);
             aftermath::install(app);
