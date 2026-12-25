@@ -16,9 +16,20 @@
 }
 #hud.compact-width .minute-scale { transform: scaleX(var(--dial-fit)); }
 #hud.compact-width .speed-btn { font-size: 13px; }
+/* The clock and its inscription share a centre, not a baseline.
+   Leave the bottom of the shield clear for the hand and the age meter. */
 #match-clock {
-  font: 700 26px/1 Cambria, var(--font-number); color: var(--ink); letter-spacing: .035em;
+  display: grid; place-items: center; color: #fff3d8; translate: 0 -1px;
   font-variant-numeric: tabular-nums lining-nums;
+}
+#match-clock span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#match-clock svg {
+  height: 21px; max-width: 96px; fill: currentColor; fill-rule: evenodd;
+  filter: drop-shadow(0 1px 1px #05101c);
+}
+@media (forced-colors: active) {
+  #match-clock span { position: static; width: auto; height: auto; clip-path: none; font-size: 22px; }
+  #match-clock svg { display: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-motion="reduced"]) .minute-scale.step {
@@ -28,22 +39,25 @@
 }
 #age-line.has-progress { position: relative; }
 #age-line.has-progress::after {
-  content: ""; position: absolute; bottom: 0; left: 50%; translate: -50% 0;
-  width: 52px; height: 2px; background: linear-gradient(to right, var(--gold) calc(100% * var(--age-progress)), var(--line) 0);
+  content: ""; position: absolute; bottom: 3px; left: 50%; translate: -50% 0;
+  width: 44px; height: 1.5px; background: linear-gradient(to right, var(--gold) calc(100% * var(--age-progress)), var(--line) 0);
 }
-#age-line { height: 24px; padding-inline: 8px; white-space: nowrap; }
-#age-line:disabled { color: var(--ink); }
+#age-line { height: 24px; width: 88px; white-space: nowrap; color: #e7c994; }
 #age-line:is([aria-expanded=true],.ready) { color: var(--gold); }
-#age-badge { font: 600 16px/20px var(--font-display); letter-spacing: .12em; padding-left: .12em; }
+#age-badge {
+  display: block; translate: 0 -3px; font: 400 14.5px/18px var(--font-display);
+  letter-spacing: .105em; padding-left: .105em; -webkit-text-stroke: .28px;
+  text-shadow: 0 1px 2px var(--night);
+}
 .speed-group { display: contents; }
 .speed-btn {
   position: relative; isolation: isolate; z-index: 1;
-  height: 36px; width: 42px; color: var(--ink); font: 600 var(--fs-md)/1 var(--font-number);
+  height: 36px; width: 42px; padding-bottom: 5px; color: var(--ink); font: 500 14px/1 var(--font-number);
 }
 .speed-btn:is(:hover,:focus-visible) { color: var(--gold); }
 .speed-btn[data-speed="0"] { grid-area: 1 / 1; }
 .speed-btn[data-speed="0"], .speed-rates .active { color: var(--gold); }
-.speed-btn[data-speed="0"] .hud-svg { width: 17px; height: 17px; }
+.speed-btn[data-speed="0"] .hud-svg { width: 15px; height: 15px; }
 .speed-btn[data-speed="0"], .speed-rates { margin-top: 3px; }
 .speed-btn::before {
   content: ""; position: absolute; inset: 2px 5px; z-index: -1;

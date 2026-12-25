@@ -160,7 +160,6 @@ function renderTopBar(previous) {
   const s = Math.floor((state.tick ?? 0) / ticksPerSecond(state));
   if (!previous || previous.civId !== state.civId || Math.floor((previous.tick ?? 0) / ticksPerSecond(previous)) !== s) {
     setDial(s, state.civId);
-    put($('match-clock'), `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`);
   }
   if (!previous || previous.speed !== state.speed || previous.paused !== state.paused || previous.review !== state.review) renderSpeed();
 }
