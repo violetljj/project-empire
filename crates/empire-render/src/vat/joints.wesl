@@ -39,7 +39,9 @@ fn skin(position: vec3<f32>, normal: vec3<f32>, base: Pose, weights: vec4<u32>, 
         }
         return Pose(base.position + adjustment * trunk.influence, base.normal);
     }
-    let a = palette[start + weights.x];
+    // A mounted mantle reuses the six leg rows. Bit 4 keeps those
+    // vertices on the animated VAT surface, never on a bind-pose leg.
+    let a = palette[start + (weights.x & 15u)];
     let legs = (weights.x >= 4u && weights.x <= 6u) || (weights.x >= 10u && weights.x <= 12u);
     let blend = a.influence * select(1.0, f32(weights.w) / 255.0, legs);
     var shift = vec3<f32>(0.0);

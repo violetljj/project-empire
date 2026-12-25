@@ -1,12 +1,16 @@
-//! Contact correction on top of the authored cloth take. Only the two
-//! free edges move: no second simulation, change in grip or extra GPU pass.
+//! Cloth correction on top of the authored take. The fly follows the pole;
+//! mantle folds follow their own moving samples in the mounted palette.
+mod panels;
+mod train;
 use super::Palette;
 use crate::vat::score::{self, Guide, Score};
 use bevy::prelude::*;
+pub(super) use panels::{Cut, Drive};
 use std::{collections::HashMap, sync::OnceLock};
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Frame<'a> {
+    pub tail: Option<Drive>,
     pub score: Score,
     pub phase: Option<f32>,
     pub dt: f32,
@@ -18,6 +22,7 @@ pub(super) struct Frame<'a> {
 
 #[derive(Default)]
 pub(super) struct Drape {
+    train: Option<Box<train::Train>>,
     fly: Vec3,
     hem: Vec3,
 }
@@ -30,6 +35,19 @@ type Cloth = (bool, Vec<Track>, Vec<Track>);
 
 pub(super) fn active(score: Score) -> bool {
     cloth(score.marks).is_some()
+}
+
+pub(super) fn enabled() -> bool {
+    static NEW: OnceLock<bool> = OnceLock::new();
+    *NEW.get_or_init(|| {
+        ["EMPIRE_LAB_PLAIN_STEEL", "EMPIRE_LAB_PLAIN_MANTLE"]
+            .iter()
+            .all(|k| std::env::var(k).as_deref() != Ok("1"))
+    })
+}
+
+pub(super) fn flexible(score: Score) -> bool {
+    enabled() && cloth(score.marks).is_some_and(|c| !c.2.is_empty())
 }
 
 fn cloth(marks: Option<&Guide>) -> Option<&'static Cloth> {
@@ -188,6 +206,14 @@ impl Drape {
         // an A/B comparison, on entry or if this unit has no contacts.
         out[0] = out[15];
         out[14] = out[if profile.is_some_and(|c| c.0) { 1 } else { 2 }];
+        let panel = if flexible(f.score) {
+            panels::lookup(f.score)
+        } else {
+            None
+        };
+        if let Some(p) = panel {
+            p.initialize(out);
+        }
         if !f.enabled || f.reset {
             *self = default();
             return;
@@ -197,7 +223,7 @@ impl Drape {
             (true, fly, 0, 15, &mut self.fly),
             (false, hem, 14, 2, &mut self.hem),
         ] {
-            if tracks.is_empty() {
+            if tracks.is_empty() || (!flag && panel.is_some() && !tracing_mantle()) {
                 continue;
             }
             if f.dt > 0. {
@@ -231,7 +257,16 @@ impl Drape {
                 *c += value;
             }
         }
+        if let (Some(panel), Some(drive)) = (panel, f.tail) {
+            self.train
+                .get_or_insert_with(default)
+                .play(panel, drive, &f, out);
+        }
     }
+}
+
+fn tracing_mantle() -> bool {
+    bevy::log::tracing::enabled!(target:"empire_client::render::mantle", bevy::log::tracing::Level::TRACE)
 }
 
 #[cfg(test)]

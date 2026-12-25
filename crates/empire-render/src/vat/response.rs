@@ -70,6 +70,22 @@ pub(crate) struct PoseClock {
 }
 
 impl PoseClock {
+    // Use the same outgoing phase, canter delay and crossfade as publish().
+    pub(super) fn cloth_keys(
+        &self,
+        params: &super::VatParams,
+        strike: Option<f32>,
+        wall: f32,
+    ) -> [u32; 8] {
+        keys::sample(
+            params,
+            self.score.outgoing(self.tag.value),
+            strike.map_or(0., |t| 1. + t),
+            wall,
+            false,
+        )
+    }
+
     pub(super) fn new(tag: MeshTag) -> Self {
         Self {
             palette: 0,
@@ -149,6 +165,20 @@ pub(super) fn setup(mut buffers: ResMut<Assets<ShaderBuffer>>) {
         .expect("a UUID asset has no stale generation");
 }
 
+pub(super) fn gpu_time(playback: &super::Playback, time: &Time) -> f32 {
+    let shift = playback.uniform(time.wrap_period());
+    let raw = if playback.paused() {
+        shift.y
+    } else {
+        time.elapsed_secs_wrapped() + shift.y
+    };
+    if raw < 0. {
+        raw + time.wrap_period().as_secs_f32()
+    } else {
+        raw
+    }
+}
+
 pub(super) fn publish(
     mut parts: Query<(
         &mut PoseClock,
@@ -169,13 +199,7 @@ pub(super) fn publish(
     rows.clear();
     // Use the same wrapped f32 clock and pause mapping as Bevy globals.
     // Score::sample intentionally keeps its pre-existing higher precision.
-    let shift = playback.uniform(time.wrap_period());
-    let raw = if playback.paused() {
-        shift.y
-    } else {
-        time.elapsed_secs_wrapped() + shift.y
-    };
-    let wall = if raw < 0. { raw + wrap } else { raw };
+    let wall = gpu_time(&playback, &time);
     for (mut pose, mut gpu, material) in &mut parts {
         let key = pose
             .score

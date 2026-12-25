@@ -152,9 +152,15 @@ pub(super) fn update(
         Option<&crate::actors::ActorMark>,
         &InheritedVisibility,
     )>,
-    mut parts: Query<(&ChildOf, &GlobalTransform, &mut Subject, &mut PoseClock)>,
-    time: Res<Time>,
-    playback: Res<Playback>,
+    mut parts: Query<(
+        &ChildOf,
+        &GlobalTransform,
+        &mut Subject,
+        &mut PoseClock,
+        &MeshMaterial3d<super::VatMaterial>,
+    )>,
+    materials: Res<Assets<super::VatMaterial>>,
+    (time, playback): (Res<Time>, Res<Playback>),
     mut batch: Local<Batch>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
@@ -184,10 +190,11 @@ pub(super) fn update(
     static PLAIN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let plain =
         *PLAIN.get_or_init(|| std::env::var("EMPIRE_LAB_PLAIN_GUARD").as_deref() == Ok("1"));
+    let gpu_time = super::response::gpu_time(&playback, &time);
     batch.floor.begin();
     batch.ring.begin(dt);
     if detail > 0. && dt > 0. {
-        for (parent, displayed, subject, clock) in &parts {
+        for (parent, displayed, subject, clock, _) in &parts {
             let p = displayed.translation();
             let ndc = clip.transform_point3(p + Vec3::Y * 0.45);
             if ndc.x.abs() < 1.6
@@ -211,7 +218,7 @@ pub(super) fn update(
             }
         }
     }
-    for (parent, displayed, mut subject, mut clock) in &mut parts {
+    for (parent, displayed, mut subject, mut clock, material) in &mut parts {
         let Ok((root, mark, visible)) = roots.get(parent.parent()) else {
             clock.palette = 0;
             subject.state = None;
@@ -247,6 +254,25 @@ pub(super) fn update(
             q.y * q.w.signum() * 2. / dt
         } else {
             0.
+        };
+        let tail = if horse && drape::flexible(clock.score) {
+            materials.get(material.id()).map(|m| {
+                let keys = clock.cloth_keys(&m.extension.params, gait.strike, gpu_time);
+                let velocity = if dt > 0. && !reset {
+                    root.rotation.inverse() * (root.translation - state.last) / dt
+                } else {
+                    Vec3::ZERO
+                };
+                drape::Drive {
+                    keys,
+                    tag: clock.tag.value,
+                    turn,
+                    velocity,
+                    at: root.translation.xz(),
+                }
+            })
+        } else {
+            None
         };
         let mut current = if dt == 0. && !reset {
             let mut pose = state.previous;
@@ -333,6 +359,7 @@ pub(super) fn update(
         batch.ring.add(
             clash::Frame {
                 root,
+                tail,
                 score: clock.score,
                 side: (clock.tag.value >> 3) & 7,
                 phase: gait.strike,
@@ -360,7 +387,7 @@ pub(super) fn update(
         ring.solve(rows);
         // Pair contacts are resolved against a snapshot, never against
         // whichever neighbour happened to be visited first by the ECS.
-        for (_, _, mut subject, clock) in &mut parts {
+        for (_, _, mut subject, clock, _) in &mut parts {
             if clock.palette != 0
                 && let Some(s) = subject.state.as_mut()
             {

@@ -14,6 +14,7 @@ use std::{collections::HashMap, sync::OnceLock};
 #[derive(Clone, Copy)]
 pub(super) struct Frame {
     pub root: Transform,
+    pub tail: Option<drape::Drive>,
     pub score: Score,
     pub side: u32,
     pub phase: Option<f32>,
@@ -166,6 +167,7 @@ impl Ring {
                 state.drape.play(
                     drape::Frame {
                         score: f.score,
+                        tail: f.tail,
                         ..default()
                     },
                     pose,
@@ -367,6 +369,7 @@ impl Ring {
                 drape::Frame {
                     score: f.score,
                     phase: f.phase,
+                    tail: f.tail,
                     dt: self.dt,
                     reset: f.reset,
                     enabled,

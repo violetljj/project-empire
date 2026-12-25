@@ -347,7 +347,12 @@ node "$art/plates.cjs" $out
 **近景交锋。** [接触层](../crates/empire-render/src/vat/live/clash.rs)在出招避让后读取同一帧的可见姿势，以显示阵营色区分对手。按相同时刻扫两段刃杆，一次接触只给一次起始反冲；有限盾面先接招，再按抬起后的盾沿修正剑路。旗布和披风最后让开，挂点不动。它不判定游戏中的格挡、伤害或命中。镜头外和远景没有这层接触。
 
 - 更换步兵武器时运行上述 `combat-tracks.mjs --edges`，从原动作中提取与尖端保持刚性距离的刃根/杆身。更换盾或骑乘布料时，从仓库根运行 `node crates/empire-render/src/vat/live/buckler/bake.mjs` 或 `node crates/empire-render/src/vat/live/drape/contacts.mjs`。三者均可追加 `--check` 核对。轨迹随渲染包编译；这不替代模型变更后的按 ID 构建。新装备要核对取样范围和顶点绑定，不能把控缰手当盾或让旗杆跟着旗尾形变。
-- 同一构建仅将 `EMPIRE_LAB_PLAIN_STEEL=1` 设给对照组，保留原出招避让。诊断 `empire_client::render::bind=trace`：`bind` 为两段的间距、`guard` 为盾内穿入深度，记录双方 ID、同帧前后值（千分之一格）和接触点；`rim` 为盾间挤压权重（0–1）。`empire_client::render::drape=trace` 为布边采样点最大侵入及偏移（千分之一格）。非攻击期盾和布用静息参考点叠加动态关节。按时间窗和单位/配对去重，不能把连续帧当成命中次数或把采样当成逐三角面检测。
+- 同一构建仅将 `EMPIRE_LAB_PLAIN_STEEL=1` 设给对照组，保留原出招避让。诊断 `empire_client::render::bind=trace`：`bind` 为两段的间距、`guard` 为盾内穿入深度，记录双方 ID、同帧前后值（千分之一格）和接触点；`rim` 为盾间挤压权重（0–1）。`empire_client::render::drape=trace` 为旗尾及旧披风采样点最大侵入及偏移（千分之一格）。非攻击期盾、旗尾和旧披风用静息参考点叠加动态关节。按时间窗和单位/配对去重，不能把连续帧当成命中次数或把采样当成逐三角面检测。
+
+**骑乘披风。** [裁片](../crates/empire-render/src/vat/live/drape/panels.rs)把自由布面沿经向分成六段，分叉双尾各三段。单肩披风保留原有鞍侧权重曲线。仅近景用骑乘调色板空闲的腿行 4–6、10–12；首权重的位 4 表示在动画表面变形，不走人腿逆绑定。领口、握点、翼架和蹄位不随布料动。更换这些模型或动画时，更新上述 contacts 后运行 `node crates/empire-render/src/vat/live/drape/panels.mjs`（可加 `--check`），同时核对内衬、纹章和静态挂点。不要对未核实的硬件岛复用这些行。
+
+- [形变](../crates/empire-render/src/vat/live/drape/train.rs)读取与直采着色器一致的帧对和过渡，以可见位移、转速、步相及挥击姿态驱动弯折；先避邻骑与兵器，再沿骑手背部、鞍桥、马臀和翼架收拢。马鞍和脊背用随动作移动的近似包络，非全布料物理。远景继续原烘焙。录制直行、急停反转和近战，单独设 `EMPIRE_LAB_PLAIN_MANTLE=1` 对照旧的整片下摆；关闭整层交锋也会恢复旧绑定。
+- `empire_client::render::mantle=trace` 依次输出单位、片段、显示 XZ、速率、角速度、攻击相位（无为 −1）、同帧新旧对照（自身包络、外物，各为旧→新）、末段中心修正 XYZ、末段相对鞍部横移及高度（各为旧→新）。距离类修正单位为千分之一格，侵入为每段五个探针中的全片最大值。需离线重放三角面时另开 `empire_client::render::lining=trace`，依次为单位、资产 ID、VAT 采样键、鞍/胸/旧下摆行和六段新行。计时关闭两项追踪。
 
 同机位检查急转、突停、侧向挤压和武器换握。`empire_client::render::foot=trace` 的 `plant` 行记录攻击时连续支撑的脚或蹄，依次为是否骑乘、显示位置与朝向引起的支点移动量、修正后剩余量（格）。换步接管时用站立蹄心作基准。比较累计残余路程及其占比时，同时列出连续支撑采样数；旧版用当前动画支点，两者都不是逐像素滑动量。`empire_client::render::action=trace` 的 `take` 依次记录单位、取样相位、修正前后端点 XZ、前方可见异色单位的横向位置/估计半径/纵向位置（无则三项均零）、动作标签。只用于比较同帧的局部穿越趋势，不是网格碰撞或命中统计。性能测试关闭追踪和录屏，按[帧时对照](../tools/desktop-review/README.md#美术改动的帧时对照)交替采样。
 

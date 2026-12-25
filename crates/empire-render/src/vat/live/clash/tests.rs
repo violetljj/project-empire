@@ -12,6 +12,7 @@ fn pair(side: u32, flip: bool) -> Ring {
         score.id = id;
         let f = Frame {
             root: Transform::default(),
+            tail: None,
             side: if id == 2 { side } else { 0 },
             score,
             mounted: false,

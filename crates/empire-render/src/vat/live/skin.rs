@@ -1,7 +1,7 @@
 //! Bind each outfit once at import. Two influences in the existing four-byte
 //! vertex stream, retained by all four guard index sets. The fourth byte is
 //! the transition from authored drape to the live leg chain.
-use super::{Fit, smooth};
+use super::{Fit, drape, smooth};
 use crate::vat::stride::MASK;
 use bevy::{mesh::VertexAttributeValues, prelude::*};
 
@@ -134,11 +134,19 @@ impl Fit {
             // their drawing hand off the string to follow a rein.
             let riding = self == Self::Knight;
             let separate = riding && links.iter().any(|p| p[0].round() == 33.);
+            let panel = (separate && drape::enabled())
+                .then(|| drape::Cut::fit(vertices, links))
+                .flatten();
             let joints = links
                 .iter()
                 .zip(vertices)
                 .map(|(&[pair, t], &p)| {
                     let code = pair.round() as u8;
+                    if let Some(cut) = panel
+                        && let Some(link) = cut.weights(Vec3::from(p), code)
+                    {
+                        return link;
+                    }
                     if separate && let Some(link) = cloth(Vec3::from(p), code, t) {
                         return link;
                     }
