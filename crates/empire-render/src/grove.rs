@@ -23,6 +23,7 @@ mod draw;
 mod ground;
 pub(crate) mod receipt;
 pub(crate) use ground::track_ground;
+mod sun;
 mod surface;
 use surface::{Pipelines, Surface};
 
@@ -34,6 +35,7 @@ pub(super) fn install(app: &mut App) {
         return;
     }
     surface::shaders(app);
+    sun::install(app);
     let render = app.sub_app_mut(RenderApp);
     ground::install(render);
     render
@@ -69,6 +71,7 @@ struct Leaf(
 #[derive(Default, Resource)]
 struct Forest {
     leaves: Vec<Leaf>,
+    static_ids: std::collections::HashSet<MainEntity>,
     revision: u64,
     compatible: bool,
 }
@@ -109,6 +112,12 @@ fn extract(
             continue;
         };
         if mat.extension.params.cut != Vec4::NEG_Y {
+            if mat.extension.params.map.z == crate::canopy::soil::BARK
+                && mat.extension.params.cut == Vec4::ZERO
+                && matches!(mat.base.alpha_mode, AlphaMode::Opaque)
+            {
+                next.push(Leaf(entity, *transform, mesh.id(), material.id()));
+            }
             continue;
         }
         let m = &mat.base;
@@ -136,6 +145,10 @@ fn extract(
         })
     });
     if changed || forest.leaves != *next {
+        forest.static_ids.clear();
+        forest
+            .static_ids
+            .extend(next.iter().map(|l| MainEntity::from(l.0)));
         std::mem::swap(&mut forest.leaves, &mut next);
         forest.revision = forest.revision.wrapping_add(1);
     }
