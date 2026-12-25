@@ -5,6 +5,7 @@ from aegis_keel_dyes import INDEX
 from ford_river_kit import lathe
 from artisan_civic import Kit
 import ford_courses
+import ford_joinery
 
 
 # Roof swatch substitutions, sunlight on tiles, and mineral wash of the infill.
@@ -38,10 +39,20 @@ class House(Kit):
         super().__init__()
         self.trade=trade
         self.solids=[]
+        self.boards=[]
+
+    def box(self, center, size, mat):
+        if mat in ('sill','quarry','fossil') and .16 <= min(size[:2]) < 2.5 and size[2] >= .081:
+            ford_joinery.plinth(self,center,size,mat)
+        else:
+            super().box(center,size,mat)
 
     def beam(self,a,b,width,depth,mat,bevel=False):
         first=len(self.verts)
+        start=len(self.faces)
         super().beam(a,b,width,depth,mat,bevel)
+        if mat in ford_joinery.WOOD:
+            self.boards.append((start,len(self.faces)-start))
         if not bevel and mat!='team':
             # Kit.extrude writes the reversed heel, then the opposite end.
             self.solids.append([first+i for i in (3,2,0,4)])
@@ -68,6 +79,8 @@ def finish(k, v, ids, rgb):
     very shallow eave has relief. Stay inside the original atlas guard band.
     """
     _, sun, wash = TRADES[k.trade]
+    ford_joinery.grain(k,v,rgb)
+    ford_joinery.courses(k,v,ids)
     body = v[:,14] == 0
     roof = body & np.isin(ids, [INDEX[m] for m in ('clay','slate','moss_tile','umber_tile','copper','reed')])
     wall = body & np.isin(ids, [INDEX[m] for m in ('lime','plaster','honey')])
@@ -81,7 +94,7 @@ def finish(k, v, ids, rgb):
         neck=k.flue_neck
         rgb[neck] *= [1.72,.69,.38]
         # Carry the same bed joints around all eight sides of the stack.
-        v[neck,7]=(INDEX['stone']//6+.5-(up[neck]-up[neck].mean())*.93)/6
+        v[neck,7]=(INDEX['stone']//6+.5-(up[neck]-up[neck].mean())*.74)/6
     # Carry a little occluded colour from one finish into the next at
     # the actual sockets and eaves. Do not stain leaves or heraldry.
     structural = wall | frame | (body & np.isin(ids,[INDEX[m] for m in ('stone','cut','sill','quarry')]))

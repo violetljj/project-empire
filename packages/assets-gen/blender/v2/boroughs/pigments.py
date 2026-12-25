@@ -61,6 +61,8 @@ def grid(names):
 
 
 def maps(names, *, cold=False, apron=None, cell=None, guild=None):
+    if guild is not None:
+        import guild_fabric
     unique, width, tiles, plants = grid(names)
     coals = sorted(set(unique) & EMBERS)
     height = tiles+(2 if plants else 0)
@@ -89,6 +91,9 @@ def maps(names, *, cold=False, apron=None, cell=None, guild=None):
         elif guild is not None and key in ('umber_tile', 'slate'):
             from guild_glaze import fired
             patch = fired(key, size)
+        elif guild is not None and key in guild_fabric.FINISHES:
+            pigment = np.array(list(bytes.fromhex(COLOURS[key])), dtype=float)
+            patch = guild_fabric.finish(key, pigment, size)
         else:
             patch = swatch(key, size)
         out[(slice(None), *box)] = patch

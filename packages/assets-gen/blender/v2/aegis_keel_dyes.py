@@ -26,6 +26,8 @@ GARDEN.update({
     # every voussoir. Use spare cells of the ward sheet, leaving all UVs.
     'quarry': (194,172,138), 'sill': (151,140,116), 'fossil': (208,190,157),
 })
+# First unused cell in the six-column ward only. Keep all existing indices.
+GARDEN['heartwood'] = (165, 116, 74)
 INDEX.update({name:i+16 for i,name in enumerate(GARDEN)})
 
 
@@ -164,9 +166,16 @@ def swatch(name, size=CELL, weathered=False):
 def atlas(scratch, columns=4):
     # Denser swatch packing rather than a larger allocation for the town.
     cell = 240 if columns==6 else CELL
+    if columns == 6:
+        from boroughs import guild_fabric
     maps = np.full((3,cell*columns,cell*columns,4),255,dtype=np.uint8)
     for name,index in list(INDEX.items())[:columns**2]:
         y,x = divmod(index,columns)
-        maps[:,y*cell:(y+1)*cell,x*cell:(x+1)*cell,:3] = np.clip(swatch(name,cell,columns==6),0,255)
+        if columns == 6 and name in guild_fabric.FINISHES:
+            pigment = np.array(GARDEN[name] if name in GARDEN else PIGMENT[name])
+            patch = guild_fabric.finish(name, pigment, cell)
+        else:
+            patch = swatch(name,cell,columns==6)
+        maps[:,y*cell:(y+1)*cell,x*cell:(x+1)*cell,:3] = np.clip(patch,0,255)
     # Blender's imbuf uses a lower-left origin; encode() accepts top-down rows.
     return [encode(m,scratch) for m in maps]

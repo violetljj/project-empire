@@ -18,6 +18,9 @@ def blocks(materials, *, arcade):
     if arcade:
         small.update(('fossil', 'shade'))
     roof = {'umber_tile': 3 if arcade else 2, 'slate': 1 if arcade else 2}
+    # The two longer halls have room for a second span of timber grain.
+    if not arcade:
+        roof['oak'] = 2
     spare = [(x, y) for y in range(rows) for x in range(width)]
     layout = {}
     for key, size in roof.items():
