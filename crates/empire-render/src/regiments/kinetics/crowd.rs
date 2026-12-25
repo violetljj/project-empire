@@ -3,7 +3,7 @@
 //! host queries, time changes or changes to the foot / selection transforms.
 use super::{duel::Pose, rise};
 use bevy::prelude::*;
-use std::collections::HashMap;
+use bevy::platform::collections::HashMap;
 
 const CELL: f32 = 1.24;
 

@@ -55,6 +55,7 @@ struct Trace {
     heap: Option<(Entity, Entity)>,
     stain: u8,
     storm: Vec<flight::Shard>,
+    settled: bool,
     flying: Option<(Entity, Handle<Mesh>)>,
 }
 
@@ -132,6 +133,7 @@ fn remains(
             trace.clear(&mut commands);
             let seed = if collapsed { site.id } else { site.id ^ ((clock - t) * 60.) as u32 };
             trace.storm = flight::eject(site, map, seed, collapsed, damage);
+            trace.settled = false;
             trace.collapsed = collapsed;
         } else if trace.elapsed == t || (2.2..10.).contains(&trace.elapsed) && t < 10. {
             continue;
@@ -161,11 +163,16 @@ fn remains(
         }
         // One world-space batch per burst. Only the moving chips are
         // retessellated; the charred frame keeps its mesh and shadow.
-        if start || previous < 2.2 {
+        if !trace.settled && (start || previous < 2.2) {
             let mut bits = Cut::default();
             let mut any = false;
+            trace.settled = true;
             for chip in &trace.storm {
-                any |= chip.draw(&mut bits, t);
+                // A delayed shard keeps this batch awake. Do not short-circuit
+                // the loop: every launched chip belongs to the same draw.
+                let state = chip.draw(&mut bits, t);
+                any |= state.is_some();
+                trace.settled &= state == Some(true);
             }
             if any {
                 let mesh = bits.mesh(default());

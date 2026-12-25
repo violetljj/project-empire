@@ -4,7 +4,7 @@
 use super::pack;
 use bevy::{
     gltf::{Gltf, GltfMesh},
-    mesh::PrimitiveTopology,
+    mesh::{MeshVertexAttribute, PrimitiveTopology, VertexAttributeValues, VertexFormat},
     prelude::*,
 };
 use empire_client_core::GraphicsQuality;
@@ -45,7 +45,32 @@ fn reduce(vat: &Mesh, source: &Mesh) -> Option<Mesh> {
     let mut compact = vat.clone();
     compact.insert_indices(indices.clone());
     pack::referenced(&mut compact);
+    pack_mask(&mut compact);
     Some(compact)
+}
+
+// Direct bakes use a binary livery mask. The vertex stage receives the
+// same vec4<f32> from UNORM as from floats, with 12 fewer bytes per vertex
+// in every pass. Leave graded colours and packed tailoring data untouched.
+fn pack_mask(mesh: &mut Mesh) {
+    let Some(VertexAttributeValues::Float32x4(values)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+    else {
+        return;
+    };
+    if values.iter().flatten().any(|&v| v != 0. && v != 1.) {
+        return;
+    }
+    let bytes = values
+        .iter()
+        .map(|v| v.map(|c| if c == 1. { 255 } else { 0 }))
+        .collect();
+    mesh.insert_attribute(
+        MeshVertexAttribute {
+            format: VertexFormat::Unorm8x4,
+            ..Mesh::ATTRIBUTE_COLOR
+        },
+        VertexAttributeValues::Unorm8x4(bytes),
+    );
 }
 
 impl Pending {
@@ -202,6 +227,33 @@ mod tests {
             assert_eq!(level(High, i + 1, edge * 1.05), i + 1);
             assert_eq!(level(Low, i, edge * 1.15), i + 1);
         }
+    }
+
+    #[test]
+    fn only_binary_livery_is_packed_and_the_layout_stays_float_compatible() {
+        let mut mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        );
+        for v in [0.5, -1., 2.] {
+            let source = V::Float32x4(vec![[0., 1., v, 1.]]);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, source.clone());
+            pack_mask(&mut mesh);
+            assert_eq!(mesh.attribute(Mesh::ATTRIBUTE_COLOR), Some(&source));
+        }
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0., 1., 0., 1.]]);
+        pack_mask(&mut mesh);
+        assert_eq!(
+            mesh.attribute(Mesh::ATTRIBUTE_COLOR),
+            Some(&V::Unorm8x4(vec![[0, 255, 0, 255]]))
+        );
+        let layout = mesh.get_mesh_vertex_buffer_layout(&mut default());
+        let input = layout
+            .0
+            .get_layout(&[Mesh::ATTRIBUTE_COLOR.at_shader_location(5)])
+            .expect("mask input");
+        assert_eq!(input.attributes[0].format, VertexFormat::Unorm8x4);
+        assert_eq!(input.array_stride, 4);
     }
 
     #[test]

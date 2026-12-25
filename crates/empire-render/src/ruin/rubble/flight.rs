@@ -21,7 +21,7 @@ pub(super) struct Shard {
 }
 
 impl Shard {
-    fn pose(&self, t: f32) -> (Vec3, Quat) {
+    fn pose(&self, t: f32) -> (Vec3, Quat, bool) {
         let speed = (self.launch.powi(2) + 2. * G * (self.from.y - self.to.y).max(0.)).sqrt();
         let fall = (speed + self.launch) / G;
         let hop = 2. * speed * self.rebound / G;
@@ -32,17 +32,18 @@ impl Shard {
         let up = 0.5 * G * (fall.powi(2) * u * (1. - u) + hop.powi(2) * v * (1. - v));
         let at = self.from.lerp(self.to, travel).with_y(self.from.y.lerp(self.to.y, u));
         let pitch = self.spin * ((fall - t).max(0.) + 0.45 * hop * (1. - v));
-        (at + Vec3::Y * up, Quat::from_rotation_y(self.turn) * Quat::from_rotation_x(pitch))
+        (at + Vec3::Y * up, Quat::from_rotation_y(self.turn) * Quat::from_rotation_x(pitch), u == 1. && v == 1.)
     }
 
-    pub(super) fn draw(&self, cut: &mut Cut, age: f32) -> bool {
+    /// None until launch; the last moving sample must still be published.
+    pub(super) fn draw(&self, cut: &mut Cut, age: f32) -> Option<bool> {
         let t = age - self.delay;
         if t < 0. {
-            return false;
+            return None;
         }
-        let (at, rotation) = self.pose(t);
+        let (at, rotation, settled) = self.pose(t);
         cut.spall(at, rotation, self.extent, self.colour);
-        true
+        Some(settled)
     }
 }
 
@@ -140,7 +141,11 @@ fn second_arc_rebounds_above_the_footing_and_finishes_at_rest() {
     assert!(tile > ashlar.pose(impact + 0.05).0.y);
     assert!(ashlar.pose(impact + 0.05).0.y > 1.);
     assert_eq!(ashlar.pose(2.).0, test.to);
-    let (settled, angle) = test.pose(2.);
+    assert!(!test.pose(impact + 0.05).2);
+    let (settled, angle, done) = test.pose(2.);
+    assert!(done);
+    assert_eq!(test.pose(2.), test.pose(3.));
+    assert_eq!(test.draw(&mut Cut::default(), -0.01), None);
     assert_eq!(settled, test.to);
     assert_eq!(angle, Quat::IDENTITY);
 }

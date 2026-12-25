@@ -6,7 +6,7 @@ use bevy::{
     asset::RenderAssetUsages,
     camera::visibility::NoFrustumCulling,
     light::NotShadowCaster,
-    mesh::{Indices, PrimitiveTopology},
+    mesh::PrimitiveTopology,
     prelude::*,
 };
 
@@ -14,7 +14,6 @@ use bevy::{
 pub(super) struct Filings {
     positions: Vec<[f32; 3]>,
     colours: Vec<[f32; 4]>,
-    triangles: Vec<u32>,
 }
 
 #[derive(Default)]
@@ -47,11 +46,7 @@ impl Batch {
                 .id();
             (id, mesh)
         });
-        if let Some(mut mesh) = meshes.get_mut(&*handle) {
-            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, std::mem::take(&mut geometry.positions));
-            mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, std::mem::take(&mut geometry.colours));
-            mesh.insert_indices(Indices::U32(std::mem::take(&mut geometry.triangles)));
-        }
+        crate::plumes::stream::upload(meshes, handle, &mut geometry.positions, &mut geometry.colours, None);
     }
 }
 
@@ -68,14 +63,12 @@ impl Filings {
         let Some(side) = (b - a).cross(frame.eye).try_normalize() else {
             return;
         };
-        let first = self.positions.len() as u32;
         let corners = [a - side * span.x, a + side * span.x, b - side * span.y, b + side * span.y];
         if corners.iter().any(|p| !frame.visible(p.xz())) {
             return;
         }
         self.positions.extend(corners.map(|p| p.to_array()));
         self.colours.extend([start.to_array(), start.to_array(), end.to_array(), end.to_array()]);
-        self.triangles.extend([first, first + 1, first + 2, first + 1, first + 3, first + 2]);
     }
 
     /// First the edge rolls off the light, then a few angular splinters follow

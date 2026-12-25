@@ -15,6 +15,7 @@ use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::prelude::*;
 use empire_contracts::generated::DesktopEntityActivity as Action;
 use std::collections::HashMap;
+use std::sync::{Arc, Weak};
 
 pub(super) fn install(app: &mut App) {
     app.add_systems(
@@ -97,6 +98,7 @@ fn commitment(t: f32) -> f32 {
 
 #[derive(Default)]
 struct Balance {
+    slot: usize,
     hp: i32,
     hit: f32,
     impulse: f32,
@@ -188,6 +190,9 @@ fn planted(lean: Vec3) -> GlobalTransform {
 #[derive(Default)]
 struct Company {
     units: EntityHashMap<Balance>,
+    snapshot: Weak<empire_host::runner::WorldView>,
+    ranged: Vec<Option<bool>>,
+    engaged: bool,
     groups: HashMap<i32, (RegimentState, RegimentArchetype)>,
     floor: duel::Floor,
     crowd: crowd::Crowd,
@@ -257,14 +262,17 @@ fn perform(
         );
         state.crowd.clear();
         state.clearance.begin();
-        let engaged = view.entities.iter().any(|unit| unit.activity == Action::Attack);
-        state.groups.clear();
-        state.groups.extend(
-            player
-                .regiments
-                .iter()
-                .map(|r| (r.id, (r.state, r.archetype))),
-        );
+        // Several animation frames share one immutable seat view. A seek or
+        // observer change can publish a different view with the SAME tick.
+        if state.snapshot.as_ptr() != Arc::as_ptr(view) {
+            state.snapshot = Arc::downgrade(view);
+            state.engaged = view.entities.iter().any(|unit| unit.activity == Action::Attack);
+            state.ranged.clear();
+            state.ranged.resize(view.entities.len(), None);
+            state.groups.clear();
+            state.groups.extend(player.regiments.iter().map(|r| (r.id, (r.state, r.archetype))));
+        }
+        let engaged = state.engaged;
         let mut place = |root, children: &Children, lean, parts: &mut Query<Part>| {
             if lean == Vec3::ZERO {
                 return;
@@ -283,9 +291,15 @@ fn perform(
             if !mark.unit || mark.hp <= 0 {
                 continue;
             }
-            let Ok(i) = view.entities.binary_search_by_key(&mark.id, |unit| unit.id) else {
-                continue;
-            };
+            let balance = state.units.entry(root).or_insert_with(|| Balance::standing(mark.hp));
+            // Casualties and fog can compact the sorted list at any tick.
+            if view.entities.get(balance.slot).is_none_or(|unit| unit.id != mark.id) {
+                let Ok(i) = view.entities.binary_search_by_key(&mark.id, |unit| unit.id) else {
+                    continue;
+                };
+                balance.slot = i;
+            }
+            let i = balance.slot;
             let unit = &view.entities[i];
             if unit.activity == Action::Death
                 || !player.is_visible(unit.x.div_euclid(1000), unit.y.div_euclid(1000))
@@ -297,10 +311,6 @@ fn perform(
                 .and_then(|id| state.groups.get(&id).copied());
             let order = group.map(|g| g.0);
             let braced = order == Some(RegimentState::Braced);
-            let balance = state
-                .units
-                .entry(root)
-                .or_insert_with(|| Balance::standing(mark.hp));
             if balance.hp > mark.hp && now - balance.hit >= 0.35 {
                 balance.direction = cues.impacts.push(mark.id).and_then(|direction| {
                     let rotation = roots.get(root).ok()?.rotation().inverse();
@@ -357,23 +367,18 @@ fn perform(
                 let ranged = group.is_some_and(|(_, kind)| kind == RegimentArchetype::Archer)
                     // The art key is shared by melee and ranged variants.
                     // Resolve only the actor that this seat presently sees.
-                    || [
-                        &player.own_entities,
-                        &player.visible_enemies,
-                        &player.allied_entities,
-                    ]
-                    .into_iter()
-                    .find_map(|units| {
-                        let i = units.binary_search_by_key(&mark.id, |e| e.id).ok()?;
-                        player.resolved_defs.get(&units[i].def_id)
-                    })
-                        .and_then(|def| def.combat.as_ref())
-                        .is_some_and(|combat| {
-                            combat
-                                .weapons
-                                .iter()
-                                .any(|w| w.projectile_speed_milli_per_tick > 0)
-                        });
+                    || *state.ranged[i].get_or_insert_with(|| {
+                        [&player.own_entities, &player.visible_enemies, &player.allied_entities]
+                            .into_iter()
+                            .find_map(|units| {
+                                let i = units.binary_search_by_key(&mark.id, |e| e.id).ok()?;
+                                player.resolved_defs.get(&units[i].def_id)
+                            })
+                            .and_then(|def| def.combat.as_ref())
+                            .is_some_and(|combat| {
+                                combat.weapons.iter().any(|w| w.projectile_speed_milli_per_tick > 0)
+                            })
+                    });
                 melee = !ranged;
                 let clip = params.clips[(tag & 7) as usize];
                 let t = progress(tag, clip, clock, wrap.as_secs_f32());

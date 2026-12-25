@@ -2,8 +2,8 @@
 //! reach check, this applies to a lone duel and to fully baked infantry too.
 //! Only visible, living actors enter the grid. Never change an actor root.
 use super::{EntityHashMap, rise};
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use std::collections::HashMap;
 
 const CELL: f32 = 1.16;
 const MAX_STEP: f32 = 0.226;
@@ -111,17 +111,20 @@ impl Clearance {
     }
 
     pub fn begin(&mut self) {
-        self.heads.clear();
         self.feet.clear();
         self.mounts.clear();
     }
 
     pub fn add(&mut self, root: Entity, base: &GlobalTransform, riding: bool, attacking: bool) {
-        let mut body = Body {
+        let body = Body {
             root,
             at: base.translation(),
             attacking,
-            front: base.affine().matrix3.z_axis.xz().normalize_or_zero(),
+            front: if riding {
+                base.affine().matrix3.z_axis.xz().normalize_or_zero()
+            } else {
+                Vec2::ZERO
+            },
             previous: None,
             step: Vec2::ZERO,
             pass: Vec2::ZERO,
@@ -129,9 +132,6 @@ impl Clearance {
         if riding {
             self.mounts.push(body);
         } else {
-            body.previous = self
-                .heads
-                .insert((body.at.xz() / CELL).floor().as_ivec2(), self.feet.len());
             self.feet.push(body);
         }
     }
@@ -175,8 +175,20 @@ impl Clearance {
     }
 
     pub fn resolve(&mut self, dt: f32, tick: u32, mut place: impl FnMut(Entity, Vec2)) {
+        // Clear at build time, not collection time: a second solve of the
+        // same frame must not link a foot to itself or a prior mount cell.
+        self.heads.clear();
         let mut pairs = 0;
         let mut worst = 0_f32;
+        // Foot-only fights have no clearance pairs. Still run the decay
+        // below when the last horse disappears behind the fog.
+        if !self.mounts.is_empty() {
+            for (i, foot) in self.feet.iter_mut().enumerate() {
+                foot.previous = self
+                    .heads
+                    .insert((foot.at.xz() / CELL).floor().as_ivec2(), i);
+            }
+        }
         for horse in &mut self.mounts {
             let center = (horse.at.xz() / CELL).floor().as_ivec2();
             for x in -1..=1 {
@@ -239,6 +251,32 @@ impl Clearance {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn infantry_only_frames_skip_the_grid_but_release_a_displaced_soldier() {
+        let mut field = Clearance::default();
+        let foot = Entity::from_bits(2);
+        let at = GlobalTransform::from_xyz(0., 0., 0.70);
+        field.add(foot, &at, false, true);
+        field.add(
+            Entity::from_bits(1),
+            &GlobalTransform::IDENTITY,
+            true,
+            false,
+        );
+        field.resolve(0.03, 1, |_, _| {});
+        let prior = field.settled[&foot].0.y;
+        field.begin();
+        field.add(foot, &at, false, true);
+        let mut now = 0.;
+        field.resolve(0.03, 2, |id, step| {
+            if id == foot {
+                now = step.y;
+            }
+        });
+        assert!(field.heads.is_empty());
+        assert!(now > 0. && now < prior);
+    }
 
     #[test]
     fn duel_shares_space_without_drift_and_resets() {
