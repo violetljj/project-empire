@@ -342,6 +342,7 @@ impl Site {
     }
     pub(super) fn build(&self, mesh: &mut MeshBuilder) {
         match self.kind {
+            Use::Pitch(_) => {} // The live crew and its furnishings share a separate lifetime.
             Use::Kitchen => self.kitchen(mesh),
             Use::Linen => self.linen(mesh),
             Use::Rail => self.rail(mesh),

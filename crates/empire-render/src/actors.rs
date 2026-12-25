@@ -267,6 +267,11 @@ fn unit_model(key: &str, style: &str) -> Option<String> {
     if v2_exists(&format!("vat/{own}/vat.json")) {
         return Some(own);
     }
+    // A captured organ gun keeps its original carriage even in an army
+    // with no local bake. Never attach its gunners to a sword infantryman.
+    if key == "organ_gun" && v2_exists("vat/v2_organ_gun_ironforge_guild/vat.json") {
+        return Some("v2_organ_gun_ironforge_guild".to_owned());
+    }
     let cavalry = if style == "steppe_nomad" { "steppe_mangudai" } else { "knight" };
     let role = if key.contains("villager") {
         "villager"

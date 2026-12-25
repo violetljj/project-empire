@@ -36,10 +36,10 @@ impl Brush {
         let d = tip - foot;
         let side = Vec3::Y.cross(d).normalize_or(Vec3::X) * width;
         let knee = foot + d * 0.53 + Vec3::Y * (d.length() * 0.15);
-        let left = knee - side;
-        let right = knee + side * 0.74;
-        self.face([foot, left, knee], tint, [0.29, 0.70, 1.06], 2.6);
-        self.face([foot, knee, right], tint, [0.26, 1.05, 0.57], 2.6);
+        let left = knee - side * 0.60;
+        let right = knee + side * 0.46;
+        self.face([foot-side, foot+side, left], tint, [0.14, 0.29, 0.67], 2.6);
+        self.face([foot+side, right, left], tint, [0.29, 0.85, 0.67], 2.6);
         self.face([left, right, tip], tint, [0.72, 0.94, 1.29], 2.6);
     }
 
@@ -107,7 +107,7 @@ impl Brush {
                 let tip =
                     base + fan * (0.19 - b * 0.15) + Vec3::new(0., h * (0.44 + 0.69 * b), lean);
                 let lit = root.lerp(sun, b * rng.range(0.2, if comb { 0.78 } else { 0.61 }));
-                self.blade(base, tip, rng.range(0.031, 0.056), lit * tone);
+                self.blade(base, tip, rng.range(0.009, 0.019), lit * tone);
             }
             if form != Form::Sedge && (comb || (j < 2 && rng.unit() < 0.69)) {
                 let tip = foot + Vec3::new(rng.range(-0.07, 0.11), h * 1.44, lean * 1.34);
@@ -139,7 +139,7 @@ impl Brush {
                 let yaw = phase + i as f32 * 2.4;
                 let axis = Vec3::new(yaw.sin(), 0., yaw.cos());
                 let base = foot + axis * rng.range(0.01, 0.083);
-                let side = axis.cross(Vec3::Y) * rng.range(0.014, 0.029);
+                let side = axis.cross(Vec3::Y) * rng.range(0.007, 0.014);
                 let l = rng.unit();
                 let tip =
                     base + wind + axis * (0.14 - 0.12 * l) + Vec3::Y * (height * (0.46 + 0.62 * l));

@@ -16,11 +16,13 @@ mod kit;
 mod meso_sun;
 mod mills;
 mod nordic_viking;
+pub(crate) mod patina;
+pub(crate) mod relief;
 mod ramparts;
 mod review;
 mod specialties;
 mod steppe_nomad;
-mod surfaces;
+pub(crate) mod surfaces;
 mod west_europe;
 
 pub(crate) use kit::Kit;
@@ -120,8 +122,8 @@ impl Plugin for ArchitecturePlugin {
 }
 
 #[derive(Resource, Default)]
-struct Joinery {
-    material: Option<Handle<StandardMaterial>>,
+pub(crate) struct Joinery {
+    pub(crate) material: Option<Handle<StandardMaterial>>,
     sails: Option<Handle<Mesh>>,
     by_model: HashMap<(String, Option<Specialty>), Handle<Mesh>>,
 }

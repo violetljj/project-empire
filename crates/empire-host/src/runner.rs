@@ -48,6 +48,9 @@ pub enum ActorLook {
         #[serde(default)]
         passage: bool,
     },
+    /// Opening of a visible siege engine's braces, from folded to fully seated.
+    /// No target, cooldown or order is included.
+    Emplacement(u8),
 }
 
 impl ActorLook {

@@ -106,6 +106,7 @@ struct Batches {
 pub(in crate::battlefield) struct Landscape<'w, 's> {
     pub(super) beds: super::outcrops::Outcrops<'w, 's>,
     preset: Res<'w, super::CurrentPreset>,
+    reports: Option<Res<'w, crate::regiments::BattleReports>>,
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<FoggedMaterial>>,
     server: Res<'w, AssetServer>,
@@ -149,10 +150,18 @@ impl Landscape<'_, '_> {
         margins::dress(&mut batch, paint, lots, &self.beds);
         stores::dress(&mut batch, paint, (lots, fixed), shops);
         let mut fittings = MeshBuilder::default();
+        let mut pitches = crate::street_life::Pitches::default();
         if !harvest {
-            garden::dress(&mut fittings, paint, (lots, fixed), shops);
+            let mut clear = std::borrow::Cow::Borrowed(fixed);
+            if let Some(sample) = self.reports.as_deref().and_then(|r| r.sample.as_ref()) {
+                for wagon in crate::street_life::parked(&sample.current) {
+                    clear.to_mut().push(wagon);
+                }
+            }
+            garden::dress(&mut fittings, paint, (lots, &clear), shops, &mut pitches);
             kerbs::dress(&mut batch, paint, (lots, fixed));
         }
+        commands.insert_resource(pitches);
         if !harvest
             && fittings.len() == 0
             && batch.len() == 0

@@ -113,7 +113,13 @@ pub(in crate::battlefield) fn grow(
     events.clear();
     let handle = beds
         .material
-        .get_or_insert_with(|| materials.add(cloth_material(&field, &fog)))
+        .get_or_insert_with(|| {
+            // These are upward canopy normals on both sides of a translucent
+            // blade. Flipping them on back faces produced rows of black pins.
+            let mut grass = cloth_material(&field, &fog);
+            grass.base.double_sided = false;
+            materials.add(grass)
+        })
         .clone();
     let centre = pose.translation + pose.forward().as_vec3() * CAMERA_OFFSET.length();
     let right = pose.right().xz();
@@ -219,7 +225,7 @@ impl Blades {
         let normal = (points[1] - points[0])
             .cross(points[2] - points[0])
             .normalize_or_zero();
-        let up = (Vec3::Y + normal * 0.5).normalize();
+        let up = (Vec3::Y + normal * 0.31).normalize();
         let rgb = LinearRgba::from(Srgba::rgb(tone.x, tone.y, tone.z));
         for (offset, k) in points.into_iter().zip(shade) {
             self.positions.push((root + offset).to_array());
@@ -247,92 +253,9 @@ impl Blades {
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, self.sway),
         )
     }
-
-    // One butterfly per occasional flowering patch, only in the fine layer.
-    // The body is the hinge; pass rest offsets in UV0 for the wing stroke.
-    fn brimstone(&mut self, root: Vec3) {
-        let at = root + Vec3::Y * 0.32;
-        for side in [-1., 1.] {
-            let x = Vec3::X * side;
-            let a = x * 0.068 + Vec3::Z * 0.052;
-            let b = x * 0.061 - Vec3::Z * 0.012;
-            let c = x * 0.035 - Vec3::Z * 0.047;
-            for points in [[Vec3::ZERO, a, b], [Vec3::ZERO, b, c], [b, a, a * 1.14]] {
-                self.triangle(at, points, Vec3::new(1., 0.79, 0.24), [0.49, 1.36, 1.]);
-                let n = self.sway.len();
-                self.sway[n - 3..].fill([8., 0.]);
-            }
-        }
-    }
-
-    fn tuft(
-        &mut self,
-        root: Vec3,
-        rng: &mut Stream,
-        height: f32,
-        tone: Vec3,
-        flower: Option<Vec3>,
-    ) {
-        let breeze = Vec3::new(0.24, 0., 0.13) * height;
-        let phi = rng.unit() * std::f32::consts::TAU;
-        let n = if flower.is_some() { 7 } else { 5 };
-        for i in 0..n {
-            let (s, c) = (phi + i as f32 * 2.4).sin_cos();
-            let d = Vec3::new(s, 0., c);
-            let start = d * height * rng.range(0.03, 0.31);
-            let tip =
-                breeze + (Vec3::Y * rng.range(0.49, 1.03) + d * rng.range(0.23, 0.88)) * height;
-            let edge = Vec3::Y.cross(d) * height * rng.range(0.080, 0.178);
-            let knee = start.lerp(tip, 0.42) + Vec3::Y * height * 0.16;
-            let leaf = tone * rng.range(0.82, 1.11);
-            self.triangle(
-                root,
-                [start, knee - edge, knee + edge],
-                leaf,
-                [0.19, 0.60, 0.83],
-            );
-            self.triangle(
-                root,
-                [knee + edge, knee - edge, tip],
-                leaf,
-                [0.83, 0.60, 1.42],
-            );
-            // Encode the knee's signed half-width in the motion tag and
-            // unused opaque alpha. Both triangles share the same spine.
-            let k = self.sway.len() - 5;
-            for (i, d) in [-edge, edge, edge, -edge].into_iter().enumerate() {
-                self.sway[k + i][0] += d.x;
-                self.colours[k + i][3] += d.z;
-            }
-        }
-        let Some(petal) = flower else { return };
-        let at = Vec3::Y * height * 1.32 + breeze;
-        let side = Vec3::new(0.004, 0., -0.004);
-        self.triangle(root, [-side, side, at], tone, [0.31, 0.34, 1.]);
-        let r = height * rng.range(0.15, 0.22);
-        for i in 0..5 {
-            let (s, c) = (phi + i as f32 * 1.257).sin_cos();
-            let ray = Vec3::new(s, 0.29, c) * r;
-            let w = ray.cross(Vec3::Y) * 0.54;
-            self.triangle(
-                root,
-                [at, at + ray - w, at + ray + w],
-                petal,
-                [0.73, 1.14, 1.02],
-            );
-        }
-        self.triangle(
-            root,
-            [
-                at + Vec3::X * r * 0.44,
-                at + Vec3::Z * r * 0.43,
-                at - (Vec3::X + Vec3::Z) * r * 0.32,
-            ],
-            Vec3::new(0.99, 0.63, 0.08),
-            [1.; 3],
-        );
-    }
 }
+
+mod tuft;
 
 fn patch(
     map: &MapDocument,
@@ -375,12 +298,12 @@ fn patch(
             let grass = if sea {
                 Vec3::new(0.70, 0.60, 0.31)
             } else {
-                Vec3::new(0.23, 0.385, 0.164)
+                Vec3::new(0.266, 0.376, 0.175)
             };
-            let straw = Vec3::new(0.56, 0.54, 0.26);
+            let straw = Vec3::new(0.50, 0.459, 0.245);
             let origin = Vec2::new(x as f32, z as f32);
             let anchor = origin + Vec2::new(rng.range(0.17, 0.83), rng.range(0.17, 0.83));
-            let stems = if rich_soil { 28 } else { 10 };
+            let stems = if rich_soil { 43 } else { 26 };
             let wild = rich_soil && rng.unit() < 0.49;
             for j in 0..stems {
                 let mut r = Stream(rng.next() ^ 0xa7083ed5);
@@ -401,21 +324,25 @@ fn patch(
                     continue;
                 }
                 let verge = soil == 1;
-                if !rich_soil && !verge && r.unit() < 0.39 {
+                let drift = ((p.x * 1.71 + p.y * 0.81 + (p.y * 1.3).cos()).sin()
+                    + 0.67 * (p.y * 3.42 - p.x * 1.73).sin())
+                    * 0.28
+                    + 0.50;
+                if !verge && !meadow && r.unit() > 0.5 + drift * 0.64 {
                     continue;
                 }
                 let h = if verge || j >= 4 {
-                    r.range(0.099, 0.224)
+                    r.range(0.094, 0.215) * (0.59 + drift * 0.84)
                 } else {
-                    r.range(0.058, 0.128)
+                    r.range(0.047, 0.113)
                 };
-                let flower = wild && (4..9).contains(&j) && !sea;
-                let tone = grass.lerp(straw, r.unit() * if rich_soil { 0.24 } else { 0.56 });
+                let flower = wild && (4..8).contains(&j) && !sea;
+                let tone = grass.lerp(
+                    straw,
+                    (1. - drift) * 0.27 + r.unit() * if rich_soil { 0.14 } else { 0.32 },
+                );
                 let root = Vec3::new(p.x, ground_height(map, p.x, p.y) - 0.009, p.y);
                 plants.tuft(root, &mut r, h, tone, flower.then_some(bloom));
-                if flower && j == 5 && r.unit() < 0.105 {
-                    plants.brimstone(root);
-                }
             }
         }
     }

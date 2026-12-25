@@ -150,6 +150,14 @@
 
 * **换角度复看命中。** 长枪握位前移时，只在双方近身、正面、同时出手时少送半个握位的肩。高差或侧击越大，修正越小。金属闪光从接触处沿实际正交镜头的视线偏移，不能固定往斜上方挪；低机位看是否飘过头顶，常规俯角看是否仍在上身。原片要能对照受击前后的生命、位置和出手时刻。入口：[金属亮弧](../crates/empire-render/src/regiments/impacts/steel.rs)。
 
+### 8.4 近处有日常，远处有地标
+
+* **先留通道，再摆摊。** [沿街选址](../crates/empire-render/src/battlefield/settlement/landscape/garden/pitches.rs)用完工院落、门向和最终路面找空墙。大摊容得下搬运工的往返路线，短墙只摆小摊，没地方就留白。[市井演出](../crates/empire-render/src/street_life.rs)跟随对局时钟；货车经过、市场入账、警钟和停工改变相应动作，不另外生产资源或占用人口。
+* **先看轮廓，再看纹样。** [八种建筑传统](../crates/empire-render/src/heritage/landmarks.rs)在城镇中心用守卫、鼓楼、狼、船首、泉、历盘、海豚和钟区别；附属建筑用小件。只在成品模型上找支承面，不让施工架顶着雕像。[地图奇观](../crates/empire-render/src/wonders.rs)沿实际岩带、岸线与桥面落位，不在可通行的河道上横加实体。
+* **让马蹄有地方落。** 低角度复核草叶根部、弯折和穗尖；[地表](../crates/empire-render/src/terrain.wesl)的暗部跟随草带疏密，不能把所有路面染绿。[飞鸟、野兔、野鸭和蝶](../crates/empire-render/src/wildlife.rs)是环境演出，不冒充可采猎资源，不受雾外敌军惊动。
+* **分清地标和旗权。** [神圣遗址](../crates/empire-render/src/meridian.rs)的日轮、翼柱和分段石铺面围出前庭，保留原祭盏和通行规则。[领土旗](../crates/empire-render/src/marks/colours/tailor.rs)有独立高桅、翼饰与印座，夺旗进度仍在实际旗点；白色集结旗不跟着加大。
+* **用动作讲清一次交战。** [攻城班组](../crates/empire-render/src/siege_life.rs)跟车、支架跟收放、发射跟战斗事件。只在玩家目睹战斗的地方保留[落物](../crates/empire-render/src/aftermath.rs)，优先留断旗和车架，先退去箭枝与蹄痕。检验要连续看开火、离场、复入视野，不能只看无雾摆拍。
+
 ## 9. 战争迷雾
 
 不用纸、绢或地图的隐喻（那属于特定文化，也违背写实）。改用天气语言：

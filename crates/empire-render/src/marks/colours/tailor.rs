@@ -6,7 +6,7 @@ use bevy::prelude::*;
 const HEAD: f32 = 2.04;
 // A fixed territorial post, above the pennon on an infantryman's back.
 // HEAD remains the seam in the shared, animated cloth mesh.
-const LAND_HOIST: f32 = 3.0;
+const LAND_HOIST: f32 = 3.73;
 const HEIGHT: f32 = 1.04;
 const COLS: usize = 18;
 const ROWS: usize = 10;
@@ -16,6 +16,7 @@ pub(super) fn fastening(rally: bool, scale: f32) -> (f32, Transform) {
         // The little white marker keeps its original size and socket.
         return (scale, Transform::IDENTITY);
     }
+    let scale = scale * 1.34;
     let top = LAND_HOIST - HEAD * scale;
     let cloth = Transform::from_xyz(0., top, 0.).with_scale(Vec3::splat(scale));
     (1., cloth)
@@ -51,7 +52,53 @@ pub(super) fn staff(rally: bool) -> Mesh {
         kit.drum([0., y, 0.], 0.05, 0.05, 0.041, 8, bronze);
         kit.beam([0., y + 0.02, 0.039], [0., y + 0.02, 0.063], 0.035, 0.035, brass);
     }
+    if !rally {
+        treaty_standard(&mut kit, head, bronze, brass, iron);
+    }
     kit.finish()
+}
+
+// The eight-sided seal and the split, gilded wings distinguish the regional
+// post from a regiment's bearer. Leave the 0.56 progress channel uncovered.
+fn treaty_standard(k: &mut Kit, top: f32, copper: [f32; 3], gold: [f32; 3], iron: [f32; 3]) {
+    let jade = [0.026, 0.161, 0.166];
+    let stone = [0.52, 0.415, 0.261];
+    for (y, r, end, h, tint) in [
+        (-0.17, 0.446, 0.446, 0.226, iron),
+        (0.056, 0.436, 0.399, 0.046, stone),
+        (0.102, 0.356, 0.339, 0.033, gold),
+        (0.135, 0.31, 0.245, 0.15, jade),
+        (0.285, 0.261, 0.258, 0.052, copper),
+        (0.337, 0.229, 0.14, 0.084, stone),
+        (0.421, 0.136, 0.078, 0.281, iron),
+        (0.702, 0.102, 0.078, 0.057, gold),
+        (top - 0.64, 0.078, 0.078, 0.42, copper),
+    ] {
+        k.drum([0., y, 0.], r, end, h, 8, tint);
+    }
+    for i in 0..8 {
+        let (x,z) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+        k.beam([x*0.303,0.136,z*0.303],[x*0.217,0.314,z*0.217],0.039,0.036,gold);
+    }
+    for sign in [-1., 1.] {
+        for j in 0..4 {
+            let t = j as f32;
+            let a = [sign*0.035, top-0.219+0.073*t, -0.10];
+            let b = [sign*(0.29+0.051*t), top-0.103+0.115*t, -0.10];
+            k.beam(a,b,0.073,0.042,if j==3 {gold} else {copper});
+            k.beam([a[0],a[1],-0.078],[b[0],b[1],-0.078],0.019,0.017,gold);
+        }
+    }
+    // Hanging tails are on the reverse side of the mast, not over the timer.
+    for (i, len) in [1.17,0.87,0.59].into_iter().enumerate() {
+        let x = -0.13 - i as f32 * 0.102;
+        for j in 0..8 {
+            let p = |u:f32, dx:f32| [x+dx-0.07*u,top-0.11-len*u,-0.103+0.051*(6.*u+i as f32).sin()];
+            let t = j as f32/8.;
+            let edge = if j==7 { 0. } else { 0.045 };
+            k.face(&[p(t,-0.045),p(t+0.125,-edge),p(t+0.125,edge),p(t,0.045)],if j==0 || j==6 {gold} else {jade});
+        }
+    }
 }
 
 fn point(cut: Cut, u: f32, v: f32, t: f32) -> Vec3 {

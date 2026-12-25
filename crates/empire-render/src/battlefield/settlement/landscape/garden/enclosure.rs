@@ -6,9 +6,9 @@ use bevy::prelude::*;
 mod joinery;
 
 impl Site {
-    fn overlaps(&self, other: &Site) -> bool {
+    pub(super) fn overlaps(&self, other: &Site) -> bool {
         let d = self.origin - other.origin;
-        if d.length_squared() > 6.25 {
+        if d.length_squared() > 12.25 {
             return false;
         }
         let radius = |s: &Site, axis: Vec3| {

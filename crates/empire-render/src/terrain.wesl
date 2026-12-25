@@ -425,8 +425,21 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
     let grove = smoothstep(0.31, 0.71, streak * 0.36 + clump * 0.46 + 0.18 * sweep);
     let herbs = mix(vec3(0.68, 0.80, 0.88), vec3(1.18, 1.12, 0.96), grove);
     let sward = mix(vec3(1.0), fresh * herbs, temperate * (1.0 - terrain.look.w));
-    let grass_colour = grass.colour * cover * light * (1.0 - shoulder) * sward
-        * mix(vec3<f32>(1.0), fold, temperate * (1.0 - max(moss, damp)));
+    // Root shade follows the same world-space drift as pasture::patch.
+    // Break up broad yellow sweeps between tufts without darkening the roads.
+    let bed = (sin(p.x * 1.71 - p.y * 0.81 + cos(p.y * 1.3)) -
+        0.67 * sin(p.y * 3.42 + p.x * 1.73)) * 0.28 + 0.50;
+    let root_shade = smoothstep(0.24, 0.87, bed * 0.68 + grain * 0.32);
+    let litter = mix(vec3(0.96, 0.96, 1.03), vec3(0.60, 0.74, 0.86), root_shade)
+        * (0.90 + 0.20 * grain);
+    let near_meadow = temperate * fine * (1.0 - terrain.look.w);
+    let turf = mix(vec3(1.0), litter, near_meadow);
+    // Compress the yellow/blue ribbons under resolved leaves. Preserve
+    // the scanned grass and small local variations in the exposed soil.
+    let soil = mix(cover * sward * fold, vec3(0.314, 0.482, 0.311) *
+        (0.78 + 0.24 * grain + 0.13 * clump), near_meadow * 0.48);
+    let grass_colour = grass.colour * light * (1.0 - shoulder) * turf
+        * mix(cover * sward, soil, temperate * (1.0 - max(moss, damp)));
     // Sand and river beds reuse the earth layer, bleached and warmed.
     let dye = mix(land.clay, vec3<f32>(1.08, 0.98, 0.74), sandiness);
     // Compress the pale chips in the scan before adding the road pigment.

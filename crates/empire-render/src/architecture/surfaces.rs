@@ -7,7 +7,7 @@ use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
-const PANEL: usize = 256;
+const PANEL: usize = 512;
 const SIDE: usize = 2 * PANEL;
 
 pub(super) struct Plane {
@@ -50,7 +50,9 @@ impl Plane {
             Vec2::Y // coursed stone
         };
         // Keep an eight texel guard to avoid sampling the adjacent panel at a distance.
-        let scale = 0.464 / w.0.max(h.0).max(2.68);
+        // Small carvings used to hit the same four texels at the centre
+        // of a two-metre board. Use a finer projection on inlays and cloth.
+        let scale = 0.464 / w.0.max(h.0).max(if thin { 1.28 } else { 2.68 });
         let offset = panel * 0.5 + Vec2::splat(0.25) - Vec2::new(w.1, h.1) * scale;
         Self { u: u * scale, v: v * scale, offset }
     }
@@ -70,8 +72,11 @@ fn noise(x: usize, y: usize) -> f32 {
 }
 
 fn surface(x: usize, y: usize) -> f32 {
-    let (a, b) = (x % PANEL, y % PANEL);
-    let tooth = noise(x, y) * 0.085 + noise(x / 3, y / 3) * 0.058 + noise(x / 8, y / 8) * 0.052;
+    let (a, b) = ((x % PANEL) / 2, (y % PANEL) / 2);
+    let tooth = noise(x, y) * 0.147 + noise(x / 3, y / 3) * 0.084
+        + noise(x / 8, y / 8) * 0.059;
+    let pits = (noise(x/2,y/2) - 0.42).max(0.) * 2.17;
+    let scuff = noise(x/22,y/16) * 0.064 + noise(x/10,y/23) * 0.062;
     let edge = |i: usize| {
         if i == 0 {
             -0.28
@@ -85,7 +90,9 @@ fn surface(x: usize, y: usize) -> f32 {
         (0, 0) => {
             let wave = (a as f32 * 0.083 + (b / 16) as f32).sin();
             let grain = (1.8 * b as f32 + wave * 1.6).sin();
-            0.82 + grain * 0.046 + noise(a / 31, b / 2) * 0.092 + noise(7, b / 16) * 0.14 + edge(b % 16)
+            let fibre = (y as f32 * 1.21 + 3.1 * wave + noise(x / 19,y / 3)).sin();
+            0.785 + grain * 0.064 + fibre * 0.058 + noise(a / 31, b / 2) * 0.119
+                + noise(7, b / 16) * 0.16 + edge(b % 16)
         }
         (1, 0) => {
             let row = b / 14;
@@ -96,11 +103,11 @@ fn surface(x: usize, y: usize) -> f32 {
         (0, 1) => {
             let row = b / 17;
             let joint = a + (row * 19) % 37;
-            0.83 + noise(joint / 37, row) * 0.15 + 0.66 * edge(b % 17) + 0.56 * edge(joint % 37)
+            0.79 + noise(joint / 37, row) * 0.19 - pits + 0.66 * edge(b % 17) + 0.56 * edge(joint % 37)
         }
-        _ => 0.83 + noise(a / 2, b / 11) * 0.035 + noise(a / 11, b / 2) * 0.037,
+        _ => 0.80 + noise(a / 2, b / 11) * 0.074 + noise(a / 11, b / 2) * 0.065 - pits,
     };
-    (colour + tooth).clamp(0.21, 1.)
+    (colour + tooth + scuff).clamp(0.21, 1.)
 }
 
 fn image(bytes: Vec<u8>) -> Image {
@@ -123,7 +130,7 @@ fn image(bytes: Vec<u8>) -> Image {
     image
 }
 
-pub(super) fn material(images: &mut Assets<Image>) -> StandardMaterial {
+pub(crate) fn material(images: &mut Assets<Image>) -> StandardMaterial {
     let relief: Vec<_> = (0..SIDE * SIDE).map(|i| surface(i % SIDE, i / SIDE)).collect();
     let mut pigment = Vec::with_capacity(SIDE * SIDE * 4);
     let mut normals = Vec::with_capacity(SIDE * SIDE * 4);
@@ -131,7 +138,7 @@ pub(super) fn material(images: &mut Assets<Image>) -> StandardMaterial {
         let l = (value * 255.).round() as u8;
         pigment.extend([l, l, l, 255]);
         let slope = |d: usize| relief[(i + SIDE * SIDE - d) % (SIDE * SIDE)] - relief[(i + d) % (SIDE * SIDE)];
-        let n = Vec3::new(slope(1), slope(SIDE), 1.48).normalize() * 0.5 + Vec3::splat(0.5);
+        let n = Vec3::new(slope(1), slope(SIDE), 1.04).normalize() * 0.5 + Vec3::splat(0.5);
         normals.extend((n * 255.).round().as_uvec3().to_array().map(|v| v as u8));
         normals.push(255);
     }

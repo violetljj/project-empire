@@ -69,6 +69,13 @@ pub(super) fn project(entity: &Entity, definition: &EntityDef, model_index: u32)
 
 pub(super) fn building_look(world: &World, entity: &Entity, definition: &EntityDef) -> ActorLook {
     if definition.kind != EntityKind::Building {
+        if let Some(state) = entity.siege_deployment.as_deref() {
+            let left = entity
+                .siege_transition_tick
+                .unwrap_or_default()
+                .saturating_sub(world.tick as i32);
+            return brace_look(state, left);
+        }
         return ActorLook::Plain;
     }
     if let Some(stage) = world.temple_appearance_stage(entity) {
@@ -86,6 +93,27 @@ pub(super) fn building_look(world: &World, entity: &Entity, definition: &EntityD
     } else {
         ActorLook::Plain
     }
+}
+
+// Match combat/siege.rs. The host exposes only a physical silhouette; no
+// simulation-side timetable or private opponent intent reaches the client.
+fn brace_look(state: &str, left: i32) -> ActorLook {
+    let open = match state {
+        "unpacking" => (15 - left.clamp(0, 15)) * 255 / 15,
+        "packing" => left.clamp(0, 12) * 255 / 12,
+        "deployed" => 255,
+        _ => return ActorLook::Plain,
+    };
+    ActorLook::Emplacement(open as u8)
+}
+
+#[test]
+fn only_the_observed_leg_position_crosses_the_view_boundary() {
+    assert_eq!(brace_look("unpacking", 15), ActorLook::Emplacement(0));
+    assert_eq!(brace_look("unpacking", 5), brace_look("packing", 8));
+    assert_eq!(brace_look("packing", 12), brace_look("deployed", -1));
+    assert_eq!(brace_look("packing", 0), ActorLook::Emplacement(0));
+    assert_eq!(brace_look("unknown", 0), ActorLook::Plain);
 }
 
 /// A turnable plot always carries its chosen rectangle on the live entity.

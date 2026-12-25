@@ -12,6 +12,13 @@ use bevy::render::{
 mod actors;
 mod architecture;
 mod life;
+mod street_life;
+mod siege_life;
+mod aftermath;
+mod wildlife;
+mod wonders;
+mod heritage;
+mod meridian;
 mod afloat;
 mod battlefield;
 mod building_atlas;
@@ -58,6 +65,15 @@ impl Plugin for RenderPlugin {
         app.add_plugins((vat::VatPlugin, tilt_shift::TiltShiftPlugin, look::LookPlugin, terrain::TerrainPlugin, lab::LabPlugin, building_atlas::BuildingAtlasPlugin, slice::SlicePlugin, battlefield::BattlefieldPlugin, actors::ActorsPlugin, fog::FogPlugin, fog_material::FogMaterialPlugin, marks::MarksPlugin, regiments::RegimentsPlugin, mips::MipsPlugin, diagnostics::DiagnosticsPlugin));
         app.add_plugins((wind::WindPlugin, regions::RegionsPlugin, estates::EstatesPlugin, wards::WardsPlugin, mechanic_marks::MechanicMarksPlugin, quality::QualityPlugin));
         app.add_plugins((architecture::ArchitecturePlugin, life::LifePlugin));
+        if scene() == Scene::Battlefield {
+            street_life::install(app);
+            siege_life::install(app);
+            aftermath::install(app);
+            wildlife::install(app);
+            wonders::install(app);
+            heritage::install(app);
+            meridian::install(app);
+        }
         grove::install(app);
         ruin::install(app);
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {

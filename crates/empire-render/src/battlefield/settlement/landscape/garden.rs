@@ -9,6 +9,8 @@ use empire_contracts::map::TerrainType;
 
 mod craft;
 mod enclosure;
+mod pitches;
+use crate::street_life::{Job, Pitches};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Use {
@@ -21,6 +23,7 @@ enum Use {
     Dray,
     Bales,
     Armoury,
+    Pitch(Job),
 }
 
 struct Site {
@@ -51,6 +54,7 @@ impl Site {
             Use::Dray => Vec2::new(0.70, 0.35),
             Use::Bales => Vec2::new(0.49, 0.23),
             Use::Armoury => Vec2::new(0.63, 0.24),
+            Use::Pitch(job) => job.extent(),
         }
     }
     fn fits(&self, lot: Lot, paint: &Paint, (lots, fixed): Neighbours<'_>) -> bool {
@@ -71,8 +75,12 @@ impl Site {
                     return false;
                 }
                 let street = paint.texel(p);
-                let dirt_limit = if lot.plot.field() { 193 } else { 153 };
-                if street[0] > dirt_limit || street[1] > 85 || street[2] > 173 || street[3] > 12 {
+                // A working frontage may use the paved fringe of the square, not
+                // the wheel tracks or the middle of a connecting street.
+                let trade = matches!(self.kind, Use::Pitch(Job::Fair | Job::Stand | Job::Stores | Job::Anvil));
+                let dirt_limit = if trade { 222 } else if lot.plot.field() { 193 } else { 153 };
+                let stone_limit = if trade { 194 } else { 85 };
+                if street[0] > dirt_limit || street[1] > stone_limit || street[2] > 173 || street[3] > 12 {
                     return false;
                 }
                 let terrain = map.terrain[(p.y as i32 * map.width + p.x as i32) as usize];
@@ -196,10 +204,13 @@ pub(super) fn dress(
     paint: &mut Paint,
     neighbours: Neighbours<'_>,
     shops: &Fronts,
+    pitches: &mut Pitches,
 ) {
     let mut reserved = Vec::new();
+    pitches::survey(paint, neighbours, shops, &mut reserved, pitches);
     for &lot in neighbours.0 {
-        if let Some(site) = plan(lot, paint, neighbours, shops.occupied(lot.root)) {
+        if let Some(site) = plan(lot, paint, neighbours, shops.occupied(lot.root))
+            && !reserved.iter().any(|other| site.overlaps(other)) {
             site.stamp(paint);
             site.build(mesh);
             reserved.push(site);
