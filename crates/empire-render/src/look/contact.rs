@@ -52,6 +52,18 @@ fn specialize(depth: &[u8], ao: &[u8]) -> Option<(String, String)> {
             super::CAMERA_OFFSET.length()
         ),
     );
+    // The parallel-ray kernel reads only level zero, including its edge
+    // gathers. Exit as a whole workgroup before Bevy builds the four
+    // perspective mips. Never branch on a per-pixel value before barriers.
+    let mip1 = "let depth_mip1 = weighted_average(";
+    if let Some(split) = pre.find(mip1) {
+        let first_level = &pre[..split];
+        if first_level.matches("textureStore(preprocessed_depth_mip0,").count() == 4
+            && !first_level.contains("workgroupBarrier")
+        {
+            pre.insert_str(split, "if view.clip_from_view[3][3] == 1.0 { return; }\n    ");
+        }
+    }
     let edge = "let scale = depth_center * 0.011;";
     let entry = "var pixel_depth = calculate_neighboring_depth_differences(pixel_coordinates);";
     if !ao.contains(edge)
@@ -85,6 +97,12 @@ fn actual_embedded_ao_specializes_once_and_preserves_perspective() {
         .expect("occlusion kernel");
     let (pre, kernel) = specialize(depth.value(), ao.value()).expect("compatible SSAO");
     assert!(pre.contains("depths - focus.z"));
+    let (zero, higher) = pre
+        .split_once("if view.clip_from_view[3][3] == 1.0 { return; }")
+        .expect("uniform exit before reduction");
+    assert_eq!(zero.matches("textureStore(preprocessed_depth_mip0,").count(), 4);
+    assert!(!zero.contains("workgroupBarrier"));
+    assert!(higher.contains("textureStore(preprocessed_depth_mip4,"));
     assert!(kernel.contains("let open_sky"));
     assert!(kernel.contains("let view_vec = normalize(-pixel_position);"));
     assert!(specialize(pre.as_bytes(), kernel.as_bytes()).is_none());

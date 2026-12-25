@@ -82,13 +82,24 @@ fn mip_model_textures(
 }
 
 /// Only immutable model textures can relinquish their pixels. The mapped loader can produce either
-/// a labeled glTF image (embedded PNG or KTX2) or a shared external KTX2. A reload supplies new bytes.
+/// a labeled glTF image (embedded PNG or KTX2) or a shared external atlas. A reload supplies new bytes.
 fn take_base_level(path: &AssetPath<'_>, image: &mut Image) -> Option<Vec<u8>> {
     image.data.as_ref()?;
     let file = path.path();
     let embedded = path.label().is_some() && file.extension().is_some_and(|ext| ext == "glb" || ext == "gltf");
     let shared = file.starts_with("textures/v2") && file.extension().is_some_and(|ext| ext == "ktx2");
-    if (shared || (embedded && file.starts_with("models/v2"))) && image.asset_usage.contains(RenderAssetUsages::RENDER_WORLD) {
+    // These external glTF pages are shared by the whole street. Move the
+    // original bytes to extraction instead of cloning and retaining a CPU
+    // copy. Do not synthesize mips or change samplers on this path.
+    let street = path.label().is_none()
+        && file.parent() == Some(std::path::Path::new("patina/assets/models"))
+        && matches!(
+            file.file_name().and_then(|name| name.to_str()),
+            Some("oak-and-stone.png" | "relief.png" | "weather.png" | "botany.png")
+        );
+    if (street || shared || (embedded && file.starts_with("models/v2")))
+        && image.asset_usage.contains(RenderAssetUsages::RENDER_WORLD)
+    {
         image.asset_usage = RenderAssetUsages::RENDER_WORLD;
     }
     if embedded && image.texture_descriptor.mip_level_count == 1 && image.texture_descriptor.format.block_copy_size(None) == Some(4) {
@@ -249,8 +260,32 @@ mod tests {
     }
 
     #[test]
+    fn street_pages_transfer_pixels_once_per_load_without_filter_changes() {
+        for name in ["oak-and-stone", "relief", "weather", "botany"] {
+            let uri = format!("patina/assets/models/{name}.png");
+            let path = AssetPath::parse(&uri);
+            let mut image = Image { sampler: ImageSampler::linear(), ..default() };
+            for value in [23, 71] {
+                let pixels = vec![value; 4];
+                image.data = Some(pixels.clone());
+                image.asset_usage = RenderAssetUsages::default();
+                assert!(take_base_level(&path, &mut image).is_none());
+                assert_eq!(image.asset_usage, RenderAssetUsages::RENDER_WORLD);
+                let upload = GpuImage::take_gpu_data(&mut image, None).unwrap();
+                assert_eq!(upload.data.as_ref(), Some(&pixels));
+                assert_eq!(upload.texture_descriptor.mip_level_count, 1);
+                assert_eq!(upload.sampler, ImageSampler::linear());
+                assert!(image.data.is_none());
+            }
+        }
+    }
+
+    #[test]
     fn other_images_keep_their_cpu_usage() {
-        for path in ["materials/grass/basecolor.ktx2", "textures/v2/edit.png", "models/v2/tree.glb"] {
+        for path in [
+            "materials/grass/basecolor.ktx2", "textures/v2/edit.png", "models/v2/tree.glb",
+            "patina/assets/models/edit.png", "other/relief.png",
+        ] {
             let mut image = Image::default();
             assert!(take_base_level(&AssetPath::parse(path), &mut image).is_none());
             assert_eq!(image.asset_usage, RenderAssetUsages::default());
