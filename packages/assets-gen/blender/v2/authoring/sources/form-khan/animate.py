@@ -15,8 +15,8 @@ from tribes import catalog
 from field import bake
 
 
-def issue(stage, key):
-    row = catalog[key]
+def issue(stage, key, *, pattern=None, drape=None):
+    row = pattern if pattern is not None else catalog[key]
     role = row.role
     joints = None
     if key in ("Qiang", "Ji", "HeraldPike"):
@@ -64,6 +64,8 @@ def issue(stage, key):
             from arbalest_issue import joints
 
             bind(stage)
+    if drape is not None:
+        moves = drape(moves, stage, role)
     bake(stage, stage / "issued", role, animation=moves, roster={role: row.asset}, joints=joints)
 
 

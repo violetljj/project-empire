@@ -32,14 +32,15 @@ COST = {
     "Khan · Pendant": [336, 336, 336, 336, 142, 142, 142, 142, 72, 72, 72, 72],
     "Khan · Deel": [2270, 530, 222, 191, 176, 126, 126],
     "Khan · Harness": [612, 145, 145, 121, 83, 68],
-    "Willow spine": [248],
-    "crescent": [328],
-    "Branch": [118, 118],
 }
 
 
 def cuts(key):
-    if key in ("Qiang", "Ji"):
+    # A derivative need not import Khan clothing. The three blades and
+    # four bridges travel with the weapon blank, not with the costume.
+    if key == "Ji":
+        return {"Willow spine": [248], "crescent": [328], "Branch": [118, 118], **CUT}
+    if key == "Qiang":
         return CUT
     if key in ("Dun", "Min", "Chan"):
         import importlib

@@ -24,8 +24,8 @@ def streams(raw):
     return doc["meshes"][:2], doc["accessors"][:-2], raw[28 + n : 28 + n + start]
 
 
-def rebuild(stage, key):
-    row = catalog[key]
+def rebuild(stage, key, *, pattern=None):
+    row = pattern if pattern is not None else catalog[key]
     mesh = np.load(stage / (row.role + ".npz"))
     groups = mesh["groups"]
     source = json.loads((stage / (row.role + "Source.json")).read_bytes())
@@ -64,6 +64,10 @@ def rebuild(stage, key):
         "reserve darts",
         "hollow bevel",
         "grip",
+        "Sun / Grip",
+        "Sun / Cedar core",
+        "Sun / Obsidian",
+        "Sun / Binding",
         "trench adze",
         "driving tooth",
         "socket iron",
@@ -82,6 +86,9 @@ def rebuild(stage, key):
     kit |= np.char.startswith(names, "Longbow") | np.char.startswith(names, "Spear •")
     kit |= np.isin(groups, ["prop_r", "prop_l"]) & ~np.char.startswith(names, "Watch /")
     core = kit[mesh["f"][:, 0]]
+    # A plume has two skins. Independent visibility scores can select
+    # different feathers from each side, even within one crest.
+    vanes = np.char.startswith(names[mesh["f"][:, 0]], "Sun / Fan")
     assert np.any(core)
 
     def cut(pos, normal, uv, faces, target, far, metrics, saddle, cuffs):
@@ -90,6 +97,7 @@ def rebuild(stage, key):
         # Keep two streams disjoint: thin connections cannot collapse into a
         # nearby wrist, a tiny sash cannot absorb a whole finger's error bound.
         visible = (area >= 0.08) | (span >= 0.45) | (pixels >= (410 if far else 112))
+        visible |= vanes & (span > 0.09)
         visible |= (pixels > 13) & (span > 0.247) & (area > 0.009)
         if not far:
             visible |= pixels >= 74
