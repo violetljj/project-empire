@@ -86,7 +86,7 @@ function frontiers(w, h, areas) {
 export function surveyInk(canvas) {
   const style = getComputedStyle(canvas);
   const channels = {};
-  for (const role of ['night', 'ink', 'brass', 'gold', 'cool', 'alert', 'map-umber', 'map-unseen']) {
+  for (const role of ['night', 'ink', 'brass', 'gold', 'cool', 'alert', 'danger', 'map-umber', 'map-unseen']) {
     channels[role] = style.getPropertyValue(`--${role}-rgb`).trim();
   }
   const ramp = name => Array.from({ length: 8 }, (_, i) =>

@@ -10,7 +10,8 @@ const RALLY = {
 const STATUS = { idle: '待命', moving: '行军', engaged: '交战', charging: '冲锋', braced: '架枪', charge_blocked: '冲锋受阻', wavering: '动摇', withdrawing: '整队后撤', routing: '溃退' };
 const SHAPE = { box: '方阵', staggered: '散阵', line: '横队', flank: '包抄阵' };
 const hp = unit => Math.round(unit.hpPermille / 10);
-const low = unit => hp(unit) <= 28;
+const wound = n => n <= 28 ? 'crit' : n <= 55 ? 'warn' : '';
+const low = unit => wound(hp(unit)) === 'crit';
 
 function groupSelection(state) {
   const byId = new Map((state.regiments ?? []).map(r => [r.id, r]));
@@ -43,7 +44,7 @@ function groupSelection(state) {
 // uses a single average bar rather than a tangle of subpixel hairlines.
 function marks(items, size, average) {
   const values = size <= 16 ? items.map(hp) : [average];
-  const meter = values.map(n => `<i class="${n <= 28 ? 'crit' : n <= 55 ? 'warn' : ''}" style="--hp:${n}%"></i>`).join('');
+  const meter = values.map(n => `<i class="${wound(n)}" style="--hp:${n}%"></i>`).join('');
   return meter + (size <= 16 ? '<i class="vacant"></i>'.repeat(Math.max(0, size - values.length)) : '');
 }
 
@@ -88,12 +89,15 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
   function layout(g, i) {
     const first = g.items[0];
     const tag = g.narrow ? 'button' : 'div';
-    const badge = portrait(first);
+    // A short file shares one name and one action. Keep one silhouette
+    // aligned above each life mark, without creating fake click targets.
+    const file = grid.classList.contains('one-type') && g.items.length <= 6 && !first.camp;
+    const badge = portrait(first).repeat(file ? g.items.length : 1);
     const locate = g.regiment ? `<button type="button" class="roster-locate" data-locate="${g.id}">${hudIcon('signalPin')}</button>` : '';
     const slot = g.id != null ? '<span class="roster-slot"></span>' : '';
     return `<div class="roster-row" role="listitem" data-index="${i}" data-def="${esc(first.defId)}"${g.id != null ? ' data-regiment="' + g.id + '"' : ''}>
       <${tag} class="roster-identity"${g.narrow ? ' type="button"' : ' tabindex="0" aria-describedby="roster-hint"'}>
-        <span class="roster-face">${badge}</span>
+        <span class="roster-face${file ? ' file' : ''}">${badge}</span>
         <span class="roster-label">
           <span class="roster-name"><span class="roster-type"></span><span class="roster-number"></span></span>
           <span class="roster-count"></span>
@@ -122,6 +126,13 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
     const number = index ? index + (regiment ? ' 队' : ' 组') : '';
     const tag = number ? `${name} ${number}` : name;
     const summary = `${tag} ${quantity}`;
+    const file = row.querySelector('.roster-face.file');
+    if (file) {
+      items.forEach((item, i) => {
+        const tone = wound(hp(item));
+        if (file.children[i].dataset.wound !== tone) file.children[i].dataset.wound = tone;
+      });
+    }
     const injured = crit ? `重伤 ${crit}` : '';
     const formation = regiment ? SHAPE[regiment.formation] : '';
     const status = !g.own ? '非己方' : regiment ? STATUS[regiment.state]

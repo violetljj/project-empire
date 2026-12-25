@@ -49,12 +49,16 @@ const pennantHall = at(30, 1, pennon, .83);
 const sapling = plate(
   'M0 0Q-3 9-10 16L-5 15Q-8 22-14 26L-7 25Q-10 32-14.25 35L-3 34L-4 40H0Z',
   'M0 0Q4 10 10 16L5 15Q8 21 13 24L7 23Q9 28 14 31L3 34L4 40H0Z');
+// Brass picks out the working part rather than tinting the whole building.
+const brass = art => '<g class="tool-edge">' + art + '</g>';
+const axe = cut('M37 39L48 12L52 14L42 38Z') +
+  brass(cut('M40 10L48 12L49 9L54 10L53 14L61 15Q61 24 54 28L49 20L38 16Z'));
 const barley = cut('M0-44Q6-37 0-30Q-6-37 0-44ZM-1.5 0L-2-11Q-9-12-10-21Q-4-20 0-14Q3-20 9-21Q8-12 2-11L1.5 0Z' +
   'M-1-18Q-10-21-10-30Q-2-28-1-18ZM1-18Q10-21 10-30Q2-28 1-18ZM-1-28Q-7-29-8-37Q-1-34-1-28ZM1-28Q7-29 8-37Q1-34 1-28Z');
 const sail = plate('M-1.7-1V-28H1.7V-1Z',
   'M2-28L11-29Q8-21 8-9L2-7ZM4-26V-23H7V-26ZM4-20V-17H6.5V-20Z');
 const sails = repeat(4, i => '<g transform="translate(32 28) rotate(' + (38 + i * 90) + ')">' + sail + '</g>') +
-  cut('M27 28A5 5 0 1 0 37 28A5 5 0 1 0 27 28');
+  brass(cut('M26 28A6 6 0 1 0 38 28A6 6 0 1 0 26 28'));
 
 const elevation = {
   // The manor's projecting dovecote stands to the right of the rent house.
@@ -65,7 +69,7 @@ const elevation = {
     'M36 39H51V42L49 44V56H39V44ZM42 46H46V52H42Z',
     'M19 18L34 20L33 32L30 34ZM49 5Q52 14 62 19L51 20ZM51 22L60 21V24L51 25Z',
     'M28 37L34 35V55L28 56ZM50 27L59 26V35L50 37ZM53 30V34L56 33V29ZM51 39L60 37V40L57 43V54L49 56V44Z'),
-  farm: at(32, 49, barley) + at(23, 45, '<g transform="rotate(-26)">' + barley + '</g>', .73) +
+  farm: brass(at(32, 49, barley)) + at(23, 45, '<g transform="rotate(-26)">' + barley + '</g>', .73) +
     at(41, 45, '<g transform="rotate(26)">' + barley + '</g>', .73) +
     plate('M2 44Q22 44 42 56H29Q21 51 2 48ZM7 51L21 56H5Z',
       'M31 48Q49 42 62 42V46Q49 46 37 51ZM42 53L62 49L59 55L47 56Z',
@@ -78,7 +82,7 @@ const elevation = {
     'M37 38L40 38V53L44 53V43L48 42V52L52 51V41L56 40V53L37 56Z') +
     beam('M15 41L27 55M27 41L15 55', 3),
   house: jetty,
-  lumber_camp: at(19, 3, sapling, 1.19) + at(45, 11, sapling, .61) +
+  lumber_camp: at(18, 3, sapling, 1.19) + axe +
     plate('M3 52L22 50V56H3ZM27 47L42 45L40 54L25 56Z' +
       'M42 51A5 5 0 1 0 52 51A5 5 0 1 0 42 51M45 51A2 2 0 1 0 49 51A2 2 0 1 0 45 51',
       'M30 44L38 39L48 38L47 43Z M54 50A4 4 0 1 0 62 50A4 4 0 1 0 54 50M56.5 50A1.5 1.5 0 1 0 59.5 50A1.5 1.5 0 1 0 56.5 50Z',
@@ -95,10 +99,10 @@ const elevation = {
     'M49 55L55 54L60 56H49ZM25 23L31 16L38 23Z') + sails,
   mining_camp: plate(
     'M3 56L10 36L18 35L12 56ZM8 27L42 25L47 32L6 34ZM34 35H41L48 56H41Z' +
-    'M18 42H34L32 49H20ZM20 53.5A2.5 2.5 0 1 0 25 53.5A2.5 2.5 0 1 0 20 53.5ZM28 53.5A2.5 2.5 0 1 0 33 53.5A2.5 2.5 0 1 0 28 53.5Z' +
-    'M25 24L37 10L26 8Q38 3 49 12L53 7L57 11L53 15Q59 20 59 28L43 14L33 24Z',
+    'M18 42H34L32 49H20ZM20 53.5A2.5 2.5 0 1 0 25 53.5A2.5 2.5 0 1 0 20 53.5ZM28 53.5A2.5 2.5 0 1 0 33 53.5A2.5 2.5 0 1 0 28 53.5Z',
     'M3 25L10 15L17 10L21 16L29 15L22 24ZM44 36L52 30L61 43L59 51L62 55L51 55Z',
-    'M21 40L23 36L29 35L32 40ZM47 20L50 25L46 27Z'),
+    'M21 40L23 36L29 35L32 40ZM47 20L50 25L46 27Z') +
+    brass(cut('M25 24L37 10L26 8Q38 3 49 12L53 7L57 11L53 15Q59 20 59 28L43 14L33 24Z')),
   town_center: council + pennantHall,
   treasury_vault: plate(
     'M5 47V32A20 20 0 0 1 45 32V47H40V32A15 15 0 1 0 10 32V47Z' +

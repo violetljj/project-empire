@@ -5,6 +5,21 @@
   isolation: isolate; pointer-events: auto;
   color: var(--ink); text-shadow: var(--shadow-text);
 }
+/* A jump to an idle worker lives in the unpainted corner of the
+   diamond. Its hit area ends before the first playable map pixel. */
+#idle-call {
+  position: absolute; left: 0; top: 1px; z-index: 1; height: 36px; width: 66px;
+  gap: 5px; color: var(--gold); font: 600 17px/1 var(--font-number);
+  text-shadow: var(--shadow-fine);
+}
+#idle-call span { display: flex; }
+#idle-call .hud-svg { width: 24px; height: 24px; }
+#idle-call::after {
+  content: ""; position: absolute; inset: auto 5px 0; height: 2px;
+  background: linear-gradient(90deg, transparent, var(--brass), transparent);
+}
+#idle-call:is(:hover,:focus-visible) { color: var(--bright); }
+#idle-call:is(:hover,:focus-visible)::after { background: var(--gold); }
 .minimap-bezel {
   position: absolute; inset: 0; display: grid;
   grid-template: minmax(0,1fr) / minmax(0,1fr); place-items: center;
@@ -108,5 +123,5 @@
   color: var(--gold); font: 600 var(--fs-md)/1.35 var(--font-sans);
   background: linear-gradient(90deg, transparent, var(--night) 15% 85%, transparent);
 }
-.field-dispatch[data-casualty] { color: #ffb299; }
+.field-dispatch[data-casualty] { color: var(--danger); }
 #minimap-panel:has(#btn-center-tc:is(:hover,:focus-visible)) .field-dispatch { visibility: hidden; }

@@ -57,6 +57,13 @@
 .resources-group > .resource { height: 64px; justify-content: center; }
 .resources-group > .resource > strong { color: var(--ink); letter-spacing: .025em; font-weight: 500; }
 [data-res-cell="gold"] > .resource-art { color: var(--gold); }
+/* A fine inlay shows relative staffing without repeating four portraits.
+   Quotes and the expanded ledger have priority over this glance. */
+.resources-group:not(:has(> .resource:is(:hover,:focus-visible))) > .resource[data-staffed]:not([data-after])::before {
+  content: ""; position: absolute; top: 49px; width: 56px; height: 3px;
+  background: linear-gradient(to right, var(--brass) max(2px, var(--share)), rgb(var(--ink-rgb) / .18) max(2px, var(--share)));
+  border-radius: 2px; box-shadow: 0 1px 2px var(--night); pointer-events: none;
+}
 /* Reserve the second line without filling it. Comparing stock reveals the
    four takings together; release the pointer and the skyline is visible again. */
 .income {
@@ -106,6 +113,7 @@
 .population[tabindex="0"] { cursor: help; }
 .population.near-cap { color: var(--alert); }
 .population.capped { color: var(--danger); }
+.population.capped .resource-art { color: var(--cinnabar); }
 .citizens:has(.has-idle) .population::after {
   content: ""; position: absolute; left: 21px; top: 6px;
   width: 5px; height: 5px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 3px var(--night);

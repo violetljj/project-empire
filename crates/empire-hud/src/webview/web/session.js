@@ -66,7 +66,7 @@ const HELP = [
   ]],
 ];
 
-export function createSession({ hudIcon, esc, send, live, onLayout, home }) {
+export function createSession({ hudIcon, esc, send, live, onLayout, home, markFronts }) {
   const $ = id => document.getElementById(id);
   let state = null, network = null;
 
@@ -84,7 +84,7 @@ export function createSession({ hudIcon, esc, send, live, onLayout, home }) {
     toastTimer = setTimeout(() => toastEl.classList.add('hidden'), tone === 'warn' ? 2800 : 2200);
   }
 
-  const news = createFieldNews({ hudIcon, esc, send, live, onLayout, home, toast, waiting: text => archive.isWaiting(text) });
+  const news = createFieldNews({ hudIcon, esc, send, live, onLayout, home, markFronts, toast, waiting: text => archive.isWaiting(text) });
   const loadFeedback = createLoadFeedback(toast);
 
   // ── Overlays: the pause menu and the hotkey sheet; both cover the field so it takes no clicks ──────

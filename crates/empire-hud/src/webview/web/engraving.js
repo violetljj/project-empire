@@ -111,7 +111,7 @@ const controls = {
   advisor: book, research: solid('M4 29L8 20L4 17L14 6L29 2L25 17L14 28L11 24ZM10 19L22 9L12 21Z'),
   prestige: crown + facet('M10 29H22V31H10Z'), pause: solid('M7 5H13V27H7ZM19 5H25V27H19Z'),
   resume: solid('M8 4L28 16L8 28Z'),
-  speed: solid('M3 5L16 16L3 27ZM16 5L30 16L16 27Z'), boltSmall: bolt,
+  speed: solid('M1 4Q13 9 24 5Q24 14 13 13Q5 11 1 4ZM5 13Q12 16 20 14Q16 22 5 13ZM9 20L19 18 24 22 30 23Q33 27 29 28H15L10 25Z'), boltSmall: bolt,
   follow: point(22,9,6) + solid('M3 22L15 12L18 28L12 24L6 30L2 26L9 21Z'),
   // A split advance and staggered ranks represent different orders, not a chosen one.
   mixedStances: solid('M14 29V20L5 11L1 15V2H14L10 6L17 13L15 15L20 19V29Z') +
@@ -123,7 +123,7 @@ const controls = {
     solid('M14 19V11H8L16 2L24 11H18V19Z'),
   formationBox: detachment([3,3,3], 9.4, 9.4),
   formationStaggered: detachment([2,1,2], 19, 10), formationFlank: pincer,
-  pierceShield: shield + solid('M31 2L23 16L21 12L9 23L19 9L15 8Z'), statRange: arc,
+  pierceShield: solid('M3 7L14 2 19 4 16 8 14 6 7 10Q7 22 15 27Q23 23 24 15L28 12Q29 23 15 31Q2 26 3 7ZM31 1L27 13 24 10 14 22 11 19 21 8 18 6Z'), statRange: arc,
   compass: ring + solid('M23 7L19 19L9 25L13 13ZM16 14L14 16L16 18L18 16Z'),
   discard: solid('M3 7H11V3H21V7H29V10H3ZM6 12H26L24 29H8ZM11 15L12 26H14V15ZM18 15V26H20L21 15Z'),
   forestCover: solid('M16 1L6 14H10L2 24H14V30H18V24H30L22 14H26Z'),

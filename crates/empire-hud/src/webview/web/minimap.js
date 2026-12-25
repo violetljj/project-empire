@@ -13,6 +13,7 @@ import { createRoutes, ownerShape } from './map-routes.js';
 import { beaconPoint, drawBeacon } from './network-beacons.js';
 
 const keep = new Path2D('M-5 -4h2v2h2v-3h2v3h2v-2h2v4l-1 1v3h-3v-3h-2v3h-3v-3l-1-1Z');
+const alarm = new Path2D('M-5 -6L-10 0L-5 6M5 -6L10 0L5 6');
 // At chart scale keep the forked silhouette, not two illegible blades.
 const battleFlag = new Path2D('M0 -4V-15M0 -14H10L7 -11L10 -8H0Z');
 
@@ -59,7 +60,7 @@ export function createMinimap(canvas, send, onLayout = () => {}) {
   let map = null, survey = null;
   let marks = [], neutral = [], memory = [], view = null, playerId = 0;
   let width = 1, height = 1, scale = 1, offsetX = 0, offsetY = 0;
-  let regions = [];
+  let regions = [], assaults = [], nextFront = 0;
   const pings = [];   // right-click orders still ringing
 
   function resize() {
@@ -139,6 +140,24 @@ export function createMinimap(canvas, send, onLayout = () => {}) {
     compass.plot(ctx, scale);
     ctx.restore();
     if (view) drawView();
+    // The same dated, player-visible notices as the Tab jump. Open
+    // brackets leave the actual dots visible, even over a friendly town.
+    for (let i = 0; i < assaults.length; i++) {
+      const point = assaults[i];
+      ctx.save();
+      ctx.translate(point.x * scale, point.y * scale);
+      ctx.rotate(-Math.PI / 4);
+      ctx.scale(1, 5 / 3);
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = ink('night');
+      ctx.lineWidth = 4.5;
+      ctx.stroke(alarm);
+      ctx.strokeStyle = ink(i === nextFront ? 'danger' : 'alert');
+      ctx.lineWidth = 2;
+      ctx.stroke(alarm);
+      ctx.restore();
+    }
     if (pings.length) drawPings();
     if (focus) drawLens();
   }
@@ -469,6 +488,7 @@ export function createMinimap(canvas, send, onLayout = () => {}) {
     fog = '';
     neutral = []; marks = []; memory = []; regions = [];
     pings.length = 0;
+    assaults = [];
     release();
     compass.reset();
     routes.reset();
@@ -488,6 +508,11 @@ export function createMinimap(canvas, send, onLayout = () => {}) {
   return {
     reset,
     beacon,
+    markFronts(fronts, focus) {
+      assaults = fronts;
+      nextFront = focus;
+      if (map) draw();
+    },
     dismiss: routes.dismiss,
     route({ march, bridges, appActive = true }) {
       // Top-level activation can change without a DOM blur. A stale press
@@ -546,7 +571,7 @@ export function createMinimap(canvas, send, onLayout = () => {}) {
       if (dirty || changed) draw();
     },
     setPlayer(id) {
-      if (playerId !== id) { compass.reset(); overlayDirty = true; }
+      if (playerId !== id) { compass.reset(); assaults = []; overlayDirty = true; }
       playerId = id;
     },
     sectors: compass.sectors,

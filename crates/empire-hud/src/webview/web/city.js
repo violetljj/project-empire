@@ -277,7 +277,7 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
       const activity = resident?.blocked ? '路途受阻' : resident?.away ? '临时离岗'
         : RESIDENT_ZH[item.residentState] ?? item.residentState;
       const tone = item.residentState === 'sheltered' || item.residentState === 'drafted' ? ' data-tone="idle"' : '';
-      return `<div class="sel-status-line"${tone}>居民 · <strong>${esc(activity)}</strong></div>`;
+      return `<div class="sel-status-line"${tone}><strong>${esc(activity)}</strong></div>`;
     }
     return '';
   }

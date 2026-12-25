@@ -1,26 +1,30 @@
-/* The gilt minute arc, its speed controls and the contest immediately below it. */
+/* The gilt minute sector, its speed controls and the contest immediately below it. */
 .time-group {
   grid-area: 1 / 4; position: relative; display: grid;
-  grid-template: 64px / 42px 90px 42px; justify-content: center; align-items: start;
+  grid-template: 64px / 42px 106px 42px; justify-content: center; align-items: start;
 }
 .crown {
   position: relative; display: grid; grid-area: 1 / 2; justify-items: center;
-  grid-template: 30px 22px / 100%; align-items: center; align-self: start;
+  grid-template: 31px 17px / 100%; align-items: center; align-self: start;
   margin-top: 3px; isolation: isolate;
 }
 .minute-scale {
   display: block; position: absolute; top: -3px; left: 50%; translate: -50% 0;
-  width: 240px; height: 77px; pointer-events: none; z-index: -1;
+  width: 328px; height: 84px; pointer-events: none; z-index: -1;
   background: radial-gradient(ellipse 54% 83% at 50% 3%, rgb(var(--night-rgb) / .44) 32%, transparent);
   filter: drop-shadow(0 1px 1px rgb(var(--night-rgb) / .92));
 }
+#hud.compact-width .minute-scale { --spread: .5; }
+.vanes {
+  transform: translateX(109px) scaleX(var(--spread, .92)) translateX(-100px);
+}
 #match-clock {
-  font: 600 var(--fs-xl)/1 var(--font-number); color: var(--ink); letter-spacing: .025em;
+  font: 700 26px/1 Cambria, var(--font-number); color: var(--ink); letter-spacing: .035em;
   font-variant-numeric: tabular-nums lining-nums;
 }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-motion="reduced"]) .minute-scale.step {
-    & .needle { transition: transform .115s ease-out; }
+    & .needle { transition: transform .15s ease-out; }
     & .sweep { transition: stroke-dashoffset .115s ease-out; }
   }
 }
@@ -32,7 +36,7 @@
 #age-line { height: 24px; padding-inline: 8px; white-space: nowrap; }
 #age-line:disabled { color: var(--ink); }
 #age-line:is([aria-expanded=true],.ready) { color: var(--gold); }
-#age-badge { font-size: var(--fs-md); line-height: 20px; letter-spacing: .1em; padding-left: .1em; font-weight: 500; }
+#age-badge { font: 600 16px/20px var(--font-display); letter-spacing: .12em; padding-left: .12em; }
 .speed-group { display: contents; }
 .speed-btn {
   position: relative; isolation: isolate; z-index: 1;
@@ -41,13 +45,16 @@
 .speed-btn:is(:hover,:focus-visible) { color: var(--gold); }
 .speed-btn[data-speed="0"] { grid-area: 1 / 1; }
 .speed-btn[data-speed="0"], .speed-rates .active { color: var(--gold); }
+.speed-btn[data-speed="0"] .hud-svg { width: 17px; height: 17px; }
+.speed-btn[data-speed="0"], .speed-rates { margin-top: 3px; }
 .speed-btn::before {
-  content: ""; position: absolute; inset: 5px; border: 1px solid rgb(var(--brass-rgb) / .45);
-  border-radius: 14px; background: rgb(var(--night-rgb) / .50); z-index: -1;
+  content: ""; position: absolute; inset: 2px 5px; z-index: -1;
+  background: radial-gradient(ellipse, #0d1c2cb3, transparent 72%);
 }
-.speed-btn:is(:hover,:focus-visible)::before { border-color: var(--gold); background: var(--night); }
-.speed-btn[data-speed="0"] .hud-svg { width: 18px; height: 18px; }
-.speed-btn[data-speed="0"].active::before { border-color: var(--gold); }
+.speed-btn:is(:hover,:focus-visible)::before, .speed-btn[data-speed="0"].active::before {
+  background: radial-gradient(ellipse, #966e32ab, transparent 72%);
+}
+.time-group:has(.speed-btn[data-speed="0"].active) #match-clock { color: var(--gold); }
 .speed-rates {
   position: relative; grid-area: 1 / 3; display: grid; width: 42px; height: 36px;
   grid-template-columns: 42px; align-self: start;
@@ -91,7 +98,7 @@
 
 #victory-countdown {
   --signal: var(--gold); isolation: isolate; font-variant-numeric: tabular-nums; text-shadow: var(--shadow-text);
-  position: absolute; top: 78px; left: 50%; translate: -50% 0; z-index: 15;
+  position: absolute; top: 84px; left: 50%; translate: -50% 0; z-index: 15;
   display: flex; align-items: center; gap: 9px; height: 35px;
   /* Keep both ends off the 304px advisor and alert rails. Location
      names may grow; the clock, route and missing action must not shrink. */

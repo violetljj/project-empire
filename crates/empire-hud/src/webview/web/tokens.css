@@ -91,4 +91,12 @@
 
 /* Prefer continuous weights at field sizes. Keep the hall's display
    lettering on its original metrics, including single-line map titles. */
-:root[data-surface="field"] { --font-sans: "Noto Sans SC", var(--system-sans); }
+:root[data-surface="field"] {
+  --font-sans: "Noto Sans SC", var(--system-sans);
+  /* Keep the smaller lettering lighter than the cinnabar marks. */
+  --danger-rgb: 255 130 107;
+  --vital: #ead9b2;
+  --cinnabar-rgb: 232 74 50;
+  --cinnabar: rgb(var(--cinnabar-rgb));
+  --alert-rgb: 245 189 94;
+}

@@ -76,6 +76,7 @@ export function createStock({ resources, hudIcon, put, toast }) {
     }
     const elapsed = Math.floor((harvest?.observedMs ?? 0) / 1000);
     const full = elapsed >= 60;
+    const totalCrew = cells.reduce((sum, { key }) => sum + (harvest?.workers?.[key] ?? 0), 0);
     for (const { key, cell, rows, last, rate, count, total, crew, interval } of cells) {
       const deposits = harvest?.lastMinute?.[key];
       const workers = harvest?.workers?.[key];
@@ -86,6 +87,11 @@ export function createStock({ resources, hudIcon, put, toast }) {
       // Repeating it under each stock crowds out the workers on short samples.
       put(rate, known ? `+${deposits}` : '—');
       put(count, workers == null ? '—' : String(workers));
+      cell.toggleAttribute('data-staffed', workers > 0);
+      if (workers > 0) {
+        const share = Math.round(workers * 1000 / totalCrew) / 10 + '%';
+        if (cell.style.getPropertyValue('--share') !== share) cell.style.setProperty('--share', share);
+      }
       put(crew, `${workers ?? '—'} 人`);
       put(total, known ? '+' + deposits : '—');
       put(interval, known ? `${full ? '最近 60' : '已记录 ' + elapsed} 秒`

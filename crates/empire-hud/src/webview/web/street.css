@@ -1,14 +1,9 @@
 /* Actual roof silhouettes on a common ground. No decorative infill in the gaps. */
-#orders-dock:has(#selection-panel[hidden]) #command-panel.settlement {
-  --site-width: 60px; --rank-width: 1060px;
-  --street-span: clamp(420px, var(--street-lots, 11) * var(--site-width), var(--rank-width));
-  left: calc(var(--gutter) + var(--street-span) / 2);
-}
 /* The category strip belongs immediately above the roofs. Overlay the
    heading and the grid on one track so a taller stack of extra orders can
    grow above both without moving the roofline or intercepting a tab. */
 #command-panel.settlement {
-  --street-height: 66px; --tabs-height: 40px;
+  --site-width: 60px; --street-height: 66px; --tabs-height: 40px;
   display: grid; place-items: end center; bottom: calc(var(--datum) - 6px);
 }
 .settlement > :is(.command-heading, #command-grid) { grid-area: 1 / 1; min-width: 0; }
@@ -35,19 +30,26 @@
   max-width: 100%; width: max-content; height: var(--street-height);
   position: relative; padding: 0 0 5px;
 }
+/* Separate the skyline from highlights in the terrain. No opaque tray. */
+.cityline::before, .settlement .command-heading::before {
+  content: ""; position: absolute; inset: -24px -48px -22px; z-index: -1; pointer-events: none;
+  background: radial-gradient(ellipse closest-side, rgb(var(--night-rgb) / .42) 36%, transparent);
+}
+.settlement .command-heading, .cityline { position: relative; isolation: isolate; }
 .cityline::after {
   content: ""; pointer-events: none; position: absolute; inset: auto -8px 6px;
   height: 1px; background: linear-gradient(90deg, transparent, var(--brass) 5%, var(--line) 75%, transparent);
 }
 .build-site {
   display: grid; align-items: end; justify-items: center; position: relative;
-  width: var(--site-width, 60px); height: 60px; min-width: 48px; flex: 1 1 auto;
+  width: var(--site-width, 60px); height: 60px; min-width: 0; flex: 1 1 auto;
   color: var(--ink);
 }
 .frontage {
   display: block; width: 50px; height: 47px; max-width: 92%;
   filter: var(--shadow-icon); pointer-events: none;
 }
+.build-site:not([aria-disabled=true]) .tool-edge { color: var(--gold); }
 .build-site[aria-disabled=true] { color: var(--dim); }
 .build-site[aria-disabled=true] .frontage { opacity: .84; }
 .build-site:is(:hover,:focus-visible,[aria-pressed=true]) {
@@ -64,7 +66,7 @@
 }
 #vil-build-tabs {
   display: flex; align-items: center; justify-content: center; gap: 6px;
-  height: var(--tabs-height);
+  height: var(--tabs-height); text-shadow: var(--shadow-fine);
 }
 .street-title {
   color: var(--ink); font-weight: 600; letter-spacing: .12em;

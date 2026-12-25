@@ -43,12 +43,17 @@
   }
   & .sel-durability.warn { color: var(--alert); }
   & .sel-durability.crit { color: var(--danger); }
+  & .sel-durability.crit .vital-line { color: var(--cinnabar); }
   & :is(.vital-line, .building-health-track, .queue-track) {
     display: block; height: 3px; min-width: 0; overflow: hidden;
     background: rgb(var(--ink-rgb) / .2); box-shadow: 0 1px 2px rgb(var(--night-rgb) / .85);
   }
   & :is(.vital-line, .building-health-track, .queue-track) > i {
     display: block; height: 100%; background: currentColor;
+  }
+  & .vital-line {
+    height: 6px; box-shadow: 0 0 0 1px rgb(var(--night-rgb) / .65), inset 0 0 0 1px var(--line);
+    background: rgb(var(--night-rgb) / .58);
   }
   & .sel-durability strong {
     position: absolute; inset: 3px 0 auto; text-align: center; line-height: var(--caption-height);
@@ -72,11 +77,6 @@
   & [data-stat]:focus-visible { outline: none; }
   & .stat-chip .hud-svg { grid-row: 2; width: 24px; height: 24px; }
   & .stat-chip > span:last-child { grid-row: 3; }
-  /* Distinguish two armour channels from a current/max health fraction. */
-  & .stat-chip[data-stat="shield"] { flex: 0 0 auto; min-width: 62px; }
-  & .stat-chip[data-stat="shield"] span small {
-    margin-right: 2px; font: 500 var(--fs-sm)/1 var(--font-sans); color: var(--muted);
-  }
   & .stat-label { grid-row: 1; color: var(--muted); opacity: 0; font-weight: 500; }
   &:is(:hover, :focus-within) .stat-label { opacity: 1; }
   & [data-stat]:is([aria-describedby="deck-note"], :focus-visible) {
@@ -106,6 +106,47 @@
   & [data-stat="carry"] .hud-svg { width: 18px; height: 18px; }
   & [data-stat="carry"] b { color: var(--ink); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
   & [data-stat="carry"] small { color: var(--muted); font-size: inherit; font-weight: 500; }
+
+  /* A personal seal, not a magnified training icon. Keep the name,
+     wounds and stats on one axis. The space above is for focus notes. */
+  &:has(> #sel-inspector[data-kind="unit"] .cameo):not(:has(.camp-progress)) {
+    height: 126px; isolation: isolate;
+    grid-template: 38px 16px 40px 32px / 122px minmax(0,1fr); column-gap: 14px;
+    &::before {
+      content: ""; position: absolute; inset: -54px -100px -42px -72px; pointer-events: none; z-index: -1;
+      background: radial-gradient(ellipse closest-side, rgb(var(--night-rgb) / .8) 10%, rgb(var(--night-rgb) / .6) 60%, transparent);
+    }
+    & #sel-inspector { display: contents; }
+    & .selection-heading { grid-area: 1 / 2; gap: 12px; justify-content: start; }
+    & .selection-heading::after { display: none; }
+    & #sel-title { font: 700 24px/1.25 var(--font-display); letter-spacing: .08em; }
+    & .long-name #sel-title { font-size: 20px; letter-spacing: .025em; }
+    & .sel-portrait-frame { grid-area: 1 / 1 / 5 / 2; align-items: center; }
+    & .cameo + .hud-svg { grid-area: 1 / 1; width: 82px; height: 82px; margin: 0; }
+    & .cameo { grid-area: 1 / 1; width: 122px; height: 122px; filter: drop-shadow(0 2px 3px var(--night)); }
+    & .sel-durability { grid-area: 2 / 2; align-self: center; color: var(--vital); }
+    & .sel-durability.warn { color: var(--alert); }
+    & .sel-durability.crit { color: var(--danger); }
+    & .sel-durability strong { inset: auto 0 10px auto; }
+    & .vital-line { height: 6px; transform: skewX(-20deg); }
+    & .vital-line i { background: linear-gradient(#ffffff4a, transparent 52%, #0003), currentColor; }
+    & .sel-stat-grid {
+      grid-area: 3 / 2; padding: 0; align-self: center; gap: 4px; justify-content: space-between;
+      background: none;
+    }
+    & .stat-chip {
+      display: flex; flex: 0 1 auto; min-width: 0; height: 38px; gap: 6px; align-items: center;
+    }
+    & .stat-chip .hud-svg { width: 22px; height: 22px; flex: none; color: var(--gold); }
+    & .stat-chip > span:last-child { font-weight: 650; }
+    & .sel-stat-grid:has(:nth-child(5)) .stat-chip { gap: 3px; }
+    & .stat-label { display: none; }
+    & .sel-unit-order { grid-area: 4 / 2; gap: 12px; }
+    & .sel-status-line + .sel-status-line { padding-left: 12px; border-left: 1px solid var(--line); }
+    & .sel-unit-order [data-task="idle"] strong { color: var(--muted); }
+    & [data-stat="carry"] { gap: 3px; }
+    &:has([data-stat][aria-describedby="deck-note"]) #deck-note { inset: auto 0 calc(100% + 6px) 110px; }
+  }
 
   /* The blueprint's progress and the structure's health are distinct.
      The full-width last row belongs to workplace and household controls. */

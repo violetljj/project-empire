@@ -6,6 +6,7 @@ import { createChronicle } from './chronicle.js';
 import { ticksPerSecond } from './race-reading.js';
 import { engraving } from './engraving.js';
 import { facade } from './facades.js';
+import { cameo } from './cameo.js';
 import { effigy } from './portraits.js';
 import { createEstimate, reserveWarning } from './street.js';
 import { tradeReceipt } from './duties.js';
@@ -157,8 +158,8 @@ function renderTopBar(previous) {
   put($('age-badge'), ageName(state, state.age));
   put($('civ-badge'), civName(state));
   const s = Math.floor((state.tick ?? 0) / ticksPerSecond(state));
-  if (!previous || Math.floor((previous.tick ?? 0) / ticksPerSecond(previous)) !== s) {
-    setDial(s);
+  if (!previous || previous.civId !== state.civId || Math.floor((previous.tick ?? 0) / ticksPerSecond(previous)) !== s) {
+    setDial(s, state.civId);
     put($('match-clock'), `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`);
   }
   if (!previous || previous.speed !== state.speed || previous.paused !== state.paused || previous.review !== state.review) renderSpeed();
@@ -242,9 +243,9 @@ function revealSelection() {
 // A single own unit's figures (selection-panel.ts stat chips): attack, range for missile troops, armour
 // melee/pierce, speed in tiles per second; then its current task and load.
 const tiles = milli => (milli / 1000).toFixed(1).replace(/\.0$/, '');
-const chip = (icon, label, value, note, detail = '', display = esc(value)) => `<span class="stat-chip" data-stat="${icon}" tabindex="0" role="group"
+const chip = (icon, label, value, note, detail = '') => `<span class="stat-chip" data-stat="${icon}" tabindex="0" role="group"
   aria-label="${label} ${esc(value)}" data-note="${esc(note)}" data-detail="${esc(detail)}">
-  ${hudIcon(icon)}<small class="stat-label">${label}</small><span>${display}</span></span>`;
+  ${hudIcon(icon)}<small class="stat-label">${label}</small><span>${esc(value)}</span></span>`;
 function statChips(inspect, wagon = false) {
   if (!inspect) return '';
   const chips = [];
@@ -253,10 +254,8 @@ function statChips(inspect, wagon = false) {
   // A packed camp is a cart with the camp's health: armour figures would only say 0/0.
   if (!wagon) {
     const { meleeArmor: melee, pierceArmor: pierce } = inspect;
-    const armor = `近战甲 ${melee}　穿刺甲 ${pierce}`;
-    const note = melee < 0 || pierce < 0 ? '负甲使对应伤害增加' : '穿刺甲可抵减箭矢伤害';
-    chips.push(chip('shield', '护甲', armor, armor, note,
-      `<small>近</small>${esc(melee)} <small>穿</small>${esc(pierce)}`));
+    chips.push(chip('shield', '近战甲', melee, `近战甲 ${melee}`, melee < 0 ? '增加近战伤害' : '抵减近战伤害'));
+    chips.push(chip('pierceShield', '穿刺甲', pierce, `穿刺甲 ${pierce}`, pierce < 0 ? '增加穿刺伤害' : '抵减箭矢伤害'));
   }
   if (inspect.speedMilli) {
     const speed = tiles(inspect.speedMilli * ticksPerSecond(state));
@@ -277,8 +276,8 @@ const CAMP_STAGE = { packing: '收拢中', packed: '车队', unpacking: '展开�
 const TASK_ZH = { idle: '待命', gather: '采集中', build: '建造中', repair: '修理中', attack: '交战中', move: '行军中', garrison: '驻守中' };
 function unitOrder(inspect, resident) {
   const load = inspect?.carry;
-  const carry = load ? `<span data-stat="carry" tabindex="0" role="group" aria-label="携带${RESOURCE_ZH[load.resource] ?? '资源'} ${load.amount}" data-note="单趟最多携带 ${load.capacity}">
-    ${hudIcon(RESOURCE_ZH[load.resource] ? load.resource : 'carry')}${RESOURCE_ZH[load.resource] ?? ''}<b>${load.amount}<small>/${load.capacity}</small></b></span>` : '';
+  const carry = load ? `<span data-stat="carry" tabindex="0" role="group" aria-label="携带${RESOURCE_ZH[load.resource] ?? '资源'} ${load.amount}" data-note="${RESOURCE_ZH[load.resource] ?? '资源'} · 单趟最多携带 ${load.capacity}">
+    ${hudIcon(RESOURCE_ZH[load.resource] ? load.resource : 'carry')}<b>${load.amount}<small>/${load.capacity}</small></b></span>` : '';
   const task = inspect?.task && !(resident && inspect.task === 'idle')
     ? `<div class="sel-status-line" data-task="${inspect.task}"><strong>${esc(TASK_ZH[inspect.task] ?? inspect.task)}</strong></div>` : '';
   return resident || task || carry ? `<div class="sel-unit-order">${resident}${task}${carry}</div>` : '';
@@ -337,7 +336,7 @@ function renderSelection() {
     const inspector = $('sel-inspector');
     const keepStat = singleId === previous && document.activeElement?.dataset.stat;
     let changed = putHtml(inspector, `
-      <div class="sel-portrait-frame">${portrait(first)}</div>
+      <div class="sel-portrait-frame">${unit && !camp ? cameo(first.defId, portrait(first)) : portrait(first)}</div>
       <div class="sel-detail-col">${workplace ? '' : details + (unit ? '' : cityInfo)}</div>
       ${workplace ? cityInfo : unit ? unitOrder(state.inspect, cityInfo) : ''}`);
     if (workplace) changed = city.syncWorkplace(inspector, first, state, details) || changed;
@@ -622,6 +621,9 @@ const onOrder = e => {
 $('orders-dock').addEventListener('click', onOrder);
 $('age-chooser').addEventListener('click', onOrder);
 $('idle-rail').addEventListener('click', onOrder);
+const idleCall = $('idle-call');
+idleCall.firstElementChild.innerHTML = hudIcon('idle');
+idleCall.addEventListener('click', onOrder);
 
 // ── Idle rail (hud-controller.ts updateIdleCount): the count on each button, lit while anyone waits ──
 // Keep the hover path open across any special measures below population.
@@ -644,6 +646,8 @@ function renderIdle() {
   if (rail.hidden !== !state.idle) rail.hidden = !state.idle;
   const tabIndex = rail.hidden ? -1 : 0;
   if (population.tabIndex !== tabIndex) population.tabIndex = tabIndex;
+  const waiting = state.idle?.villagers ?? 0;
+  idleCall.toggleAttribute('hidden', !waiting || !!state.observing || !!state.review);
   if (!state.idle) return;
   for (const [id, count] of [['vil', state.idle.villagers], ['mil', state.idle.military]]) {
     const button = $(`btn-idle-${id}`);
@@ -653,6 +657,14 @@ function renderIdle() {
     button.toggleAttribute('disabled', !action?.enabled);
     const title = `${button.getAttribute('aria-label')} · 当前空闲 ${count}${action?.hotkey ? ` (${action.hotkey})` : ''}`;
     if (button.title !== title) button.title = title;
+    if (id === 'vil' && !idleCall.hidden) {
+      put(idleCall.lastElementChild, String(count));
+      idleCall.toggleAttribute('disabled', !action?.enabled);
+      if (idleCall.title !== title) {
+        idleCall.title = title;
+        idleCall.setAttribute('aria-label', title);
+      }
+    }
   }
 }
 
@@ -733,7 +745,8 @@ const diplomacy = createDiplomacy({ esc, send, onLayout: scheduleRegions, report
   crest: civ => seal(civ, 32) });
 const realm = createRealm({ esc, send, onLayout: scheduleRegions,
   icon: glyph });
-const session = createSession({ hudIcon, esc, send, live: !!host, onLayout: scheduleRegions, home: () => minimap.home() });
+const session = createSession({ hudIcon, esc, send, live: !!host, onLayout: scheduleRegions, home: () => minimap.home(),
+  markFronts: (fronts, focus) => minimap.markFronts(fronts, focus) });
 const fieldInput = createFieldInput({ send, toast: (...args) => session.toast(...args), hudIcon, esc,
   putHtml, onLayout: scheduleRegions });
 const guidance = createGuidance({ $, put, putHtml, send, session, city, hudIcon, chooseAdvancement });

@@ -55,7 +55,7 @@ export function liveReport(rows) {
   return rows.findLast(r => r.live && URGENT.has(r.kind)) ?? rows.findLast(r => r.live);
 }
 
-export function createFieldNews({ hudIcon, esc, send, onLayout, live, home, toast, waiting }) {
+export function createFieldNews({ hudIcon, esc, send, onLayout, live, home, markFronts, toast, waiting }) {
   const $ = id => document.getElementById(id);
   const alarm = document.createElement('button');
   alarm.type = 'button';
@@ -100,6 +100,7 @@ export function createFieldNews({ hudIcon, esc, send, onLayout, live, home, toas
       const oldest = Math.min(...fronts.map(f => f.at));
       expiry = setTimeout(drawAlarm, FRONT_LIFETIME - (now - oldest) + 20);
     }
+    markFronts?.(fronts, cursor);
     onLayout();
   }
   function nextFront() {

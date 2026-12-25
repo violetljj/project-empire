@@ -115,22 +115,14 @@ export function createOrders({ $, esc, commandIcon, subjectIcon, hudIcon, resour
   const notes = deckNotes($('orders-dock'));
   let page = 'eco', sections = [], last, placing;
   let subject = '', duty = '', inBuild = false, autoBack = false;
-  let buildPages, widestStreet;
+  let buildPages;
   const pageOf = id => buildPages?.[id] ?? 'eco';
   function pages(actions, state) {
     buildPages = state.buildPages;
-    const available = new Map();
+    // The centre anchor is shared by every selection, even the empty one.
+    const available = new Set();
     for (const a of actions) {
-      if (a.kind !== 'build') continue;
-      const key = pageOf(a.id.slice(6));
-      available.set(key, (available.get(key) ?? 0) + 1);
-    }
-    // All categories share a centre. A shorter street must not slide the tab
-    // out from under the pointer or leave a dead rectangle over the field.
-    const widest = Math.max(0, ...available.values());
-    if (widest && widestStreet !== widest) {
-      widestStreet = widest;
-      panel.style.setProperty('--street-lots', String(widest));
+      if (a.kind === 'build') available.add(pageOf(a.id.slice(6)));
     }
     if (!available.size) inBuild = autoBack = false;
     if (available.size && !available.has(page)) page = available.keys().next().value;

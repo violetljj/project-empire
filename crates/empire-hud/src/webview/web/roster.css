@@ -48,13 +48,18 @@
 .at-risk :is(.roster-count, .roster-state) { color: var(--alert); }
 #sel-grid:not(.one-type, .lineup) .roster-identity:has(.roster-state:empty) .roster-hp { grid-row: 1 / 3; }
 
-.roster-hp { grid-area: hp; display: flex; height: 3px; gap: 2px; color: var(--ink); }
+.roster-hp { grid-area: hp; display: flex; height: 6px; gap: 2px; color: var(--vital); }
 .roster-hp i {
-  flex: 1; background: linear-gradient(to right, currentColor var(--hp), rgb(var(--ink-rgb) / .23) var(--hp));
+  flex: 1; min-width: 0; border-radius: 1px;
+  background:
+    linear-gradient(#fff6da52, transparent 42%, #471f004a) left / var(--hp) 100% no-repeat,
+    linear-gradient(to right, currentColor var(--hp), rgb(var(--night-rgb) / .68) var(--hp));
+  box-shadow: 0 0 0 1px rgb(var(--night-rgb) / .64), inset 0 0 0 1px rgb(var(--ink-rgb) / .24);
 }
 .roster-hp .warn { color: var(--alert); }
-.roster-hp .crit { color: var(--danger); background-color: rgb(var(--danger-rgb) / .24); }
+.roster-hp .crit { color: var(--cinnabar); background-color: rgb(var(--danger-rgb) / .24); }
 .roster-hp .vacant {
+  box-shadow: none;
   background: repeating-linear-gradient(to right, var(--dim) 0 3px, transparent 3px 6px) center / 100% 1px no-repeat;
 }
 .roster-slot { grid-column: 2; display: grid; }
@@ -90,6 +95,32 @@
 .one-type .roster-state { font-family: var(--font-number); font-size: var(--fs-md); text-align: right; }
 .one-type [data-full]:not(:hover, :focus-visible) .roster-state { visibility: hidden; }
 
+/* At the same datum as the skyline. Empty places in a regiment stay
+   distinct from injured people; a scattered file never has vacant slots. */
+.one-type .roster-hp { height: 6px; gap: 4px; }
+#sel-grid.one-type .roster-identity:has(.file) {
+  grid-template: "name count state" 39px "face face face" 51px "hp hp hp" 10px ". . ." 46px
+    / minmax(0, max-content) max-content minmax(60px, 1fr);
+  width: max-content; max-width: 100%;
+}
+#selection-panel:has(#sel-grid.one-type:not([hidden]) .file) { height: 146px; }
+.one-type .file ~ .roster-state { justify-self: start; margin-left: 6px; }
+.one-type .roster-face.file {
+  display: flex; width: max-content; height: 51px; justify-self: start; align-items: end; column-gap: 10px;
+}
+.one-type .file > .hud-svg { width: 46px; height: 46px; }
+.one-type .file > [data-wound=warn] { color: var(--alert); }
+.one-type .file > [data-wound=crit] { color: var(--danger); }
+.one-type .at-risk .roster-state { color: var(--danger); }
+.one-type .file ~ .roster-hp { justify-self: start; gap: 10px; }
+.one-type .file ~ .roster-hp i { flex: none; width: 46px; transform: skewX(-20deg); }
+.one-type .file ~ .roster-hp .crit { position: relative; }
+.one-type .file ~ .roster-hp .crit::after {
+  content: ""; position: absolute; left: 50%; top: 12px; translate: -50% 0;
+  width: 10px; height: 10px; background: var(--danger); transform: skewX(20deg);
+  clip-path: polygon(34% 0,66% 0,66% 34%,100% 34%,100% 66%,66% 66%,66% 100%,34% 100%,34% 66%,0 66%,0 34%,34% 34%);
+}
+
 /* A short rank: keep a column under the same cursor through injury, orders
    and reinforcement. Only the portrait and its caption narrow the selection. */
 #selection-panel:has(> #sel-grid.lineup:not([hidden])) {
@@ -107,11 +138,11 @@
   grid-template: "unit unit" 1fr "fill locate" 24px / 52px 28px;
 }
 .lineup .roster-identity {
-  grid-area: unit; grid-template: "face" 58px "hp" 4px "label" var(--caption-height) / 100%;
+  grid-area: unit; grid-template: "face" 56px "hp" 6px "label" var(--caption-height) / 100%;
   justify-items: center;
 }
 .lineup .roster-face { width: 50px; height: 50px; align-self: end; }
-.lineup .roster-hp { position: relative; width: 46px; height: 4px; }
+.lineup .roster-hp { position: relative; width: 60px; height: 6px; }
 .lineup .roster-hp:has(i:nth-child(9)) { gap: 1px; }
 .lineup .roster-label {
   display: flex; grid-area: label; align-items: baseline; gap: 5px; align-self: center;
