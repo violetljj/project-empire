@@ -82,7 +82,7 @@ pnpm assets:validate --only $ids
 * 人物、坐骑：`artisan_people.py -- <ID...>` 从同一基线制作并重烘 30 fps VAT。复核连续动作后 `--publish <ID...>` 一起发布 GLB、positions、normals 和 vat.json。打包不能把村民、弓手再交给旧生成器。
 * **皮肩衣、盔沿与劳作动作**：[field_kit.py](../packages/assets-gen/blender/v2/field_kit.py) 以 `94f53a5b` 的桌面母版为起点，覆盖 `v2_militia_west_europe`、`v2_spearman_nordic_viking`、`v2_villager_west_europe`。西欧长枪兵已转 §4.2，不再从此处发布。这些 ID 不再用上条旧入口覆盖。Blender 参数示例：`-P packages/assets-gen/blender/v2/field_kit.py -- --work tmp/field-kit v2_militia_west_europe`。在 `current` 复核 30 fps 动画、握柄和衣片，传同一工作目录与 `--publish` 发布；替换另一个样稿时 `--previous` 指定其完整四件套目录。执行 `pnpm assets:build --only <逗号分隔的实际ID> --skip-previews` 和 `pnpm assets:validate`。检查实机侧视和普通俯视，不能只验静止模型。
 * 骑士和侦骑改用 `artisan_rider.py -- v2_knight_east_asia --proof comparison`（基线 `fa1c93b8`），检查转头、跑动、倒地时马裙与缰带，复核所有动作后再传 `--publish <ID...>`。源 GLB 与三份 VAT 文件必须同批更新；不得跳过退化法线检查。
-* **人物成套发布**：156 套人形（含骑乘和共用俘虏）以 [army_issue.py](../packages/assets-gen/blender/v2/army_issue.py) 为当前入口，基线为 `348f12e1` 的已审 GLB/VAT。八文明村民和曦阳劳工由这个入口在分离掌骨后调用 [army_work.py](../packages/assets-gen/blender/v2/army_work.py)，重设建造、采集与攻击的斧柄轨迹。发布前逐键检查腕角、屈肘方向和握点。旧的 `figure_fit.py`、村民和切片人物生成器只留作历史工序，不能直接覆盖成套源。用 Blender 运行 `-P packages/assets-gen/blender/v2/army_issue.py -- --work tmp/wardrobe v2_spearman_nordic_viking`，可空格追加实际 ID。检查 `current` 下的网格、布料页、双手握点、冲锋循环和 30 fps 动作；用相同参数追加 `--publish` 发布。若已换过基线版本，须以 `--previous` 指向上一批经核验的完整成套目录，不能用未核对的工作区代替。运行 `pnpm assets:build --only <逗号分隔的ID> --skip-previews` 和 `pnpm assets:validate`，同机位比对正侧面、接战和常用俯视。
+* **人物成套发布**：当前工序见 §4.3–4.5。先按设计稿在 [作者源](../packages/assets-gen/blender/v2/authoring/sources/) 对应系列制版，连同四档索引、动作图和作者帧记录一起验收。两套圣盾男女专用劳动者使用各自的制作入口。不要用旧的 `army_issue.py`、`army_work.py` 或旧切片生成器覆盖新角色。用 `pnpm assets:build --only <逗号分隔的 ID> --skip-previews` 按 ID 构建，桌面转换检查 `pnpm assets:desktop --models-only --only <相同 ID> --validate`，另跑 `pnpm assets:validate` 和实机对照。
 * **握持与武器**：`Hand` 仍是武器挂点；需限腕的手另以同级 `Palm` 驱动手掌和手指。步态和骑乘须对两者应用相同的携带偏移。枪杆按连接面拟合。17 套步战枪戟用 [army_gauntlet.py](../packages/assets-gen/blender/v2/army_gauntlet.py) 在原手部顶点槽内重建拇指、四指与腕口，前手滑握，后手送杆。发布时按 30 fps 复采挂点和掌心，校验送刺段双手与枪杆的距离、折腕角度。握拳是固定造型，不代表每根手指独立解算。
 * 松树及林内 LOD：`artisan_nature.py -- --out tmp/pine pine_tree pine_tree_v2 pine_tree_v3`，主干高度、针叶覆盖和投影轮廓均需对照。岩石使用同一入口加 `--scan-root <原扫描目录或 fa1c93b8 的 v2_rock.glb> rock`；不要在新石块上重复取样。
 * 自然物：`artisan_nature.py -- --out tmp/nature gold_mine stone_mine berry_bush shrub oak_tree oak_tree_v2 oak_tree_v3 birch_tree birch_tree_v2 birch_tree_v3`。两类树按同一主干和枝位生成林缘、林内版本，校验高低模冠幅和树高。白桦树皮各通道共用 UV0，避免桌面引擎忽略独立的法线与粗糙度变换。
@@ -322,7 +322,7 @@ node "$art/plates.cjs" $out
 
 [派生入口](../packages/assets-gen/blender/v2/authoring/sources/form-oath/issue.ps1)读取 Warden、Levy、Knight 的裁衣母版。先在独立 Stage 中用 `foregrip.py` 输出剑斧正握版，再提取网格；塔盾与散兵从原裁衣母版派生，不从换握后的文件重复变换。`cut.py` 为游戏镜头加宽盾肩、放大软帽与羽饰、调整枪杆前后配重，保留掌心与握把直径。`cage.py` 分离持具与织物，保留面甲开孔、盾背支架和双面枪旗。`livery.py` 将原表面投射到 2048² 三图，四级索引共享一个 VAT。下表是单实例三角面，不含另行绘制的军团旗。
 
-| west_europe | LOD0 / 1 / 2 / 3 | 30 Hz 采样 | 变形 |
+| west_europe（首发记录，后续修订以部署为准） | LOD0 / 1 / 2 / 3 | 30 Hz 采样 | 变形 |
 |---|---|---|---|
 | shield_swordsman | 40532 / 14851 / 5825 / 3225 | 224 帧 | 左手与盾同框架，右腕领剑 |
 | militia | 39332 / 13617 / 4807 / 2067 | 206 帧 | 前臂渐变截止在握区外，斧随右掌 |
@@ -350,16 +350,16 @@ uv run --python 3.12 --with numpy==2.3.5 python -B "$art/contacts.py" $stage cra
 
 | 兵种 | LOD0 / 1 / 2 / 3 三角面 | 总帧 | 重点 |
 |---|---|---|---|
-| templar_paladin | 74476 / 22037 / 8200 / 4631 | 269 | 圣殿重骑 · 骑枪与鞍座 |
-| royal_longbowman | 47387 / 14692 / 6382 / 4014 | 219 | 皇家长弓 · 过弓与放箭 |
-| halberdier | 38787 / 14215 / 4399 / 2653 | 264 | 长戟 · 接握与劈刺 |
-| pavise_warden | 46818 / 14618 / 6829 / 4800 | 224 | 塔盾 · 腕线与让盾 |
-| scout_cavalry | 53746 / 18498 / 8199 / 4656 | 269 | 斥候 · 护弓与刀锋 |
-| king | 53228 / 14484 / 6273 / 4523 | 243 | 国王 · 长袍屈膝 |
-| monk | 42049 / 15073 / 5184 / 3472 | 259 | 僧侣 · 杖头与抬掌 |
-| hussar_raider | 68893 / 23759 / 8200 / 4790 | 269 | 骠骑 · 挥砍、控缰与披风 |
-| heavy_crossbowman | 38741 / 11668 / 5415 / 3336 | 252 | 重弩 · 肩窝与箭路 |
-| skirmisher | 37677 / 14579 / 4490 / 2790 | 227 | 散兵 · 投枪离手与回收 |
+| templar_paladin | 74476 / 22083 / 9056 / 6652 | 269 | 圣殿重骑 · 骑枪与鞍座 |
+| royal_longbowman | 47387 / 14692 / 6490 / 4627 | 219 | 皇家长弓 · 过弓与放箭 |
+| halberdier | 38787 / 14215 / 4491 / 3139 | 264 | 长戟 · 接握与劈刺 |
+| pavise_warden | 48307 / 15459 / 7301 / 5428 | 224 | 塔盾 · 腕线、让盾与内衬 |
+| scout_cavalry | 53746 / 20003 / 8711 / 6427 | 269 | 斥候 · 护弓与刀锋 |
+| king | 53228 / 14575 / 6334 / 4667 | 243 | 国王 · 长袍屈膝 |
+| monk | 42049 / 15073 / 5701 / 4501 | 259 | 僧侣 · 杖头与抬掌 |
+| hussar_raider | 68893 / 25101 / 9097 / 6623 | 269 | 骠骑 · 挥砍、控缰与披风 |
+| heavy_crossbowman | 38741 / 11893 / 5469 / 4088 | 252 | 重弩 · 肩窝与箭路 |
+| skirmisher | 37677 / 14579 / 4546 / 3143 | 227 | 散兵 · 投枪离手与回收 |
 
 ### 4.5 八文明人物重制 · 迁移与实机
 
@@ -368,31 +368,31 @@ uv run --python 3.12 --with numpy==2.3.5 python -B "$art/contacts.py" $stage cra
 - [圣盾设计稿](../packages/assets-gen/concepts/form-banner/) → [作者源](../packages/assets-gen/blender/v2/authoring/sources/form-banner/)；[玄曜设计稿](../packages/assets-gen/concepts/form-jade/) → [作者源](../packages/assets-gen/blender/v2/authoring/sources/form-jade/)。共用 Form II 人体与握持检查，服装、武器、人马装备、步幅和握点按角色制作。医官与工兵从西欧旧切片合同移到四档 VAT，不改商车、船与草原切片。
 - 只给可见军团当前的长枪、弓手、骑士掌旗者换装；加载完成前保留普通模型与程序旗，不叠两杆。其他军团照用程序旗，近景缩至 60% 并上移背部挂点，视高 15 格以上保持战术尺寸。检验要在原生客户端成建制生成，核对同队其余成员、侧向进攻和易手，不仅单独加载变体。
 - 首批 15 套圣盾复建时，在写出 GLB/VAT 后用 §4.3 同一 uv 环境执行 `python form-guard/outline.py <候选 authoring 目录> <空格分隔的 ID>`（Guard/Oath 的 issue.ps1 已包含）。只重排 LOD2/3，保持 UV、队色、VAT 顶点地址不变。16 方向按整片可见性取舍，不对身体全局 PRUNE。新角色独立按部位给预算，不要对其盲跑旧批后处理。
-- 用 `node packages/assets-gen/qa/wardrobe.mjs tmp/ranks --ranks <空格分隔的 ID>` 读部署副本。四列 LOD0–3、三行正面、正侧、动作反侧；相对首档剪影交并比低于 0.8 报警。还要人工查手脚、盔颈、盾背、刃向、弦线；投影重叠不是穿插证明。实机帧率另按全景、中景、贴近战团分开记。
+- 用 `node packages/assets-gen/qa/wardrobe.mjs tmp/ranks --ranks <空格分隔的 ID>` 读部署副本。四列 LOD0–3、四行正面、正侧、动作反侧、背面；按实际材质剔除背面三角形，相对首档剪影交并比低于 0.8 报警。还要人工查手脚、盔颈、盾背、刃向、弦线；投影重叠不是穿插证明。实机帧率另按全景、中景、贴近战团分开记。
 
 | 资产 ID | LOD0 / 1 / 2 / 3 三角面 | 30 Hz 帧 |
 |---|---|---|
-| v2_field_pioneer_west_europe | 41001 / 14332 / 5226 / 3082 | 225 |
-| v2_hand_cannoneer_west_europe | 40102 / 12597 / 7804 / 6724 | 264 |
-| v2_hospitaller_standard_west_europe | 39573 / 15114 / 5027 / 3080 | 229 |
-| v2_petard_west_europe | 36479 / 11830 / 6593 / 5214 | 217 |
-| v2_standard_bearer_archer_west_europe | 41082 / 14910 / 6174 / 3727 | 219 |
-| v2_standard_bearer_heavy_cavalry_west_europe | 72438 / 23039 / 11942 / 8920 | 269 |
-| v2_standard_bearer_spearman_west_europe | 38230 / 15068 / 6178 / 4185 | 264 |
-| v2_spearman_east_asia | 31975 / 12835 / 5730 / 3820 | 264 |
-| v2_archer_east_asia | 33333 / 12595 / 5352 / 3610 | 219 |
-| v2_repeater_crossbowman_east_asia | 29376 / 10675 / 4985 / 3603 | 258 |
-| v2_shield_swordsman_east_asia | 33975 / 13357 / 5376 / 2945 | 224 |
-| v2_militia_east_asia | 29698 / 13712 / 5085 / 2659 | 206 |
-| v2_halberdier_east_asia | 33122 / 14123 / 5998 / 3912 | 264 |
-| v2_heavy_crossbowman_east_asia | 32924 / 11134 / 5275 / 3926 | 252 |
-| v2_king_east_asia | 37706 / 16181 / 7076 / 4466 | 250 |
-| v2_monk_east_asia | 36188 / 13999 / 6659 / 4502 | 259 |
-| v2_knight_east_asia | 54279 / 17606 / 11037 / 9519 | 269 |
+| v2_field_pioneer_west_europe | 41001 / 14595 / 5292 / 3112 | 225 |
+| v2_hand_cannoneer_west_europe | 40102 / 12819 / 8310 / 7184 | 264 |
+| v2_hospitaller_standard_west_europe | 39573 / 15140 / 5881 / 3979 | 229 |
+| v2_petard_west_europe | 36479 / 12152 / 6970 / 5592 | 217 |
+| v2_standard_bearer_archer_west_europe | 41082 / 14943 / 6255 / 4395 | 219 |
+| v2_standard_bearer_heavy_cavalry_west_europe | 72438 / 23675 / 14137 / 11538 | 269 |
+| v2_standard_bearer_spearman_west_europe | 38230 / 15068 / 6372 / 4359 | 264 |
+| v2_spearman_east_asia | 31975 / 12835 / 5730 / 3926 | 264 |
+| v2_archer_east_asia | 33333 / 12595 / 5352 / 3657 | 219 |
+| v2_repeater_crossbowman_east_asia | 29376 / 10675 / 4985 / 3816 | 258 |
+| v2_shield_swordsman_east_asia | 33975 / 13461 / 5481 / 3012 | 224 |
+| v2_militia_east_asia | 29698 / 13712 / 5085 / 2695 | 206 |
+| v2_halberdier_east_asia | 33122 / 14123 / 5998 / 4156 | 264 |
+| v2_heavy_crossbowman_east_asia | 32924 / 11134 / 5275 / 4134 | 252 |
+| v2_king_east_asia | 37706 / 16181 / 7816 / 4930 | 250 |
+| v2_monk_east_asia | 36188 / 13999 / 6722 / 4637 | 259 |
+| v2_knight_east_asia | 54279 / 18164 / 12257 / 10320 | 269 |
 
 #### 4.5.1 第 03–09 批 · 50 套与近景调度
 
-从 [设计目录](../packages/assets-gen/concepts/) 的同名分组查稿，在 [作者源](../packages/assets-gen/blender/v2/authoring/sources/) 用以下入口派生。只把已验过的四档 GLB、VAT 和 form-guard/reference 验收记录转入作者目录。高模母版、审片网页不进入运行包。逐 ID 跑 `pnpm assets:build --only <逗号分隔 ID> --skip-previews`，在部署目录复核模型、动作图、源摘要和上节三视角剪影。
+从 [设计目录](../packages/assets-gen/concepts/) 的同名分组查稿，在 [作者源](../packages/assets-gen/blender/v2/authoring/sources/) 用以下入口派生。只把已验过的四档 GLB、VAT 和 form-guard/reference 验收记录转入作者目录。高模母版、审片网页不进入运行包。逐 ID 跑 `pnpm assets:build --only <逗号分隔 ID> --skip-previews`，在部署目录复核模型、动作图、源摘要和上节四视角剪影。
 
 | 目录与入口 | 套数 | 动态复核重点 |
 |---|---:|---|
@@ -405,6 +405,39 @@ uv run --python 3.12 --with numpy==2.3.5 python -B "$art/contacts.py" $stage cra
 - `qa/vat-bounds.mjs` 对已发行批次查四档和动作记录。保留手掌、握柄等小部件不能单靠整体剪影判断。旗手按军团成组实拍；近景单兵检查和密集镜头检查分开，不用首档截图代替后者。
 - `empire-render/src/vat/formation/focus.rs` 按画面内人数和每格物理像素判断密集近战，进出阈值分开。中心及小组选择保留首档，外圈用第二档，屏外预留长兵器余量再切最远档。只换索引，不重启动作。完整烘焙的角色使用 EMPIRE_DIRECT 顶点变体，颜色、深度、阴影都不再重复算旧程序步态。旧资产仍走原路径。
 - 近景回归：RTX 5060 Laptop / Vulkan，高画质 1920×1080，圣盾 8 兵种各 125 人，500 对 500，种子 1221，视高 7.8 格。测试副本生命值 ×40，AI 关，自动接战，HUD 和声音开。预热到 tick 200，再采约 12 秒，不录屏、关插桩。正反顺序两轮分别 28.7 → 82.2、28.5 → 82.1 FPS。场内千人，不是同屏千人；外圈细饰会简化，不是等质或最低帧承诺。
+
+#### 4.5.2 第 10–21 批 · 74 套与接战复核
+
+[设计稿](../packages/assets-gen/concepts/) 和 [制作脚本](../packages/assets-gen/blender/v2/authoring/sources/) 按下表同名目录配对。先做设计稿，核对站姿、持械侧和侧面衣甲厚度。复建用设计表里的英文代号，不用桌面 ID。下列制版脚本从仓库根目录用 `python -B -X utf8` 运行，高模保存在本机 `F:/Atelier`，游戏读取的是转换后的 GLB 和 VAT。
+
+| 批次 | 目录 | 套数 | 设计 → 制版 | 重点 |
+|---|---|---:|---|---|
+| 10–11 | form-porphyry | 13 | taxis.py → issue_corps.py | 骑射、枪托、鞍毯内面、塔盾内衬 |
+| 12–14 | form-foundry | 19 | ledger.py → casting.py | 火铳卫兵、骑枪、十字与双锤小旗两面 |
+| 15–16 | form-fjord | 14 | roll.py → submit.py | 双手斧、披风、旋纹圆盾与毛领 |
+| 17–18 | form-solar | 16 | patterns.py → festival.py | 羽披、兽首、石刃、俘虏和采石工 |
+| 19–21 | form-crescent | 12 | diwan.py → issue_corps.py | 单峰驼脚掌与镫位、头巾避弦、小盾 |
+
+- 例如曦阳 `festival.py Balam Kot`，五组候选默认写入仓库的 `tmp/form-<组名>/_scratch/<代号>/`，与高模和审片成品分开。核对后加 `--publish`；其他四组审片后用 `--steps issue`。不得把模型已出图、作者签名、桌面转档、实机加载混为一次验收。以 §4.4 的 `--list` 和实际部署摘要为准。迁移队列 141 项加原有 17 项共 158 套，其中 156 套四档人物、2 套专用劳动者；不是 158 种独立兵种。
+- 对有四档的角色检查近景手掌与武器、弦箭和刃向。单面旗帜、盾背、裙甲和鞍毯在正面可通过的情况下，背面仍可能消失。看 `--ranks` 第四行和俯视偏角，复查部署 GLB，而非给所有材质开双面。圣盾掌旗弓手只为 LOD3 保留 LOD2 旗面、绲边、纹章和杆的预算。四国塔盾在公共制版步骤分开处理面板和木条，朝内的一层封住木条之间的透缝；圣盾塔盾在 bake 后还要用 `form-guard/outline.py` 重切远档，防止只保住盾牌却丢掉头盔下的脸和手肘。
+- [触地检查](../packages/assets-gen/qa/guard-footing.mjs)跟踪同一脚底或蹄底顶点相邻帧在模型前向的速度，至少一半采样间隔有触地样本，速度中位数与客户端动作时钟偏差小于 1.5%。按烘焙动作而不是兵种名取值：Scout/Hussar 冲锋为 2.90/3.24，Knight/Cavalier/Paladin 冲锋为 2.60（缩放前米/秒）。这不等于启停、转身、受挤时世界空间零滑移。另验多人折返、骑步接触及骑骑错肩，纠偏只作用于渲染，不改模拟坐标和命中距离。
+- 俘虏待机是跪姿，要用实际俘获并押送的走路片段验脚。采石工要框选、右键石矿、确认 Gather、验证满载返营和资源入账，**再看第二趟**；交货后返回矿点仍可能持有采集指令。宿主 `actor_view` 在追击、采集、建造、维修仍有路径点时向客户端投影行进，不能把指令当作已经出手。不改模拟命令、距离或命中帧。
+- 镜头分档同样覆盖已移除选择标记、但尚未沉入地下的遗体。测固定人数负载时另跑一组原始生命值的伤亡局，避免只测到存活单位。分开比较同版本换模型与同模型换渲染代码，不跨组计算收益。
+
+**两类缺件要分开查。** [envelope.py](../packages/assets-gen/blender/v2/authoring/sources/form-guard/envelope.py) 默认按母模每个可渲染部件的极点与抽样点，测到桌面各档表面的距离。四档一起漏了戟刃，档间比较仍会通过；这种情况回源修改分组和预算、重新提炼。展姿与绑定姿不同（改握、由站到跪）、鬃毛飞丝等会产生大偏差，需对照相同姿势手动复查。切到 `--tiers` 时对首档每个不同位置检查三档的最近表面。单位是作者空间毫米，单向顶点距离不等于视觉误差；仍需复核实际抽箭、徽章对比、盾背剔除和手指。
+
+```powershell
+# $pairs 是 JSON 数组，每项含 id 和母模 .blend 文件的 model 路径。$keys 是本次 ID 数组。
+$root = 'packages/assets-gen/blender/v2/authoring'
+$check = "$root/sources/form-guard"
+$report = 'tmp/guard-review'
+# 用项目的 job-lock light 队列运行；部署核对使用客户端目录，调整距离档则以作者副本为准。
+& $blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P "$check/envelope.py" -- $pairs crates/empire-client/assets/models/v2 "$report/live" @keys
+& $blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P "$check/envelope.py" -- $pairs "$root/desktop" "$report/indices" @keys --tiers --detailed
+uv run --python 3.12 --with numpy==2.3.5 --with scipy==1.18.1 --with meshoptimizer==0.2.30a0 --with pillow==12.2.0 python -B "$check/infill.py" $root "$report/indices" @keys
+```
+
+[infill.py](../packages/assets-gen/blender/v2/authoring/sources/form-guard/infill.py) 默认预览；在候选副本加 `--write`，只改 LOD1–3 的索引及关联摘要。默认按 50 / 55 / 58 毫米触发补片，也检查塌陷的盔甲、浅色贴花与分指手套；不移动顶点、不改近档、不重排动画寻址。重切面片可能露出原本被遮住的相邻缺口，写入后再测同一组 ID，复跑预览，核对四视角、动作和面数变化。阈值是候选筛选条件，不是保证或验收分数。旧报告与作者源散列不符须重测；构建、强制回读和逐帧验证仍须单独执行。
 
 ## 5. 2D 视觉、原声音乐与三语配音资产规范
 
