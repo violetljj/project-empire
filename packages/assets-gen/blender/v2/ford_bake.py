@@ -83,6 +83,9 @@ def glb(name,v,f,k):
         return idx
     colours = np.ones((len(v),4))
     colours[:,:3] = stain(v,k)
+    if isinstance(k,ford_guild.House):
+        import ford_verge
+        v,f,colours = ford_verge.finish(k,v,f,colours)
     assert np.max(v[:,6:8])<=1 and np.min(v[:,6:8])>=0
     # The lighter, its cover and the two lines can move as one, separate
     # from the jetty. Both primitives use the original shared atlas.
@@ -144,7 +147,7 @@ def glb(name,v,f,k):
     header+=b' '*(-len(header)%4)
     publish(OUT/(name+'.glb'),struct.pack('<4sIIII',b'glTF',2,28+len(header)+len(blob),len(header),0x4E4F534A)
         +header+struct.pack('<II',len(blob),0x4E4942)+blob)
-    return 1 in dyes
+    return 1 in dyes, len(f)
 
 
 def emit(family,name,fn,*args):
@@ -164,14 +167,14 @@ def emit(family,name,fn,*args):
     apply_botany(kit,v)
     if isinstance(kit,ford_guild.House):
         f=kit.exterior(v,f)
-    if len(f)>budget:
-        print(f'[art-review] {name}: {len(f)} triangles vs {budget} reference')
-    color=glb(name,v,f,kit)
+    color,count=glb(name,v,f,kit)
+    if count>budget:
+        print(f'[art-review] {name}: {count} triangles vs {budget} reference')
     catalogue[name]=dict(id=name,url=f'/assets/models/{name}.glb',logicalKey=family,
         archStyle='west_europe',category='building_landmark' if family in ('deck','warehouse','court','council') else 'building_standard',
         footprintTiles=[w,d],expectsTeamColor=color,expectedAnimations=[],scale=1)
-    offsets[name]=[round(float(a),5) for a in (cx,cy,lo[2],len(f))]
-    print(name,len(f),'tri',flush=True)
+    offsets[name]=[round(float(a),5) for a in (cx,cy,lo[2],count)]
+    print(name,count,'tri',flush=True)
 
 
 def collect(selection, emit):

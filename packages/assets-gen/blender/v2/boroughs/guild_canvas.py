@@ -87,5 +87,9 @@ def finish(k, centres, dims, buffers, blocks):
         inside=np.all((xyz>low)&(xyz<high),axis=1)
         buried |= inside[tri].all(1)
     keep=~buried | (buffers[5][tri[:,0],0]!=0) | (pos[tri,1].min(1)<.0001)
-    used,indices=np.unique(tri[keep].ravel(),return_inverse=True)
-    return (*(data[used] for data in buffers[:-1]),indices.reshape(-1,3))
+    from guild_shelter import shade
+    (pos,norm,colour,tangent,uv,mask),tri = shade(
+        k,labels,tri[keep],(pos,norm,colour,tangent,uv,buffers[5]))
+    used,indices=np.unique(tri.ravel(),return_inverse=True)
+    return (pos[used],norm[used],tangent[used],uv[used],colour[used],
+            mask[used],indices.reshape(-1,3))

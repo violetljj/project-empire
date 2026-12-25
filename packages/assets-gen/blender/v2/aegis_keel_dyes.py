@@ -28,6 +28,7 @@ GARDEN.update({
 })
 # First unused cell in the six-column ward only. Keep all existing indices.
 GARDEN['heartwood'] = (165, 116, 74)
+GARDEN['verge'] = (139, 110, 79)
 INDEX.update({name:i+16 for i,name in enumerate(GARDEN)})
 
 
@@ -171,7 +172,10 @@ def atlas(scratch, columns=4):
     maps = np.full((3,cell*columns,cell*columns,4),255,dtype=np.uint8)
     for name,index in list(INDEX.items())[:columns**2]:
         y,x = divmod(index,columns)
-        if columns == 6 and name in guild_fabric.FINISHES:
+        if name == 'verge':
+            from ford_verge import paving
+            patch = paving(cell)
+        elif columns == 6 and name in guild_fabric.FINISHES:
             pigment = np.array(GARDEN[name] if name in GARDEN else PIGMENT[name])
             patch = guild_fabric.finish(name, pigment, cell)
         else:
