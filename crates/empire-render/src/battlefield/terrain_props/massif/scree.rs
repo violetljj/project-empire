@@ -94,7 +94,7 @@ fn heath(out: &mut Quarry, rng: &mut Rng, root: Vec3, height: f32) {
     }
 }
 
-pub(super) fn apron(map: &MapDocument, foliage: &mut Quarry) -> Quarry {
+pub(super) fn apron(map: &MapDocument, foliage: &mut super::scrub::Thicket) -> Quarry {
     let mut rock = Quarry::default();
     for fan in fans(map) {
         let mut rng = Rng::new(
@@ -131,7 +131,7 @@ pub(super) fn apron(map: &MapDocument, foliage: &mut Quarry) -> Quarry {
                 if soil(map, q) {
                     let root = Vec3::new(q.x, ground_height(map, q.x, q.y) - 0.027, q.y);
                     let h = rng.range(0.097, 0.25) * (1. - 0.42 * t);
-                    heath(foliage, &mut rng, root, h);
+                    heath(foliage.patch(root), &mut rng, root, h);
                 }
             }
         }

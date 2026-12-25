@@ -139,7 +139,7 @@ pub(super) fn spawn(commands: &mut Commands, ground: &Ground) -> Vec<bool> {
     let mut visited = covered.clone();
     let w = map.width as usize;
     let mut quarries = Vec::new();
-    let mut brush = scrub::Thicket::default();
+    let mut ridges = Vec::new();
     for edge in &ground.field.cliffs {
         let i = edge.upper;
         let level = map.elevation[i];
@@ -166,27 +166,53 @@ pub(super) fn spawn(commands: &mut Commands, ground: &Ground) -> Vec<bool> {
         if cells.len() < 16 {
             continue;
         }
-        let spine = Spine::new(&cells, w);
-        let mut mesh = Quarry::ridge(kind);
-        let mut rng = Rng::new(ground.seed, i as i32, cells.len() as i32, 540);
-        let ridge = Ridge { map, level, kind };
-        spine.carve(&ridge, &mut rng, &mut mesh);
-        brush.colonise(&ridge, &spine, &mesh, &mut rng);
-        if let Some(mesh) = mesh.finish() {
+        let rng = Rng::new(ground.seed, i as i32, cells.len() as i32, 540);
+        ridges.push((cells, level, rng));
+    }
+    if ridges.is_empty() {
+        return covered;
+    }
+
+    // Each ribbon already owns its seed. Carve its rock and plant its trees
+    // together; only the owner thread publishes the meshes, in map order.
+    let pieces = bevy::tasks::ComputeTaskPool::get().scope(|scope| {
+        for (cells, level, mut rng) in ridges {
+            scope.spawn(async move {
+                let spine = Spine::new(&cells, w);
+                let mut mesh = Quarry::ridge(kind);
+                let ridge = Ridge { map, level, kind };
+                let mut brush = scrub::Thicket::default();
+                spine.carve(&ridge, &mut rng, &mut mesh);
+                brush.colonise(&ridge, &spine, &mesh, &mut rng);
+                (cells, mesh.finish(), brush.finish())
+            });
+        }
+        // Scree follows the map, not the exposed spines. Carry its meshes
+        // in the final slot, outside the coverage and ridge count.
+        scope.spawn(async move {
+            let mut brush = scrub::Thicket::default();
+            let debris = match kind {
+                Kind::Slate => scree::apron(map, &mut brush),
+                Kind::Sandstone => mantle::debris(map, kind),
+            };
+            (Vec::new(), debris.finish(), brush.finish())
+        });
+    });
+    let mut patches = Vec::new();
+    let mut count = 0;
+    for (cells, mesh, plants) in pieces {
+        patches.extend(plants);
+        if let Some(mesh) = mesh {
             quarries.push(mesh);
+            count += usize::from(!cells.is_empty());
             for j in cells {
                 covered[j] = true;
             }
         }
     }
-    if !quarries.is_empty() {
-        info!(target: "empire_client::render::battlefield", "battlefield: {} rock massifs", quarries.len());
-        let debris = match kind {
-            Kind::Slate => scree::apron(map, &mut brush.0),
-            Kind::Sandstone => mantle::debris(map, kind),
-        };
-        quarries.extend(debris.finish());
-        brush.place(commands);
+    if count > 0 {
+        info!(target: "empire_client::render::battlefield", "battlefield: {count} rock massifs");
+        scrub::Thicket::place(patches, commands);
         // The map system binds its local stone scan after props are placed.
         // Borrow that exact image (BC or fallback) once the commands flush.
         commands.queue(move |world: &mut World| {
