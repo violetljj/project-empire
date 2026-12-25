@@ -7,7 +7,7 @@ import bevy_render::globals::Globals;
 import package::vat::pose::{Vertex, sample_pose};
 @if(VERTEX_TANGENTS)
 import package::vat::pose::pose_tangent;
-@if(VERTEX_COLORS)
+@if(VERTEX_COLORS && !EMPIRE_SHADOW)
 import package::vat::pose::team_colour;
 
 // The prepass view bind group carries the globals at binding 1 (the main pass has them at 11).
@@ -39,7 +39,10 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 @if(VERTEX_TANGENTS)
     out.world_tangent = mesh_functions::mesh_tangent_local_to_world(
         world_from_local, pose_tangent(vertex, pose.normal), vertex.instance_index);
-@if(VERTEX_COLORS)
+// team_colour always returns alpha one. Preserve texture cutouts via UVs.
+@if(VERTEX_COLORS && EMPIRE_SHADOW)
+    out.color = vec4<f32>(1.0);
+@if(VERTEX_COLORS && !EMPIRE_SHADOW)
     out.color = team_colour(vertex, tag);
 @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = vertex.instance_index;

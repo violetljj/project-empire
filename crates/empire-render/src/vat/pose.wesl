@@ -117,6 +117,11 @@ fn position_at(id: u32, frame: u32) -> vec3<f32> {
 }
 
 fn read_texel(at: vec2<i32>) -> Pose {
+    // Direct shadow casters share the full position path, including fittings
+    // and contact corrections. No positions depend on the shading normal.
+    @if(EMPIRE_SHADOW)
+    return Pose(position_texel(at), vec3<f32>(0.0, 1.0, 0.0));
+    @else
     return Pose(position_texel(at), oct_decode(textureLoad(vat_normals, at, 0).xy));
 }
 
@@ -183,8 +188,12 @@ fn loop_clock(tag: u32, spread: f32) -> vec2<f32> {
 }
 
 fn mix_pose(a: Pose, b: Pose, w: f32) -> Pose {
-    let n = mix(a.normal, b.normal, w);
-    return Pose(mix(a.position, b.position, w), normalize(select(a.normal, n, dot(n, n) > 0.00000001)));
+    @if(EMPIRE_SHADOW)
+    return Pose(mix(a.position, b.position, w), a.normal);
+    @else {
+        let n = mix(a.normal, b.normal, w);
+        return Pose(mix(a.position, b.position, w), normalize(select(a.normal, n, dot(n, n) > 0.00000001)));
+    }
 }
 
 // A small shift onto one hip followed by the gaze. Rest-space weights keep

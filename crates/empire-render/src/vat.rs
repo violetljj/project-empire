@@ -118,6 +118,25 @@ impl From<&VatExtension> for VatPass {
     }
 }
 
+// Bevy shares our prepass shader between cameras and lights. Only a
+// directional shadow uses unclipped orthographic depth with no G-buffer.
+fn shadow_depth(key: bevy::pbr::MeshPipelineKey) -> bool {
+    use bevy::pbr::MeshPipelineKey as Key;
+    key.contains(Key::DEPTH_PREPASS | Key::UNCLIPPED_DEPTH_ORTHO)
+        && !key.intersects(Key::NORMAL_PREPASS | Key::DEFERRED_PREPASS | Key::MOTION_VECTOR_PREPASS)
+}
+
+#[test]
+fn shadow_pose_excludes_camera_and_motion_passes() {
+    use bevy::pbr::MeshPipelineKey as Key;
+    let light = Key::DEPTH_PREPASS | Key::VIEW_PROJECTION_ORTHOGRAPHIC | Key::UNCLIPPED_DEPTH_ORTHO;
+    assert!(shadow_depth(light));
+    assert!(!shadow_depth(light - Key::UNCLIPPED_DEPTH_ORTHO));
+    for extra in [Key::NORMAL_PREPASS, Key::DEFERRED_PREPASS, Key::MOTION_VECTOR_PREPASS] {
+        assert!(!shadow_depth(light | extra));
+    }
+}
+
 impl MaterialExtension for VatExtension {
     fn vertex_shader() -> ShaderRef {
         VAT_SHADER.into()
@@ -162,6 +181,9 @@ impl MaterialExtension for VatExtension {
         // into every colour, depth and shadow variant for these figures.
         if key.bind_group_data.direct {
             descriptor.vertex.shader_defs.push("EMPIRE_DIRECT".into());
+            if shadow_depth(key.mesh_key) && std::env::var("EMPIRE_SHADOW_POSE").as_deref() != Ok("off") {
+                descriptor.vertex.shader_defs.push("EMPIRE_SHADOW".into());
+            }
         }
         if key.bind_group_data.behind {
             reveal::specialize(descriptor);
