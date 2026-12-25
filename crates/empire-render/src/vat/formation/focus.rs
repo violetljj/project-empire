@@ -1,7 +1,18 @@
 //! Keep full detail on a small formation, close inspection and the focus
 //! of a busy fight. Outside the frame the mesh can still cast a shadow.
 //! Switching only the index set preserves the VAT clock and live skeleton.
+use crate::{actors::ActorMark, feedback::Corpse};
 use bevy::prelude::*;
+
+// Death removes the selection mark before the final fall has settled. Keep
+// that body in the lens until it leaves the scene. Otherwise a casualty
+// off camera can jump from the shadow tier to 50,000 triangles for seconds.
+pub(super) type Body = (
+    &'static Transform,
+    Option<&'static ActorMark>,
+    &'static InheritedVisibility,
+);
+pub(super) type Drawn = Or<(With<ActorMark>, With<Corpse>)>;
 
 pub(super) fn busy(previous: bool, seen: usize, density: f32) -> bool {
     if previous {
@@ -81,6 +92,27 @@ mod tests {
         assert!(busy(true, 78, 138.));
         assert!(!busy(true, 40, 138.));
         assert!(!busy(true, 120, 300.));
+    }
+
+    #[test]
+    fn an_unmarked_casualty_keeps_its_framing_until_it_sinks() {
+        let mut world = World::new();
+        let at = Transform::from_xyz(6., 0., 0.);
+        let body = world
+            .spawn((at, InheritedVisibility::VISIBLE, Corpse::new(7, 0., 0.)))
+            .id();
+        let plain = world.spawn((at, InheritedVisibility::VISIBLE)).id();
+        let mut roots = world.query_filtered::<Body, Drawn>();
+        let (pose, mark, visible) = roots.get(&world, body).expect("still drawn");
+        assert!(mark.is_none() && visible.get());
+        let lens = Lens {
+            clip: Mat4::IDENTITY,
+            pad: Vec2::ONE,
+        };
+        assert_eq!(lens.frame(pose.translation, false).level(3), 3);
+        assert!(roots.get(&world, plain).is_err());
+        world.despawn(body);
+        assert!(roots.get(&world, body).is_err());
     }
 
     #[test]

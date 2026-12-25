@@ -98,6 +98,8 @@ pub struct VatExtension {
     pub joints: Handle<bevy::render::storage::ShaderBuffer>,
     /// CPU only; the visible duel controls the existing lean matrix.
     pub(crate) tip_set: f32,
+    // A FieldWorker uses the complete bake too, without a guard material.
+    direct: bool,
     behind: bool,
 }
 
@@ -109,7 +111,7 @@ pub struct VatPass {
 
 impl From<&VatExtension> for VatPass {
     fn from(ext: &VatExtension) -> Self {
-        Self { behind: ext.behind, direct: ext.params.guard_atlas != 0 }
+        Self { behind: ext.behind, direct: ext.direct }
     }
 }
 
@@ -152,7 +154,7 @@ impl MaterialExtension for VatExtension {
         }
         let vertex_layout = layout.0.get_layout(&attributes)?;
         descriptor.vertex.buffers = vec![vertex_layout];
-        // Direct four-tier bakes store the entire tool, hand and drape
+        // Direct bakes store the entire tool, hand and drape
         // motion. Do not compile the old procedural stride and socket rig
         // into every colour, depth and shadow variant for these figures.
         if key.bind_group_data.direct {
@@ -401,7 +403,7 @@ pub enum VatSurface {
 pub struct VatUnitKind {
     pub bake: VatBake,
     pub(crate) style: stride::Style,
-    pub(crate) saddle_speed: Option<f32>,
+    pub(crate) saddle_speed: Option<saddle::Cadence>,
     /// Visual scale about the feet, shared by every pose, carried load and shadow.
     pub figure_scale: f32,
     fit: Option<live::Fit>,
@@ -482,14 +484,12 @@ pub fn build_unit_kind(
         }
     }
     let direct_guard = gltf.named_meshes.contains_key("GuardLOD1");
-    let saddle_speed = if !direct_guard { None }
-        else if gltf.named_nodes.contains_key("Knight") || gltf.named_nodes.contains_key("Cavalier") { Some(2.79) }
-        else if gltf.named_nodes.contains_key("Paladin") { Some(2.64) }
-        else if gltf.named_nodes.contains_key("Scout") { Some(2.90) }
-        else if gltf.named_nodes.contains_key("Hussar") { Some(3.24) }
-        else { None };
+    let saddle_speed = if direct_guard {
+        saddle::Cadence::from_nodes(|name| gltf.named_nodes.contains_key(name))
+    } else { None };
     let courser = saddle_speed.is_some();
-    if gltf.skins.is_empty() && (direct_guard || gltf.named_nodes.contains_key("FieldWorker")) {
+    let direct_worker = gltf.skins.is_empty() && gltf.named_nodes.contains_key("FieldWorker");
+    if (gltf.skins.is_empty() && direct_guard) || direct_worker {
         // Direct bakes still need the action codes and loop clocks;
         // zero waist keeps the procedural skeleton disabled.
         bake.configure_motion(if courser { 0.62 } else { 0. });
@@ -539,7 +539,8 @@ pub fn build_unit_kind(
     }
     let mut extension = VatExtension {
         params, positions: textures.0, normals: textures.1, joints: live::BUFFER,
-        stride: stride::Stride::new(style, elbows), reactions: response::BUFFER, tip_set, behind: false,
+        stride: stride::Stride::new(style, elbows), reactions: response::BUFFER, tip_set,
+        direct: direct_guard || direct_worker, behind: false,
     };
     // Every part keeps its own material (body, heraldry decal, equipment); parts sharing one share it.
     // The eight civilian models have a named asset root, even where the mesh
@@ -551,7 +552,7 @@ pub fn build_unit_kind(
         3 | 6..=9 | 11..=15 => Some(live::Fit::Warden),
         4 => Some(live::Fit::Levy),
         5 => Some(live::Fit::Knight),
-        _ if gltf.named_nodes.contains_key("FieldWorker") => {
+        _ if direct_worker => {
             if gltf.named_meshes.contains_key("Orchard") { Some(live::Fit::Orchard) }
             else if gltf.named_meshes.contains_key("Indigo") { Some(live::Fit::Indigo) }
             else { None }

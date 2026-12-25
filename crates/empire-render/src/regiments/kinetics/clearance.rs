@@ -1,4 +1,4 @@
-//! Visual clearance between a horse and a standing fighter. Unlike a weapon
+//! Visual clearance between mounts and nearby fighters. Unlike a weapon
 //! reach check, this applies to a lone duel and to fully baked infantry too.
 //! Only visible, living actors enter the grid. Never change an actor root.
 use super::{EntityHashMap, rise};
@@ -15,6 +15,7 @@ struct Body {
     attacking: bool,
     previous: Option<usize>,
     step: Vec2,
+    pass: Vec2,
 }
 
 // Minkowski sum of the horse's spine and the foot soldier's chest.
@@ -41,6 +42,47 @@ fn separate(front: Vec2, delta: Vec3) -> Vec2 {
         front.perp()
     };
     (outward * depth.max(0.)).lerp(cap, frontal) * (1. - rise(delta.y.abs(), 0.12, 0.35))
+}
+
+// Two opposing mounts must pass shoulder to shoulder. Backing both up
+// until their noses clear would put a sword out of reach. Use the common
+// heading, not either horse's yaw in isolation. This gives equal and
+// opposite corrections even when the query visits them in reverse order.
+const PASS_RANGE: f32 = 1.72;
+
+fn passing_lane(a: &Body, b: &Body, previous: &EntityHashMap<(Vec2, bool, Vec2)>) -> Vec2 {
+    if !(a.attacking || b.attacking) || a.front.dot(b.front) > -0.55 {
+        return Vec2::ZERO;
+    }
+    let gap = b.at - a.at;
+    if gap.y.abs() >= 0.35 || gap.xz().length_squared() >= PASS_RANGE * PASS_RANGE {
+        return Vec2::ZERO;
+    }
+    let line = (a.front - b.front).normalize();
+    let along = line.dot(gap.xz());
+    let across = line.perp();
+    let lane = across.dot(gap.xz());
+    if along <= 0.22 || lane.abs() >= 0.43 {
+        return Vec2::ZERO;
+    }
+    // Stay on the chosen rein through small oscillations in the headings.
+    // In an exact tie present the sword arm rather than the rein hand.
+    let side = if lane.abs() < 0.058 {
+        let prior = |body: &Body| previous.get(&body.root).map_or(Vec2::ZERO, |s| s.0);
+        if across.dot(prior(b) - prior(a)) < -0.018 {
+            -1.
+        } else {
+            1.
+        }
+    } else {
+        lane.signum()
+    };
+    let weight = rise(along, 0.22, 0.52)
+        * (1. - rise(along, 1.20, PASS_RANGE))
+        * (1. - rise(gap.y.abs(), 0.12, 0.35))
+        * rise(-a.front.dot(b.front), 0.55, 0.91);
+    let room = ((0.43 - side * lane) * 0.5).min(0.215);
+    (across * side + line * 0.26) * (room * weight)
 }
 
 // At their simultaneous contact key the measured forward extents
@@ -82,6 +124,7 @@ impl Clearance {
             front: base.affine().matrix3.z_axis.xz().normalize_or_zero(),
             previous: None,
             step: Vec2::ZERO,
+            pass: Vec2::ZERO,
         };
         if riding {
             self.mounts.push(body);
@@ -91,6 +134,44 @@ impl Clearance {
                 .insert((body.at.xz() / CELL).floor().as_ivec2(), self.feet.len());
             self.feet.push(body);
         }
+    }
+
+    // Reuse the foot grid after horse/foot contacts. Each pair gets one
+    // visit; a line of riders yields to the nearest obstruction instead
+    // of summing every lateral demand into a sideways drift.
+    fn pass_mounts(&mut self) -> usize {
+        if self.mounts.len() < 2 || !self.mounts.iter().any(|m| m.attacking) {
+            return 0;
+        }
+        self.heads.clear();
+        let mut pairs = 0;
+        for i in 0..self.mounts.len() {
+            let (seen, tail) = self.mounts.split_at_mut(i);
+            let a = &mut tail[0];
+            let cell = (a.at.xz() / PASS_RANGE).floor().as_ivec2();
+            for x in -1..=1 {
+                for y in -1..=1 {
+                    let mut next = self.heads.get(&(cell + IVec2::new(x, y))).copied();
+                    while let Some(j) = next {
+                        let b = &mut seen[j];
+                        next = b.previous;
+                        let push = passing_lane(a, b, &self.settled);
+                        if push == Vec2::ZERO {
+                            continue;
+                        }
+                        if push.length_squared() > a.pass.length_squared() {
+                            a.pass = -push;
+                        }
+                        if push.length_squared() > b.pass.length_squared() {
+                            b.pass = push;
+                        }
+                        pairs += 1;
+                    }
+                }
+            }
+            a.previous = self.heads.insert(cell, i);
+        }
+        pairs
     }
 
     pub fn resolve(&mut self, dt: f32, tick: u32, mut place: impl FnMut(Entity, Vec2)) {
@@ -118,23 +199,25 @@ impl Clearance {
                 }
             }
         }
+        let passes = self.pass_mounts();
         if self.sampled != Some(tick) && tick.is_multiple_of(10) {
             self.sampled = Some(tick);
-            trace!(target: "empire_client::render::clearance", tick, pairs, worst,
+            trace!(target: "empire_client::render::clearance", tick, pairs, passes, worst,
                 attacks = self.mounts.iter().chain(&self.feet).filter(|b| b.attacking).count(),
                 "visible melee");
         }
         let enter = 1. - (-dt * 32.).exp();
         let exit = 1. - (-dt * 10.).exp();
         for b in self.mounts.iter().chain(&self.feet) {
-            if b.step == Vec2::ZERO {
+            let request = b.step + b.pass;
+            if request == Vec2::ZERO {
                 continue;
             }
             let (step, touched, target) = self.settled.entry(b.root).or_default();
             *touched = true;
             // A planted saddle should not follow every small change to a
             // neighbour's yaw. Dead band in tile space, not per-frame speed.
-            let goal = b.step.clamp_length_max(MAX_STEP);
+            let goal = request.clamp_length_max(MAX_STEP);
             if goal.distance_squared(*target) > 0.006 * 0.006 {
                 *target = goal;
             }
@@ -235,6 +318,60 @@ mod tests {
             count += 1;
         });
         assert_eq!(count, 9);
+    }
+
+    #[test]
+    fn opposed_riders_keep_one_rein_through_contact() {
+        let mut field = Clearance::default();
+        let mut steps = [Vec2::ZERO; 2];
+        for frame in 0..90 {
+            field.begin();
+            let poses = [
+                GlobalTransform::IDENTITY,
+                GlobalTransform::from(
+                    Transform::from_xyz(if frame % 2 == 0 { -0.015 } else { 0.015 }, 0., 0.92)
+                        .with_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
+                ),
+            ];
+            for i in [frame % 2, 1 - frame % 2] {
+                field.add(Entity::from_bits(i as u64 + 1), &poses[i], true, true);
+            }
+            field.resolve(1. / 60., frame as u32, |id, delta| {
+                steps[(id.to_bits() - 1) as usize] = delta;
+            });
+            assert!(steps[0].abs_diff_eq(-steps[1], 1e-5));
+            assert!(steps[0].length() <= MAX_STEP + 1e-5);
+            if frame > 15 {
+                assert!(steps[0].x > 0.195 && steps[0].y < 0.);
+            }
+        }
+    }
+
+    #[test]
+    fn marching_or_offset_riders_do_not_side_step() {
+        for (x, height, angle, fighting) in [
+            (0., 0., 0., true),
+            (0.5, 0., std::f32::consts::PI, true),
+            (0., 0.36, std::f32::consts::PI, true),
+            (0., 0., std::f32::consts::PI, false),
+        ] {
+            let mut field = Clearance::default();
+            field.add(
+                Entity::from_bits(1),
+                &GlobalTransform::IDENTITY,
+                true,
+                fighting,
+            );
+            let pose =
+                Transform::from_xyz(x, height, 0.8).with_rotation(Quat::from_rotation_y(angle));
+            field.add(
+                Entity::from_bits(2),
+                &GlobalTransform::from(pose),
+                true,
+                fighting,
+            );
+            field.resolve(0.1, 9, |_, _| panic!("no contact"));
+        }
     }
 
     #[test]

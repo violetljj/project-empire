@@ -6,6 +6,31 @@ use bevy::{
     prelude::*,
 };
 
+/// Ground travel per second of the authored take, before the figure scale.
+/// The light cavalry rigs extend the weapon without shortening the canter.
+#[derive(Clone, Copy)]
+pub(crate) struct Cadence {
+    pub(crate) stride: f32,
+    pub(crate) charge: f32,
+}
+
+impl Cadence {
+    pub(super) fn from_nodes(has: impl Fn(&str) -> bool) -> Option<Self> {
+        let (stride, charge) = if has("Knight") || has("Cavalier") {
+            (2.79, 2.60)
+        } else if has("Paladin") {
+            (2.64, 2.60)
+        } else if has("Scout") {
+            (2.90, 2.90)
+        } else if has("Hussar") {
+            (3.24, 3.24)
+        } else {
+            return None;
+        };
+        Some(Self { stride, charge })
+    }
+}
+
 #[derive(Default, Clone, Copy)]
 enum Part {
     #[default]
@@ -126,6 +151,21 @@ impl Saddle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_charge_uses_the_hooves_of_its_own_take() {
+        for (rig, travel, attack) in [
+            ("Scout", 2.90, 2.90),
+            ("Hussar", 3.24, 3.24),
+            ("Knight", 2.79, 2.60),
+            ("Cavalier", 2.79, 2.60),
+            ("Paladin", 2.64, 2.60),
+        ] {
+            let pace = Cadence::from_nodes(|s| s == rig).expect("mounted rig");
+            assert_eq!((pace.stride, pace.charge), (travel, attack), "{rig}");
+        }
+        assert!(Cadence::from_nodes(|s| s == "Archer").is_none());
+    }
 
     #[test]
     fn separate_the_load_from_mount_and_stirrups() {

@@ -202,7 +202,7 @@ pub(super) fn choose(
     mut state: ResMut<Formation>,
     quality: Res<GraphicsQuality>,
     cameras: Query<(&Camera, &Projection, &GlobalTransform), With<Camera3d>>,
-    roots: Query<(&Transform, &crate::actors::ActorMark, &InheritedVisibility)>,
+    roots: Query<focus::Body, focus::Drawn>,
     marks: Option<Res<crate::marks::Marks>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut parts: Query<Part, With<MeshMaterial3d<VatMaterial>>>,
@@ -254,9 +254,11 @@ pub(super) fn choose(
                 && let Some(root) = parent
                 && let Ok((pose, actor, _)) = roots.get(root.parent())
             {
-                let selected = marks
-                    .as_ref()
-                    .is_some_and(|m| m.selected.len() <= 12 && m.selected.contains(&actor.id));
+                let selected = actor.is_some_and(|a| {
+                    marks
+                        .as_ref()
+                        .is_some_and(|m| m.selected.len() <= 12 && m.selected.contains(&a.id))
+                });
                 Some(lens.frame(pose.translation, selected))
             } else {
                 None

@@ -82,7 +82,7 @@ impl Ride {
 
 /// Sole travel, in the unscaled model, per complete stance cycle.
 /// Fitted to the ground-contact vertices of the v2 saddle families;
-/// the couched lance uses the shorter box-canter take, not the open run.
+/// some couched lances use a shorter box-canter, others keep the open run.
 /// Use each take's actual duration (12/30 or 16/30 s), never a unit ID.
 pub(super) fn stride(kind: &VatUnitKind, clip: u32) -> Option<f32> {
     let bake = &kind.bake;
@@ -90,11 +90,11 @@ pub(super) fn stride(kind: &VatUnitKind, clip: u32) -> Option<f32> {
         return None;
     }
     let speed = if bake.find("charge") == Some(clip) {
-        2.60
+        kind.saddle_speed.map_or(2.60, |pace| pace.charge)
     } else if bake.find("walk") != Some(clip) && bake.find("run") != Some(clip) {
         return None;
-    } else if let Some(speed) = kind.saddle_speed {
-        speed
+    } else if let Some(pace) = kind.saddle_speed {
+        pace.stride
     } else if bake.params.waist > 0.8 {
         3.12
     } else if bake.find("charge").is_some() {
