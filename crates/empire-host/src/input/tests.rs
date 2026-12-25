@@ -415,6 +415,81 @@ fn entity_state(id: i32, owner_id: i32, def_id: &str, kind: &str, hp: i32, extra
 }
 
 #[test]
+fn specialist_workers_only_join_orders_for_their_resource() {
+    let world = WorldView {
+        model_ids: ["mason", "stone", "wood", "worker"]
+            .map(String::from)
+            .to_vec()
+            .into(),
+        entities: vec![
+            entity(1, 1, 0, 1000, 1000),
+            entity(2, -1, 1, 2000, 1000),
+            entity(3, -1, 2, 1000, 2000),
+            entity(4, 1, 3, 2000, 2000),
+        ],
+        ..WorldView::default()
+    };
+    let mut context = BattlefieldContext::default();
+    context.set_definitions(
+        [
+            def(
+                "mason",
+                "unit",
+                &["economic"],
+                json!({"gatherer":{
+                    "carryCapacity":16, "gatherPerTickMilli":{"stone":48,"wood":0}
+                }}),
+            ),
+            def(
+                "stone",
+                "resource",
+                &[],
+                json!({"resourceNode":{"resourceType":"stone","initialAmount":80}}),
+            ),
+            def(
+                "wood",
+                "resource",
+                &[],
+                json!({"resourceNode":{"resourceType":"wood","initialAmount":80}}),
+            ),
+            def("worker", "unit", &["villager"], json!({})),
+        ],
+        [],
+    );
+    let frame = Frame::new(&world, &context);
+    let crew = [
+        frame.by_id(1).expect("mason"),
+        frame.by_id(4).expect("villager"),
+    ];
+    let ground = || Some(Vec2i { x: 2000, y: 1000 });
+    let ore = frame.by_id(2);
+    let tree = frame.by_id(3);
+    assert_eq!(
+        cursor(
+            &frame,
+            &crew[..1],
+            ore,
+            ground(),
+            TargetOrder::Context,
+            false
+        ),
+        BattlefieldCursor::Mine
+    );
+    assert!(matches!(
+        &context_orders(&frame, &crew[..1], ore, ground(), true)[..],
+        [SimCommand::Gather { entity_ids, resource_entity_id: 2, queued: Some(true), .. }] if entity_ids == &[1]
+    ));
+    assert!(matches!(
+        &context_orders(&frame, &crew[..1], tree, ground(), false)[..],
+        [SimCommand::Move { .. }]
+    ));
+    assert!(matches!(
+        &context_orders(&frame, &crew, tree, ground(), false)[..],
+        [SimCommand::Gather { entity_ids, resource_entity_id: 3, .. }] if entity_ids == &[4]
+    ));
+}
+
+#[test]
 fn context_orders_preserve_target_precedence_and_command_wire_shape() {
     let view = WorldView {
         tick: 9,

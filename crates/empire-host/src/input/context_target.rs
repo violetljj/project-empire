@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use empire_contracts::generated::{DiplomaticStance, EntityKind};
-use empire_sim::economy::is_trade_post;
+use empire_sim::economy::{can_gather_resource, is_trade_post, resource_name};
 
 use super::frame::{Actor, Frame};
 
@@ -163,19 +163,32 @@ impl<'a> Target<'a> {
 
 pub(super) fn economic(unit: Actor<'_>, target: Actor<'_>) -> Option<Work> {
     let boat = unit.tags("fishing_boat");
-    if !boat && !unit.tags("villager") {
+    let villager = unit.tags("villager");
+    let specialist = !boat && !villager;
+    if specialist && unit.def?.gatherer.is_none() {
         return None;
     }
     let own = unit.view.owner_id == target.view.owner_id;
     let building = target.kind() == EntityKind::Building;
     if !target.complete() {
-        return (!boat && own && building).then_some(Work::Build);
+        return (villager && !boat && own && building).then_some(Work::Build);
     }
     let def = target.def?;
-    if def.resource_node.is_some()
+    if let Some(node) = &def.resource_node
         && target.has_resources()
         && if boat {
             target.tags("fish")
+        } else if specialist {
+            // A dedicated gatherer is not a builder. Only offer nodes
+            // with a positive rate; the simulation still validates orders.
+            let worker = unit.def?;
+            can_gather_resource(worker, def)
+                && worker
+                    .gatherer
+                    .as_ref()?
+                    .gather_per_tick_milli
+                    .get(resource_name(node.resource_type))
+                    .is_some_and(|rate| *rate > 0)
         } else {
             !target.tags("deep_fish")
         }

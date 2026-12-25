@@ -36,6 +36,7 @@ pub use market::{BASE_MARKET_PRICES, MarketFee, MarketFill, effective_market_pri
 pub use production::{ProductionPayment, advance_production, hash_production_payment};
 pub(crate) use production_world::unit_available;
 pub use release_garrison::release_selected_garrison;
+pub use resources::resource_name;
 pub(crate) use resources::{contains, credit, spend};
 pub use season_world::seasonal_movement_pct;
 pub use seasons::{SeasonClock, SeasonTransition};
