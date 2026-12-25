@@ -123,6 +123,20 @@ def live_run(identifier, win32):
     return active[0]
 
 
+def centre_range(frame):
+    """Central half of the actual window, away from the HUD and dark borders."""
+    samples = []
+    for j in range(36):
+        y = (37 + 2 * j) * frame.height // 144
+        for i in range(64):
+            x = (65 + 2 * i) * frame.width // 256
+            pos = (y * frame.width + x) * 4
+            b, g, r = frame.bgra[pos:pos + 3]
+            samples.append((r * 54 + g * 183 + b * 19) >> 8)
+    samples.sort()
+    return samples[-116] - samples[115]  # 95th minus 5th percentile
+
+
 def capture_series(args, run, hwnd, win32):
     from frames import difference
     if args.command == "stable" and args.count < 2:
@@ -182,7 +196,7 @@ def operate(args, win32, run, data):
         frame = win32.capture(hwnd)
         frame.save(path, crop=args.crop, zoom=args.zoom)
         w, h = args.crop[2:] if args.crop else (frame.width, frame.height)
-        out.update(path=str(path), size=[w * args.zoom, h * args.zoom])
+        out.update(path=str(path), size=[w * args.zoom, h * args.zoom], centreRange=centre_range(frame))
     elif args.command in ("stable", "burst"):
         out.update(capture_series(args, run, hwnd, win32))
     elif args.command == "resize":

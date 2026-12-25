@@ -122,7 +122,18 @@ def check_viewport(scene, size, log_file, command, folder, min_fps, row, run_dea
             row["failures"].append("missing a complete FPS sample at this size after freeze and HUD publication")
             break
         time.sleep(.07)
-    shot = command("shot", f"{scene}-{width}")
+    # HUD publication and swapchain presents can both precede the first
+    # battlefield frame. Do not mistake the dark loading gradient for a
+    # frozen scene. Never resample the stability test or discard FPS data.
+    while True:
+        shot = command("shot", f"{scene}-{width}")
+        if shot["centreRange"] >= 12:
+            break
+        row["emptyFrames"] = row.get("emptyFrames", 0) + 1
+        if time.monotonic() >= deadline:
+            row["failures"].append("no visible scene before capture deadline")
+            break
+        time.sleep(.15)
     if shot["size"] != list(size):
         row["failures"].append(f"unexpected capture size {shot['size']}")
     path = folder / f"{scene}-{width}x{height}.png"

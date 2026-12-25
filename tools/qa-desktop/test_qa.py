@@ -112,19 +112,40 @@ class EvidenceTest(unittest.TestCase):
         self.assertEqual(hud["gateShare"], 0)
         self.assertEqual(outside["gateShare"], 1)
 
+    def test_loading_gradient_is_not_a_battlefield(self):
+        span = PROBE_CLI["centre_range"]
+        self.assertLess(span(frame(25, 26, 28)), 12)
+        self.assertGreater(span(frame(43, 89, 136)), 12)
+
+    def test_permanently_empty_frame_fails_even_if_stable(self):
+        log = Mock()
+        log.read_text.return_value = (
+            "EMPIRE_READY\nEMPIRE_FROZEN tick=20 checkpoint_hash=42\nEMPIRE_SCENARIO name=battle seed=1\n"
+            "WebView2 HUD physical hit regions: [[0,0,1280,50]]\n")
+        command = Mock(side_effect=[
+            {"size": [1280, 720], "path": "empty.png", "centreRange": 1},
+            {"diff": [{"left": 0, "mid": 0, "right": 0}]}])
+        row = {"failures": []}
+        with patch("case.time.sleep"), patch("case.fps_sample", return_value={"fps": 60}), \
+                patch("case.shutil.copyfile"):
+            case.check_viewport("battle", (1280, 720), log, command, Path("out"), 60, row, 0)
+        self.assertEqual(row["failures"], ["no visible scene before capture deadline"])
+
     def test_capture_keeps_evidence_in_the_run(self):
         log = Mock()
         log.read_text.return_value = (
             "EMPIRE_READY\nEMPIRE_FROZEN tick=20 checkpoint_hash=42\nEMPIRE_SCENARIO name=battle seed=1\n"
             "WebView2 HUD physical hit regions: [[0,0,1280,50]]\n")
         command = Mock(side_effect=[
-            {"size": [1280, 720], "path": "shot.png"},
+            {"size": [1280, 720], "path": "loading.png", "centreRange": 2},
+            {"size": [1280, 720], "path": "shot.png", "centreRange": 103},
             {"diff": [{"left": 0, "mid": .3, "right": 0}],
              "evidence": {k: f"session/{k}.png" for k in ("before", "after", "heatmap")}}])
         row = {"failures": []}
         with patch("case.time.sleep"), patch("case.fps_sample", return_value={"fps": 60}), \
                 patch("case.shutil.copyfile") as copy:
             case.check_viewport("battle", (1280, 720), log, command, Path("out"), 60, row, time.monotonic() + 5)
+        self.assertEqual(row["emptyFrames"], 1)
         self.assertEqual(copy.call_count, 4)
         self.assertEqual(row["failures"], ["frame difference >= 0.3"])
         self.assertEqual(row["evidence"]["heatmap"], "battle-1280x720-heatmap.png")
