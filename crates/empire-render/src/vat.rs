@@ -625,6 +625,14 @@ pub fn build_unit_kind(
         if team_mask && params.waist > 0. && !courser {
             contour::soften(&mut vat);
         }
+        // Reuse animated vertices within a draw, including the camera normal
+        // prepass. Blended surfaces must keep their authored order.
+        if direct_guard && team_mask
+            && id.and_then(|id| gltf_materials.get(id)).is_some_and(|m| m.alpha_mode == AlphaMode::Opaque)
+            && std::env::var("EMPIRE_CAMERA_POSE").as_deref() != Ok("off")
+        {
+            formation::group_faces(&mut vat);
+        }
         let material = match id {
             Some(id) if Some(id) == team_slot => VatSurface::Team,
             Some(id) => match own.iter().find(|(seen, _)| *seen == id) {

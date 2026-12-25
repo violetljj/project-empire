@@ -1,7 +1,29 @@
-//! Keep only the vertices a distant drawing can actually fetch. Reorder
-//! the streams together by first use, never the animation track IDs they
-//! contain. Derive the remap once per kind, not on each wheel gesture.
+//! Group adjacent triangles once per kind so camera and light passes can
+//! reuse transformed vertices. Only distant tiers compact vertex streams;
+//! never renumber the animation track IDs they contain.
 use bevy::mesh::{Indices, Mesh, VertexAttributeValues as V};
+
+/// LOD0 is also the vertex source for the authored lower tiers. Bring
+/// neighbouring faces together without renumbering or dropping any vertices.
+pub(in crate::vat) fn group_faces(mesh: &mut Mesh) {
+    if mesh.primitive_topology() != bevy::mesh::PrimitiveTopology::TriangleList {
+        return;
+    }
+    let count = mesh.count_vertices();
+    let Some(indices) = mesh.indices_mut() else {
+        return;
+    };
+    let list: Vec<_> = indices.iter().collect();
+    if list.iter().any(|&i| i >= count) {
+        return;
+    }
+    let grouped = adjacent(&list, count);
+    // Each index came from this same buffer, so it fits its original width.
+    match indices {
+        Indices::U16(buf) => buf.iter_mut().zip(grouped).for_each(|(i, v)| *i = v as u16),
+        Indices::U32(buf) => buf.iter_mut().zip(grouped).for_each(|(i, v)| *i = v as u32),
+    }
+}
 
 pub(super) fn referenced(mesh: &mut Mesh) {
     let count = mesh.count_vertices();
@@ -122,6 +144,29 @@ mod tests {
     use super::*;
     use crate::vat::{ATTRIBUTE_VAT_ID, sculpt, stride};
     use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology};
+
+    #[test]
+    fn close_faces_reuse_vertices_without_changing_lod_source() {
+        // Two interleaved fans, with the second outside the u16 range.
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(ATTRIBUTE_VAT_ID, (0..65562u32).collect::<Vec<_>>());
+        let mut list = Vec::new();
+        for i in 1..=24 {
+            list.extend([0, i, i + 1, 65536, 65536 + i, 65537 + i]);
+        }
+        mesh.insert_indices(Indices::U32(list.clone()));
+        group_faces(&mut mesh);
+        let Some(Indices::U32(grouped)) = mesh.indices() else {
+            panic!("expected original index width");
+        };
+        assert!(grouped[..72].iter().all(|&i| i < 65536));
+        let mut faces = grouped.as_chunks::<3>().0.to_vec();
+        let mut original = list.as_chunks::<3>().0.to_vec();
+        faces.sort_unstable();
+        original.sort_unstable();
+        assert_eq!(faces, original);
+        assert_eq!(mesh.count_vertices(), 65562);
+    }
 
     #[test]
     fn interleaved_islands_regroup_without_flipping_or_losing_faces() {

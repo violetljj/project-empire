@@ -15,6 +15,7 @@ mod focus;
 mod guard;
 mod indices;
 mod pack;
+pub(super) use pack::group_faces;
 
 #[derive(Resource, Default)]
 pub(crate) struct Formation {
