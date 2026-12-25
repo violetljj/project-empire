@@ -1,6 +1,7 @@
 //! Form Study V2, game skeleton. Share the animation clock, not the
 //! expensive solver. One palette per visible, close human, not per model
 //! vertex or per soldier on the map. No extra draw or scene hierarchy.
+mod contact;
 mod rest;
 mod skin;
 mod solve;
@@ -78,10 +79,13 @@ impl Fit {
     }
 }
 
-type Palette = [[f32; 8]; 16];
+// Sixteen joints and four local sole displacements (two per row).
+const ROWS: usize = 18;
+type Palette = [[f32; 8]; ROWS];
 #[derive(Default)]
 struct State {
     previous: Palette,
+    contact: contact::Stance,
     feet: [Option<Vec3>; 2],
     blend: f32,
     phase: f32,
@@ -93,17 +97,25 @@ struct State {
 pub(super) struct Subject {
     fit: Fit,
     state: Option<Box<State>>,
+    gait: contact::Gait,
 }
 
 impl Subject {
-    pub(super) fn new(fit: Fit) -> Self {
-        Self { fit, state: None }
+    pub(super) fn new(fit: Fit, kind: &super::VatUnitKind) -> Self {
+        Self {
+            fit,
+            state: None,
+            gait: contact::Gait::new(kind),
+        }
     }
 }
 
 pub(super) fn setup(mut buffers: ResMut<Assets<ShaderBuffer>>) {
     buffers
-        .insert(BUFFER.id(), ShaderBuffer::with_size(1024, default()))
+        .insert(
+            BUFFER.id(),
+            ShaderBuffer::with_size(size_of::<[Palette; 2]>() as u64, default()),
+        )
         .expect("UUID palette");
 }
 
@@ -122,7 +134,7 @@ pub(super) struct Batch {
 pub(super) fn update(
     cameras: Query<(&Camera, &Projection, &GlobalTransform), With<Camera3d>>,
     roots: Query<&Transform>,
-    mut parts: Query<(&ChildOf, &mut Subject, &mut PoseClock)>,
+    mut parts: Query<(&ChildOf, &GlobalTransform, &mut Subject, &mut PoseClock)>,
     time: Res<Time>,
     playback: Res<Playback>,
     mut batch: Local<Batch>,
@@ -144,15 +156,15 @@ pub(super) fn update(
         time.delta_secs().min(0.1)
     };
     let now = playback.elapsed(time.elapsed()).as_secs_f32();
-    for (parent, mut subject, mut clock) in &mut parts {
+    let clip = camera.clip_from_view() * Mat4::from(view.affine().inverse());
+    for (parent, displayed, mut subject, mut clock) in &mut parts {
         let Ok(root) = roots.get(parent.parent()) else {
             continue;
         };
-        let visible = detail > 0.
-            && camera
-                .world_to_ndc(view, root.translation + Vec3::Y * 0.45)
-                .is_some_and(|p| p.x.abs() < 1.35 && p.y.abs() < 1.55);
-        if !visible {
+        // The orthographic view is identical for the entire batch.
+        let at = displayed.translation();
+        let screen = clip.transform_point3(at + Vec3::Y * 0.45);
+        if detail == 0. || screen.x.abs() > 1.35 || screen.y.abs() > 1.55 {
             if clock.palette != 0 {
                 clock.palette = 0;
             }
@@ -160,24 +172,32 @@ pub(super) fn update(
             continue;
         }
         let fit = subject.fit;
+        let gait = subject.gait;
+        // Includes the final two-army clearance, unlike the selection root.
+        let root = Transform {
+            translation: at,
+            ..*root
+        };
         let state = subject.state.get_or_insert_with(default);
         let reset = state.frame + 1 != batch.frame
             || state.frame == 0
+            || (dt > 0. && time.delta_secs() > 0.20)
             || root.translation.distance_squared(state.last) > 0.25;
-        let current = if dt == 0. && !reset {
+        let mut current = if dt == 0. && !reset {
             let mut pose = state.previous;
-            for (i, row) in pose.iter_mut().enumerate() {
-                row[7] = if !fit.fitted() && (i == 0 || (4..7).contains(&i) || (10..13).contains(&i)) {
-                    detail * smooth(0., 1., state.blend)
-                } else {
-                    detail
-                };
+            for (i, row) in pose[..16].iter_mut().enumerate() {
+                row[7] =
+                    if !fit.fitted() && (i == 0 || (4..7).contains(&i) || (10..13).contains(&i)) {
+                        detail * smooth(0., 1., state.blend)
+                    } else {
+                        detail
+                    };
             }
             pose
         } else {
             state.solve(
                 fit,
-                root,
+                &root,
                 clock.tag.value,
                 clock.response,
                 now,
@@ -186,6 +206,9 @@ pub(super) fn update(
                 detail,
             )
         };
+        state
+            .contact
+            .update(&root, gait, &clock, dt, reset, &mut current);
         let previous = if reset || dt == 0. {
             current
         } else {

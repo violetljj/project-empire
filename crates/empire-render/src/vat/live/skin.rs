@@ -21,6 +21,23 @@ enum Section {
     Shoe,
 }
 
+// Two high bits select a sole; six low bits fade the correction up the
+// shin. The four bytes of the existing gait stream still suffice.
+fn sole(p: Vec3, mount: bool) -> u8 {
+    let index = u8::from(p.x < 0.) + 2 * u8::from(mount && p.z < 0.);
+    let strength = if mount {
+        smooth(0.355, 0.095, p.y) * smooth(0.10, 0.195, p.z.abs())
+    } else {
+        smooth(0.325, 0.081, p.y)
+    };
+    let amount = (63. * strength).round() as u8;
+    if amount == 0 {
+        0
+    } else {
+        (index << 6) | amount
+    }
+}
+
 impl Fit {
     fn sections(self, v: &[[f32; 3]]) -> Option<fn(usize) -> Section> {
         use Section::*;
@@ -57,13 +74,27 @@ impl Fit {
         if self.fitted() {
             // The fittings are explicit: the blade passes the boots and a
             // hanging rein crosses the saddle. Height cannot identify them.
-            let Some(VertexAttributeValues::Float32x2(links)) = mesh.attribute(Mesh::ATTRIBUTE_UV_1) else {
+            let Some(VertexAttributeValues::Float32x2(links)) =
+                mesh.attribute(Mesh::ATTRIBUTE_UV_1)
+            else {
                 return;
             };
-            let joints = links.iter().map(|&[pair, t]| {
-                let code = pair.round() as u8;
-                [code & 15, code >> 4, weight(t), 0]
-            }).collect();
+            let joints = links
+                .iter()
+                .zip(vertices)
+                .map(|(&[pair, t], &p)| {
+                    let code = pair.round() as u8;
+                    let joint = code & 15;
+                    // The base island alone carries the legs. Exclude the
+                    // stirrups, shield rim and blade even below knee level.
+                    let contact = if joint == 1 {
+                        sole(Vec3::from(p), self == Self::Knight)
+                    } else {
+                        0
+                    };
+                    [joint, code >> 4, weight(t), contact]
+                })
+                .collect();
             mesh.insert_attribute(MASK, VertexAttributeValues::Uint8x4(joints));
             mesh.remove_attribute(Mesh::ATTRIBUTE_UV_1);
             return;
@@ -87,6 +118,10 @@ impl Fit {
                 }
                 if section == Some(Section::Tool) {
                     return [15, 15, 0, 0];
+                }
+                if section == Some(Section::Hand) {
+                    // Don't let wrist flex vary across a fist on the handle.
+                    return [arm + 2, arm + 2, 0, 0];
                 }
                 let tool =
                     section.is_none() && self.worker() && p.x < -0.089 && y > 0.255 && y < 0.52;

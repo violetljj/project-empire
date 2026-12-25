@@ -54,6 +54,7 @@ impl Lens {
     pub(super) fn frame(&self, feet: Vec3, selected: bool) -> Framing {
         let p = self.screen(feet);
         Framing {
+            crowd: true,
             selected,
             centre: p.length_squared(),
             // Distance to the closest frame edge in orthographic tiles.
@@ -65,16 +66,28 @@ impl Lens {
 #[derive(Clone, Copy)]
 pub(super) struct Framing {
     selected: bool,
+    crowd: bool,
     centre: f32,
     outside: f32,
 }
 
 impl Framing {
+    pub(super) fn crowd(mut self, crowd: bool) -> Self {
+        self.crowd = crowd;
+        self
+    }
+
     pub(super) fn level(self, previous: usize) -> usize {
         if self.selected || self.centre < if previous == 0 { 0.14 } else { 0.085 } {
             0
         } else if self.outside > if previous == 3 { 1.8 } else { 2.2 } {
             3
+        } else if !self.crowd {
+            0
+        } else if self.centre > if previous == 2 { 0.94 } else { 1.14 } {
+            // Corners of a packed battle only; preserve the central
+            // fighting line and all inspected units at their old tiers.
+            2
         } else {
             1
         }
@@ -118,6 +131,7 @@ mod tests {
     #[test]
     fn preserve_focus_and_keep_weapons_beyond_the_frame() {
         let frame = Framing {
+            crowd: true,
             selected: false,
             centre: 0.1,
             outside: -1.,
@@ -129,7 +143,25 @@ mod tests {
             outside: 1.6,
             ..frame
         };
-        assert_eq!(edge.level(3), 1);
+        assert_eq!(edge.level(3), 2);
+        assert_eq!(edge.crowd(false).level(1), 0);
+        assert_eq!(
+            Framing {
+                outside: 2.4,
+                ..edge
+            }
+            .crowd(false)
+            .level(0),
+            3
+        );
+        assert_eq!(
+            Framing {
+                selected: true,
+                ..edge
+            }
+            .level(2),
+            0
+        );
         assert_eq!(
             Framing {
                 selected: true,

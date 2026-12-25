@@ -79,6 +79,8 @@ pub struct VatParams {
     pub actions: u32,
     /// Baked weave and sky response. 1/2: spear/bow, 3/4: sword/axe, 5: mounted.
     pub guard_atlas: u32,
+    /// Difference between the mounted walk and canter contact clocks.
+    pub canter_lag: f32,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -226,6 +228,7 @@ impl VatBake {
                 thrust: u32::MAX,
                 actions: 0,
                 guard_atlas: 0,
+                canter_lag: saddle::canter_lag(v["assetId"].as_str().unwrap_or_default()),
             },
             civil_step: matches!(v["assetId"].as_str(),
                 Some("v2_ward_official_east_asia" | "v2_hospitaller_standard_east_asia")),
@@ -265,7 +268,13 @@ impl Plugin for VatPlugin {
             .add_systems(PostUpdate, (playback::synchronize, response::publish));
         if crate::scene() == crate::Scene::Battlefield {
             app.init_resource::<formation::Formation>();
-            app.add_systems(PostUpdate, live::update.before(response::publish));
+            app.add_systems(
+                PostUpdate,
+                live::update
+                    .in_set(MatchSilhouettes)
+                    .after(TransformSystems::Propagate)
+                    .before(response::publish),
+            );
             reveal::install(app);
         }
     }
@@ -649,7 +658,7 @@ pub fn spawn_actor(commands: &mut Commands, kind: &VatUnitKind, mut transform: T
             }.clone();
             let mut part = unit.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material), tag.clone(), PoseClock::new(tag.clone()), aabb));
             if let Some(fit) = kind.fit {
-                part.insert(live::Subject::new(fit));
+                part.insert(live::Subject::new(fit, kind));
             }
         }
     }).id()

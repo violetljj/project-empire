@@ -13,6 +13,8 @@ use empire_client_core::GraphicsQuality;
 pub(super) struct Tiers {
     pending: Vec<Pending>,
     ready: Vec<Family>,
+    // Resolve any current handle in constant time while the camera moves.
+    lookup: bevy::platform::collections::HashMap<AssetId<Mesh>, (usize, usize)>,
     level: usize,
 }
 
@@ -117,8 +119,13 @@ impl Tiers {
         if self.pending.is_empty() && next == self.level {
             return false;
         }
-        self.ready
-            .extend(self.pending.drain(..).map(|set| set.upload(meshes)));
+        for set in self.pending.drain(..) {
+            let family = set.upload(meshes);
+            for (tier, mesh) in family.meshes.iter().enumerate() {
+                self.lookup.insert(mesh.id(), (self.ready.len(), tier));
+            }
+            self.ready.push(family);
+        }
         self.level = next;
         for set in &self.ready {
             debug!(target: "empire_client::render::formation",
@@ -148,12 +155,9 @@ impl Tiers {
         current: AssetId<Mesh>,
         framing: Option<super::focus::Framing>,
     ) -> Option<&Handle<Mesh>> {
-        self.ready.iter().find_map(|family| {
-            let previous = family.meshes.iter().position(|m| m.id() == current)?;
-            let level = framing.map_or(self.level, |f| f.level(previous));
-            let target = &family.meshes[level];
-            (previous != level).then_some(target)
-        })
+        let &(family, previous) = self.lookup.get(&current)?;
+        let level = framing.map_or(self.level, |f| f.level(previous));
+        (previous != level).then_some(&self.ready[family].meshes[level])
     }
 }
 

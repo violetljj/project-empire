@@ -111,22 +111,28 @@ impl Actor {
             } else {
                 target
             };
+            // An attack is an aim, not a guarantee that the body is parked.
+            // Ease separation impulses too, without pointing at the push.
+            let giving_ground = e.activity == DesktopEntityActivity::Attack
+                && (kind.style.direct || mounted)
+                && delta.xz().length_squared() > 0.00000036;
             if delta.length_squared() >= 0.25 || frame.dt > 0.2 {
                 self.momentum.clear();
                 self.ride = Ride::default();
                 rotation = target;
             } else if mounted {
-                if stepping {
+                if stepping || giving_ground {
                     translation = transform.translation
                         + self.ride.approach(delta, transform.rotation, target, frame.dt);
                 }
                 distance = (translation - transform.translation).xz().length();
                 rotation = self.ride.turn(transform.rotation, target, distance, frame.dt);
             } else if stepping
+                || giving_ground
                 || self.momentum.active()
                 || (!self.dying && transform.rotation.dot(target).abs() < 0.99)
             {
-                if stepping || self.momentum.coasting() {
+                if stepping || giving_ground || self.momentum.coasting() {
                     let advance = self.momentum.approach(
                         delta, transform.rotation.dot(target).abs(), frame.dt, e.carrying.is_some(),
                     );
@@ -253,9 +259,9 @@ impl Actor {
         let (duration, looping) = kind.bake.clip_timing(clip);
         let aligned = !looping && !blocked && e.activity == DesktopEntityActivity::Attack
             && kind.bake.find("attack") == Some(clip)
-            // Baked bows, javelins and crossbows have no procedural waist,
-            // but the launch key is still at 56% of their authored take.
-            && (kind.bake.params.waist > 0. || matches!(kind.bake.params.guard_atlas, 2 | 8 | 9 | 11 | 15));
+            // A directly baked melee body has no procedural waist either.
+            // Use the witnessed impact rather than looping phantom swings.
+            && (kind.bake.params.waist > 0. || kind.bake.params.guard_atlas != 0);
         if aligned && let Some(start) = self.release.start(frame, e.id, duration) {
             // The owner's reload edge is authoritative. Do not invent a
             // second strike because the authored clip finished earlier.

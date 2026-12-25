@@ -6,6 +6,17 @@ use bevy::{
     prelude::*,
 };
 
+/// Relative phases fitted to all four hoof centres across 96 samples
+/// of the walk and canter. Pacing camels have a different footfall order.
+/// Only the direct mounted shader applies it; the master clock stays linear.
+pub(super) fn canter_lag(asset: &str) -> f32 {
+    if asset.starts_with("v2_camel_rider_") || asset.starts_with("v2_imperial_camel_") {
+        9. / 96.
+    } else {
+        24. / 96.
+    }
+}
+
 /// Ground travel per second of the authored take, before the figure scale.
 /// The light cavalry rigs extend the weapon without shortening the canter.
 #[derive(Clone, Copy)]

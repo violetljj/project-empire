@@ -227,19 +227,25 @@ pub(super) fn choose(
                 && lens.inside(pose.translation)
             {
                 seen += 1;
+                if seen == 85 {
+                    break;
+                }
             }
         }
     }
     state.crowd = focus::busy(was_crowd, seen, density);
     if was_crowd != state.crowd {
-        debug!(target:"empire_client::render::formation", "close crowd={} in_view={seen}", state.crowd);
+        debug!(target:"empire_client::render::formation", "close crowd={} in_view_min={seen}", state.crowd);
     }
-    let guard_active = guard_changed || state.guard.reduced() || state.crowd || was_crowd;
+    // Keep cheap shadow casters outside the camera even after casualties
+    // end crowd mode, without reducing visible small groups.
+    let framed = state.guard.near() && density > 0.;
+    let guard_active = guard_changed || state.guard.reduced() || framed || was_crowd;
     if !far && !state.far && !guard_active {
         return;
     }
     let refresh =
-        guard_changed || was_crowd || state.crowd || state.far != far || state.warm.is_some();
+        guard_changed || was_crowd || framed || state.far != far || state.warm.is_some();
     if far && (!state.waiting.is_empty() || state.warm.is_some()) {
         state.build(&mut meshes);
     }
@@ -249,7 +255,7 @@ pub(super) fn choose(
             if !refresh && !mesh.is_changed() {
                 continue;
             }
-            let framing = if state.crowd
+            let framing = if framed
                 && fitted
                 && let Some(root) = parent
                 && let Ok((pose, actor, _)) = roots.get(root.parent())
@@ -259,7 +265,7 @@ pub(super) fn choose(
                         .as_ref()
                         .is_some_and(|m| m.selected.len() <= 12 && m.selected.contains(&a.id))
                 });
-                Some(lens.frame(pose.translation, selected))
+                Some(lens.frame(pose.translation, selected).crowd(state.crowd))
             } else {
                 None
             };

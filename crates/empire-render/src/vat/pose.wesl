@@ -25,6 +25,7 @@ struct VatParams {
     thrust: u32,
     actions: u32,
     guard_atlas: u32,
+    canter_lag: f32,
 }
 
 struct Step {
@@ -387,6 +388,11 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
     let clip = vat.clips[index];
     let action = action_of(index);
     var sample_t = phase;
+    // Sample rider, hands, stirrups and horse at the same corrected key.
+    // Apply on both sides of a crossfade, not as a jump in the phase tag.
+    if vat.guard_atlas == 5u && (action == 4u || action == 5u) {
+        sample_t = fract(phase + 1.0 - vat.canter_lag);
+    }
     if action == 9u && vat.waist > 0.0 { sample_t = collapse(phase, vat.waist > 0.5); }
     let ticks = sample_t * clip.z * vat.fps;
     let left = min(u32(ticks), u32(clip.y) - 2u);
@@ -491,7 +497,11 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
 // each kit separately across all three meshes. The loose arrow rests
 // on the centreline until drawn; neither it nor the bow takes a step.
 fn equipment(rest: vec3<f32>, joint: u32) -> bool {
-    if vat.guard_atlas >= 3u { return joint == 9u || joint == 15u; }
+    // Every forearm and hand turns with the object it holds, including
+    // long handles that cross the torso or the opposite arm.
+    @if(EMPIRE_DIRECT)
+    if (joint >= 8u && joint <= 9u) || (joint >= 14u && joint <= 15u) { return true; }
+    if vat.guard_atlas >= 3u { return false; }
     let bow = vat.guard_atlas == 2u && (
         (rest.x > 0.084 && rest.z > 0.086 && rest.y > 0.043)
         || (abs(rest.x) < 0.007 && rest.y < 0.008));
@@ -541,7 +551,8 @@ fn blend_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32, brace: f32) -> P
     // Let the outgoing limb finish its arc, braking to rest through the fade
     // instead of freezing its last sample. Before the stagger use full speed.
     let old = vat.clips[previous];
-    let stopped = previous == vat.gait || (vat.waist == 0.0 && action_of(previous) == 3u);
+    let stopped = previous == vat.gait || (vat.waist == 0.0 && action_of(previous) == 3u)
+        || (vat.guard_atlas == 5u && travelling(action_of(previous)));
     let advance = select(age - 0.5 * max(age, 0.0) * max(age, 0.0) / fade, 0.0, stopped);
     let outgoing = old_phase + advance / max(old.z, 0.0001);
     // Changing gear keeps the same supporting hoof instead of blending
@@ -634,7 +645,11 @@ fn animated_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
     if vat.guard_atlas == 5u && !fallen && motion.palette_id != 0u {
         pose = skin(vertex.position, vertex.normal, pose, vertex.gait_mask, motion.palette_id, dt > 0.0);
     }
-    if vat.waist > 0.5 || fallen { return support(pose, motion.grade, fallen); }
+    if fallen { return support(pose, motion.grade, true); }
+    if vat.waist > 0.5 {
+        if vat.guard_atlas == 5u && vertex.gait_mask.x != 1u { return pose; }
+        return support(pose, motion.grade, false);
+    }
     @if(!EMPIRE_DIRECT)
     if vat.gait < vat.clip_count {
         return striding_pose(pose, vertex, motion);
@@ -643,6 +658,7 @@ fn animated_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
     if motion.palette_id != 0u {
         body = skin(vertex.position, vertex.normal, body, vertex.gait_mask, motion.palette_id, dt > 0.0);
     }
+    if equipment(vertex.position, vertex.gait_mask.x) { return body; }
     return support(body, motion.grade, false);
 }
 

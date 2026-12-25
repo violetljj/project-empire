@@ -50,11 +50,10 @@ pub(super) fn install(app: &mut App) {
         PostUpdate,
         (
             super::formation::choose.before(recruit),
-            recruit
-                .after(response::publish)
-                .before(TransformSystems::Propagate),
+            recruit.before(TransformSystems::Propagate),
             match_pose
                 .in_set(MatchSilhouettes)
+                .after(response::publish)
                 .after(TransformSystems::Propagate)
                 .before(VisibilitySystems::CheckVisibility),
         ),
@@ -160,7 +159,7 @@ type Source = (
     &'static MeshTag,
     &'static Aabb,
 );
-type Echo = (Entity, &'static ChildOf, &'static mut MeshTag);
+type Echo = (Entity, &'static ChildOf);
 
 type RoofScene<'w, 's> = (
     Query<'w, 's, (&'static ActorMark, &'static Plot, &'static Transform)>,
@@ -179,7 +178,7 @@ fn recruit(
     (runtime, field): (Option<Res<HostRuntime>>, Option<Res<BattlefieldMap>>),
     (reports, time, marks): (Res<BattleReports>, Res<Time>, Res<Marks>),
     (buildings, bodies, trees, cameras): RoofScene,
-    (parts, mut echoes): Layers,
+    (parts, echoes): Layers,
     (mut materials, mut assembly): (ResMut<Assets<VatMaterial>>, Local<Assembly>),
     mut ink: Gizmos<PlacementGizmos>,
 ) {
@@ -334,14 +333,8 @@ fn recruit(
         state.last = None;
     }
 
-    for (entity, parent, mut tag) in &mut echoes {
-        if state.selected.remove(&parent.parent())
-            && let Ok((_, _, source, _)) = parts.get(parent.parent())
-        {
-            if tag.value != source.value {
-                *tag = source.clone();
-            }
-        } else {
+    for (entity, parent) in &echoes {
+        if !state.selected.remove(&parent.parent()) || !parts.contains(parent.parent()) {
             commands.entity(entity).despawn();
         }
     }
@@ -377,12 +370,15 @@ fn recruit(
 /// Kinetics adjust the VAT leaves after ordinary propagation. The copy
 /// must share the final planted pose, not the parent's earlier rest pose.
 fn match_pose(
-    actors: Query<&GlobalTransform, With<PoseClock>>,
-    mut echoes: Query<(&ChildOf, &mut GlobalTransform), Outline>,
+    actors: Query<(&GlobalTransform, &MeshTag), With<PoseClock>>,
+    mut echoes: Query<(&ChildOf, &mut GlobalTransform, &mut MeshTag), Outline>,
 ) {
-    for (parent, mut at) in &mut echoes {
-        if let Ok(actor) = actors.get(parent.parent()) {
+    for (parent, mut at, mut tag) in &mut echoes {
+        if let Ok((actor, source)) = actors.get(parent.parent()) {
             at.set_if_neq(*actor);
+            if tag.value != source.value {
+                *tag = source.clone();
+            }
         }
     }
 }

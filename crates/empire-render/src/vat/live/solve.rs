@@ -232,7 +232,7 @@ impl State {
             transfer,
             load,
         };
-        let mut out = [[0.; 8]; 16];
+        let mut out = [[0.; 8]; super::ROWS];
         let weight = detail * walk;
         out[0] = pelvis.row(weight);
         out[1] = spine.row(detail);
@@ -278,9 +278,25 @@ impl State {
                 bind.hand_l * mirror,
                 Quat::from_rotation_y(-0.055 * yaw - 0.035 * side * walk * (wave - 0.81).cos()),
             );
-            out[k + 3] = upper.row(detail);
-            out[k + 4] = fore.row(detail);
-            out[k + 5] = hand.row(detail);
+            // A thrust or a draw closes a chain across the chest.
+            // Don't add two independent wrist arcs to a baked two-hand grip.
+            let free = if worker { 1. } else { walk };
+            let carry = |b: Bone| {
+                if free == 0. {
+                    return chest.row(detail);
+                }
+                if free == 1. {
+                    return b.row(detail);
+                }
+                Bone {
+                    q: chest.q.slerp(b.q, free),
+                    t: chest.t.lerp(b.t, free),
+                }
+                .row(detail)
+            };
+            out[k + 3] = carry(upper);
+            out[k + 4] = carry(fore);
+            out[k + 5] = carry(hand);
         }
         out
     }
@@ -294,23 +310,27 @@ fn follow(fit: Fit, yaw: f32, now: f32, at: Vec3, walk: f32, detail: f32) -> Pal
     let weight = if fit == Fit::Warden { 0.65 } else { 1. };
     let shift = (now * 1.95 + at.x * 0.32 + at.z * 0.19).sin() * (1. - walk);
     let steady = Bone::at(Vec3::ZERO, Vec3::ZERO, Quat::IDENTITY);
+    // Bend the rider from the seat. Keep the authored torso, grip and
+    // weapon on a single correction frame, including the stock hand.
     let spine = Vec3::new(0., if mounted { 0.866 } else { 0.535 }, 0.);
-    let chest = steady.child(spine, Quat::from_euler(EulerRot::YXZ,
-        weight * (0.024 * shift - 0.105 * yaw), -0.014 * shift,
-        yaw * if mounted { -0.10 } else { -0.046 }));
-    let head = chest.child(spine + Vec3::Y * 0.20,
-        Quat::from_rotation_y(0.234 * yaw + 0.09 * shift));
-    let mut out = [steady.row(detail); 16];
+    let chest = steady.child(
+        spine,
+        Quat::from_euler(
+            EulerRot::YXZ,
+            weight * (0.024 * shift - 0.105 * yaw),
+            -0.014 * shift,
+            yaw * if mounted { -0.10 } else { -0.046 },
+        ),
+    );
+    let head = chest.child(
+        spine + Vec3::Y * 0.20,
+        Quat::from_rotation_y(0.234 * yaw + 0.09 * shift),
+    );
+    let mut out = [steady.row(detail); super::ROWS];
     out[2] = chest.row(detail);
     out[3] = head.row(detail);
-    for (i, side) in [(7, 1.), (13, -1.)] {
-        let shoulder = spine + Vec3::new(side * 0.098, 0.18, 0.);
-        let arm = chest.child(shoulder, Quat::from_rotation_y(-yaw * 0.086 * weight));
-        let hand = arm.child(shoulder - Vec3::Y * 0.122,
-            Quat::from_rotation_x(side * weight * (0.022 * shift + 0.045 * yaw)));
-        out[i] = arm.row(detail);
-        out[i + 1] = hand.row(detail);
-        out[i + 2] = hand.row(detail);
+    for i in [7, 8, 9, 13, 14, 15] {
+        out[i] = out[2];
     }
     out
 }
