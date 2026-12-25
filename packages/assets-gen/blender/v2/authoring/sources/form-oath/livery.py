@@ -88,8 +88,38 @@ def tailor(data, labels, budgets):
     )
 
 
+def shield_outline(folder, asset):
+    # The rear cross is made of separate cloth patches. From raking angles
+    # the area pass can keep two arms of it, and discard the other two.
+    # Use the original heraldry budget on both sides of the surcoat.
+    import outline
+    from unittest.mock import patch
+
+    with np.load(folder / "Warden.npz") as cage, np.load(folder / "WardenRanks.npz") as ranks:
+        fixed = cage["fixed"]
+        levels = [ranks["lod2"], ranks["lod3"]]
+        source = cage["f"]
+    cut = outline.cut
+
+    def keep(pos, normal, uv, faces, target, far, metrics, saddle, cuffs):
+        assert np.array_equal(source, faces)
+        reduced = cut(pos, normal, uv, faces, target, far, metrics, saddle, cuffs).reshape(-1, 3)
+        original = levels[int(far)].reshape(-1, 3)
+        assert (fixed[original] == fixed[original[:, :1]]).all()
+        base = reduced[~fixed[reduced[:, 0]]]
+        crosses = original[fixed[original[:, 0]]]
+        assert len(crosses)
+        return np.vstack((base, crosses)).astype("<u2").ravel()
+
+    with patch.object(outline, "cut", keep):
+        outline.refresh(folder / "issued", asset)
+
+
 if __name__ == "__main__":
     folder = Path(sys.argv[1])
+    if sys.argv[2] == "--shield":
+        shield_outline(folder, sys.argv[3])
+        sys.exit(0)
     for role in (arg for arg in sys.argv[2:] if arg != "--indices"):
         ranks(folder, role, tailor=tailor)
         if "--indices" not in sys.argv:

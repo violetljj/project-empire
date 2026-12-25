@@ -157,10 +157,22 @@ def build(folder, role):
                     normal = -normal
                     faces = faces[:, ::-1]
                 points = points + 0.003 * normal
-            # Keep both faces of the loose silk. Wind can turn its
-            # unlit side to the camera while the lance rolls over.
-            if "swallowtail" in name and material == 0:
+            # Thin sheets need an inside surface: wind turns the loose silk
+            # over, while the seams between pavise boards expose the hide.
+            lined = "swallowtail" in name or name.startswith("Escutcheon • vaulted enamel")
+            if lined and material == 0:
                 rows.append((points - normal * 0.0018, -normal, faces[:, ::-1], i, material, ivory))
+            if name == "Escutcheon • gesso on linen":
+                # The kite's nine rear staves open up independently as LOD
+                # edges collapse. Put a continuous wooden skin behind them.
+                wood = next(
+                    (j, k)
+                    for j, (part, _, colors) in enumerate(parts)
+                    if part.startswith("Escutcheon • edge irons")
+                    for k, color in enumerate(colors)
+                    if color[0].endswith("Linden")
+                )
+                rows.append((points - normal * 0.006, -normal, faces[:, ::-1], *wood, False))
             rows.append((points, normal, faces, i, material, ivory))
     sizes = np.array([len(r[0]) for r in rows])
     p = np.vstack([r[0] for r in rows]).astype("f")

@@ -7,6 +7,7 @@ job-lock gpu queue for render:
        blender ... -P pavise.py -- CROWN STAGE extract
        uv (dependencies as in form-oath/issue.ps1) ... pavise_issue.py STAGE cage
        blender -b -t 4 -P pavise_issue.py -- STAGE bake
+       uv ... ../form-guard/outline.py STAGE/issued v2_pavise_warden_west_europe
        uv ... pavise_issue.py STAGE contacts   # from repository root
 """
 
@@ -85,7 +86,20 @@ def fit(stage):
         cage.build(stage, role)
     finally:
         cage.reduce = reduce
-    ranks(stage, role, tailor=tailor)
+    def shield_layers(data, labels, budgets):
+        tailor(data, labels, budgets)
+        # Keep a continuous shell under the spaced wooden boards at every
+        # distance. They must not compete for the same collapse budget.
+        for key, name, target in (
+            ("boards", "Escutcheon • linden slats", 302),
+            ("enamel", "Escutcheon • vaulted enamel", 470),
+        ):
+            mask = np.char.startswith(data["groups"], name)
+            if mask.any():
+                labels[mask] = key
+                budgets[key] = [target, target // 2, target // 3]
+
+    ranks(stage, role, tailor=shield_layers)
     transfer(stage, role, uniform=uniform, treatment=treatment)
 
 

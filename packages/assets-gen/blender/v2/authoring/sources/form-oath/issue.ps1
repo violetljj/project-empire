@@ -23,7 +23,8 @@ $before=$env:EMPIRE_AUTHORING_ROOT
 try {
   $env:EMPIRE_AUTHORING_ROOT="$work/issued"
   $ids=@('v2_shield_swordsman_west_europe','v2_militia_west_europe','v2_knight_west_europe')
-  & uv @tools "$PSScriptRoot/../form-guard/outline.py" "$work/issued" @ids
+  & uv @tools "$PSScriptRoot/livery.py" $work --shield $ids[0]
+  & uv @tools "$PSScriptRoot/../form-guard/outline.py" "$work/issued" $ids[1] $ids[2]
   $files=foreach ($id in $ids) {
     & node packages/assets-gen/qa/vat-bounds.mjs --model "$work/issued/desktop/$id.glb" --vat "$work/issued/desktop/vat/$id" | Out-Host
     "desktop/$id.glb","desktop/vat/$id/vat.json","desktop/vat/$id/normals.png",
