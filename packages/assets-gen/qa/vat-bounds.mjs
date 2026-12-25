@@ -12,7 +12,7 @@ import { Worker } from 'node:worker_threads';
 // New direct bakes must ship their own four LODs and pose receipts.
 // Reuse the exact production IDs, never include an unreleased role by prefix.
 const roster = JSON.parse(await readFile(new URL('./remake-plan.json', import.meta.url), 'utf8'));
-const issued = new Set(roster.filter(row => Number(row.batch) <= 11).flatMap(row => row.ids));
+const issued = new Set(roster.filter(row => Number(row.batch) <= 14).flatMap(row => row.ids));
 const founding = /^v2_(?:spearman|archer|shield_swordsman|militia|knight|templar_paladin|royal_longbowman|halberdier|pavise_warden|scout_cavalry|king|monk|hussar_raider|heavy_crossbowman|skirmisher)_west_europe$/u;
 const isGuard = id => issued.has(id) || founding.test(id);
 const root = fileURLToPath(new URL('../../../', import.meta.url));
