@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>黑林隘道 · 地图工坊</title>
+  <link rel="stylesheet" href="style.css" />
+  <header>
+    <svg viewBox="0 0 54 40" fill="none" stroke="currentColor" stroke-width="1.7">
+      <path d="M2 34 18 9l6 9L34 3l18 31H2ZM10 34l16-19m-5 19L34 3l6 31m-10-20 4 3 3-4" />
+    </svg>
+    <div>
+      <small>PROJECT EMPIRE　 /　 ATLAS　01</small>
+      <h1>黑林隘道 <em>地图工坊</em></h1>
+    </div>
+    <div class="actions">
+      <button id="load">导入配方</button><input hidden id="file" type="file" accept=".json" /><button
+        id="recipe"
+      >
+        保存配方</button
+      ><button id="save">导出地图 ↓</button>
+    </div>
+  </header>
+  <main>
+    <article>
+      <div class="toolbar">
+        <div>
+          <button id="terrain" aria-pressed="true">地貌</button><button id="economy">资源</button
+          ><button id="altitude">高程</button>
+        </div>
+        <span id="pointer"></span><b id="size"></b>
+      </div>
+      <div class="frame">
+        <canvas width="1232" height="1232" aria-label="生成的地图俯视图"></canvas>
+        <div id="busy">测绘中…</div>
+      </div>
+      <div id="legend"></div>
+      <div id="status" role="status"></div>
+    </article>
+    <aside>
+      <div class="bar">
+        <h2>01　生成条件</h2>
+        <button id="reset">恢复原图参数</button>
+      </div>
+      <div class="seed">
+        <label>种子 <input id="seed" type="number" value="1000" min="-2147483648" max="2147483647" /></label
+        ><button id="roll">换种子 ↻</button
+        ><select id="seats" aria-label="人数">
+          <option value="2">1 对 1</option>
+          <option value="4">2 对 2</option></select
+        ><label><input id="competitive" type="checkbox" /> 竞技对称</label>
+      </div>
+      <nav>
+        <button data-preset="scarce">资源稀缺</button><button data-preset="fight">中路富矿</button
+        ><button data-preset="wide">两翼争夺</button><button data-preset="rich">遍地丰饶</button>
+      </nav>
+      <div id="land"></div>
+      <div class="bar">
+        <h2>02　野外资源</h2>
+        <label><input id="custom" type="checkbox" /> 自定义</label>
+      </div>
+      <p>按每方设置，不含开局保底。每簇越小，分布越分散。优先在选区布点，空间不足时向邻区延伸。</p>
+      <fieldset id="lots">
+        <div class="row head"><span>种类</span><span>总量</span><span>每簇</span><span>优先区域</span></div>
+      </fieldset>
+      <div id="drag" hidden>
+        拖动图中虚线圈移动资源簇，另一侧同步旋转。<button id="unpin">清除定位</button>
+      </div>
+      <div class="bar">
+        <h2>03　实测结果</h2>
+        <span id="stamp"></span>
+      </div>
+      <div id="stats"></div>
+      <p id="note">统计整张地图，包括各席保底。森林百分比指可植林地的目标覆盖率。</p>
+      <div class="play"><button id="view">实机看景</button><button id="play">进入对局　↗</button></div>
+    </aside>
+  </main>
+  <script type="module" src="app.js"></script>
+</html>

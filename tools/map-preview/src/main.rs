@@ -30,6 +30,9 @@ struct Job {
     desktop: bool,
     #[serde(default)]
     verify_determinism: bool,
+    /// Single interactive survey; return the actual document instead of writing a batch.
+    #[serde(default)]
+    document: bool,
 }
 
 #[derive(Serialize)]
@@ -90,6 +93,20 @@ fn generate_row(job: &Job, registry: &ContentRegistry, seed: i64) -> io::Result<
 fn main() -> Result<(), Box<dyn Error>> {
     let job: Job = serde_json::from_reader(io::stdin().lock())?;
     let registry = ContentRegistry::from_json(&fs::read(&job.registry)?)?;
+    if job.document {
+        if job.from != job.to || !job.desktop {
+            return Err("expected a single desktop seed".into());
+        }
+        let result = generate_desktop(
+            &registry,
+            &job.skeleton,
+            job.from,
+            job.seats,
+            job.competitive,
+        )?;
+        serde_json::to_writer(io::stdout().lock(), &(&result.map, &result.report))?;
+        return Ok(());
+    }
     let count = usize::try_from(
         job.to
             .checked_sub(job.from)
