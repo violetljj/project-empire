@@ -82,6 +82,7 @@ fn forest_gate_has_two_projecting_walls_per_side_and_an_open_pass() {
     use std::collections::BTreeSet;
 
     let (registry, mut def) = open_map();
+    def.id = "blackwood_pass".into();
     def.biome = MapSkeletonDefBiome::Forest;
     def.sizes[0].size_tiles = 88;
     let start = empire_contracts::generated::SkeletonPoint { x: 0.17, y: 0.17 };
@@ -95,7 +96,9 @@ fn forest_gate_has_two_projecting_walls_per_side_and_an_open_pass() {
          "points":[{"x":0.21,"y":0.21},{"x":0.50,"y":0.50}]}
     ]))
     .unwrap();
-    let map = generate(&registry, &def, 1000, 2, true).unwrap().map;
+    let run = |seed| generate(&registry, &def, seed, 2, true).unwrap().map;
+    let map = run(1000);
+    assert_eq!(map, run(1000));
     // Check actual movement blockers, not the ground material (also
     // used by walkable ore beds). No detached rocks or joined passes.
     let grid = NavGrid::new(&map);
@@ -119,6 +122,18 @@ fn forest_gate_has_two_projecting_walls_per_side_and_an_open_pass() {
             .filter(|&&(x, y)| (x < y) == left && (73..=76).contains(&(x + y)));
         assert!(toe.count() >= 3);
     }
+    // The draw changes the actual high ground and the route to it, not
+    // merely the vegetation or the flecks on the rock texture.
+    let next = run(1001);
+    let changed = |kind| {
+        map.terrain
+            .iter()
+            .zip(&next.terrain)
+            .filter(|(a, b)| (**a == kind) != (**b == kind))
+            .count()
+    };
+    assert!(changed(TerrainType::Rock) > 40);
+    assert!(changed(TerrainType::Dirt) > 10);
     let mut components = 0;
     while let Some(first) = walls.pop_first() {
         components += 1;

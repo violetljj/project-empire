@@ -1,5 +1,6 @@
 //! Draw the skeleton before planting. The reserved corridors belong to the
 //! terrain, so resource placement cannot close a narrow pass afterwards.
+mod blackwood;
 mod cliffs;
 mod dressing;
 mod raster;
@@ -31,7 +32,7 @@ pub(super) struct Landscape {
 pub(super) fn prepare(
     b: &mut Board,
     def: &MapSkeletonDef,
-    layout: &Layout,
+    layout: &mut Layout,
     competitive: bool,
     rng: &mut SeededRng,
 ) -> Result<Landscape, MapError> {
@@ -53,8 +54,20 @@ pub(super) fn prepare(
             .unwrap_or(i);
     }
     terrain.paint_regions(b, layout);
-    terrain.paint_lines(b, layout)?;
-    relief::raise(b, def.biome, layout, &terrain.orbit);
+    let habitat = if def.id == "blackwood_pass" {
+        if layout.cells != 2
+            || def.symmetry.kind != empire_contracts::generated::MapSkeletonDefSymmetryKind::Rotate
+        {
+            return Err(MapError::Invalid(
+                "Blackwood needs two opposed cells".into(),
+            ));
+        }
+        Some(blackwood::generate(b, layout, &mut terrain, rng)?)
+    } else {
+        terrain.paint_lines(b, layout)?;
+        relief::raise(b, def.biome, layout, &terrain.orbit);
+        None
+    };
     terrain.ridge = cliffs::cliff_tiles(b.w, b.h, &b.terrain.0, &b.elevation.0);
     for i in 0..n {
         if terrain.ridge[i] {
@@ -68,7 +81,7 @@ pub(super) fn prepare(
         }
     }
     terrain.reserve_routes(b, layout)?;
-    terrain.plant(b, def.forest_cover, competitive, rng)?;
+    terrain.plant(b, def.forest_cover, competitive, habitat.as_ref(), rng)?;
     Ok(terrain)
 }
 
@@ -78,6 +91,7 @@ impl Landscape {
         b: &mut Board,
         cover: i32,
         competitive: bool,
+        habitat: Option<&blackwood::Habitat>,
         rng: &mut SeededRng,
     ) -> Result<(), MapError> {
         let n = b.w * b.h;
@@ -112,7 +126,9 @@ impl Landscape {
                 continue;
             }
             let k = self.orbit[i];
-            let score = 3 * coarse[k] + detail[k] + if self.belt[i] { 1200 } else { 0 };
+            let score = habitat.map_or(3 * coarse[k], |h| 2 * coarse[k] + h.stand(k, detail[k]).0)
+                + detail[k]
+                + if self.belt[i] { 1200 } else { 0 };
             soil.push((Reverse(score), k, i));
         }
         soil.sort_unstable();
@@ -126,7 +142,7 @@ impl Landscape {
             if cutoff.is_none_or(|cutoff| (rank, k) > cutoff) {
                 break;
             }
-            let (kind, tree) = if detail[k] > 156 {
+            let (kind, tree) = if habitat.map_or(detail[k] > 156, |h| h.stand(k, detail[k]).1) {
                 (2, "oak_tree")
             } else {
                 (1, "pine_tree")

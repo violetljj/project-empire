@@ -2,12 +2,12 @@
 //! ribbons these are part of the playing surface, not movement blockers.
 use super::{
     Board, Grid, Layout, noise_field,
-    raster::{Point, ribbon, squared},
+    raster::{Point, ribbon},
 };
 use crate::math::SeededRng;
 use empire_contracts::generated::{
-    MapSkeletonDefBiome as Biome, SkeletonGapKind as Gap, SkeletonLineKind as Line,
-    SkeletonRegionKind as Region, SkeletonSiteKind as Site, TerrainType,
+    MapSkeletonDefBiome as Biome, SkeletonRegionKind as Region, SkeletonSiteKind as Site,
+    TerrainType,
 };
 
 /// Centre, half-axis, transverse radius (all in thousandths of the map),
@@ -103,194 +103,7 @@ impl Spur {
     }
 }
 
-// Distance along each wall (percent from the outer tip to the pass),
-// and half-breadth in quarter tiles. The front and back have different
-// watersheds. Their ribs lean away from the notches between them.
-fn escarpment(flank: usize, front: bool, t: i32, depth: i32) -> bool {
-    let (knots, lean): (&[(i32, i32)], i32) = match (flank, front) {
-        (0, true) => (
-            &[
-                (0, 8),
-                (18, 21),
-                (25, 20),
-                (39, 4),
-                (46, 4),
-                (63, 16),
-                (76, 8),
-            ],
-            1,
-        ),
-        (1, true) => (
-            &[
-                (0, 8),
-                (15, 5),
-                (31, 15),
-                (42, 21),
-                (50, 19),
-                (64, 4),
-                (76, 8),
-            ],
-            -1,
-        ),
-        (0, false) => (
-            &[
-                (0, 8),
-                (18, 4),
-                (32, 9),
-                (40, 17),
-                (48, 16),
-                (66, 4),
-                (76, 8),
-            ],
-            -1,
-        ),
-        _ => (
-            &[
-                (0, 8),
-                (16, 15),
-                (25, 14),
-                (38, 4),
-                (49, 5),
-                (59, 15),
-                (76, 8),
-            ],
-            1,
-        ),
-    };
-    let u = (t - lean * (depth - 8).max(0)).clamp(0, 76);
-    for pair in knots.windows(2) {
-        let ((a, left), (z, right)) = (pair[0], pair[1]);
-        if u <= z {
-            return depth * (z - a) <= left * (z - u) + right * (u - a);
-        }
-    }
-    false
-}
-
-// A boundary tile may switch sides only when both rock and open ground
-// still form one cardinally connected arc around it. In particular this
-// cannot cut the wall, join its two arms or close a pocket in a valley.
-fn simple_edge(b: &Board, i: i32) -> bool {
-    let w = b.w;
-    let rock =
-        [1, 1 + w, w, w - 1, -1, -1 - w, -w, 1 - w].map(|d| b.terrain[i + d] == TerrainType::Rock);
-    let mut changes = 0;
-    for j in 0..8 {
-        changes += i32::from(rock[j] != rock[(j + 1) % 8]);
-    }
-    let sides = [rock[0], rock[2], rock[4], rock[6]];
-    changes == 2 && sides.contains(&true) && sides.contains(&false)
-}
-
-fn shape_pass(b: &mut Board, layout: &Layout, orbit: &Grid<i32>) {
-    // A paired, open-ended ridge with one central gateway. Closed rings,
-    // other symmetries and any more complicated authored barriers stay put.
-    let Some(wall) = layout
-        .lines
-        .iter()
-        .find(|l| l.kind == Line::Ridge && l.cell == 0)
-    else {
-        return;
-    };
-    let (&[a, mid, z], [gate]) = (wall.points.as_slice(), wall.gaps.as_slice()) else {
-        return;
-    };
-    if layout.cells != 2
-        || wall.width != 4
-        || gate.kind != Gap::Pass
-        || squared(mid, gate.centre) > 4
-    {
-        return;
-    }
-    let n = b.w * b.h;
-    let mut keep = Grid::new(n, false);
-    for start in &layout.starts {
-        let p = (start.tile_x, start.tile_y);
-        // Outermost starting mine plus its harvesting apron.
-        ribbon(b.w, p, p, 48, |i| keep[orbit[i]] = true);
-    }
-    for site in &layout.sites {
-        ribbon(b.w, site.point, site.point, 2 * site.radius + 2, |i| {
-            keep[orbit[i]] = true;
-        });
-    }
-    for line in &layout.lines {
-        if line.kind != Line::Ridge {
-            for e in line.points.windows(2) {
-                ribbon(b.w, e[0], e[1], line.width + 3, |i| keep[orbit[i]] = true);
-            }
-        }
-        for gap in &line.gaps {
-            ribbon(b.w, gap.centre, gap.centre, gap.width + 5, |i| {
-                keep[orbit[i]] = true
-            });
-        }
-    }
-    let mut edits = Vec::new();
-    for (flank, tip) in [a, z].into_iter().enumerate() {
-        let (dx, dy) = (mid.0 - tip.0, mid.1 - tip.1);
-        let len2 = squared(tip, mid);
-        if len2 < 12 * 12 {
-            continue;
-        }
-        let len = len2.isqrt();
-        for i in 0..n {
-            let p = (i % b.w, i / b.w);
-            let (x, y) = (p.0 - tip.0, p.1 - tip.1);
-            let t = (x * dx + y * dy) * 100 / len2;
-            let cross = y * dx - x * dy;
-            let depth = (4 * cross.abs() + len / 2) / len;
-            if !(1..76).contains(&t) || !(5..=21).contains(&depth) {
-                continue;
-            }
-            let j = n - 1 - i;
-            if orbit[i] != orbit[j]
-                || keep[orbit[i]]
-                || p.0 == 0
-                || p.0 == b.w - 1
-                || p.1 == 0
-                || p.1 == b.h - 1
-            {
-                continue;
-            }
-            let solid = escarpment(flank, (cross > 0) == (flank == 0), t, depth);
-            let eligible = |k| match (b.terrain[k], b.elevation[k]) {
-                (TerrainType::Grass | TerrainType::Meadow, 1) => solid,
-                (TerrainType::Rock, 4) => !solid,
-                _ => false,
-            };
-            if eligible(i) && eligible(j) {
-                edits.push((i, j, solid));
-            }
-        }
-    }
-    // Grow from the continuous spine; never leave detached rock at a toe.
-    loop {
-        let count = edits.len();
-        edits.retain(|&(i, j, solid)| {
-            if !simple_edge(b, i) || !simple_edge(b, j) {
-                return true;
-            }
-            for k in [i, j] {
-                b.terrain[k] = if solid {
-                    TerrainType::Rock
-                } else {
-                    TerrainType::Grass
-                };
-                b.elevation[k] = if solid { 4 } else { 1 };
-            }
-            false
-        });
-        if edits.len() == count {
-            break;
-        }
-    }
-}
-
 pub(super) fn raise(b: &mut Board, biome: Biome, layout: &Layout, orbit: &Grid<i32>) {
-    if biome == Biome::Forest {
-        shape_pass(b, layout, orbit);
-    }
     let estuary = layout.regions.iter().any(|r| r.kind == Region::Plateau);
     let profile = contours(biome, estuary);
     // Reserve *connected* manoeuvre space before capping the shoulders.
@@ -344,6 +157,17 @@ pub(super) fn raise(b: &mut Board, biome: Biome, layout: &Layout, orbit: &Grid<i
             });
     }
 
+    grade(b, layout, orbit, crests, locked);
+}
+
+pub(super) fn grade(
+    b: &mut Board,
+    layout: &Layout,
+    orbit: &Grid<i32>,
+    mut crests: Grid<i32>,
+    mut locked: Grid<bool>,
+) {
+    let n = b.w * b.h;
     // An oasis is a level growing plot, including the one-cell collar
     // sampled by habitat_score. Market and shrine footprints stay level too.
     for site in &layout.sites {

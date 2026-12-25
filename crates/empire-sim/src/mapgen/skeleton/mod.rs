@@ -233,7 +233,13 @@ fn build(
         layout.starts.clone(),
         streams.fork(2),
     );
-    let land = landscape::prepare(&mut board, def, &layout, competitive, &mut streams.fork(3))?;
+    let land = landscape::prepare(
+        &mut board,
+        def,
+        &mut layout,
+        competitive,
+        &mut streams.fork(3),
+    )?;
     let resources = economy::populate(&mut board, def, &layout, competitive, &mut streams.fork(4))?;
     land.finish_routes(&mut board)?;
     land.decorate(&mut board, &mut streams.fork(5));

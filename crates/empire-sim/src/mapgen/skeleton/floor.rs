@@ -1,3 +1,4 @@
+mod pass;
 #[cfg(test)]
 mod regressions;
 mod resources;
@@ -332,6 +333,9 @@ pub(super) fn certify(
     }
     let present = |p: &MapEntityPlacement| actual[w.index((p.tile_x, p.tile_y))] == Some(p);
     let per_cell = spawns.len() / layout.cells as usize;
+    if def.id == "blackwood_pass" {
+        pass::check(&w, layout, &spawns, &mut report.unreachable);
+    }
     for (seat, &root) in spawns.iter().enumerate() {
         let dist = w.distances(&[root]);
         let rivals: Vec<_> = spawns
