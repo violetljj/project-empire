@@ -37,6 +37,39 @@ def sandbox():
 
 
 @unittest.skipUnless(sys.platform == "win32", "Win32 probe")
+class CaptureCommands(unittest.TestCase):
+    def test_capture_worker_binds_one_run_and_closes_after_reply(self):
+        run = "1a" * 16
+        commands = [["launch"], ["--run", "b1" * 16, "close"], ["shot", "A"], ["stable", "--frames", "6"],
+                    ["resize", "1920x1080"], ["close"], ["shot", "after"]]
+        response = io.StringIO()
+        worker = PROBE_CLI["control"]
+        execute = Mock(return_value={"run": run})
+        with patch.dict(worker.__globals__, execute=execute), redirect_stdout(response):
+            worker(run, map(json.dumps, commands))
+        replies = list(map(json.loads, response.getvalue().splitlines()))
+        self.assertEqual([r["ok"] for r in replies], [False, False, True, True, True, True])
+        self.assertEqual([(a.args[0].run, a.args[0].command) for a in execute.call_args_list],
+                         [(run, k) for k in ("shot", "stable", "resize", "close")])
+        self.assertEqual(execute.call_args_list[1].args[0].count, 6)
+        with self.assertRaises(ValueError):
+            worker(None, [])
+
+    def test_worker_disappearing_during_shutdown_still_reaps_handles(self):
+        capture = case.CaptureProcess()
+        reader = capture.reader = Mock()
+        worker = capture.proc = Mock()
+        worker.stdin.close.side_effect = BrokenPipeError()
+        worker.wait.side_effect = [case.subprocess.TimeoutExpired([], 1), 0]
+        capture.stop()
+        capture.stop()
+        worker.kill.assert_called_once_with()
+        worker.stdout.close.assert_called_once_with()
+        reader.shutdown.assert_called_once_with(wait=True)
+        self.assertIsNone(capture.proc)
+
+
+@unittest.skipUnless(sys.platform == "win32", "Win32 probe")
 class KeyMessages(unittest.TestCase):
     def test_navigation_keys_stay_distinct_from_keypad(self):
         import win32

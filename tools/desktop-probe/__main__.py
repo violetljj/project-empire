@@ -59,7 +59,7 @@ def hit_regions(value):
     return rects
 
 
-def arguments():
+def arguments(argv=None):
     parser = Parser(description=__doc__)
     parser.add_argument("--run", default=os.environ.get("EMPIRE_PROBE_RUN"),
                         help="run ID from launch; optional when exactly one run is alive")
@@ -103,7 +103,8 @@ def arguments():
                              help="optional HUD hit rectangles [[left,top,right,bottom], ...] for diagnostics")
         cmd.add_argument("--every", type=positive, default=60, metavar="MS")
     cmds.add_parser("close")
-    return parser.parse_args()
+    cmds.add_parser("control", help="read QA capture commands as JSON lines for one explicit --run")
+    return parser.parse_args(argv)
 
 
 def live_run(identifier, win32):
@@ -221,9 +222,33 @@ def operate(args, win32, run, data):
     return out
 
 
+def control(run, lines):
+    """One immutable window selection. execute() rechecks its process and HWND on every command."""
+    if not run or not re.fullmatch(r"[0-9a-f]{32}", run):
+        raise ValueError("control requires a run ID")
+    for line in lines:
+        try:
+            words = json.loads(line)
+            if (not isinstance(words, list) or not words or not all(isinstance(x, str) for x in words)
+                    or words[0] not in ("shot", "stable", "resize", "close")):
+                raise ValueError("expected a capture command")
+            args = arguments(["--run", run, *words])
+            if args.run != run or args.command != words[0]:
+                raise ValueError("capture target changed")
+            reply = {"ok": True, "command": args.command, **execute(args)}
+        except Exception as error:
+            reply = {"ok": False, "error": str(error)}
+        print(json.dumps(reply, ensure_ascii=True, separators=(",", ":")), flush=True)
+        if reply.get("command") == "close":
+            return
+
+
 if __name__ == "__main__":
     try:
         args = arguments()
+        if args.command == "control":
+            control(args.run, sys.stdin)
+            sys.exit(0)
         result = {"ok": True, "command": args.command, **execute(args)}
     except Exception as error:
         result = {"ok": False, "error": str(error)}

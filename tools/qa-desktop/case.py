@@ -1,4 +1,5 @@
 """Exercise both viewports of one frozen scene with the desktop-probe CLI."""
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import json
 from pathlib import Path
@@ -72,9 +73,59 @@ def fps_sample(log, after, offset, size):
     return None
 
 
-def probe(args, transcript, env, timeout):
-    p = subprocess.run([sys.executable, "-B", str(PROBE), *args], capture_output=True, text=True,
-                       encoding="utf8", env=env, timeout=timeout, creationflags=subprocess.CREATE_NO_WINDOW)
+class CaptureProcess:
+    """Amortize Python/Win32 startup across a scene. Only one command can be outstanding."""
+    def __init__(self):
+        self.proc = None
+        self.reader = None
+
+    def stop(self):
+        if self.proc is None:
+            return
+        p, self.proc = self.proc, None
+        try:
+            try:
+                p.stdin.close()
+            except BrokenPipeError:
+                pass  # The worker can exit first; still reap it and its reader.
+            try:
+                p.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+        finally:
+            self.reader.shutdown(wait=True)
+            p.stdout.close()
+
+    def call(self, args, env, timeout):
+        if self.proc is None:
+            self.proc = subprocess.Popen(
+                [sys.executable, "-B", str(PROBE), *args[:2], "control"], env=env,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf8",
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            self.reader = ThreadPoolExecutor(max_workers=1)
+        try:
+            self.proc.stdin.write(json.dumps(args[2:]) + "\n")
+            self.proc.stdin.flush()
+            line = self.reader.submit(self.proc.stdout.readline).result(timeout=timeout)
+            if not line:
+                raise RuntimeError("capture worker exited before reporting")
+            return subprocess.CompletedProcess(args, 0, line, "")
+        except TimeoutError as error:
+            self.stop()
+            raise subprocess.TimeoutExpired(args, timeout) from error
+        except Exception:
+            self.stop()
+            raise
+
+
+def probe(args, transcript, env, timeout, capture=None):
+    if capture is None:
+        p = subprocess.run([sys.executable, "-B", str(PROBE), *args], capture_output=True, text=True,
+                           encoding="utf8", env=env, timeout=timeout, creationflags=subprocess.CREATE_NO_WINDOW)
+    else:
+        p = capture.call(args, env, timeout)
     try:
         data = json.loads(p.stdout)
     except ValueError:
@@ -215,8 +266,10 @@ def run_scene(scene, folder, env, min_fps, foreground, run_deadline, sizes=SIZES
                       f"EMPIRE_SCENARIO={scene}", "EMPIRE_AI=off", f"EMPIRE_FREEZE_AT={FREEZE_AT}",
                       "EMPIRE_MATCH_PROBE=1", "EMPIRE_PROBE_FPS=1", "EMPIRE_PROBE_INPUT=1"], transcript, env, 40)
 
+        capture = CaptureProcess()
+
         def command(*args):
-            return probe(["--run", game["run"], *args], transcript, env, 15)
+            return probe(["--run", game["run"], *args], transcript, env, 15, capture)
 
         for index, (size, row) in enumerate(zip(sizes, rows)):
             try:
@@ -237,6 +290,8 @@ def run_scene(scene, folder, env, min_fps, foreground, run_deadline, sizes=SIZES
                     terminate_owned_game(game)
                 except OSError as cleanup:
                     errors.append(f"cleanup: {cleanup}")
+            finally:
+                capture.stop()
             log_file = Path(game["log"])
             if log_file.is_file():
                 shutil.copyfile(log_file, folder / f"{scene}.log")
