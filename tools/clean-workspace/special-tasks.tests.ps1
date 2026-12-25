@@ -22,6 +22,19 @@ function Assert-Rejected([scriptblock]$Action) {
     try { $null=& $Action } catch { return }
     throw "Not rejected: $Action"
 }
+function Write-BakedFixture([string]$Path) {
+    $json='{"buffers":[{"byteLength":4}],"bufferViews":[{"buffer":0,"byteLength":4}],"images":[{"bufferView":0,"mimeType":"image/png"}]}'
+    $json=$json.PadRight(4*[math]::Ceiling($json.Length/4))
+    Write-TaskCase $Path
+    $writer=[IO.BinaryWriter]::new([IO.File]::Create($Path))
+    try {
+        foreach ($value in 0x46546c67,2,(32+$json.Length),$json.Length,0x4e4f534a) { $writer.Write([int]$value) }
+        $writer.Write([Text.Encoding]::UTF8.GetBytes($json))
+        $writer.Write(4)
+        $writer.Write(0x004e4942)
+        $writer.Write([Text.Encoding]::ASCII.GetBytes('bake'))
+    } finally { $writer.Dispose() }
+}
 $held=$null
 $link=$null
 try {
@@ -68,6 +81,51 @@ try {
     Assert-Task ((Invoke-SpecialTasks $workspace -Now $clock).files -eq 0) 'Not idempotent'
     [IO.File]::SetLastWriteTimeUtc($page,[datetime]::UtcNow.AddMinutes(6))
     Assert-Task ((Invoke-SpecialTasks $workspace -Now $clock).files -eq 1) 'New publish did not unlock next batch'
+
+    $art="$roll\_scratch\art"
+    $published="$workspace\packages\assets-gen\blender\v2\authoring\desktop"
+    $glb='v2_artist.glb'
+    $vat='vat\v2_artist'
+    Write-BakedFixture "$art\issued\desktop\$glb"
+    Write-BakedFixture "$published\$glb"
+    Write-TaskCase "$art\issued\desktop\$vat\positions.png"
+    Write-TaskCase "$published\$vat\positions.png"
+    Write-TaskCase "$art\issued\desktop\$vat\normals.png"
+    Write-TaskCase "$published\$vat\normals.png" 'diff'
+    Write-TaskCase "$art\Painter-color.png" 'bake'
+    Write-TaskCase "$art\Painter-normal.png" 'diff'
+    $kept=@('master.blend','make.py','draft.glb','odd.xyz','metadata.json','source.npz',
+        'issued\sources\reference.json','Painter-normal.png',"issued\desktop\$vat\normals.png",'discard\final.png')
+    foreach ($leaf in $kept) { Write-TaskCase "$art\$leaf" }
+    $drop=@('frame000.png','discard\temp.npz','discard\test.png')
+    foreach ($leaf in $drop) { Write-TaskCase "$art\$leaf" }
+    foreach ($veto in 'nested\.keep','other\failure.png','player.empiresave') {
+        Write-TaskCase "$art\$veto"
+        Assert-Task ((Invoke-SpecialTasks $workspace -Now $clock).files -eq 0) "Mixed bypassed $veto"
+        Remove-Item -LiteralPath "$art\$veto"
+        Assert-Task (!(Test-Path -LiteralPath "$art\$veto")) 'Marker remained'
+    }
+    $held=[IO.File]::Open("$art\make.py",'Open','Read','Read')
+    try { Assert-Task ((Invoke-SpecialTasks $workspace -Now $clock).files -eq 0) 'In-use script ignored' }
+    finally { $held.Dispose();$held=$null }
+    Write-TaskCase $page 'src=_scratch/art/frame000.png'
+    Assert-Task ((Invoke-SpecialTasks $workspace -Now $clock).files -eq 0) 'Mixed final reference ignored'
+    Write-TaskCase $page 'published'
+    [IO.File]::SetLastWriteTimeUtc($page,[datetime]::UtcNow.AddMinutes(6))
+    $preview=Invoke-SpecialTasks $workspace -Now $clock -Preview
+    Assert-Task ($preview.partial.Count -eq 6 -and !$preview.retired.Count -and
+        (Test-Path -LiteralPath "$art\Painter-color.png")) 'Mixed preview'
+    Write-TaskCase "$published\$vat\positions.png" 'edit'
+    $partial=Invoke-SpecialTasks $workspace -Now $clock
+    Assert-Task ($partial.files -eq 5 -and $partial.partial.Count -eq 5) 'Changed authoring peer ignored'
+    foreach ($leaf in ($kept+@("issued\desktop\$vat\positions.png"))) {
+        Assert-Task (Test-Path -LiteralPath "$art\$leaf") "Lost mixed item: $leaf"
+    }
+    foreach ($leaf in ($drop+@('Painter-color.png',"issued\desktop\$glb"))) {
+        Assert-Task (!(Test-Path -LiteralPath "$art\$leaf")) "Mixed intermediate remained: $leaf"
+    }
+    Assert-Task ((Test-Path -LiteralPath "$published\$glb") -and
+        (Invoke-SpecialTasks $workspace -Now $clock).files -eq 0) 'Mixed cleanup not idempotent'
 
     $target="$named\old\frame.png"
     Write-TaskCase $target
