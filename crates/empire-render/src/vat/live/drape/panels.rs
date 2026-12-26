@@ -19,37 +19,41 @@ pub(in crate::vat::live) struct Cut {
     linked: bool,
     split: bool,
     end: f32,
+    bounds: [Vec2; 2],
 }
 
 impl Cut {
     pub(in crate::vat::live) fn fit(vertices: &[[f32; 3]], links: &[[f32; 2]]) -> Option<Self> {
-        let (mut end, mut sides) = (0f32, 0u8);
+        let linked = links.iter().any(|p| p[0].round() == 18.);
+        let mut end = 0f32;
+        let mut bounds = [Vec2::new(f32::INFINITY, f32::NEG_INFINITY); 2];
+        let mut bridge = false;
         for (&[x, y, z], link) in vertices.iter().zip(links) {
-            match link[0].round() as u8 {
-                18 => {
-                    return Some(Self {
-                        linked: true,
-                        split: false,
-                        end: 0.45,
-                    });
-                }
-                34 if y > 0.70 && z < -0.15 => {
-                    end = end.max(-z);
-                    sides |= if x.abs() <= 0.024 {
-                        4
-                    } else if x < 0. {
-                        1
-                    } else {
-                        2
-                    };
-                }
-                _ => {}
+            let code = link[0].round() as u8;
+            let cloth = if linked {
+                code == 18
+            } else {
+                code == 34 && y > 0.70 && z < -0.15
+            };
+            if !cloth {
+                continue;
             }
+            end = end.max(-z);
+            let limit = &mut bounds[usize::from(x > 0.)];
+            limit.x = limit.x.min(x);
+            limit.y = limit.y.max(x);
+            bridge |= x.abs() <= 0.024;
         }
-        (end > 0.15).then_some(Self {
-            linked: false,
-            split: sides == 3,
-            end,
+        let split = !bridge && bounds.iter().all(|b| b.is_finite());
+        if !split {
+            bounds[0].x = bounds[0].x.min(bounds[1].x);
+            bounds[0].y = bounds[0].y.max(bounds[1].y);
+        }
+        (linked || end > 0.15).then_some(Self {
+            linked,
+            split,
+            end: if linked { 0.45 } else { end },
+            bounds,
         })
     }
 
@@ -65,17 +69,27 @@ impl Cut {
         let i = (u as usize).min(count - 1);
         let a = if i == 0 { 2 } else { ROWS[start_index + i - 1] };
         let b = ROWS[start_index + i];
+        let t = ((u - i as f32) * 255.).round() as u8;
+        if !super::crosswise() {
+            return Some([a as u8 | 16, b as u8, t, 0]);
+        }
+        // Encode the transverse coordinate per ribbon (the pelisse is
+        // asymmetrical). Zero displacement at the seam, even for a trim.
+        let span = self.bounds[start_index / 3];
+        let extent = (span.y - span.x).max(0.001);
+        let across = (254. * (p.x - span.x) / extent).round().clamp(0., 254.) as u8;
+        let scale = (extent / 0.032).round().clamp(1., 15.) as u8;
         Some([
-            a as u8 | 16,
-            b as u8,
-            ((u - i as f32) * 255.).round() as u8,
-            0,
+            a as u8 | 32 | (u8::from(self.linked) << 6),
+            b as u8 | (scale << 4),
+            t,
+            across,
         ])
     }
 }
 
 type Path = Vec<[i16; 3]>;
-type Band = [(u16, u8, Path); 5];
+type Band = [(u16, u8, i8, Path); 5];
 type Data = (bool, bool, usize, usize, [Path; 4], [Band; 6], Vec<Path>);
 
 pub(super) struct Panel {
@@ -124,7 +138,8 @@ pub(super) fn lookup(score: Score) -> Option<&'static Panel> {
 pub(super) struct Sample {
     pub position: Vec3,
     pub u: f32,
-    pub original: f32,
+    pub side: f32,
+    pub lift: f32,
 }
 
 pub(super) struct Cage {
@@ -192,10 +207,11 @@ impl Panel {
                 .first_chunk::<2>()
                 .map(|ab| ab.each_ref().map(&read)),
             strips: self.sections.each_ref().map(|band| {
-                band.each_ref().map(|(u, w, path)| Sample {
+                band.each_ref().map(|(u, lift, side, path)| Sample {
                     position: read(path),
                     u: f32::from(*u) / 255.,
-                    original: f32::from(*w) / 255.,
+                    lift: f32::from(*lift) / 255.,
+                    side: f32::from(*side) / 127.,
                 })
             }),
         }

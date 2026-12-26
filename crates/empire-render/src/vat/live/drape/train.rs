@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use std::f32::consts::TAU;
 #[cfg(test)]
 mod tests;
+mod weft;
 
 #[derive(Clone, Copy, Default)]
 struct Bend {
@@ -20,6 +21,7 @@ struct Bend {
 #[derive(Default)]
 pub(super) struct Train {
     links: [Bend; 6],
+    weft: weft::Weft,
     wind: Vec3,
     last: Option<Vec3>,
     drag: Vec3,
@@ -169,7 +171,7 @@ impl Train {
         }
         let mut previous = Vec3::ZERO;
         let mut carried = Vec3::ZERO;
-        let mut tip = Vec3::ZERO;
+
         let decay = (-f.dt * 11.).exp();
         let catch = 1. - (-f.dt * 48.).exp();
         let mut last_fold = Vec3::ZERO;
@@ -187,7 +189,7 @@ impl Train {
             let a = b.angle;
             let fold = Quat::from_euler(EulerRot::YXZ, -a.y, a.x, a.z);
             let goal = carried + fold * (point - previous);
-            let delta = goal - point;
+
             let mut gather = b.gather * decay;
             let poise = |p| goal + fold * (pose(&base, p) - point);
             let mut repel = Contact::default();
@@ -227,39 +229,47 @@ impl Train {
             out[j][4..7].copy_from_slice(&offset.to_array());
             previous = point;
             carried = goal;
-            tip = delta + b.gather;
         }
-        if tracing_mantle() {
-            audit(panel, &cage, d, f, out, &harness, tip);
+        if super::crosswise() {
+            // Only the offline A/B trace needs a copy of the palette.
+            let snapshot = if tracing_mantle() { Some(*out) } else { None };
+            let surface = weft::Surface {
+                f,
+                drive: d,
+                cage: &cage,
+                harness: &harness,
+                width,
+                wind: self.wind,
+            };
+            self.weft.play(&surface, out);
+            if let Some(before) = snapshot {
+                audit(panel, &surface, &before, out);
+            }
         }
     }
 }
 
 // Compare both sets of byte weights on the very same animated points.
 // Depth is a proxy-envelope measurement, not a triangle intersection count.
-fn audit(
-    panel: &Panel,
-    cage: &Cage,
-    d: Drive,
-    f: &Frame,
-    out: &Palette,
-    harness: &Harness,
-    tip: Vec3,
-) {
+fn audit(panel: &Panel, surface: &weft::Surface<'_>, before: &Palette, out: &Palette) {
+    let weft::Surface {
+        f,
+        drive: d,
+        cage,
+        harness,
+        width,
+        ..
+    } = *surface;
     let mut own = [0f32; 2];
     let mut other = [0f32; 2];
     // Mean tip position relative to the saddle in thousandths of a tile.
     let mut edge = [Vec3::ZERO; 2];
-    let width = panel.width();
     for (i, band) in cage.strips.iter().enumerate() {
         for s in band {
-            let k = (s.u as usize).min(width - 1);
-            let start = (i / width) * width;
-            let a = if k == 0 { 2 } else { ROWS[start + k - 1] };
-            let b = ROWS[start + k];
+            let stitch = weft::Stitch::new(i, width, s);
             let p = s.position;
-            let old = pose(&out[2], p).lerp(pose(&out[14], p), s.original);
-            let new = pose(&out[a], p).lerp(pose(&out[b], p), s.u - k as f32);
+            let old = stitch.point(p, before, false);
+            let new = stitch.point(p, out, true);
             for (index, goal) in [old, new].into_iter().enumerate() {
                 let v = p.lerp(goal, out[2][7]);
                 own[index] = own[index].max(harness.clearance(v).length());
@@ -270,12 +280,16 @@ fn audit(
             }
         }
     }
+    let tip = edge[1] - edge[0];
+    let hems = weft::height(out, width);
     trace!(target:"empire_client::render::mantle",
-        "{} {} {:.3} {:.3} {:.3} {:.3} {:.3} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2}",
+        "{} {} {:.3} {:.3} {:.3} {:.3} {:.3} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2}",
         f.score.id,d.tag&7,d.at.x,d.at.y,d.velocity.xz().length(),d.turn,f.phase.unwrap_or(-1.),
-        own[0]*1000.,own[1]*1000.,other[0]*1000.,other[1]*1000.,tip.x*1000.,tip.y*1000.,tip.z*1000.,
-        edge[0].x,edge[1].x,edge[0].y,edge[1].y);
+        own[0]*1000.,own[1]*1000.,other[0]*1000.,other[1]*1000.,tip.x,tip.y,tip.z,
+        edge[0].x,edge[1].x,edge[0].y,edge[1].y,hems[0],hems[1]);
     // Optional exact replay for offline triangle checks on the issued mesh.
-    trace!(target:"empire_client::render::lining","[{}, {:?}, {:?}, {:?}, {:?}]",
-        f.score.id, panel.name, d.keys, [out[1],out[2],out[14]], ROWS.map(|i|out[i]));
+    trace!(target:"empire_client::render::lining","[{}, {:?}, {:?}, {:?}, {:?}, {:?}, {:?}, {:?}]",
+        f.score.id, panel.name, d.keys, [out[1],out[2],out[14]], ROWS.map(|i|before[i]),ROWS.map(|i|out[i]),
+        f.balls.iter().map(|(c,r)| c.extend(*r).to_array()).collect::<Vec<_>>(),
+        f.weapons.iter().map(|(a,b)| [a.to_array(),b.to_array()]).collect::<Vec<_>>());
 }

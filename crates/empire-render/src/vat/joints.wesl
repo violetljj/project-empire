@@ -18,6 +18,44 @@ fn sole_shift(start: u32, index: u32) -> vec3<f32> {
     return select(pair.rotation.xyz, pair.offset, (index & 1u) != 0u);
 }
 
+// Six cross-sections. xyz in signed thousandths, stored as an exact
+// 24-bit integer (not a bitcast float that a GPU could flush to zero).
+fn rim_delta(index: u32, left: f32, right: vec3<f32>, side: f32) -> vec3<f32> {
+    if index == 2u { return vec3<f32>(0.0); }
+    let lane = index - select(4u, 10u, index >= 10u);
+    let value = select(left, right[lane], side > 0.0);
+    return unpack4x8snorm(u32(value)).xyz * 0.127;
+}
+
+fn pleat(bind_at: vec3<f32>, start: u32, mask: vec4<u32>, base: Pose, a: Joint) -> Pose {
+    let parent = palette[start + 2u];
+    let i = mask.x & 15u;
+    let j = mask.y & 15u;
+    let b = palette[start + j];
+    let ends = palette[start + 14u];
+    let side = f32(mask.w) / 127.0 - 1.0;
+    let t = f32(mask.z) / 255.0;
+    let front = ends.rotation.xyz;
+    let rear = ends.offset;
+    let da = rim_delta(i, a.influence, select(front,rear,i >= 10u), side);
+    let db = rim_delta(j, b.influence, select(front,rear,j >= 10u), side);
+    let curve = mix(da, db, t);
+    // Bind-space falloff keeps the brooch and its far-side piping sewn.
+    var collar = vec3<f32>(0.0);
+    if (mask.x & 64u) != 0u {
+        collar = vec3<f32>(0.016, 0.036, -0.022) * smoothstep(0.018,0.078,-bind_at.z)
+            * (1.0 - smoothstep(0.12,0.235,-bind_at.z)) * (1.0 - smoothstep(0.083,0.166,bind_at.x));
+    }
+    let p = collar + mix(turn(a.rotation, base.position) + a.offset,
+                turn(b.rotation, base.position) + b.offset,t) + side * side * curve;
+    var up = mix(turn(a.rotation, base.normal), turn(b.rotation, base.normal), t);
+    // Inverse transpose of the lateral bend; satin edging and insignia
+    // turn into the light with the fold instead of retaining flat normals.
+    let slope = curve * (2.0 * side / (0.016 * f32(mask.y >> 4u)));
+    up.x -= dot(slope, up) / max(0.42, 1.0 + slope.x);
+    return Pose(mix(base.position,p,parent.influence), normalize(mix(base.normal,up,parent.influence)));
+}
+
 fn skin(position: vec3<f32>, normal: vec3<f32>, base: Pose, weights: vec4<u32>, row: u32, old: bool) -> Pose {
     let start = (row - 1u) * 36u + select(0u, 18u, old);
     // Most horse, saddle and tunic vertices are rigid VAT islands.
@@ -42,6 +80,7 @@ fn skin(position: vec3<f32>, normal: vec3<f32>, base: Pose, weights: vec4<u32>, 
     // A mounted mantle reuses the six leg rows. Bit 4 keeps those
     // vertices on the animated VAT surface, never on a bind-pose leg.
     let a = palette[start + (weights.x & 15u)];
+    if weights.x >= 32u { return pleat(position, start, weights, base, a); }
     let legs = (weights.x >= 4u && weights.x <= 6u) || (weights.x >= 10u && weights.x <= 12u);
     let blend = a.influence * select(1.0, f32(weights.w) / 255.0, legs);
     var shift = vec3<f32>(0.0);

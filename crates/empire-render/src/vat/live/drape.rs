@@ -46,6 +46,11 @@ pub(super) fn enabled() -> bool {
     })
 }
 
+pub(super) fn crosswise() -> bool {
+    static CROSS: OnceLock<bool> = OnceLock::new();
+    *CROSS.get_or_init(|| std::env::var("EMPIRE_LAB_LONGITUDINAL_ONLY").as_deref() != Ok("1"))
+}
+
 pub(super) fn flexible(score: Score) -> bool {
     enabled() && cloth(score.marks).is_some_and(|c| !c.2.is_empty())
 }
@@ -213,6 +218,12 @@ impl Drape {
         };
         if let Some(p) = panel {
             p.initialize(out);
+            if crosswise() {
+                for j in panels::ROWS {
+                    out[j][7] = 0.;
+                }
+                out[14] = [0.; 8];
+            }
         }
         if !f.enabled || f.reset {
             *self = default();
@@ -223,7 +234,7 @@ impl Drape {
             (true, fly, 0, 15, &mut self.fly),
             (false, hem, 14, 2, &mut self.hem),
         ] {
-            if tracks.is_empty() || (!flag && panel.is_some() && !tracing_mantle()) {
+            if tracks.is_empty() || (!flag && panel.is_some()) {
                 continue;
             }
             if f.dt > 0. {
@@ -339,7 +350,19 @@ mod tests {
         f.score.marks = score::guide("v2_hussar_raider_west_europe");
         f.enabled = false;
         out[1][4] = 0.062;
+        out[14] = [271_831.; 8];
+        for j in panels::ROWS {
+            out[j][7] = 93_321.;
+        }
         drape.play(f, &mut out);
-        assert_eq!(out[14], out[1]);
+        if flexible(f.score) && crosswise() {
+            // Both packed rims must clear on reset. The saddle influence
+            // now lives on the longitudinal spine, not in the rim row.
+            assert_eq!(out[14], [0.; 8]);
+            assert!(panels::ROWS.iter().all(|&j| out[j][7] == 0.));
+            assert!((out[12][4] - 0.64 * out[1][4]).abs() < 1e-6);
+        } else {
+            assert_eq!(out[14], out[1]);
+        }
     }
 }

@@ -14,13 +14,15 @@ async function extract(id,linked) {
   for (let i=0; i<count; ++i) {
     const [x,y,z] = [xyz(i,0),xyz(i,1),xyz(i,2)];
     const code=Math.round(link(i,0));
-    if ([4,5,6,10,11,12].includes(code&15) || [4,5,6,10,11,12].includes(code>>4))
-      throw Error(id+': mounted leg rows in use');
+    if ([4,5,6,10,11,12,14].includes(code&15) || [4,5,6,10,11,12,14].includes(code>>4))
+      throw Error(id+': mounted cloth rows in use');
     if (code===17 && y>.6 && z<-.1) tack.push({x,y,z,i});
     if (code===34 && y>.9 && z>-.15) chest.push({x,y,z,i});
     if (!(linked ? code===18 : code===34 && y>.70 && z<-.15)) continue;
-    const mask=linked?link(i,1):smooth(-.16,-.41,z);
-    vertices.push({x,y,z,i,mask:Math.round(mask*255)});
+    // The lining exits under the clasp. Feather out the shoulder
+    // clearance towards both the free hem and the outer piping.
+    const lift=linked ? smooth(.018,.078,-z)*(1-smooth(.12,.235,-z))*(1-smooth(.083,.166,x)) : 0;
+    vertices.push({x,y,z,i,lift:Math.round(lift*255)});
   }
   const start = linked ? .069 : .15;
   const end = linked ? .45 : Math.max(...vertices.map(p=>-p.z));
@@ -55,7 +57,7 @@ async function extract(id,linked) {
       const x=low+(high-low)*u;
       // Include the low-facing lining as well as the two lateral corners.
       const p=nearest(panel,p=>(p.x-x)**2 + ((p.u-j)*(end-start)/width*1.6)**2 + p.y*.006);
-      band.push([Math.round(p.u*255),p.mask,track(p)]);
+      band.push([Math.round(p.u*255),p.lift,Math.round(254*(p.x-low)/(high-low))-127,track(p)]);
     }
     bands.push(band);
   }
