@@ -8,7 +8,7 @@ use crate::{
 };
 use std::{fs, sync::atomic::AtomicBool, thread, time::Duration};
 
-pub(super) fn game() -> EngineRunner {
+pub(crate) fn game() -> EngineRunner {
     let (registry, config) = skeleton_match::opening_with_ruleset(
         TEST_REGISTRY,
         PACKAGED_CATALOG,
@@ -19,7 +19,7 @@ pub(super) fn game() -> EngineRunner {
     EngineRunner::new(Engine::new_live(Arc::new(registry), config).unwrap(), 0)
 }
 
-fn order(runner: &EngineRunner) -> SimCommand {
+pub(super) fn order(runner: &EngineRunner) -> SimCommand {
     let unit = runner
         .engine()
         .world()
@@ -104,6 +104,17 @@ fn original_orders_and_controllers_reach_the_same_checkpoint_and_film_is_immutab
     let mut live = game();
     let registry = live.engine().world().registry.clone();
     let mut film = Recording::start(&live).unwrap();
+    let abandoned = Recording::start(&live).unwrap().preparation();
+    assert!(!abandoned.run(|| false));
+    let mut polls = 0;
+    assert!(!film.preparation().run(|| {
+        polls += 1;
+        polls >= 5 // A quick save arrived mid-stream.
+    }));
+    assert!(polls >= 5);
+    assert!(film.preparation().run(|| false));
+    assert!(!film.preparation().run(|| false));
+    assert!(!path.exists());
     let mut middle = 0;
     for tick in 0..125 {
         let commands = if tick == 10 {
@@ -124,6 +135,19 @@ fn original_orders_and_controllers_reach_the_same_checkpoint_and_film_is_immutab
     film.write(&path)?;
     let original = fs::read(&path)?;
     let (film, info) = Recording::read(&path, &registry)?;
+    // The old one-shot writer and the paused stream must yield exactly the
+    // same named MessagePack bytes, not just the same final engine hash.
+    {
+        use crate::saves::{
+            MAX_INFLATED_SAVE_BYTES, checked_body, compressed_image, read_save_payload,
+        };
+        let data = checked_body(&original)?.strip_prefix(b"EMPFILM1").unwrap();
+        let single = compressed_image(Vec::new(), &film)?.finish()?;
+        assert!(
+            read_save_payload(data, MAX_INFLATED_SAVE_BYTES)?
+                == read_save_payload(&single, MAX_INFLATED_SAVE_BYTES)?
+        );
+    }
     assert_eq!((info.start_tick, info.end_tick, info.viewer), (0, 125, 0));
     assert_eq!(info.version, crate::saves::identity::desktop_rules());
     let (mut active, playback) =
@@ -266,7 +290,9 @@ fn actual_controls_seek_play_fork_and_return_without_modifying_the_recording() {
         record.check(tick, original.state_hash());
     }
     record.finish(&original);
+    let deferred = record.preparation(); // Completion won the queue race.
     record.write(&path).unwrap();
+    assert!(!deferred.run(|| false));
     let contents = fs::read(&path).unwrap();
     let current = game();
     let header = current.engine().export_replay().unwrap();

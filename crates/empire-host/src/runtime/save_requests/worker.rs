@@ -1,18 +1,64 @@
 use super::{
     BattlefieldMap, ContentRegistry, DesktopHudNoticeKind as Notice, EngineRunner, IoRequest,
-    IoResult, LoadedMatch, ReplayRecorder, ReviewAction, SaveStore, SavedReplay, failed,
+    IoResult, LoadedMatch, ReplayRecorder, Request, ReviewAction, SaveRequest, SaveStore,
+    SavedReplay, failed,
     review::reject_restore,
     state::{Mode, PRACTICE, SaveTimings, micros},
 };
-use crate::replay::review::Recording;
+use crate::replay::review::{OpeningJob, Recording};
 use std::{
+    collections::VecDeque,
     io,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, Sender, TryRecvError},
     },
     time::Instant,
 };
+
+pub(super) enum SaveWork {
+    Request(IoRequest),
+    Prepare(OpeningJob),
+}
+
+fn next_work(receive: &Receiver<SaveWork>, pending: &mut VecDeque<OpeningJob>) -> Option<SaveWork> {
+    while let Some(opening) = pending.front() {
+        // Check the FIFO at each archive block. Keep the first arrival even
+        // if a buffered writer retries its final block while unwinding.
+        let mut next = Err(TryRecvError::Empty);
+        let mut busy = || {
+            if matches!(next, Err(TryRecvError::Empty)) {
+                next = receive.try_recv();
+            }
+            !matches!(next, Err(TryRecvError::Empty))
+        };
+        if !busy() {
+            opening.run(busy);
+        }
+        match next {
+            Ok(work) => return Some(work), // Retry this opening when idle again.
+            Err(TryRecvError::Disconnected) => return None,
+            Err(TryRecvError::Empty) => pending.pop_front(),
+        };
+    }
+    receive.recv().ok()
+}
+
+pub(super) fn run(storage: SaveStore, receive: Receiver<SaveWork>, reply: Sender<Request>) {
+    // A quick exit must drain real saves and films, not speculative work.
+    let mut pending = VecDeque::new();
+    while let Some(work) = next_work(&receive, &mut pending) {
+        match work {
+            SaveWork::Prepare(opening) => pending.push_back(opening),
+            SaveWork::Request(request) => {
+                if let Some(result) = perform(&storage, request) {
+                    let _ = reply.send(Request::Save(SaveRequest::Completed(result)));
+                }
+            }
+        }
+    }
+}
 
 fn load(
     storage: &SaveStore,
@@ -88,7 +134,7 @@ fn film(
     })))
 }
 
-pub(super) fn perform(storage: &SaveStore, job: IoRequest) -> Option<IoResult> {
+fn perform(storage: &SaveStore, job: IoRequest) -> Option<IoResult> {
     let result = match job {
         IoRequest::Write {
             slot,
@@ -161,4 +207,122 @@ pub(super) fn perform(storage: &SaveStore, job: IoRequest) -> Option<IoResult> {
         }
     };
     Some(result)
+}
+
+#[test]
+fn shutdown_drains_saves_after_a_failed_film_but_skips_preparations() -> io::Result<()> {
+    use crate::{
+        runner::SimRunner,
+        saves::tests::{TempDirectory, recovery::game},
+    };
+    use std::{fs, sync::mpsc};
+
+    let directory = TempDirectory::new()?;
+    let storage = SaveStore::new(directory.path().to_owned());
+    fs::create_dir(storage.film_path())?; // Reject the final atomic replacement.
+    let mut live = game();
+    let active = Recording::start(&live).unwrap();
+    let mut completed = Recording::start(&live).unwrap();
+    assert!(completed.preparation().run(|| false));
+    live.tick(&[]);
+    completed.check(0, live.state_hash());
+    completed.finish(&live);
+    let (send, receive) = mpsc::channel();
+    let (reply, results) = mpsc::channel();
+    send.send(SaveWork::Prepare(active.preparation())).unwrap();
+    for request in [
+        IoRequest::CompleteFilm(Box::new(completed)),
+        IoRequest::Write {
+            slot: "quick".into(),
+            name: None,
+            autosave: false,
+            image: Box::new(live.capture_save().unwrap()),
+            captured_at: Instant::now(),
+            queued: Instant::now(),
+        },
+        IoRequest::Read(
+            "quick".into(),
+            live.engine().world().registry.clone(),
+            false,
+        ),
+    ] {
+        send.send(SaveWork::Request(request)).unwrap();
+    }
+    drop(send);
+    run(storage, receive, reply);
+    assert!(
+        active.preparation().run(|| false),
+        "must still hold the unprepared image"
+    );
+    let next = || match results.recv().unwrap() {
+        Request::Save(SaveRequest::Completed(result)) => result,
+        _ => panic!("unexpected worker reply"),
+    };
+    assert!(matches!(next(), IoResult::Notice(Notice::Rejected, _)));
+    assert!(matches!(next(), IoResult::Written(_, _)));
+    let IoResult::Loaded(loaded) = next() else {
+        panic!("quick save was not restored")
+    };
+    assert!(matches!(loaded.mode, Mode::Playing(_)));
+    assert_eq!(
+        live.engine().state_hash(),
+        loaded.runner.engine().state_hash()
+    );
+    assert!(results.recv().is_err());
+    assert_eq!(
+        fs::read_dir(directory.path())?.count(),
+        2,
+        "leaked temporary film"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "real quick saves at opening, during compression, and after the worker settles"]
+fn opening_quicksave_budget() -> Result<(), Box<dyn std::error::Error>> {
+    use super::SaveWorker;
+    use crate::saves::tests::{TempDirectory, recovery::game};
+    use std::{sync::mpsc, thread, time::Duration};
+    let directory = TempDirectory::new()?;
+    let live = game();
+    for round in 0..8 {
+        for gap in [0, 5, 100] {
+            for prepare in [round % 2 == 0, round % 2 != 0] {
+                let (reply, results) = mpsc::channel();
+                let worker = SaveWorker::start(directory.path().to_owned(), reply)?;
+                let mode = Mode::playing(&live);
+                assert!(matches!(mode, Mode::Playing(_)));
+                if prepare {
+                    worker.prepare(&mode);
+                }
+                thread::sleep(Duration::from_millis(gap));
+                let captured_at = Instant::now();
+                let image = Box::new(live.capture_save()?);
+                assert!(worker.queue(IoRequest::Write {
+                    slot: "quick".into(),
+                    name: None,
+                    autosave: false,
+                    image,
+                    captured_at,
+                    queued: Instant::now(),
+                }));
+                let Request::Save(SaveRequest::Completed(IoResult::Written(_, times))) =
+                    results.recv_timeout(Duration::from_secs(8))?
+                else {
+                    panic!("quick save failed");
+                };
+                let at = Instant::now();
+                drop(worker);
+                drop(mode);
+                eprintln!(
+                    "film_io round={round} gap_ms={gap} prepare={prepare} capture_us={} queued_us={} write_us={} close_us={}",
+                    times.capture_us,
+                    times.queued_us,
+                    times.write_us,
+                    at.elapsed().as_micros()
+                );
+            }
+        }
+    }
+    Ok(())
 }

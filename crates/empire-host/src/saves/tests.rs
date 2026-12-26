@@ -18,7 +18,7 @@ use super::{MAGIC, SaveStore, read_header};
 
 mod benchmark;
 mod compatibility;
-mod recovery;
+pub(crate) mod recovery;
 
 #[test]
 fn practice_quickload_keeps_both_the_last_step_and_the_source_match() {

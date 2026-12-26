@@ -3,10 +3,11 @@
 //! orders and deputy controllers resume naturally, exactly once. Never feed a
 //! mixed AI+human replay back to a live AI.
 use std::{
-    fs, io,
+    fs,
+    io::{self, Write},
     path::Path,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError, Weak,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -15,13 +16,17 @@ use empire_contracts::generated::{
     DESKTOP_REPLAY_SIMULATION_VERSION, ReplayChecksum, SimCommand, TickCommandBundle,
 };
 use empire_sim::content::ContentRegistry;
+use flate2::write::ZlibEncoder;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     EngineRunner,
     engine_runner::SavedMatch,
     runner::{Moment, SimRunner},
-    saves::{checked_body, compressed_image, decode_payload, read_bounded},
+    saves::{
+        ARCHIVE_BLOCK, checked_body, compressed_image, decode_payload, image_writer, read_bounded,
+        write_named,
+    },
 };
 
 use super::FileSaves;
@@ -41,11 +46,78 @@ pub struct ReviewInfo {
     pub moments: Vec<Moment>,
 }
 
-#[derive(Serialize, Deserialize)]
 pub(crate) struct Recording {
+    origin: Arc<Mutex<Opening>>,
+    film: Playback,
+    journal: Vec<Moment>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct ArchivedFilm {
     origin: Box<SavedMatch>,
     film: Playback,
     journal: Vec<Moment>,
+}
+
+// The opening is immutable; only the much smaller command tape keeps growing.
+// Park the live zlib stream between fields, without flushing, starting another
+// member, or changing the named MessagePack map understood by v1 readers.
+type FilmStream = ZlibEncoder<Vec<u8>>;
+enum Opening {
+    Captured(Box<SavedMatch>),
+    Packed(FilmStream),
+}
+
+pub(crate) struct OpeningJob(Weak<Mutex<Opening>>);
+
+impl OpeningJob {
+    pub(crate) fn run(&self, mut busy: impl FnMut() -> bool) -> bool {
+        let Some(origin) = self.0.upgrade() else {
+            return false; // A new game or cancelled load has already discarded it.
+        };
+        let mut opening = origin.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Opening::Captured(image) = &*opening
+            && let Ok(stream) =
+                pack_opening(image, &mut || busy() || Arc::strong_count(&origin) == 1)
+        {
+            *opening = Opening::Packed(stream);
+            return true;
+        }
+        // On error keep the original for the normal whole-film write.
+        false
+    }
+}
+
+// Only the disposable opening pass may yield. Never interrupt a requested
+// write, and never retain partially encoded state after a failed attempt.
+struct IdleWriter<'a> {
+    stream: FilmStream,
+    busy: &'a mut dyn FnMut() -> bool,
+}
+
+impl Write for IdleWriter<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if (self.busy)() {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        // Large blobs may bypass BufWriter's own buffer.
+        self.stream.write(&bytes[..bytes.len().min(ARCHIVE_BLOCK)])
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+fn member<W: Write>(mut stream: W, name: &str, value: &impl Serialize) -> io::Result<W> {
+    rmp_serde::encode::write(&mut stream, name).map_err(io::Error::other)?;
+    write_named(stream, value)
+}
+
+fn pack_opening(image: &SavedMatch, busy: &mut dyn FnMut() -> bool) -> io::Result<FilmStream> {
+    let mut stream = image_writer(MAGIC.to_vec());
+    stream.write_all(&[0x83])?; // ArchivedFilm: fixmap(3), origin / film / journal.
+    Ok(member(IdleWriter { stream, busy }, "origin", image)?.stream)
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -111,10 +183,14 @@ impl Recording {
             return None;
         }
         Some(Self {
-            origin: Box::new(origin),
+            origin: Arc::new(Mutex::new(Opening::Captured(Box::new(origin)))),
             film: Playback::default(),
             journal: Vec::new(),
         })
+    }
+
+    pub(crate) fn preparation(&self) -> OpeningJob {
+        OpeningJob(Arc::downgrade(&self.origin))
     }
 
     pub fn orders(&mut self, tick: u32, commands: &[SimCommand]) {
@@ -138,8 +214,32 @@ impl Recording {
         self.journal = runner.recorded_moments().to_owned();
     }
 
-    pub fn write(&self, path: &Path) -> io::Result<()> {
-        let mut stream = compressed_image(MAGIC.to_vec(), self)
+    fn into_stream(self) -> io::Result<FilmStream> {
+        // Only this recording owns a strong reference. Preparation and final
+        // publication run serially on the same I/O worker, never on the sim.
+        let opening = Arc::into_inner(self.origin)
+            .ok_or_else(|| io::Error::other("录像开局尚未封装完成"))?
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        match opening {
+            Opening::Captured(origin) => compressed_image(
+                MAGIC.to_vec(),
+                &ArchivedFilm {
+                    origin,
+                    film: self.film,
+                    journal: self.journal,
+                },
+            ),
+            Opening::Packed(stream) => {
+                let stream = member(stream, "film", &self.film)?;
+                member(stream, "journal", &self.journal)
+            }
+        }
+    }
+
+    pub fn write(self, path: &Path) -> io::Result<()> {
+        let mut stream = self
+            .into_stream()
             .map_err(|_| io::Error::other("无法封装本场录像"))?;
         stream.try_finish()?;
         if stream.total_in() > LIMIT {
@@ -153,7 +253,7 @@ impl Recording {
         FileSaves::write(path, &bytes)
     }
 
-    pub fn read(path: &Path, registry: &ContentRegistry) -> io::Result<(Self, ReviewInfo)> {
+    pub fn read(path: &Path, registry: &ContentRegistry) -> io::Result<(ArchivedFilm, ReviewInfo)> {
         let bytes = read_bounded(path).map_err(|e| {
             if e.kind() == io::ErrorKind::NotFound {
                 io::Error::other("尚无完整战局。完成一场单人对局后可以回看。")
@@ -166,7 +266,7 @@ impl Recording {
         let data = body
             .strip_prefix(MAGIC)
             .ok_or_else(|| io::Error::other("录像格式不兼容"))?;
-        let film: Self = decode_payload(data, LIMIT).map_err(|_| corrupt())?;
+        let film: ArchivedFilm = decode_payload(data, LIMIT).map_err(|_| corrupt())?;
         let engine = &film.origin.engine;
         let start = engine.tick();
         let end = film.film.end_tick;
@@ -230,7 +330,9 @@ impl Recording {
         };
         Ok((film, info))
     }
+}
 
+impl ArchivedFilm {
     /// The real branch point is a resumable runner, not just a map snapshot.
     pub fn seek(
         self,

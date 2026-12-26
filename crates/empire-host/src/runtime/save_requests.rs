@@ -34,6 +34,7 @@ use crate::{
 };
 
 use super::{HostRuntime, HostStopped, Request, Session};
+use worker::SaveWork;
 
 const AUTOSAVE_INTERVAL: u32 = 5 * 60 * SIM_TPS;
 const AUTOSAVE_SLOTS: [&str; 3] = ["auto-1", "auto-2", "auto-3"];
@@ -94,7 +95,7 @@ pub(super) struct LoadedMatch {
 }
 
 pub(super) struct SaveWorker {
-    send: Option<Sender<IoRequest>>,
+    send: Option<Sender<SaveWork>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -103,14 +104,7 @@ impl SaveWorker {
         let (send, receive) = mpsc::channel();
         let thread = thread::Builder::new()
             .name("empire-save-io".into())
-            .spawn(move || {
-                let storage = SaveStore::new(directory);
-                for job in receive {
-                    if let Some(result) = worker::perform(&storage, job) {
-                        let _ = reply.send(Request::Save(SaveRequest::Completed(result)));
-                    }
-                }
-            })?;
+            .spawn(move || worker::run(SaveStore::new(directory), receive, reply))?;
         Ok(Self {
             send: Some(send),
             thread: Some(thread),
@@ -120,7 +114,13 @@ impl SaveWorker {
     fn queue(&self, request: IoRequest) -> bool {
         self.send
             .as_ref()
-            .is_some_and(|send| send.send(request).is_ok())
+            .is_some_and(|send| send.send(SaveWork::Request(request)).is_ok())
+    }
+
+    fn prepare(&self, mode: &Mode) {
+        if let (Some(send), Mode::Playing(recording)) = (&self.send, mode) {
+            let _ = send.send(SaveWork::Prepare(recording.preparation()));
+        }
     }
 }
 
@@ -221,12 +221,13 @@ impl<R: SimRunner> Session<R> {
                 }
                 match SaveWorker::start(path, self.requests.clone()) {
                     Ok(worker) => {
-                        self.saves = Some(worker);
                         if !self.ended
                             && let Some(runner) = self.runner.save_engine()
                         {
                             self.archive.mode = Mode::playing(runner);
+                            worker.prepare(&self.archive.mode);
                         }
+                        self.saves = Some(worker);
                     }
                     Err(error) => self.save_result(failed("初始化存档目录", error)),
                 }
@@ -331,7 +332,12 @@ impl<R: SimRunner> Session<R> {
                 let view = self.ensure_current_view();
                 self.notify_view(view);
             }
-            IoResult::Loaded(loaded) => self.install(loaded, None),
+            IoResult::Loaded(loaded) => {
+                self.install(loaded, None);
+                if let Some(worker) = &self.saves {
+                    worker.prepare(&self.archive.mode);
+                }
+            }
         }
     }
 

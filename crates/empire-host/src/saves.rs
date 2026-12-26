@@ -46,6 +46,7 @@ pub(crate) struct SaveStore(PathBuf);
 
 const MAX_INFLATED_SAVE_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_FILE_BYTES: u64 = MAX_INFLATED_SAVE_BYTES + 3 * 1024 * 1024;
+pub(crate) const ARCHIVE_BLOCK: usize = 64 * 1024;
 pub(crate) const UNAVAILABLE: &str = "unavailable:";
 
 pub(crate) fn read_bounded(path: &Path) -> io::Result<Vec<u8>> {
@@ -78,19 +79,29 @@ fn invalid(text: impl Into<String>) -> io::Error {
 // MessagePack emits many one- and two-byte fields. Feed zlib in blocks,
 // not field by field. into_inner drains the last partial block and returns
 // any late write error, without adding a zlib sync point to the stream.
-fn write_named<W: io::Write>(target: W, image: &impl Serialize) -> io::Result<W> {
-    let mut blocks = io::BufWriter::with_capacity(64 * 1024, target);
+pub(crate) fn write_named<W: io::Write>(mut target: W, image: &impl Serialize) -> io::Result<W> {
+    // Erase the sink only at the block boundary. Both normal and interruptible
+    // writes then share one copy of the world serializer, with static field I/O.
+    let sink: &mut dyn io::Write = &mut target;
+    let mut blocks = io::BufWriter::with_capacity(ARCHIVE_BLOCK, sink);
     image
         .serialize(&mut rmp_serde::Serializer::new(&mut blocks).with_struct_map())
         .map_err(io::Error::other)?;
-    blocks.into_inner().map_err(io::IntoInnerError::into_error)
+    blocks
+        .into_inner()
+        .map_err(io::IntoInnerError::into_error)?;
+    Ok(target)
+}
+
+pub(crate) fn image_writer(prefix: Vec<u8>) -> ZlibEncoder<Vec<u8>> {
+    ZlibEncoder::new(prefix, Compression::fast())
 }
 
 pub(crate) fn compressed_image(
     prefix: Vec<u8>,
     image: &impl Serialize,
 ) -> io::Result<ZlibEncoder<Vec<u8>>> {
-    write_named(ZlibEncoder::new(prefix, Compression::fast()), image)
+    write_named(image_writer(prefix), image)
 }
 
 impl SaveStore {

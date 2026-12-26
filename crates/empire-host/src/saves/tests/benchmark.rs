@@ -15,6 +15,96 @@ use crate::{
 
 use super::{SaveStore, TempDirectory};
 
+// Compare in separate release processes with and without EMPIRE_PACK_FILM=1.
+// Keeping several identical openings alive amplifies their resident cost for
+// an external memory sampler. Only the temporary latest-film path is written.
+#[test]
+#[ignore = "capture / hold / publish / replay on the desktop opening or EMPIRE_FILM_LAB image"]
+fn recording_budget() -> Result<(), Box<dyn Error>> {
+    use crate::{engine_runner::SavedMatch, replay::review::Recording};
+    use empire_sim::content::ContentRegistry;
+    use std::{fs, sync::atomic::AtomicBool};
+
+    let packed = std::env::var("EMPIRE_PACK_FILM").as_deref() == Ok("1");
+    let lab = std::env::var_os("EMPIRE_FILM_LAB");
+    let mut live = if let Some(path) = &lab {
+        let bytes = fs::read(path)?;
+        let mut input = io::Cursor::new(bytes.as_slice());
+        let snapshot = rmp_serde::from_read(&mut input)?;
+        assert_eq!(input.position(), bytes.len() as u64);
+        let registry = Arc::new(ContentRegistry::from_json(TEST_REGISTRY)?);
+        EngineRunner::from_save(registry, SavedMatch::lab_image(snapshot, 0))?
+    } else {
+        super::recovery::game()
+    };
+    let registry = live.engine().world().registry.clone();
+    let start = live.engine().world().tick;
+    let directory = TempDirectory::new()?;
+    let path = SaveStore::new(directory.path().to_owned()).film_path();
+    const RUNS: usize = 11;
+    let mut records = Vec::with_capacity(RUNS + 1);
+    eprintln!("film_start tick={start} packed={packed}");
+    for index in 1..=RUNS + 1 {
+        let at = Instant::now();
+        let film = Recording::start(&live).ok_or("expected desktop recording")?;
+        let capture = at.elapsed().as_micros();
+        let at = Instant::now();
+        if packed {
+            assert!(film.preparation().run(|| false));
+        }
+        let prepare = at.elapsed().as_micros();
+        records.push(film);
+        eprintln!("film_held n={index} capture_us={capture} prepare_us={prepare}");
+    }
+    let at = Instant::now();
+    drop(records.pop());
+    eprintln!("film_drop us={}", at.elapsed().as_micros());
+    assert!(!path.exists());
+    for tick in start..start + 120 {
+        // Issue actual scout moves in the bundled duel. Keep the lab's AI
+        // seats untouched rather than injecting player commands into them.
+        let order =
+            (lab.is_none() && tick.is_multiple_of(30)).then(|| super::recovery::order(&live));
+        live.tick(order.as_slice());
+        live.take_replay_commands(Vec::new());
+        live.discard_events();
+        for film in &mut records {
+            film.orders(tick, order.as_slice());
+            film.check(tick, live.state_hash());
+        }
+    }
+    let hash = live.engine().state_hash();
+    eprintln!("film_publish hash={hash}");
+    for mut film in records {
+        let at = Instant::now();
+        film.finish(&live);
+        let finish = at.elapsed().as_micros();
+        let at = Instant::now();
+        film.write(&path)?;
+        eprintln!(
+            "film_written finish_us={finish} write_us={}",
+            at.elapsed().as_micros()
+        );
+    }
+    eprintln!("film_size bytes={}", fs::metadata(&path)?.len());
+    for index in 1..=RUNS {
+        let at = Instant::now();
+        let (film, info) = Recording::read(&path, &registry)?;
+        eprintln!("film_read read_us={}", at.elapsed().as_micros());
+        assert_eq!((info.start_tick, info.end_tick), (start, start + 120));
+        if index == RUNS {
+            let (runner, _) = film.seek(
+                registry.clone(),
+                info.end_tick,
+                &AtomicBool::new(false),
+                |_| {},
+            )?;
+            assert_eq!(runner.engine().state_hash(), hash);
+        }
+    }
+    Ok(())
+}
+
 // Separate a complete world scan from reading the cached checkpoint. This
 // is the extra per-turn cost of the optional LAN evidence mode, not save I/O.
 fn measure_world_scan(game: &EngineRunner) {
