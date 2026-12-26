@@ -16,6 +16,8 @@ use rodio::{ChannelCount, Decoder, SampleRate, Source, mixer::MixerSource};
 mod capture;
 #[path = "playback/device.rs"]
 pub(super) mod device;
+#[path = "playback/pages.rs"]
+mod pages;
 
 const RATE: u32 = 48_000;
 const HZ: SampleRate = SampleRate::new(RATE).expect("nonzero sample rate");
@@ -65,6 +67,7 @@ impl Source for OutputStream {
 pub(super) struct Clip {
     samples: Box<[i16]>,
     channels: usize,
+    tail: Option<Box<pages::Track>>,
 }
 
 /// A falling fifth below the bright plucked attack alarm. A short breath
@@ -107,6 +110,7 @@ pub(super) fn rally_call() -> Arc<Clip> {
     Arc::new(Clip {
         samples,
         channels: 1,
+        tail: None,
     })
 }
 
@@ -127,6 +131,7 @@ impl Clip {
         Arc::new(Self {
             samples: Box::new([0i16]),
             channels: 1,
+            tail: None,
         })
     }
 
@@ -137,12 +142,16 @@ impl Clip {
         if decoder.sample_rate() != HZ || !(1..=2).contains(&channels) {
             return Err("expected 48 kHz mono/stereo Ogg".into());
         }
-        // Keep long music and ambience in 16-bit PCM only while in use.
+        // Short effects can be triggered many times at different pitches.
         let samples: Box<[i16]> = decoder.map(|s| (s * 32768.0) as i16).collect();
         if samples.len() < channels || !samples.len().is_multiple_of(channels) {
             return Err("incomplete PCM frames".into());
         }
-        Ok(Arc::new(Self { samples, channels }))
+        Ok(Arc::new(Self {
+            samples,
+            channels,
+            tail: None,
+        }))
     }
 }
 
@@ -153,7 +162,7 @@ pub(super) fn cue_loader(root: PathBuf) -> (Sender<String>, Receiver<Loaded>) {
     let (finished, ready) = mpsc::channel();
     std::thread::spawn(move || {
         for file in pending {
-            let clip = Clip::read(&root.join(&file));
+            let clip = pages::load(&root.join(&file));
             if finished.send((file, clip)).is_err() {
                 break;
             }
@@ -166,6 +175,7 @@ pub(super) fn cue_loader(root: PathBuf) -> (Sender<String>, Receiver<Loaded>) {
 pub(super) struct Level {
     channels: [AtomicU32; 2],
     pub(super) done: AtomicBool,
+    pub(super) starved: AtomicU32,
 }
 
 impl Level {
@@ -213,6 +223,7 @@ pub(super) struct Playback {
     right: bool,
     end: usize,
     restart: Option<usize>,
+    supply: Option<pages::Supply>,
 }
 
 impl Playback {
@@ -248,7 +259,20 @@ impl Playback {
             right: false,
             end,
             restart,
+            supply: None,
         }
+    }
+
+    pub(super) fn cue(
+        clip: Arc<Clip>,
+        level: Arc<Level>,
+        looping: bool,
+        start: Option<u64>,
+        end: Option<u64>,
+    ) -> std::io::Result<Self> {
+        let mut voice = Self::new(clip, level, 1., looping, start, end);
+        voice.supply = pages::open(&voice.clip, &voice.level, looping, start, end)?;
+        Ok(voice)
     }
 }
 
@@ -259,11 +283,26 @@ impl Iterator for Playback {
             return None;
         }
         if self.frame == self.end {
-            self.frame = self.restart?;
+            if let Some(pages) = &mut self.supply {
+                match pages.advance(&self.level) {
+                    Some(0) => return Some(0.),
+                    Some(samples) => {
+                        self.frame = 0;
+                        self.end = samples / self.clip.channels;
+                    }
+                    None => return None,
+                }
+            } else {
+                self.frame = self.restart?;
+            }
         }
         let channel = usize::from(self.right);
-        let sample = self.clip.samples
-            [self.frame * self.clip.channels + channel.min(self.clip.channels - 1)];
+        let data = self
+            .supply
+            .as_ref()
+            .and_then(pages::Supply::current)
+            .unwrap_or(&self.clip.samples);
+        let sample = data[self.frame * self.clip.channels + channel.min(self.clip.channels - 1)];
         self.frame += channel;
         self.right = !self.right;
         Some(

@@ -255,6 +255,10 @@ impl Voices {
         }
         self.active.retain_mut(|v| {
             v.touched = false;
+            if v.level.starved.load(Relaxed) != 0 {
+                let frames = v.level.starved.swap(0, Relaxed);
+                warn!(event = %v.event, frames, "audio: cue read-ahead ran dry");
+            }
             !v.level.done.load(Relaxed)
         });
         for (file, result) in self.loaded.try_iter() {
@@ -465,7 +469,14 @@ impl Voices {
         }
         let handle = self.sequence;
         let level = Arc::new(Level::default());
-        let sound = Playback::new(clip, level.clone(), 1., looping, loop_start, loop_end);
+        let sound = match Playback::cue(clip, level.clone(), looping, loop_start, loop_end) {
+            Ok(sound) => sound,
+            Err(error) => {
+                warn!("audio file {file}: {error}");
+                self.cues.insert(file.into(), CachedCue::Missing);
+                return None;
+            }
+        };
         self.play(
             Voice {
                 handle,
