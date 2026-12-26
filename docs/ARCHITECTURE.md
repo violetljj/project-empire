@@ -55,7 +55,7 @@
 
 ### 3.2 工作区清单
 
-根 [Cargo 工作区](../Cargo.toml) 包含 `crates/*`。下表从各 crate 的 Cargo.toml 读取直接本地依赖，分工例外见[开工与分工](../AGENTS.md#1-开工与分工)。刷新：`pnpm squad:status --sync-docs`。
+根 [Cargo 工作区](../Cargo.toml) 包含 `crates/*` 和 [offset-allocator 的本地补丁](../third_party/offset-allocator/README.md)。后者只替换 Bevy 网格分配器的空闲节点存储：按峰值生长，保持原分配顺序、容量和偏移，不参与权威模拟。升级 Bevy 时复核覆盖版本；独立检查用 `-p offset-allocator`。下表只列产品 crate，从各 crate 的 Cargo.toml 读取直接本地依赖，分工例外见[开工与分工](../AGENTS.md#1-开工与分工)。刷新：`pnpm squad:status --sync-docs`。
 
 [原生竞技场](../tools/sim-arena-rs/Cargo.toml)和[地图预览](../tools/map-preview/Cargo.toml)各有独立工作区，根目录的 `--workspace` 不覆盖它们。修改工具 Rust 源码时按[所属 manifest 验证](./DEV_TOOLKIT.md#g-rust-工具链)。 `pnpm verify` 和 `verify:full` 已按两份 manifest 分别补上 Clippy 与测试，不是根工作区自动覆盖。
 

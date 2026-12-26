@@ -18,6 +18,13 @@ async function inTemporaryWorkspace(run: (root: string) => Promise<void>) {
 }
 
 describe('squad status', () => {
+  it('assigns the local allocator patch to desktop integration', () => {
+    const path = 'third_party/offset-allocator/src/lib.rs';
+    const result = summarizeChanges(' M ' + path + '\0', true, 'codex');
+    expect(result.groups.find(g => g.area === 'third_party/offset-allocator')?.paths).toEqual([path]);
+    expect(result.outsideOwner).toEqual([{ path, owner: 'antigravity' }]);
+  });
+
   it('counts rename destinations once and preserves whitespace in NUL-delimited Git paths', () => {
     const status = ['RM packages/sim/src/ai/new name.ts', 'docs/原名\n->.md', '?? docs/A B.md',
       'UU packages/sim/src/engine.ts', ' M packages/sim/tests/ai.test.ts', 'A  package.json', ''].join('\0');

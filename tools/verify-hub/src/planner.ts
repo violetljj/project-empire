@@ -93,8 +93,10 @@ const corePackages = ['empire-contracts', 'empire-sim', 'empire-net', 'empire-ho
 const rustPackages = [
   ...corePackages,
   'empire-client-core', 'empire-render', 'empire-input', 'empire-hud', 'empire-audio', 'empire-client',
+  'offset-allocator',
 ];
 const rustTools = ['map-preview', 'sim-arena-rs'];
+const isAllocator = (path: string) => path.startsWith('third_party/offset-allocator/');
 
 // Pay LLVM's optimization cost for the game and acceptance runs, not on
 // every edit. Scope overrides to first-party test code: dependencies keep
@@ -115,7 +117,11 @@ export function rustPlan(paths: string[], strict: boolean, checkTests = false): 
   for (const path of paths) {
     if (isHudWeb(path) || standaloneClientScript(path)) continue;
     const [area, name, folder] = path.split('/');
-    if (area === 'crates' && name && rustPackages.includes(name)
+    if (isAllocator(path)) {
+      // Covered by --workspace, not by the crates/* path match. Its
+      // README is also part of the Rust source (include_str!).
+      crates.add('offset-allocator');
+    } else if (area === 'crates' && name && rustPackages.includes(name)
       && (path.endsWith('.rs') || ['Cargo.toml', 'src', 'fonts', 'tests', 'examples'].includes(folder ?? ''))) {
       crates.add(name);
     } else if (area === 'tools' && name && ownsRustTool(path, name)) {
@@ -204,7 +210,7 @@ function selectedPlan(mode: 'fast' | 'smart' | 'accept', paths: string[], option
       add(assets()); add(desktopLint()); add(packageCheck());
     } else if ((area === 'public' && name === 'assets') || path.startsWith('packages/client/public/assets/')) {
       add(assets()); add(lint());
-    } else if (area === 'crates' || area === '.cargo' || path === 'Cargo.toml' || path === 'Cargo.lock') {
+    } else if (area === 'crates' || isAllocator(path) || area === '.cargo' || path === 'Cargo.toml' || path === 'Cargo.lock') {
       if (path.startsWith('crates/empire-contracts/src/generated/')) add(contracts());
       if (path.startsWith('crates/empire-net/probes/') && path.endsWith('.ts')) {
         add({ id: 'typecheck:probe', command: 'tsc', args: ['--noEmit', '--skipLibCheck', '--target', 'ES2023',
@@ -376,7 +382,7 @@ export function coverage(mode: Mode, paths: string[], steps: Step[], explain = f
   const groups = new Map<string, string[]>();
   const selected = new Set(steps.map(s => s.id));
   if (mode !== 'gate' && mode !== 'full') for (const path of paths) {
-    if (!explain && !/^(?:crates|\.cargo|tools)\//.test(path)) continue;
+    if (!explain && !/^(?:crates|third_party|\.cargo|tools)\//.test(path)) continue;
     const checks = selectedPlan(mode, [path], options);
     if (!checks.length) uncovered.push(path);
     if (!explain) continue;

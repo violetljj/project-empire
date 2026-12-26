@@ -2,12 +2,13 @@ import { readFile, readdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 
 const areas = ['contracts', 'data', 'sim/core', 'sim/ai', 'assets-gen', 'client', 'tools', 'docs', 'repo/other'] as const;
-type Area = typeof areas[number] | `crates/${string}`;
+type Area = typeof areas[number] | `crates/${string}` | 'third_party/offset-allocator';
 export type DesktopOwner = 'codex' | 'antigravity';
 
 function areaOf(file: string): Area {
   const crate = /^crates\/([^/]+)\//.exec(file)?.[1];
   if (crate) return `crates/${crate}`;
+  if (file.startsWith('third_party/offset-allocator/')) return 'third_party/offset-allocator';
   if (file.startsWith('packages/sim/src/ai/') || file === 'packages/sim/tests/ai.test.ts') return 'sim/ai';
   if (file.startsWith('packages/sim/')) return 'sim/core';
   for (const area of ['contracts', 'data', 'assets-gen', 'client'] as const) {
@@ -27,6 +28,7 @@ export const crateOwners: Record<string, DesktopOwner> = {
 };
 
 function desktopOwner(path: string): DesktopOwner | undefined {
+  if (path.startsWith('third_party/offset-allocator/')) return 'antigravity';
   if (path.startsWith('crates/empire-contracts/src/generated/')
     || /^crates\/empire-client\/src\/(?:host|platform)\//.test(path)) return 'codex';
   if (path.startsWith('crates/empire-client/assets/')) {

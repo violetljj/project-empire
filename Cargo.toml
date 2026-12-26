@@ -1,10 +1,14 @@
 # Desktop-native mainline (docs/ARCHITECTURE.md §3). empire-native/ keeps its own workspace.
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "third_party/offset-allocator"]
 # Bare daily builds use the same feature graph as the desktop launcher.
 # Milestone checks select the whole workspace explicitly.
 default-members = ["crates/empire-client"]
+
+# Keep the Bevy slab limits and exact placement, not 131072 empty nodes per slab.
+[patch.crates-io]
+offset-allocator = { path = "third_party/offset-allocator" }
 
 [workspace.package]
 edition = "2024"

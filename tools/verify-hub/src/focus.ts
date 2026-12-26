@@ -19,6 +19,7 @@ export function sourcePath(path: string): boolean {
   return !outputs.test(path) && !/(?:^|\/)(?:emit-smoke-|cli-check-|\.task[^/]*-benchmark\/)/.test(path)
     && (/(?:\.(?:ts|tsx|mts|js|mjs|rs|css|html|wgsl|wesl|py|ps1)|(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lock\.yaml|Cargo\.(?:toml|lock)|\.cargo\/config\.toml))$/.test(path)
       || path === 'packages/data/src/packs/desktop/content.json'
+      || path === 'third_party/offset-allocator/README.md'
       || /^crates\/[^/]+\/(?:tests\/fixtures\/|fonts\/|src\/host\/registry\.generated\.json$|assets\/audio\/)/.test(path));
 }
 

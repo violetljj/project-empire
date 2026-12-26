@@ -45,6 +45,14 @@ function step(steps: Step[], id: string): Step {
 }
 
 describe('smart working tree coverage', () => {
+  it('checks the local Bevy allocator without rebuilding the entire client', () => {
+    for (const file of ['Cargo.toml', 'src/lib.rs', 'src/tests.rs', 'README.md']) {
+      const steps = plan('smart', ['third_party/offset-allocator/' + file]).filter(s => s.id !== 'squad:status');
+      expect(ids(steps)).toEqual(['cargo:clippy:offset-allocator', 'cargo:test:offset-allocator']);
+      expect(steps[0]?.args).toContain('offset-allocator');
+    }
+  });
+
   const dailyCodegen = ['contracts', 'sim', 'net', 'host']
     .flatMap(name => ['--config', `profile.test.package.empire-${name}.opt-level=0`]);
 
