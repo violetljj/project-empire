@@ -549,8 +549,17 @@ uv run --python 3.12 --with numpy==2.3.5 --with scipy==1.18.1 --with meshoptimiz
 
 **独立桌面构建**：桌面字体来自 `packages/assets-gen/interface/fonts`，HUD 图形见第 6 节。Vite 兼容原 URL。pnpm assets:desktop --check-inputs 只校验源，不生成副本；--check-index 检查暂存树能否供浅克隆使用（加 --tree HEAD 查已提交版本）。改动浏览器资源不自动替换桌面定稿；删除最后一份受跟踪的冻结输入前，先将原件移入创作源或显式更新锁定清单并验证。无 Git 交付：源端执行 pnpm assets:desktop --export-inputs <新目录>，接收端将 EMPIRE_DESKTOP_SOURCE_ROOT 指向该目录，同时保留桌面创作源。pnpm desktop:package --check 只检查运行清单，不编译、不打包。
 
-**桌面贴图**：`texture-formats.json` 里模型 `images[].png` 是内嵌 PNG 的内容键；回退图一直在 GLB 内。编码器从内存生成 BC7 和树冠 RGBA8，不再额外落一份 PNG；独立地表、材质和辅助图仍双格式发布。`pnpm clean:assets` 默认只预览，`--apply` 才在独占队列里重读本工作树的映射、GLB 和编码回执。仅处理 `textures/v2/` 中可核对 SHA-256 的过期输出和已证实逐字节相同的内嵌副本；保留现用 KTX2、树冠 BC7 配对、来源不明或改动过的文件。若有外部 URI、缺失映射所指模型或自定义输出根，先排查再清理。
+**桌面开发贴图**：`texture-formats.json` 里模型 `images[].png` 是内嵌 PNG 的内容键，开发树的回退图仍在 GLB 内。编码器从内存生成 BC7 和树冠 RGBA8，不再额外落一份 PNG；独立地表等源件保留双格式，打包时才按设备分流。`pnpm clean:assets` 默认只预览，`--apply` 才在独占队列里重读本工作树的映射、GLB 和编码回执。仅处理 `textures/v2/` 中可核对 SHA-256 的过期输出和已证实逐字节相同的内嵌副本；保留现用 KTX2、树冠 BC7 配对、来源不明或改动过的文件。若有外部 URI、缺失映射所指模型或自定义输出根，先排查再清理。
 
 **旧工作树同步**：圣盾、苍穹各五套已入库的单网格动画件曾遗漏在转换列表外；若仍有本机旧版多网格副本，先保留本地改动，再按需用 `pnpm --filter @empire/desktop-assets convert --models-only --only <ID列表>` 更新 GLB 和 VAT，不要混用。
 
 **历史源件**：原木、石块、麦捆用转码回执校验过的桌面定稿作为静态源。归档 `251bcb38` 的输入仍有双面材质，旧版转换器曾将不透明材质改为单面，不能用早期输入直接替换定稿。其余未被发行清单使用的 TASK-250 旧样件（营地与巢穴各两态、界碑、城门、矿石货物、挽马）若仍在本地会单列为未登记；归档路径为该版本的 `packages/client/public/assets/models/v2/`，不靠这些旧副本构建。
+
+### 桌面便携交付
+
+[设备选择与出包命令](./DEV_TOOLKIT.md#便携包与设备选择)以 Windows x64 为准。只转换本次发行清单里的文件，不动开发树、源图、音频或采样精度。发布前也要检查成套村民与旗手资源；不能拿缺件的旧清单当作等内容基线。
+
+- **模型与贴图。** [compact.py](../tools/desktop-package/compact.py) 核对内嵌 PNG 的标识、绑定、采样器和替换纹理的各级 mip。合格的模型改用外部 KTX2，原 PNG 按内容散列存一份；无法安全拆分的保留原模型。默认通用版按实际设备选路。缺少 BC 支持时，[加载器](../crates/empire-client/src/host/texture_mapping/portable.rs) 按 `pngFallbacks` 将原始字节放回原图像槽，不从有损 BC7 反推。地表同样保留 PNG。
+- **两种可选包。** `--bc` 省去可验证的 PNG 回退，要求 BC7。`--png` 给不支持 BC7 的设备，沿用通用版的模型、映射和 PNG，只省掉可证明不需要的 KTX2；模型内的 URI 仍是回填索引。遇到外部 KTX2 直连且没有回填、缺 PNG 或加载器不匹配时拒绝生成 PNG 版。换机或不确定时用通用版，勿手工删文件。
+- **无损传输。** 匹配的客户端配合 Python 3.14+ 和 NumPy 启用 [GLP1](../tools/desktop-package/geometry.py) 和 [VAT2](../tools/desktop-package/motion.py)。前者对符合条件的已映射模型做整数字差分、字节分层和带校验的 Zstd，回读与改写后的标准 GLB 逐字节相同；仍用 `.glb` 路径，外部查看器请读开发树。后者对位置与法线逐帧比较完整轨迹，`.evat` 保存本地轨迹、列映射和引用，`.evp` 是按内容寻址的共享页。每层都与原图逐样本核对；仅当连同冷读共享页也更小时才替换。不要把开发缓存打进发行包。
+- **容量口径。** 按同一版本、同一资源选择与同一可执行文件分别比较通用和 BC7。安装逻辑字节是全部成员长度之和（含程序、中继、说明和校验清单），不是文件系统实际分配。下载字节按最终 ZIP 或与它校准过的同参数 ZIP64 计数流计算，包含目录和文件头；不能把 GLB 压缩前后的安装差额再计入 ZIP。单列设备专版，标明兼容范围。

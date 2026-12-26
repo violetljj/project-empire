@@ -56,6 +56,39 @@ node tools/job-lock/cli.mjs run --name ts-build --resource light --threads 6 --o
 node tools/job-lock/cli.mjs run --name browser-sim-recheck -- pnpm exec vitest run packages/sim/tests/ai.test.ts packages/sim/tests/ai-m11w3-roster.test.ts packages/sim/tests/ai-naval-and-wildlife.test.ts packages/sim/tests/m22-ai-m21-adoption.test.ts packages/sim/tests/m23-compute-explosion.test.ts
 ```
 
+#### 便携包与设备选择
+
+| 目标设备 | 单独出包 | 贴图路径 |
+| --- | --- | --- |
+| 不确定、换机或共用安装 | `pnpm desktop:package` | 默认通用包；实际图形适配器支持 BC 就用预生成的 KTX2，否则用原 PNG |
+| 已确认支持 BC7 | `pnpm desktop:package --bc` | `-bc.zip` 不带可省的 PNG 回退。已知不支持时提示 P07；兼容启动不会补回资源 |
+| 已确认不支持 BC7 | `pnpm desktop:package --png` | `-png.zip` 使用通用版的同一份 PNG，不附 KTX2。支持 BC7 的机器别为节省下载量选它，解码、生成 mip 和显存开销可能更大 |
+
+不要按显卡名称猜支持性。三个选项互斥（通用版不加参数），解压到各自的新目录，不能互相覆盖。可加 `--check` 预检源码清单，或用 `--assets-dir <新目录>` 只部署资源：匹配的调试客户端以该目录（不是其 `assets` 子目录）作为 `BEVY_ASSET_ROOT`，设 `EMPIRE_ASSET_WATCH=0`。资源目录不含程序和启动自检，不替代发行包。
+
+**同版复用与容量对照。** 先出通用包并验收，把可信 ZIP 内容完整解压到新目录。保持打包源码、清单和原始运行资产不变；以下例子中 `$install` 含 `empire-client.exe`，两个输出路径的父目录已存在、文件不存在。用 Python 3.14+、NumPy 和[同一 ZIP 写入器](../tools/desktop-package/measure.py)；不重复编译或重烘。只要对照数字时省略两个输出选项和对应的 `--output`；PNG 版统计随 `--png-zip` 生成。
+
+```powershell
+node tools/job-lock/cli.mjs run --name portable-layouts --resource light --threads 1 --output $bcZip --output $pngZip -- python -B tools/desktop-package/measure.py $universalZip $install --bc-zip $bcZip --png-zip $pngZip
+pnpm verify:release --smoke --zip $bcZip   # 在支持 BC7 的机器验
+pnpm verify:release --smoke --zip $pngZip
+```
+
+每份 ZIP 各自携带 `support/version.json`、SHA-256 安装清单和检查脚本；若构建树使用本地显存分配器，随包保留 `third_party/offset-allocator/LICENSE-MIT`。分开比较 `original → universal`、`originalBc7 → bc7`；原布局是用本次资源、程序和中继重建的对照，不是历史发行包。安装字节、下载字节和实际磁盘分配的区别见[桌面便携交付](./ASSET_PIPELINE.md#桌面便携交付)。
+
+#### 便携包增量更新
+
+用 [delta.py](../tools/desktop-package/delta.py) 按压缩后的实际字节复用旧包成员。制作端持有两份可信 ZIP，客户端只要保留原始旧 ZIP。不是游戏内自动更新，不改安装目录。旧包不匹配、输入截断或校验不符时不发布结果；输出文件须不存在。
+
+```powershell
+node tools/job-lock/cli.mjs run --name make-update --resource light --output $patch -- python -B tools/desktop-package/delta.py make $oldZip $newZip $patch
+# $sha256 是从可信发布渠道独立取得的新版 ZIP 摘要。check 不落盘；apply 同样执行完整校验。
+node tools/job-lock/cli.mjs run --name check-update --resource light -- python -B tools/desktop-package/delta.py check $oldZip $patch --sha256 $sha256
+node tools/job-lock/cli.mjs run --name apply-update --resource light --output $restored -- python -B tools/desktop-package/delta.py apply $oldZip $patch $restored --sha256 $sha256
+```
+
+比较 `patchBytes` 和 `targetBytes` 决定是发送增量还是完整 ZIP。增量节省的是更新下载量，不是装好后的占用。恢复后仍按正常发行流程检查，不能把小样本的复原测试当成整包验收。
+
 ## 桌面原生 · 操作与回归
 
 ### 桌面回归：别把摆拍当实战
