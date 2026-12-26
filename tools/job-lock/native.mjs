@@ -27,6 +27,10 @@ const profiles = {
 };
 
 const digest = path => createHash('sha256').update(readFileSync(path)).digest('hex');
+// Match sim:lab's cross-worktree input fingerprint (CRLF is not content).
+const registryDigest = () => createHash('sha256')
+  .update(readFileSync(join(root, 'crates/empire-client/src/host/registry.generated.json'), 'utf8').replace(/\r\n/g, '\n'))
+  .digest('hex');
 
 function run(program, args, env) {
   const child = spawnSync(program, args, { cwd: root, env, stdio: 'inherit', windowsHide: true });
@@ -42,9 +46,11 @@ async function prepare(kind, directory) {
   const start = performance.now();
   const profile = profiles[kind];
   const env = cargoEnvironment(root);
+  const registrySha256 = kind === 'arena' ? registryDigest() : undefined;
   const args = ['build', ...profile.args, '--jobs', '8'];
   console.log(`[${kind}] cargo ${args.join(' ')}`);
   run(process.execPath, ['tools/build-cache/cargo.mjs', ...args], env);
+  if (kind === 'arena' && registrySha256 !== registryDigest()) throw Error('Arena registry changed during build');
   const target = env.CARGO_TARGET_DIR;
   const source = join(target, profile.binary);
   const binary = join(directory, basename(source));
@@ -64,7 +70,7 @@ async function prepare(kind, directory) {
   const engine = kind === 'desktop' ? undefined : digest(binary);
   const buildMs = Math.round(performance.now() - start);
   writeFileSync(join(directory, 'build.json'), JSON.stringify({
-    kind, target, source, binary, engine, buildMs, queueMs: lease.waitMs ?? 0,
+    kind, target, source, binary, engine, registrySha256, buildMs, queueMs: lease.waitMs ?? 0,
   }), { flag: 'wx' });
 }
 
@@ -118,16 +124,19 @@ export async function simulation(name, kind, options, execute) {
     }
     // long-match-gates used an old shared slot to run an already pinned
     // --engine. It never needs to promote the lease for a build.
-    if (!kind && (!lease.resource || lease.resource === 'shared')) {
+    if (!kind && options.legacyShared && (!lease.resource || lease.resource === 'shared')) {
       return execute({ queueMs: lease.waitMs ?? 0, buildMs: 0 });
     }
-    if (lease.resource !== 'sim' || lease.threads < options.threads) throw Error('Insufficient simulation lease');
+    if (lease.resource !== 'sim' || lease.threads < (options.minThreads ?? options.threads)) {
+      throw Error('Insufficient simulation lease');
+    }
     if (kind && !process.env.EMPIRE_JOB_SNAPSHOT) throw Error('Invoke this runner directly to queue its build before simulation');
     const built = kind ? JSON.parse(process.env.EMPIRE_JOB_SNAPSHOT) : { queueMs: 0, buildMs: 0 };
     if (kind && (built.kind !== kind || digest(built.binary) !== built.engine)) {
       throw Error('Prepared simulation executable changed before launch');
     }
     built.queueMs += lease.waitMs ?? 0;
+    if (options.minThreads !== undefined) built.workerLimit = Math.min(lease.threads, options.threads);
     return execute(built);
   }
   const queue = built => queueJob(name, [process.execPath, ...process.argv.slice(1)], {

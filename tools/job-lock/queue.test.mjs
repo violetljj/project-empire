@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import { JobQueue, processExists } from './queue.mjs';
-import { admissible, describe, request } from './resources.mjs';
+import { admissible, describe, grant, request } from './resources.mjs';
 
 const cli = fileURLToPath(new URL('./cli.mjs', import.meta.url));
 const queueModule = new URL('./queue.mjs', import.meta.url).href;
@@ -19,6 +19,11 @@ import { setTimeout } from 'node:timers/promises';
 const [directory, name, gate, mode] = process.argv.slice(1);
 if (mode === 'exclusive') {
   await (await import(${JSON.stringify(queueModule)})).requireExclusiveLease();
+}
+if (mode === 'sim') {
+  const { requireLease } = await import(${JSON.stringify(queueModule)});
+  const lease = await requireLease();
+  appendFileSync(join(directory, 'events'), 'grant ' + name + ' ' + lease.threads + '\\n');
 }
 if (mode === 'compile') {
   const { requireLease, requireExclusiveLease, LEASE_ENV } = await import(${JSON.stringify(queueModule)});
@@ -58,11 +63,11 @@ function openSandbox() {
     }
   }
 
-  function run(name, program, mode) {
+  function run(name, program, mode, extra = []) {
     const args = ['run', '--name', name, '--dir', directory];
     if (mode === 'exclusive') args.push('--exclusive');
     else if (mode && !['tree', 'shared'].includes(mode)) args.push('--resource', mode);
-    const child = spawn(process.execPath, [cli, ...args, '--', process.execPath, ...program], {
+    const child = spawn(process.execPath, [cli, ...args, ...extra, '--', process.execPath, ...program], {
       stdio: ['ignore', fd, fd],
       windowsHide: true,
     });
@@ -78,9 +83,9 @@ function openSandbox() {
     directory,
     get,
     run,
-    hold: (name, gate = 'gate', mode = 'shared') => run(name, [
+    hold: (name, gate = 'gate', mode = 'shared', extra) => run(name, [
       '--input-type=module', '-e', hold, directory, name, gate, mode,
-    ], mode),
+    ], mode, extra),
     release: (gate = 'gate') => writeFileSync(join(directory, gate), ''),
     async close() {
       for (const { child } of started) {
@@ -106,6 +111,33 @@ async function eventually(predicate, diagnostics) {
 const namesIn = (log, action) => log.split(/\r?\n/)
   .filter(line => line.startsWith(`[job-lock] ${action} `))
   .map(line => line.slice(`[job-lock] ${action} `.length));
+
+test('elastic sim takes the largest admissible fixed grant, never skips a barrier or steals a lane', () => {
+  const sim = request({ resource: 'sim', threads: 8, minThreads: 2, output: ['tmp/match'] });
+  const fixed = request({ resource: 'sim', threads: 8 });
+  const active = threads => request({ resource: 'sim', threads });
+  const compile = request({ resource: 'compile' });
+  const gpu = request({ resource: 'gpu' });
+  const light = request({ resource: 'light' });
+  assert.equal(grant(sim, [], []), sim);
+  assert.equal(grant(sim, [compile, gpu, light], []).threads, 4);
+  assert.equal(grant(fixed, [compile, gpu, light], []), null);
+  assert.equal(grant(sim, [active(6)], []).threads, 2);
+  assert.equal(grant(sim, [active(7)], []), null);
+  assert.equal(grant(light, [active(6), compile], [sim]), null);
+  assert.equal(grant(compile, [active(6)], [sim]), compile);
+  const one = request({ resource: 'light', threads: 1 });
+  assert.equal(grant(one, [active(7), compile], [sim]), one);
+  assert.equal(grant(sim, [active(4)], [fixed]), null);
+  assert.equal(grant(sim, [gpu, light], [compile]).threads, 4);
+  assert.equal(grant(sim, [], [{ slots: 2 }]), null);
+  assert.equal(grant(sim, [request({ resource: 'light', output: ['tmp/match/sub'] })], []), null);
+  assert.equal(sim.threads, 8);
+  for (const minThreads of [-1, 0, 1.5, 9, 'bad']) {
+    assert.throws(() => request({ resource: 'sim', threads: 8, minThreads }), /min-threads/);
+  }
+  assert.throws(() => request({ resource: 'compile', minThreads: 2 }), /min-threads/);
+});
 
 test('legacy barriers, thread accounting and output claims', () => {
   const shared = { slots: 1 }, exclusive = { slots: 2 };
@@ -170,6 +202,30 @@ test('waiting messages stay short while status retains all legacy tickets', asyn
     sandbox.release();
     await queue.update(jobs => jobs.splice(0, 20));
     assert.deepEqual(await job.done, { code: 0, signal: null }, output());
+  } finally {
+    await sandbox.close();
+  }
+});
+
+test('a child sees the exact elastic grant and the next ticket cannot exceed the pool', async () => {
+  const sandbox = openSandbox();
+  const events = () => sandbox.get('events');
+  const log = () => sandbox.get('output');
+  try {
+    const league = sandbox.hold('league', 'league-gate', 'sim', ['--threads', '5']);
+    await eventually(() => events().includes('grant league 5'), log);
+    const quick = sandbox.hold('quick', 'quick-gate', 'sim', ['--threads', '8', '--min-threads', '2']);
+    await eventually(() => events().includes('grant quick 3'), log);
+    const later = sandbox.hold('later', 'gate', 'sim', ['--threads', '1']);
+    await eventually(() => log().includes('later waiting'), log);
+    assert.deepEqual(namesIn(log(), 'started'), ['league', 'quick']);
+    sandbox.release('quick-gate');
+    await eventually(() => events().includes('grant later 1'), log);
+    sandbox.release('league-gate');
+    sandbox.release();
+    for (const worker of [league, quick, later]) {
+      assert.deepEqual(await worker.done, { code: 0, signal: null }, log());
+    }
   } finally {
     await sandbox.close();
   }

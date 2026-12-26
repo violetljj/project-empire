@@ -21,7 +21,8 @@ function outputKey(path) {
   }
 }
 
-export function request({ resource, threads, exclusive, output = [] }) {
+export function request({ resource, threads, minThreads, exclusive, output = [] }) {
+  if (minThreads !== undefined && resource !== 'sim') throw Error('--min-threads requires --resource sim');
   if (resource === undefined) {
     if (threads !== undefined || output.length) throw Error('--threads and --output require --resource');
     return { slots: exclusive ? CAPACITY : 1 };
@@ -35,7 +36,13 @@ export function request({ resource, threads, exclusive, output = [] }) {
   }
   // Older clients see every typed job occupying *both* legacy slots. They
   // therefore cannot start an unclassified cargo command alongside it.
-  return { slots: CAPACITY, resource, threads: count, outputs: output.map(outputKey) };
+  const bounds = {};
+  if (minThreads !== undefined) {
+    const min = Number(minThreads);
+    if (!Number.isSafeInteger(min) || min < 1 || min > count) throw Error('--min-threads must be 1..threads');
+    bounds.minThreads = min;
+  }
+  return { slots: CAPACITY, resource, threads: count, ...bounds, outputs: output.map(outputKey) };
 }
 
 export function describe(job) {
@@ -73,11 +80,33 @@ export function admissible(ticket, running, ahead) {
   const used = running.reduce((n, job) => n + job.threads, 0);
   for (const other of ahead) {
     if (!other.resource || overlaps(ticket, other)) return false;
-    const blocked = conflicts(other, running);
+    // A 2..8 job behind a 6-thread simulation can claim the other two.
+    // Reserve those slots against backfill, not zero and not all eight.
+    let demand = other;
+    if (other.resource === 'sim' && other.minThreads !== undefined) {
+      const room = running.reduce((n, job) => job.resource === 'sim' ? n - job.threads : n, SIM_BUDGET);
+      const threads = Math.max(other.minThreads, Math.min(room, other.threads));
+      if (threads !== other.threads) demand = { ...other, threads };
+    }
+    const blocked = conflicts(demand, running);
     // Light jobs have no dedicated lane: a waiting dist writer should not
     // block an unrelated read-only check just because both are light.
     if (ticket.resource === other.resource && !(blocked && ticket.resource === 'light')) return false;
-    if (!blocked && used + other.threads + ticket.threads > THREAD_BUDGET) return false;
+    if (!blocked && used + demand.threads + ticket.threads > THREAD_BUDGET) return false;
   }
   return used + ticket.threads <= THREAD_BUDGET;
+}
+
+// Only an explicitly elastic simulator can take a smaller lease. Decide
+// under the same queue lock as the transition to running, without modifying
+// waiting tickets or weakening per-lane FIFO, output or exclusive barriers.
+export function grant(ticket, running, ahead) {
+  if (admissible(ticket, running, ahead)) return ticket;
+  if (ticket.resource === 'sim' && ticket.minThreads !== undefined) {
+    for (let threads = ticket.threads - 1; threads >= ticket.minThreads; --threads) {
+      const smaller = { ...ticket, threads };
+      if (admissible(smaller, running, ahead)) return smaller;
+    }
+  }
+  return null;
 }

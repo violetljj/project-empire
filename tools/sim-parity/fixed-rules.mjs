@@ -56,7 +56,8 @@ async function main(options) {
   // Logs/scratch are already per-run. Share the pool for disjoint cases, but
   // serialize readers and publishers of the same successful-run receipt.
   const outputs = selected.map(entry => receiptPath(entry, options['every-tick']));
-  const code = await simulation('固定规则回放', options.engine ? null : 'fixed', { threads, outputs },
+  const code = await simulation('固定规则回放', options.engine ? null : 'fixed',
+    { threads, outputs, legacyShared: Boolean(options.engine) },
     built => check(options, manifest, selected, { shortJobs, longJobs, progressEvery }, built));
   if (code) process.exitCode = code;
 }

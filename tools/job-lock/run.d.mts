@@ -7,6 +7,8 @@ export function queueJob(
     exclusive?: boolean;
     resource?: 'compile' | 'sim' | 'gpu' | 'light';
     threads?: number;
+    /** For a sim child which reads and honors its actual thread lease. */
+    minThreads?: number;
     outputs?: string[];
   },
 ): Promise<number>;

@@ -6,9 +6,9 @@ import { watch } from 'node:fs';
 import { parseArgs } from 'node:util';
 
 import { CAPACITY, inheritedLease, isRunning, JobQueue, processExists, requireLease } from './queue.mjs';
-import { admissible, describe, request, SIM_BUDGET, THREAD_BUDGET } from './resources.mjs';
+import { grant, describe, request, SIM_BUDGET, THREAD_BUDGET } from './resources.mjs';
 
-const USAGE = 'Usage: node tools/job-lock/cli.mjs run --name <label> [--exclusive | --resource compile|sim|gpu|light [--threads N] [--output path]] [--dir <path>] -- <program> [args...]';
+const USAGE = 'Usage: node tools/job-lock/cli.mjs run --name <label> [--exclusive | --resource compile|sim|gpu|light [--threads N] [--min-threads N (lease-aware sim only)] [--output path]] [--dir <path>] -- <program> [args...]';
 
 function parse(argv) {
   const separator = argv.indexOf('--');
@@ -18,10 +18,11 @@ function parse(argv) {
     options: {
       name: { type: 'string' }, exclusive: { type: 'boolean' }, dir: { type: 'string' },
       resource: { type: 'string' }, threads: { type: 'string' }, output: { type: 'string', multiple: true },
+      'min-threads': { type: 'string' },
     },
   });
   if (!values.name?.trim() || /[\r\n]/.test(values.name)) throw new Error(USAGE);
-  return { ...values, command: argv.slice(separator + 1) };
+  return { ...values, minThreads: values['min-threads'], command: argv.slice(separator + 1) };
 }
 
 function launchArgs([program, ...args]) {
@@ -175,12 +176,14 @@ async function run(options) {
         const running = jobs.filter(isRunning);
         const ahead = jobs.slice(0, index).filter(job => !isRunning(job));
         if (stopping || current === undefined) return null;
-        if (!admissible(current, running, ahead)) {
+        const admission = grant(current, running, ahead);
+        if (!admission) {
           changed = queueChange(queue.directory);
           const hint = running.length > 3 || ahead.length > 3 ? '; full queue: pnpm jobs:status' : '';
           return `[job-lock] ${name} waiting for active jobs [${labels(running)}] and earlier tickets [${labels(ahead)}]${hint}`;
         }
 
+        if (admission !== current) current.threads = admission.threads;
         worker = startWorker();
         current.guardianPid = worker.child.pid;
         Object.assign(lease, describe(current));
