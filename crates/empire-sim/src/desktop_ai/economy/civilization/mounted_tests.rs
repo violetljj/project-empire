@@ -273,3 +273,43 @@ fn hungry_town_can_field_single_riders_but_never_spend_the_company_remount() {
     );
     assert!(mounted_training(&sites(&next)).is_none());
 }
+
+#[test]
+fn mounted_archers_share_counters_but_only_the_castle_muster_reserves_four_mounts() {
+    use empire_contracts::generated::RegimentArchetype;
+    let mut engine = herd();
+    let fort = place_for(&mut engine, "khan_ger_fort", 0, 16, 8);
+    engine.world_mut().players.get_mut(&0).unwrap().age = AgeId::Castle;
+    let mut view = preview(&engine);
+    let rider = &view.resolved_defs["nomad_horse_archer"];
+    let company = &view.resolved_defs["steppe_mangudai"];
+    assert_eq!(rider.archetype, Some(RegimentArchetype::Archer));
+    assert!(rider.regiment.is_none());
+    assert_eq!(company.archetype, rider.archetype);
+    assert_eq!(company.regiment.as_ref().unwrap().size, 4);
+    view.resources = crate::regiments::regiment_cost(company).unwrap();
+    view.population_cap = view.population + 4;
+    let order = mounted_training(&sites(&view)).unwrap();
+    assert!(
+        matches!(&order, SimCommand::Train { building_id, unit_def_id, count: 1, .. }
+        if *building_id == fort && unit_def_id == "steppe_mangudai")
+    );
+    view.population_cap -= 1;
+    assert!(mounted_training(&sites(&view)).is_none());
+    let player = engine.world_mut().players.get_mut(&0).unwrap();
+    player.resources = view.resources;
+    player.population_cap = view.population_cap + 1;
+    engine.step(&[order]);
+    assert_eq!(
+        engine.world().entities.get(fort).unwrap().production_queue[0].id,
+        "steppe_mangudai"
+    );
+    assert_eq!(
+        preview(&engine)
+            .desktop_city
+            .as_ref()
+            .unwrap()
+            .reservable_livestock["steppe_herd_horse"],
+        2
+    );
+}

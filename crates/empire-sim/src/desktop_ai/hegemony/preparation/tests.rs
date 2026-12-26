@@ -419,3 +419,37 @@ fn a_local_watch_needs_two_real_threats_spares_six_workers_and_disbands_on_the_a
         8
     );
 }
+
+#[test]
+fn a_chapter_house_can_answer_visible_spears_without_an_extra_range() {
+    use crate::desktop_ai::{difficulty::Profile, military::recruitment};
+    use empire_contracts::generated::AIDifficulty;
+    let mut engine = muster_engine(
+        "aegis_kingdom",
+        json!([{"defId":"chapter_house","ownerId":0,"tileX":9,"tileY":9}]),
+    );
+    engine.install_gameplay_systems();
+    engine.world_mut().players.get_mut(&0).unwrap().age = AgeId::Castle;
+    let mut view = engine.world().desktop_player_view(0).unwrap();
+    view.population_cap = 50;
+    view.resources.food = 1_000;
+    view.resources.wood = 1_000;
+    view.resources.gold = 1_000;
+    view.desktop_recruits = recruitment::observe(engine.world(), &view);
+    let policy = rules();
+    let quote = |view: &PlayerView| {
+        recruitment::train(view, &policy, Profile::for_level(AIDifficulty::Standard))
+    };
+    let mut enemy = view.own_entities[0].clone();
+    enemy.owner_id = 1;
+    enemy.id = 80;
+    enemy.def_id = "spearman".into();
+    view.visible_enemies.push(enemy);
+    assert!(
+        matches!(quote(&view), Some(SimCommand::Train { unit_def_id, .. }) if unit_def_id == "archer")
+    );
+    view.visible_enemies[0].def_id = "scout_cavalry".into();
+    assert!(
+        matches!(quote(&view), Some(SimCommand::Train { unit_def_id, .. }) if unit_def_id == "knight")
+    );
+}
