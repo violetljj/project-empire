@@ -3,6 +3,7 @@
 mod beat;
 mod blade;
 mod cover;
+mod finish;
 #[cfg(test)]
 mod tests;
 use super::{Palette, buckler, drape, room};
@@ -134,8 +135,7 @@ pub(super) struct Ring {
     cells: HashMap<IVec2, usize>,
     actors: Vec<Entry>,
     pairs: Vec<Pair>,
-    balls: Vec<(Vec3, f32)>,
-    weapons: Vec<(Vec3, Vec3)>,
+    cloth: finish::Batch,
     enabled: bool,
     dt: f32,
 }
@@ -150,6 +150,7 @@ impl Ring {
         self.cells.clear();
         self.actors.clear();
         self.pairs.clear();
+        self.cloth.tails.clear();
     }
 
     pub fn active(&self) -> bool {
@@ -203,6 +204,9 @@ impl Ring {
                 entry.face = buckler::face(f.score, f.phase, pose);
             }
         }
+        self.cloth
+            .tails
+            .push(std::mem::take(&mut entry.state.drape));
         self.actors.push(entry);
     }
 
@@ -306,6 +310,7 @@ impl Ring {
             }
         }
         self.cover(rows);
+        self.dress(rows);
         if bevy::log::tracing::enabled!(target:"empire_client::render::bind",bevy::log::Level::TRACE)
         {
             for p in &self.pairs {
@@ -336,50 +341,7 @@ impl Ring {
         let f = self.actors[i].f;
         *state = std::mem::take(&mut self.actors[i].state);
         if f.mounted {
-            let mut balls = std::mem::take(&mut self.balls);
-            let mut weapons = std::mem::take(&mut self.weapons);
-            balls.clear();
-            weapons.clear();
-            let enabled = f.alive;
-            if enabled && drape::active(f.score) {
-                self.neighbours(i, |_, b| {
-                    if let Some(s) = b.saddle {
-                        let chest = f.local(s.chest);
-                        balls.extend([
-                            (f.local(s.poll), 0.123),
-                            (f.local(s.muzzle), 0.104),
-                            (chest, 0.18),
-                            (chest + Vec3::Y * 0.174, 0.115),
-                            (chest - Vec3::Y * 0.216, 0.186),
-                        ]);
-                    } else {
-                        let at = f.local(b.f.root.translation);
-                        balls
-                            .extend([(at + Vec3::Y * 0.675, 0.152), (at + Vec3::Y * 0.855, 0.098)]);
-                        if let Some(face) = b.face {
-                            balls.push((f.local(b.f.world(face.centre)), face.radius));
-                        }
-                    }
-                    if let Some(edge) = b.blade {
-                        weapons.push(edge.local(f));
-                    }
-                });
-            }
-            state.drape.play(
-                drape::Frame {
-                    score: f.score,
-                    phase: f.phase,
-                    tail: f.tail,
-                    dt: self.dt,
-                    reset: f.reset,
-                    enabled,
-                    balls: &balls,
-                    weapons: &weapons,
-                },
-                &mut row[0],
-            );
-            self.balls = balls;
-            self.weapons = weapons;
+            state.drape = std::mem::take(&mut self.cloth.tails[i]);
         }
         if f.reset {
             row[1] = row[0];

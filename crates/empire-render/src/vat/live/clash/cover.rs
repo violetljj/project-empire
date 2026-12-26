@@ -154,6 +154,15 @@ impl Ring {
     }
 
     pub(super) fn cover(&mut self, rows: &mut [[Palette; 2]]) {
+        // A shield can leave the frame while a previous avoidance is
+        // still easing out. Keep that release, but skip empty searches.
+        if !super::super::serial_riders()
+            && self.actors.iter().all(|a| {
+                a.face.is_none() && a.guard.is_none() && a.state.slide.length_squared() < 1e-7
+            })
+        {
+            return;
+        }
         for i in 0..self.actors.len() {
             let a = &self.actors[i];
             if a.face.is_none() {

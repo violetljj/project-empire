@@ -145,6 +145,12 @@ pub(super) struct Batch {
     last: usize,
 }
 
+// Matched captures keep the same contacts, sample rate and palette layout.
+fn serial_riders() -> bool {
+    static SERIAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SERIAL.get_or_init(|| std::env::var("EMPIRE_LAB_SERIAL_RIDERS").as_deref() == Ok("1"))
+}
+
 pub(super) fn update(
     cameras: Query<(&Camera, &Projection, &GlobalTransform), With<Camera3d>>,
     roots: Query<(
@@ -173,6 +179,10 @@ pub(super) fn update(
     if detail == 0. && batch.last == 0 {
         return;
     }
+    static TIMINGS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let start = TIMINGS
+        .get_or_init(|| std::env::var_os("EMPIRE_RIDER_TIMINGS").is_some())
+        .then(std::time::Instant::now);
     batch.rows.clear();
     let dt = if playback.paused() {
         0.
@@ -376,12 +386,17 @@ pub(super) fn update(
         } else {
             state.previous
         };
-        state.previous = current;
+        // Active rows are written back once after the whole contact pass.
+        // Never copy an intermediate 18-joint pose into next-frame history.
+        if !batch.ring.active() || serial_riders() {
+            state.previous = current;
+        }
         state.frame = batch.frame;
         batch.rows.push([current, previous]);
         clock.palette = batch.rows.len() as u32;
     }
     let count = batch.rows.len();
+    let contacts = start.map(|_| std::time::Instant::now());
     if count > 0 && batch.ring.active() {
         let Batch { ring, rows, .. } = &mut *batch;
         ring.solve(rows);
@@ -396,6 +411,9 @@ pub(super) fn update(
                 s.previous = rows[i][0];
             }
         }
+    }
+    if let (Some(t), Some(c)) = (start, contacts) {
+        info!(target:"empire_client::render::diagnostics","EMPIRE_RIDER_COST rows={count} solve_us={} contacts_us={}",t.elapsed().as_micros(),c.elapsed().as_micros());
     }
     if (count == 0) != (batch.last == 0) {
         debug!(target:"empire_client::render::formation","form skeleton active={count} pixels_per_tile={pixels:.2}");
