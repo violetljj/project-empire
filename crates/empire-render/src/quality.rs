@@ -6,7 +6,7 @@
 //! fixed costs and read least at play zoom; shadows stay at every setting, the low one keeps a
 //! single coarser cascade, because a miniature without shadows no longer stands on the table.
 use bevy::anti_alias::smaa::{Smaa, SmaaPreset};
-use bevy::light::{DirectionalLightShadowMap, VolumetricFog, VolumetricLight};
+use bevy::light::{DirectionalLightShadowMap, PointLightShadowMap, VolumetricFog, VolumetricLight};
 use bevy::core_pipeline::prepass::{DepthPrepass, NormalPrepass};
 use bevy::pbr::{ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel};
 use bevy::prelude::*;
@@ -20,7 +20,8 @@ pub struct QualityPlugin;
 
 impl Plugin for QualityPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, apply.run_if(resource_changed::<GraphicsQuality>));
+        app.add_systems(Update, apply.run_if(resource_changed::<GraphicsQuality>))
+            .add_systems(Last, reserve_cube);
     }
 
     fn finish(&self, app: &mut App) {
@@ -30,6 +31,44 @@ impl Plugin for QualityPlugin {
         let selected = initial_quality(GraphicsQuality::saved(), adapter);
         app.insert_resource(selected);
     }
+}
+
+// Bevy binds at least one six-layer depth cube even with zero casters.
+// Town lamps and embers don't cast shadows. Keep the binding valid, but
+// only allocate the full 24 MiB when a light actually needs the cube.
+// Directional (sun) and spot lights use a different texture array.
+fn reserve_cube(
+    lamps: Query<&PointLight>,
+    mut cube: ResMut<PointLightShadowMap>,
+    mut saved: Local<Option<usize>>,
+) {
+    if lamps.iter().any(|lamp| lamp.shadow_maps_enabled) {
+        if let Some(size) = saved.take()
+            && cube.size == 1
+        {
+            cube.size = size;
+        }
+    } else if cube.size > 1 {
+        *saved = Some(cube.size);
+        cube.size = 1;
+    }
+}
+
+#[test]
+fn first_shadow_caster_gets_the_configured_cube_on_its_first_frame() {
+    let mut app = App::new();
+    app.insert_resource(PointLightShadowMap { size: 2048 })
+        .add_systems(Last, reserve_cube);
+    let lamp = app.world_mut().spawn(PointLight::default()).id();
+    let size = |app: &App| app.world().resource::<PointLightShadowMap>().size;
+    app.update();
+    assert_eq!(size(&app), 1);
+    app.world_mut().get_mut::<PointLight>(lamp).expect("lamp").shadow_maps_enabled = true;
+    app.update();
+    assert_eq!(size(&app), 2048);
+    app.world_mut().despawn(lamp);
+    app.update();
+    assert_eq!(size(&app), 1);
 }
 
 fn initial_quality(saved: Option<GraphicsQuality>, adapter: Option<DeviceType>) -> GraphicsQuality {

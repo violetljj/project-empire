@@ -2,8 +2,10 @@
 use bevy::prelude::*;
 
 mod asset_watch;
+mod pipeline;
 mod presentation;
 pub(crate) use asset_watch::asset_plugin;
+pub(crate) use pipeline::renderer;
 
 mod saves;
 pub(crate) use saves::data_directory;
@@ -20,6 +22,7 @@ pub(crate) mod support;
 
 impl Plugin for PlatformPlugin {
     fn build(&self, app: &mut App) {
+        pipeline::install(app);
         presentation::install(app);
         app.add_systems(PreUpdate, saves::update)
             .add_systems(PostUpdate, saves::route_shortcuts);

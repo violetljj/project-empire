@@ -37,7 +37,7 @@ fn main() {
     let workers = std::env::var("EMPIRE_COMPUTE_THREADS")
         .ok()
         .and_then(|n| n.parse().ok())
-        .unwrap_or(4);
+        .unwrap_or(1);
     if workers > 0 {
         pools.task_pool_options.compute.max_threads = workers;
     }
@@ -55,6 +55,7 @@ fn main() {
             DefaultPlugins
                 .set(pools)
                 .set(platform::asset_plugin())
+                .set(platform::renderer())
                 .disable::<bevy::audio::AudioPlugin>()
                 .set(WindowPlugin {
                     primary_window: Some(Window {
