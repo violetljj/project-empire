@@ -423,7 +423,7 @@ impl SessionDriver for LanSession {
             }
             let result = self.io.block_on(
                 self.client
-                    .pump(&mut self.simulation, Duration::from_millis(15)),
+                    .pump_for_input(&mut self.simulation, Duration::from_millis(15)),
             );
             match result {
                 Ok(Some(event)) => self.event(event),

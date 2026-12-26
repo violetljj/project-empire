@@ -12,6 +12,8 @@ use crate::{
 };
 
 const RETRY_DELAYS: [u64; 5] = [1, 2, 4, 8, 12];
+#[cfg(test)]
+mod input_tests;
 mod lobby;
 
 #[derive(Clone, Copy, Debug)]
@@ -180,7 +182,36 @@ impl LockstepClient {
         sink: &mut S,
         wait: Duration,
     ) -> Result<Option<ClientEvent>, NetError> {
-        match self.poll(sink, wait).await {
+        self.pump_until(sink, Instant::now() + wait).await
+    }
+
+    /// Like `pump`, but give an input loop control back when a pending
+    /// submission becomes due during the wait. Drain the inbox and pump
+    /// again immediately: a submission already due on entry is sent as usual.
+    pub async fn pump_for_input<S: TurnSink>(
+        &mut self,
+        sink: &mut S,
+        wait: Duration,
+    ) -> Result<Option<ClientEvent>, NetError> {
+        let now = Instant::now();
+        let mut end = now + wait;
+        if self.restore_deadline.is_none()
+            && let Some(due) = self.window.as_ref().and_then(TurnWindow::submission_due)
+            && due > now
+        {
+            // Reuse the exact receive deadline. A relative delay recomputed
+            // inside poll could put the seal just ahead of the inbox again.
+            end = end.min(due);
+        }
+        self.pump_until(sink, end).await
+    }
+
+    async fn pump_until<S: TurnSink>(
+        &mut self,
+        sink: &mut S,
+        end: Instant,
+    ) -> Result<Option<ClientEvent>, NetError> {
+        match self.poll(sink, end).await {
             Err(error) => self.on_link_error(error).map(Some),
             result => result,
         }
@@ -189,9 +220,8 @@ impl LockstepClient {
     async fn poll<S: TurnSink>(
         &mut self,
         sink: &mut S,
-        wait: Duration,
+        end: Instant,
     ) -> Result<Option<ClientEvent>, NetError> {
-        let end = Instant::now() + wait;
         if let Some(retry_at) = self.retry_at {
             sleep_until(retry_at.min(end)).await;
             if Instant::now() < retry_at {
