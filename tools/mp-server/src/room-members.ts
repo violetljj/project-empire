@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import type { NetRoomState, NetSeatState, ServerNetMessage } from '../../../packages/contracts/dist/index.js';
+import type { LockstepTurnBundle, NetRoomState, NetSeatState, ServerNetMessage } from '../../../packages/contracts/dist/index.js';
 import type { RoomLockstep } from './room-lockstep.js';
 
 export type Send = (message: ServerNetMessage) => void;
-export type Session = { id: string; send: Send; chatTimes: number[]; membership?: { room: Room; player: Player } };
+type ReplayHeader = Omit<Extract<ServerNetMessage, { type: 'reconnect_snapshot' }>, 'bundles'>;
+export type SendReplay = (header: ReplayHeader, turns: Iterable<LockstepTurnBundle>) => void;
+export type Session = {
+  id: string; send: Send; sendReplay: SendReplay; chatTimes: number[]; membership?: { room: Room; player: Player };
+};
 export type Player = { id: string; seat: NetSeatState; name: string; ready: boolean; token: string; session?: Session; rttMs?: number };
 export type Room = {
   state: NetRoomState;

@@ -115,6 +115,21 @@ node tools/job-lock/cli.mjs run --name browser-sim-recheck -- pnpm exec vitest r
 
 读数：RTT 采样保留首次及变化值；`ackMs` 是提交到本端在同步回合中看到该指令的时间，不含单位执行或上屏。游戏面板另报同步到网页显示机会的估算，非 GPU 呈现时刻。比较两端录像的共同前缀；默认 `hashKind=checkpoint` 是周期校验点，加 `--audit-worlds` 才逐回合算完整世界，另有末态实值，两种模式的耗时不能混报。推进速度是样本首末两次模拟更新间游戏时间与实耗之比，追帧可短时超过 1；还要看最长更新间隔与尾部延迟。
 
+#### 同局对照传输字节数
+
+每个连接独立协商，重连时重新协商。只有 WebSocket 升级响应和远端房间的欢迎消息都支持 V3，原生端才发送 `@turns:3`；否则沿用 V2、V1 或 JSON。V3 压缩空提交、重复校验值、选中单位编号和只变延迟的席位表；仍逐回合提交、回报真实校验、验证席位和指令。重连历史中每个行尾 `.` 只还原一个同速空回合，不重复上一道命令。
+
+```powershell
+node tools/lan-check/timing.mjs local --orders formation --wire 2 --warm 4000 --duration 30000 --audit-worlds
+node tools/lan-check/timing.mjs local --orders formation --wire 3 --warm 4000 --duration 30000 --audit-worlds --built
+```
+
+- 黑林 #1000，双人对两 AI。`formation` 用本席侦骑和村民连续列队行军，核对两端相同回合、作者、单位、目标、阵形及整局共同前缀的逐回合世界哈希；每席至少两名成员在首次确认后沿一轴移动 0.25 格。改用 `--orders scout` 对照单骑低频发令。复用同一探针，交替重复并倒序换席；并行编译时可用 `--probe-bin <本轮探针副本>` 代替 `--built`。
+- `--wire` 指定访客版本，房主使用另一个。回环代理仅在 V2 端移去 V3 可选响应头，不改 WebSocket 帧。按访客预热后首末发布取样，`wire.v2/v3.total` 是双向 TCP 载荷字节（含帧头、掩码，不含握手、TCP/IP 头），按两版各自字节总和算降幅。
+- 将 `local` 换为 `nat --delay 25` 核对 RTC。此时上述 TCP 数字只代表本机助手连接；`wire.udp.total` 才是该局访客直连的双向 UDP 载荷（含 SCTP、DTLS 和 ICE，不含 UDP/IP 头）。按访客版本跨局分组，各组总字节分别除以总实耗秒、总游戏刻数（`summary.guest.gameMs / 50`）。`wire.udp.sizes` 只统计包长，不能单凭大小认定包内是确认还是数据。不能将本机回环降幅当作公网节省。
+- 单测编码分布可用 `node tools/job-lock/cli.mjs run --name turn-wire --resource light -- node --import tsx tools/mp-server/probes/turn-traffic.mjs 5 v2 32 checkpoint mixed`。参数为每几回合发令、基线、选中数量、哈希模式、指令组合。它用真实中继和合成指令对比 1,200 回合及重连，不代表实战。
+- `node tools/job-lock/cli.mjs run --name turn-history --resource light -- node --expose-gc --import tsx tools/mp-server/probes/turn-history.mjs` 用 72,000 回合、每 20/5/1 回合一道令，比 V8 回收后历史占用、编码期间采样峰值和重连编码毫秒，并逐份核对还原摘要。广播另测 2/8/32 个连接的编码 CPU；不计模拟和套接字，也不等同于整机内存或 CPU。
+
 ### Windows 桌面版
 
 从仓库根目录运行。探针只需 Python 3 标准库，直接复用共享的 `target/debug/empire-client.exe`。改过客户端源码时运行一次 `pnpm desktop:build`。

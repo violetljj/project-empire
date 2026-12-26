@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use empire_contracts::generated::{SimCommand, Vec2i};
+use empire_contracts::generated::{FormationType, SimCommand, Vec2i};
 use empire_host::{
     battlefield::OpeningEntity,
     network::{LanLobby, LanReplay, LobbyUpdate},
@@ -71,6 +71,9 @@ struct Samples {
     route_changes: Vec<(u64, String)>,
     needs_order: bool,
     author: String,
+    selected: Vec<u32>,
+    origins: Vec<(u32, i32, i32)>,
+    moved: Vec<u32>,
 }
 
 struct Window {
@@ -88,9 +91,28 @@ impl Samples {
         ms: u64,
     ) -> io::Result<()> {
         let seat = scout.owner_id;
+        let formation = self.selected.len() > 1;
         let frame = peer.sample_view().current;
         let tick = frame.tick;
         if tick != self.tick {
+            // Receipt is not progress. For a group, also observe members
+            // moving at least a quarter tile after the first confirmed order.
+            if formation && !self.acks.is_empty() && self.moved.len() < self.selected.len() {
+                for &id in &self.selected {
+                    let Some(unit) = frame.entities.iter().find(|unit| unit.id == id) else {
+                        continue;
+                    };
+                    if let Some(&(_, x, y)) = self.origins.iter().find(|v| v.0 == id) {
+                        if !self.moved.contains(&id)
+                            && (unit.x.abs_diff(x) >= 250 || unit.y.abs_diff(y) >= 250)
+                        {
+                            self.moved.push(id);
+                        }
+                    } else {
+                        self.origins.push((id, unit.x, unit.y));
+                    }
+                }
+            }
             let pos = frame
                 .entities
                 .iter()
@@ -175,16 +197,22 @@ impl Samples {
             let command = SimCommand::Move {
                 player_id: seat,
                 queued: None,
-                entity_ids: vec![scout.id],
+                entity_ids: self.selected.clone(),
                 target: Vec2i { x, y },
-                formation: None,
+                formation: formation.then_some(FormationType::Line),
                 line_end: None,
                 facing_milli_deg: None,
             };
             if peer.submit(command).is_ok() {
                 self.sent.push(x);
                 self.pending = Some(ms);
-                self.next = ms + 1430 + (self.sent.len() as u64 * 379 + seat as u64 * 283) % 931;
+                let phase = self.sent.len() as u64 * 379 + seat as u64 * 283;
+                self.next = ms
+                    + if formation {
+                        360 + phase % 181
+                    } else {
+                        1430 + phase % 931
+                    };
                 println!("S {ms} {seat} {tick} {x}");
             }
         }
@@ -203,10 +231,13 @@ impl Samples {
                     player_id,
                     entity_ids,
                     target,
+                    formation,
                     ..
                 } = &order.command
                     && *player_id == scout.owner_id
-                    && entity_ids.as_slice() == [scout.id]
+                    && entity_ids == &self.selected
+                    && *formation == (self.selected.len() > 1).then_some(FormationType::Line)
+                    && target.y == scout.position[1]
                 {
                     committed.push(target.x);
                     ticks.push(u64::from(turn.start_tick));
@@ -217,6 +248,7 @@ impl Samples {
             || self.needs_order
             || self.pending.is_some()
             || self.acks.is_empty()
+            || (self.selected.len() > 1 && self.moved.len() < 2)
             || self.acks.iter().any(|tick| !ticks.contains(tick))
             || (self.disconnects == 0 && (committed != self.sent || ticks != self.acks))
         {
@@ -309,7 +341,24 @@ fn main() -> io::Result<()> {
         next: warm + delta,
         ..Samples::default()
     });
-    for (s, peer) in stats.iter_mut().zip(&peers) {
+    let pattern = env::var("TIMING_ORDERS").unwrap_or_else(|_| "scout".into());
+    for ((s, peer), leader) in stats.iter_mut().zip(&peers).zip(scouts) {
+        s.selected = match pattern.as_str() {
+            "scout" => vec![leader.id],
+            "formation" => map
+                .initial_entities
+                .iter()
+                .filter(|unit| {
+                    unit.owner_id == leader.owner_id
+                        && matches!(unit.def_id.as_str(), "scout_cavalry" | "villager")
+                })
+                .map(|unit| unit.id)
+                .collect(),
+            _ => return Err(io::Error::other("invalid TIMING_ORDERS")),
+        };
+        if pattern == "formation" && s.selected.len() < 2 {
+            return Err(io::Error::other("missing opening squad"));
+        }
         s.author = peer
             .lan_status()
             .ok_or_else(|| io::Error::other("session missing"))?
@@ -320,6 +369,7 @@ fn main() -> io::Result<()> {
         "BEGIN {}",
         json!({
             "warmMs":warm, "intervalMs":duration, "mode":mode,
+            "orderPattern":pattern, "selected":stats.each_ref().map(|s|s.selected.len()),
             "rttSampling":"initial-and-changes", "ackMeaning":"order-in-turn"
         })
     );
@@ -359,6 +409,7 @@ fn main() -> io::Result<()> {
             "hashKind":left.hash_kind, "finalTicks":final_ticks, "finalWorldHashes":worlds,
             "endTicks":stats.each_ref().map(|s|s.tick), "committed":committed,
             "acknowledged":stats.each_ref().map(|s|s.acks.len()),
+            "movedAfterAck":(pattern == "formation").then(|| stats.each_ref().map(|s|s.moved.len())),
             "disconnects":stats.each_ref().map(|s|s.disconnects),
             "guestRoute":stats[1].route, "routeChanges":stats[1].route_changes,
         })

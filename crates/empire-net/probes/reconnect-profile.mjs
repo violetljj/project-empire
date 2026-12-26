@@ -1,4 +1,4 @@
-// Windows: node --import tsx crates/empire-net/probes/reconnect-profile.mjs path/to/probe.exe [v1|plain]
+// Windows: node --import tsx crates/empire-net/probes/reconnect-profile.mjs path/to/probe.exe [v1|plain|v2]
 // Isolate history decoding with the same Rust echo host and WS limits. This
 // fixture injects a synthetic reconnect at match start, not a full RTS game.
 import assert from 'node:assert/strict';
@@ -9,11 +9,13 @@ import { promisify } from 'node:util';
 import { LOCKSTEP_PROTOCOL_VERSION } from '../../../packages/contracts/dist/index.js';
 import { encodeServer, decodeClient } from '../../../tools/mp-server/src/turn-codec.ts';
 import { TurnTokens } from '../../../tools/mp-server/src/turn-tokens.ts';
+import { TurnStream } from '../../../tools/mp-server/src/turn-stream.ts';
 import { createWebSocketServer } from '../../../tools/mp-server/src/ws-server.ts';
 
 const probe = process.argv[2];
 const baseline = process.argv[3] ?? 'v1';
-assert(['v1', 'plain'].includes(baseline));
+assert(['v1', 'plain', 'v2'].includes(baseline));
+const candidate = baseline === 'v2' ? 'v3' : 'v2';
 if (!probe) throw new Error('Expected the path to the built empire-net probe.exe');
 const run = promisify(execFile);
 const room = {
@@ -28,16 +30,21 @@ const bundles = Array.from({ length: count }, (_, turn) => ({
 }));
 const snapshot = { type: 'reconnect_snapshot', room, initialSeats: room.seats, yourSeatIndex: 0,
   reconnectToken: 'host-token', bundles, currentTurn: count };
-const formats = { [baseline]: baseline === 'v1' ? encodeServer(snapshot) : JSON.stringify(snapshot),
-  v2: encodeServer(snapshot, new TurnTokens(snapshot.initialSeats)) };
-let payload, elapsed, checkpoint;
+const formats = {
+  plain: JSON.stringify(snapshot), v1: encodeServer(snapshot),
+  v2: encodeServer(snapshot, new TurnTokens(snapshot.initialSeats)),
+  v3: new TurnStream().encode(snapshot),
+};
+let payload, elapsed, checkpoint, mode;
 const transport = createWebSocketServer(peer => {
   let started, enabled = false;
+  const stream = mode === 'v3' ? new TurnStream() : undefined;
   const send = message => peer.send(JSON.stringify(message));
-  send({ type: 'welcome', clientId: 'host', serverVersion: LOCKSTEP_PROTOCOL_VERSION, protocolVersion: LOCKSTEP_PROTOCOL_VERSION });
+  send({ type: 'welcome', clientId: 'host', serverVersion: LOCKSTEP_PROTOCOL_VERSION, protocolVersion: LOCKSTEP_PROTOCOL_VERSION,
+    ...(stream && { turnStream: 3 }) });
   return { onClose() {}, onText(text) {
-    if (text === '@turns:2') { enabled = true; return; }
-    const message = decodeClient(text, enabled);
+    if (text === (stream ? '@turns:3' : '@turns:2')) { enabled = true; return; }
+    const message = stream ? stream.decode(text) : decodeClient(text, enabled);
     if (message.type === 'create_room') send({ type: 'room_state', room, yourSeatIndex: 0, reconnectToken: 'host-token' });
     if (message.type === 'ping') send({ type: 'pong', sentAt: message.sentAt });
     if (message.type === 'start_match') {
@@ -59,7 +66,7 @@ try {
   await once(transport.httpServer, 'listening');
   const url = 'ws://127.0.0.1:' + transport.httpServer.address().port;
   let reference;
-  for (const mode of [baseline, 'v2', 'v2', baseline, baseline, 'v2']) {
+  for (mode of [baseline, candidate, candidate, baseline, baseline, candidate]) {
     payload = formats[mode];
     elapsed = checkpoint = undefined;
     const { stdout } = await run('pwsh.exe', ['-NoProfile', '-File', resolve(import.meta.dirname, 'measure-echo.ps1'),

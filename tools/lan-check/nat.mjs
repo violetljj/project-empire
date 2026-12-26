@@ -36,7 +36,9 @@ export async function openNat(oneWayMs = 25) {
   if (!Number.isFinite(oneWayMs) || oneWayMs < 0 || oneWayMs > 0x7fffffff) throw new RangeError('Invalid NAT delay');
   const ip = privateAddress();
   const sockets = [], pending = new Set();
-  const counts = { hostBindings: 0, guestBindings: 0, hostToGuest: 0, guestToHost: 0, blocked: 0, dropped: 0 };
+  const counts = { hostBindings: 0, guestBindings: 0, hostToGuest: 0, guestToHost: 0,
+    hostToGuestBytes: 0, guestToHostBytes: 0, blocked: 0, dropped: 0 };
+  const sizes = { hostToGuest: {}, guestToHost: {} };
   let closing;
   function close() {
     if (closing) return closing;
@@ -87,7 +89,15 @@ export async function openNat(oneWayMs = 25) {
         // Re-source from the peer's mapped socket, not the peer's private PC port.
         peer.external.send(packet, local.internalPort, ip, error => {
           if (error) counts.dropped++;
-          else counts[inbound]++;
+          else {
+            counts[inbound]++;
+            counts[inbound + 'Bytes'] += packet.length; // includes SCTP, DTLS and ICE; excludes UDP/IP headers
+            // Length-only diagnostics for small datagrams. An encrypted
+            // packet of a given size cannot be labelled as an ACK on sight.
+            const key = packet.length <= 128 ? packet.length : 'larger';
+            const bins = sizes[inbound];
+            bins[key] = (bins[key] ?? 0) + 1;
+          }
         });
       }, oneWayMs);
       pending.add(timer);
@@ -99,7 +109,8 @@ export async function openNat(oneWayMs = 25) {
     wire(host, guest, 'hostBindings', 'guestToHost');
     wire(guest, host, 'guestBindings', 'hostToGuest');
     const uri = side => `stun:${ip}:${side.stun.address().port}`;
-    return { host: uri(host), guest: uri(guest), stats: () => ({ ...counts }), close };
+    return { host: uri(host), guest: uri(guest), stats: () => ({ ...counts }), close,
+      sizes: () => ({ hostToGuest: { ...sizes.hostToGuest }, guestToHost: { ...sizes.guestToHost } }) };
   } catch (error) {
     await close();
     throw error;

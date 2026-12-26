@@ -12,7 +12,7 @@ import {
 } from './desktop-session.js';
 import {
   assignSeat, attach, broadcast, onlinePlayers, publishSeats, recordLatency, refreshSeat, resetGuestReadiness,
-  type Player, type Room, type Send, type Session,
+  type Player, type Room, type Send, type SendReplay, type Session,
 } from './room-members.js';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -127,8 +127,9 @@ export class RoomManager {
     });
   }
 
-  connect(send: Send, decode: (text: string) => unknown = JSON.parse) {
-    const session: Session = { id: randomUUID(), send, chatTimes: [] };
+  connect(send: Send, decode: (text: string) => unknown = JSON.parse,
+      sendReplay: SendReplay = (header, turns) => send({ ...header, bundles: [...turns] })) {
+    const session: Session = { id: randomUUID(), send, sendReplay, chatTimes: [] };
     let connected = true;
     send({ type: 'welcome', clientId: session.id, serverVersion: DESKTOP_RELAY_VERSION, protocolVersion: LOCKSTEP_PROTOCOL_VERSION });
     return {
@@ -251,10 +252,9 @@ export class RoomManager {
     const match = room.match;
     if (match) {
       match.reclaim(player, previousId, wasConnected, waitForOpening);
-      member.send({ type: 'reconnect_snapshot', room: structuredClone(room.state),
+      member.sendReplay({ type: 'reconnect_snapshot', room: structuredClone(room.state),
         initialSeats: match.initialSeats, yourSeatIndex: seat.seatIndex, reconnectToken: player.token,
-        yourClientId: keepAuthor ? player.id : undefined,
-        bundles: [...match.bundles], currentTurn: match.nextTurn });
+        yourClientId: keepAuthor ? player.id : undefined, currentTurn: match.nextTurn }, match.bundles);
       match.sendOutstandingGrace(member.send);
     }
     broadcast(room, { type: 'player_reconnected', seatIndex: seat.seatIndex, name: player.name });

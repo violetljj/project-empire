@@ -271,6 +271,7 @@ impl LockstepClient {
         let Packet {
             message,
             system_prefixes,
+            ..
         } = packet;
         match &message {
             ServerNetMessage::RoomState {

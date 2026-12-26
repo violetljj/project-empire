@@ -15,12 +15,15 @@ use tokio_tungstenite::{
 use crate::NetError;
 
 mod compact;
+mod selection;
+mod stream;
 mod tokens;
 
 enum Wire {
     Plain,
     Compact,
     Packed(tokens::TurnTokens),
+    Stream(stream::TurnStream),
 }
 
 pub(crate) struct Relay {
@@ -33,6 +36,7 @@ pub(crate) struct Relay {
 pub(crate) struct Packet {
     pub message: ServerNetMessage,
     pub system_prefixes: Vec<usize>,
+    stream_offer: bool,
 }
 
 impl Relay {
@@ -100,8 +104,20 @@ impl Relay {
                 .get("x-empire-tokens")
                 .is_some_and(|v| v == "2")
             {
-                relay.send_text("@turns:2".into()).await?;
-                relay.wire = Wire::Packed(tokens::TurnTokens::default());
+                // The HTTP peer can be a local P2P bridge, not the game
+                // relay. Require both offers, also on every reconnect.
+                if welcome.stream_offer
+                    && response
+                        .headers()
+                        .get("x-empire-stream")
+                        .is_some_and(|v| v == "3")
+                {
+                    relay.send_text("@turns:3".into()).await?;
+                    relay.wire = Wire::Stream(stream::TurnStream::default());
+                } else {
+                    relay.send_text("@turns:2".into()).await?;
+                    relay.wire = Wire::Packed(tokens::TurnTokens::default());
+                }
             } else {
                 relay.send_text("@turns:1".into()).await?;
                 relay.wire = Wire::Compact;
@@ -111,17 +127,19 @@ impl Relay {
     }
 
     pub async fn send(&mut self, message: &ClientNetMessage) -> Result<(), NetError> {
-        let text = match (&self.wire, message) {
-            (Wire::Plain, _) => serde_json::to_string(message)?,
-            (Wire::Packed(_), ClientNetMessage::HashReport { tick, state_hash }) => {
-                format!("h{tick:x}{state_hash:08x}")
-            }
-            (Wire::Packed(_), ClientNetMessage::TurnCommands { .. }) => {
-                tokens::pack(&compact::encode(message)?)
-            }
-            _ => compact::encode(message)?,
+        let text = match &self.wire {
+            Wire::Plain => serde_json::to_string(message)?,
+            Wire::Packed(_) => tokens::encode(message)?,
+            Wire::Stream(stream) => stream.encode(message)?,
+            Wire::Compact => compact::encode(message)?,
         };
-        self.send_text(text).await
+        self.send_text(text).await?;
+        if let Wire::Stream(stream) = &mut self.wire
+            && let ClientNetMessage::HashReport { state_hash, .. } = message
+        {
+            stream.sent_hash = Some(*state_hash);
+        }
+        Ok(())
     }
 
     pub async fn begin_reconnect(&mut self, request: &ClientNetMessage) -> Result<(), NetError> {
@@ -157,7 +175,8 @@ impl Relay {
                     return match &mut self.wire {
                         Wire::Plain => decode(&text),
                         Wire::Compact => compact::decode(&text),
-                        Wire::Packed(tokens) => compact::decode_packet(&text, Some(tokens)),
+                        Wire::Packed(tokens) => compact::decode_packet(&text, Some(tokens), false),
+                        Wire::Stream(stream) => stream.decode(&text),
                     }
                     .map(Some);
                 }
@@ -195,6 +214,7 @@ fn decode(text: &str) -> Result<Packet, NetError> {
         _ => vec![],
     };
     Ok(Packet {
+        stream_offer: wire["turnStream"].as_u64() == Some(3),
         message: serde_json::from_value(wire)?,
         system_prefixes,
     })
@@ -249,7 +269,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn old_server_and_proxy_without_a_v2_offer_keep_the_exact_old_wire() {
+    async fn negotiate_stream_only_with_both_offers_and_preserve_previous_wires() {
         use tokio_tungstenite::{
             accept_hdr_async,
             tungstenite::handshake::server::{Request, Response},
@@ -258,18 +278,22 @@ mod tests {
         let endpoint = format!("ws://{}", server.local_addr().unwrap());
         // The end-to-end field revision and the proxy's transport offer
         // are independent. A future revision must still fail closed.
-        for (version, field, expected_revision) in [
-            (0, 0, 0),
-            (0, 7, 7),
-            (1, 1, 1),
-            (2, 0, 0),
-            (2, 2, 2),
-            (2, 3, 3),
-            (2, 4, 4),
-            (2, 5, 5),
-            (2, 6, 6),
-            (2, 7, 7),
-            (2, 8, 0),
+        for (upgrade, welcome_offer, version, field, expected_revision) in [
+            (0, 0, 0, 0, 0),
+            (0, 3, 0, 7, 7),
+            (1, 3, 1, 1, 1),
+            (2, 0, 2, 0, 0),
+            (2, 3, 2, 2, 2),
+            (2, 0, 2, 3, 3),
+            (2, 0, 2, 4, 4),
+            (2, 0, 2, 5, 5),
+            (2, 0, 2, 6, 6),
+            (2, 0, 2, 7, 7),
+            (2, 0, 2, 8, 0),
+            (3, 0, 2, 7, 7),
+            (3, 4, 2, 7, 7),
+            (3, 3, 3, 7, 7),
+            (3, 3, 3, 8, 0),
         ] {
             let peer = async {
                 let (stream, _) = server.accept().await.unwrap();
@@ -278,15 +302,20 @@ mod tests {
                     reason = "Tungstenite's upgrade callback requires its concrete HTTP error response"
                 )]
                 let mut socket = accept_hdr_async(stream, |_: &Request, mut response: Response| {
-                    if version > 0 {
+                    if upgrade > 0 {
                         response
                             .headers_mut()
                             .insert("x-empire-turns", "1".parse().unwrap());
                     }
-                    if version == 2 {
+                    if upgrade >= 2 {
                         response
                             .headers_mut()
                             .insert("x-empire-tokens", "2".parse().unwrap());
+                    }
+                    if upgrade == 3 {
+                        response
+                            .headers_mut()
+                            .insert("x-empire-stream", "3".parse().unwrap());
                     }
                     Ok(response)
                 })
@@ -297,7 +326,10 @@ mod tests {
                 } else {
                     LOCKSTEP_PROTOCOL_VERSION.to_owned()
                 };
-                let welcome = serde_json::json!({"type":"welcome","clientId":"p","serverVersion":server_version,"protocolVersion":LOCKSTEP_PROTOCOL_VERSION});
+                let mut welcome = serde_json::json!({"type":"welcome","clientId":"p","serverVersion":server_version,"protocolVersion":LOCKSTEP_PROTOCOL_VERSION});
+                if welcome_offer > 0 {
+                    welcome["turnStream"] = welcome_offer.into();
+                }
                 socket
                     .send(Message::text(welcome.to_string()))
                     .await
@@ -329,7 +361,8 @@ mod tests {
                 Message::text(match version {
                     0 => r#"{"type":"turn_commands","turn":2,"commands":[]}"#,
                     1 => "T[2,[]]",
-                    _ => "T[2\x1f",
+                    2 => "T[2\x1f",
+                    _ => "#",
                 })
             );
         }

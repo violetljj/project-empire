@@ -1,8 +1,9 @@
 import {
   LOCKSTEP_PIPELINE_DEPTH, SIM_TICK_MS,
-  type LockstepCommand, type LockstepTurnBundle, type NetRoomState, type NetSeatState, type ServerNetMessage, type SimCommand,
+  type LockstepCommand, type NetRoomState, type NetSeatState, type ServerNetMessage, type SimCommand,
 } from '../../../packages/contracts/dist/index.js';
 import type { Player } from './room-members.js';
+import { TurnHistory } from './turn-history.js';
 
 type SubmissionError = { code: string; message: string };
 type GracePeriod = { expiresAt: number; timer: NodeJS.Timeout };
@@ -13,7 +14,7 @@ const DESKTOP_DEPTH = 4;
 
 export class RoomLockstep {
   initialSeats: NetSeatState[] = [];
-  readonly bundles: LockstepTurnBundle[] = [];
+  readonly bundles = new TurnHistory();
   nextTurn = 0;
   private nextStartTick = 0;
   private ticks = 0;

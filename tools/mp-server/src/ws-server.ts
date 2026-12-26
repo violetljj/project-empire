@@ -36,7 +36,7 @@ function acceptUpgrade(req: IncomingMessage, socket: Duplex): boolean {
     return false;
   }
   const accept = createHash('sha1').update(key + WEBSOCKET_GUID).digest('base64');
-  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nX-Empire-Turns: 1\r\nX-Empire-Tokens: 2\r\n\r\n`);
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nX-Empire-Turns: 1\r\nX-Empire-Tokens: 2\r\nX-Empire-Stream: 3\r\n\r\n`);
   return true;
 }
 
