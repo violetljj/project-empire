@@ -98,19 +98,19 @@ pub(super) fn loop_clock(tag: u32, spread: f32) -> (f32, f32) {
 pub(super) fn strike_style(asset: &str) -> u32 {
     let key = asset.strip_prefix("v2_").unwrap_or(asset);
     let family = |names: &[&str]| names.iter().any(|name| key.starts_with(name));
-    if family(&["archer_", "royal_longbowman_", "standard_bearer_archer_",
+    if family(&["archer_", "royal_longbowman_", "standard_bearer_archer_", "ward_bow_",
                 "cavalry_archer_", "nomad_horse_archer_", "steppe_mangudai_"]) {
         10
     } else if family(&["heavy_crossbowman_", "repeater_crossbowman_"]) {
         11
     } else if family(&["hand_cannoneer_", "carbine_dragoon_"]) {
         12
-    } else if family(&["skirmisher_", "eagle_scout_"]) {
+    } else if family(&["skirmisher_", "eagle_scout_", "herd_outrider_", "fjord_axe_"]) {
         13
-    } else if family(&["frost_berserker_", "field_pioneer_", "villager_", "solar_captive_laborer_"]) {
+    } else if family(&["frost_berserker_", "field_pioneer_", "villager_", "solar_captive_laborer_", "rail_maul_"]) {
         14
     } else if family(&["spearman_", "halberdier_", "knight_", "cataphract_",
-                       "templar_paladin_", "standard_bearer_heavy_cavalry_",
+                       "templar_paladin_", "standard_bearer_heavy_cavalry_", "manor_bill_", "cistern_guard_",
                        "standard_bearer_spearman_", "camel_rider_", "imperial_camel_"]) {
         15
     } else {

@@ -47,8 +47,8 @@ export function guardActions(assetId) {
     return ['idle', 'walk', 'attack', 'death', 'gather', 'build', 'mine', 'forage'];
   }
   const required = ['idle', 'walk', 'run', 'attack', 'death'];
-  if (/^v2_(?:spearman|halberdier|standard_bearer_spearman)_/u.test(assetId)) required.push('brace');
-  if (/^v2_(?:knight|templar_paladin|scout_cavalry|hussar_raider|standard_bearer_(?:heavy|light)_cavalry|carbine_dragoon|cavalry_archer|nomad_horse_archer|steppe_mangudai|cataphract|camel_rider|imperial_camel)_/u.test(assetId)) required.push('charge', 'recoil');
+  if (/^v2_(?:spearman|halberdier|manor_bill|standard_bearer_spearman)_/u.test(assetId)) required.push('brace');
+  if (/^v2_(?:knight|templar_paladin|scout_cavalry|herd_outrider|hussar_raider|standard_bearer_(?:heavy|light)_cavalry|carbine_dragoon|cavalry_archer|nomad_horse_archer|steppe_mangudai|cataphract|camel_rider|imperial_camel)_/u.test(assetId)) required.push('charge', 'recoil');
   return required;
 }
 

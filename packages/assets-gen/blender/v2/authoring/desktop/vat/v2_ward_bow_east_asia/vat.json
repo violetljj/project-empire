@@ -1,0 +1,90 @@
+{
+  "formatVersion": 1,
+  "assetId": "v2_ward_bow_east_asia",
+  "blenderVersion": "5.3.1",
+  "sourceSha256": "ff1f19c6e0f67773cff6916a6c9d02df0c582cdd34d778154340d9e04b1690ea",
+  "fps": 30,
+  "vertices": 27255,
+  "frames": 219,
+  "primitives": [
+    {
+      "node": 0,
+      "mesh": 0,
+      "primitive": 0,
+      "positionAccessor": 0,
+      "vertexOffset": 0,
+      "vertexCount": 27255,
+      "isTeamColor": false,
+      "teamColorAttribute": "COLOR_0.r"
+    }
+  ],
+  "positionSpace": "glTF asset-root meters (+Y up, +Z forward)",
+  "bounds": {
+    "min": [
+      -0.29538992047309875,
+      -0.007693226914852858,
+      -0.6061399579048157
+    ],
+    "max": [
+      0.3157384991645813,
+      1.0381584167480469,
+      0.6269707083702087
+    ]
+  },
+  "encoding": {
+    "range": [
+      0,
+      65535
+    ],
+    "positions": "rgb16-unorm",
+    "normals": "gray-alpha16-octahedral-unorm"
+  },
+  "atlas": {
+    "width": 4096,
+    "height": 1533,
+    "vertexLanes": 7,
+    "layout": "x=vertexIndex%width, y=(vertexIndex/width)*frames+frameIndex"
+  },
+  "textureBytes": {
+    "positions.png": 14268330,
+    "normals.png": 11218180
+  },
+  "gpuBytesRgba16PlusRg16": 75350016,
+  "clips": [
+    {
+      "name": "idle",
+      "firstFrame": 0,
+      "frameCount": 91,
+      "durationSeconds": 3.0,
+      "loopByDefault": true
+    },
+    {
+      "name": "walk",
+      "firstFrame": 91,
+      "frameCount": 17,
+      "durationSeconds": 0.5333333333333333,
+      "loopByDefault": true
+    },
+    {
+      "name": "run",
+      "firstFrame": 108,
+      "frameCount": 15,
+      "durationSeconds": 0.4666666666666667,
+      "loopByDefault": true
+    },
+    {
+      "name": "attack",
+      "firstFrame": 123,
+      "frameCount": 51,
+      "durationSeconds": 1.6666666666666667,
+      "loopByDefault": false
+    },
+    {
+      "name": "death",
+      "firstFrame": 174,
+      "frameCount": 45,
+      "durationSeconds": 1.4666666666666666,
+      "loopByDefault": false
+    }
+  ]
+}

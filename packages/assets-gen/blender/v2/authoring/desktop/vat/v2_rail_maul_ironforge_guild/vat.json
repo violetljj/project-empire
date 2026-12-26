@@ -1,0 +1,90 @@
+{
+  "formatVersion": 1,
+  "assetId": "v2_rail_maul_ironforge_guild",
+  "blenderVersion": "5.3.1",
+  "sourceSha256": "b74707eb8649dcc99e2092be242fae1b8a29729f6be1f83109e6d7481a7a18b2",
+  "fps": 30,
+  "vertices": 29434,
+  "frames": 225,
+  "primitives": [
+    {
+      "node": 0,
+      "mesh": 0,
+      "primitive": 0,
+      "positionAccessor": 0,
+      "vertexOffset": 0,
+      "vertexCount": 29434,
+      "isTeamColor": false,
+      "teamColorAttribute": "COLOR_0.r"
+    }
+  ],
+  "positionSpace": "glTF asset-root meters (+Y up, +Z forward)",
+  "bounds": {
+    "min": [
+      -0.3378457725048065,
+      -2.620744288250876e-09,
+      -0.5780082941055298
+    ],
+    "max": [
+      0.3916025757789612,
+      1.106258749961853,
+      0.6109234094619751
+    ]
+  },
+  "encoding": {
+    "range": [
+      0,
+      65535
+    ],
+    "positions": "rgb16-unorm",
+    "normals": "gray-alpha16-octahedral-unorm"
+  },
+  "atlas": {
+    "width": 4096,
+    "height": 1800,
+    "vertexLanes": 8,
+    "layout": "x=vertexIndex%width, y=(vertexIndex/width)*frames+frameIndex"
+  },
+  "textureBytes": {
+    "positions.png": 16112619,
+    "normals.png": 12891125
+  },
+  "gpuBytesRgba16PlusRg16": 88473600,
+  "clips": [
+    {
+      "name": "idle",
+      "firstFrame": 0,
+      "frameCount": 97,
+      "durationSeconds": 3.2,
+      "loopByDefault": true
+    },
+    {
+      "name": "walk",
+      "firstFrame": 97,
+      "frameCount": 17,
+      "durationSeconds": 0.5333333333333333,
+      "loopByDefault": true
+    },
+    {
+      "name": "run",
+      "firstFrame": 114,
+      "frameCount": 15,
+      "durationSeconds": 0.4666666666666667,
+      "loopByDefault": true
+    },
+    {
+      "name": "attack",
+      "firstFrame": 129,
+      "frameCount": 49,
+      "durationSeconds": 1.6,
+      "loopByDefault": false
+    },
+    {
+      "name": "death",
+      "firstFrame": 178,
+      "frameCount": 47,
+      "durationSeconds": 1.5333333333333334,
+      "loopByDefault": false
+    }
+  ]
+}

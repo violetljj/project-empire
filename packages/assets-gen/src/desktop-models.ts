@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AssetManifestSchema } from '@empire/contracts';
 import { desktopShipFiles } from './v2/ships.js';
+import vanguardIds from './v2/vanguard.json' with { type: 'json' };
 
 export const desktopVillagerIds = ['v2_villager_west_europe', 'v2_villager_steppe_nomad'] as const;
 export const desktopHumanIds = [
@@ -33,6 +34,7 @@ const humanModelIds = new Set<string>(desktopHumanIds);
 export const desktopRegimentModels = desktopRegimentIds.filter(id => !humanModelIds.has(id))
   .map(id => ({ id, file: `models/v2/${id}.glb` }));
 const desktopArmyModels = [
+  ...vanguardIds,
   'v2_captive',
   // Already atlas-packed alongside the other VAT units. Both the GLB and
   // the matching bake must come from authoring, never a leftover local pair.

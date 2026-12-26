@@ -80,8 +80,9 @@ async function extract(id, joint) {
   const { vertices, frames, clips, bounds, atlas: { width } } = meta;
   const find = name => clips.find(c => c.name === name);
   const attack = find('attack'), riding = !!find('charge');
-  if (edges && (riding || !attack || !/_(spearman|halberdier|militia|shield_swordsman|pavise_warden|eagle_scout|jaguar_warrior|frost_berserker|saga_champion)_/.test(id))) return;
-  if (arms && (!riding || !attack || /archer|carbine|mangudai/.test(id))) return;
+  if (edges && (riding || !attack || !/_(spearman|halberdier|militia|shield_swordsman|pavise_warden|eagle_scout|jaguar_warrior|frost_berserker|saga_champion|manor_bill|caravan_warden|cistern_guard|sun_snare|rail_maul)_/.test(id))) return;
+  const thrown = id.startsWith('v2_herd_outrider_');
+  if (arms && (!riding || !attack || thrown || /archer|carbine|mangudai/.test(id))) return;
   if (!attack && !riding) return [[], []];
   const tex = await sharp(join(folder, 'positions.png')).toColourspace('rgb16').raw({depth:'ushort'}).toBuffer();
   const raw = new Uint16Array(tex.buffer, tex.byteOffset, tex.length / 2);
@@ -91,7 +92,9 @@ async function extract(id, joint) {
   if (arms) return armTrack(id, vertices, joint, at, attack, keys);
   const patch = [[],[],[],[]];
   const idle = find('idle').firstFrame;
-  const forward = attack && attack.firstFrame + Math.round(.56*(attack.frameCount-1));
+  // This rider hands the dart to the projectile at contact. Identify its
+  // point on the last held frame, not the empty glove on the release key.
+  const forward = attack && attack.firstFrame + Math.round(.56*(attack.frameCount-1)) - Number(thrown);
   let tip = -1, reach = -Infinity;
   for(let v=0; v<vertices; v++) {
     const link = joint(v);

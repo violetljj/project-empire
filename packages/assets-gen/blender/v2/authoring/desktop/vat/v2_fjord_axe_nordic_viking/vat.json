@@ -1,0 +1,90 @@
+{
+  "formatVersion": 1,
+  "assetId": "v2_fjord_axe_nordic_viking",
+  "blenderVersion": "5.3.1",
+  "sourceSha256": "f194ff6afc7cefca2c9b89e2b00c5aab68b34377d78f494fd35f195bd8cdc268",
+  "fps": 30,
+  "vertices": 39199,
+  "frames": 227,
+  "primitives": [
+    {
+      "node": 0,
+      "mesh": 0,
+      "primitive": 0,
+      "positionAccessor": 0,
+      "vertexOffset": 0,
+      "vertexCount": 39199,
+      "isTeamColor": false,
+      "teamColorAttribute": "COLOR_0.r"
+    }
+  ],
+  "positionSpace": "glTF asset-root meters (+Y up, +Z forward)",
+  "bounds": {
+    "min": [
+      -0.465485155582428,
+      -0.007999973371624947,
+      -0.55814528465271
+    ],
+    "max": [
+      0.41293030977249146,
+      0.9330497980117798,
+      0.4945620596408844
+    ]
+  },
+  "encoding": {
+    "range": [
+      0,
+      65535
+    ],
+    "positions": "rgb16-unorm",
+    "normals": "gray-alpha16-octahedral-unorm"
+  },
+  "atlas": {
+    "width": 4096,
+    "height": 2270,
+    "vertexLanes": 10,
+    "layout": "x=vertexIndex%width, y=(vertexIndex/width)*frames+frameIndex"
+  },
+  "textureBytes": {
+    "positions.png": 21342518,
+    "normals.png": 17729714
+  },
+  "gpuBytesRgba16PlusRg16": 111575040,
+  "clips": [
+    {
+      "name": "idle",
+      "firstFrame": 0,
+      "frameCount": 97,
+      "durationSeconds": 3.2,
+      "loopByDefault": true
+    },
+    {
+      "name": "walk",
+      "firstFrame": 97,
+      "frameCount": 17,
+      "durationSeconds": 0.5333333333333333,
+      "loopByDefault": true
+    },
+    {
+      "name": "run",
+      "firstFrame": 114,
+      "frameCount": 15,
+      "durationSeconds": 0.4666666666666667,
+      "loopByDefault": true
+    },
+    {
+      "name": "attack",
+      "firstFrame": 129,
+      "frameCount": 51,
+      "durationSeconds": 1.6666666666666667,
+      "loopByDefault": false
+    },
+    {
+      "name": "death",
+      "firstFrame": 180,
+      "frameCount": 47,
+      "durationSeconds": 1.5333333333333334,
+      "loopByDefault": false
+    }
+  ]
+}

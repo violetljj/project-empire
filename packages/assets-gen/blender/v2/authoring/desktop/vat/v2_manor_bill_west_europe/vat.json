@@ -1,0 +1,97 @@
+{
+  "formatVersion": 1,
+  "assetId": "v2_manor_bill_west_europe",
+  "blenderVersion": "5.3.1",
+  "sourceSha256": "619f9cbb50b7820b91db3e9a9b47c630d95293c1c5f010620dbbb5bd9a68a1ab",
+  "fps": 30,
+  "vertices": 31421,
+  "frames": 264,
+  "primitives": [
+    {
+      "node": 0,
+      "mesh": 0,
+      "primitive": 0,
+      "positionAccessor": 0,
+      "vertexOffset": 0,
+      "vertexCount": 31421,
+      "isTeamColor": false,
+      "teamColorAttribute": "COLOR_0.r"
+    }
+  ],
+  "positionSpace": "glTF asset-root meters (+Y up, +Z forward)",
+  "bounds": {
+    "min": [
+      -0.4128713309764862,
+      -0.007999991998076439,
+      -0.5531471967697144
+    ],
+    "max": [
+      0.3044346868991852,
+      1.2032862901687622,
+      0.8099286556243896
+    ]
+  },
+  "encoding": {
+    "range": [
+      0,
+      65535
+    ],
+    "positions": "rgb16-unorm",
+    "normals": "gray-alpha16-octahedral-unorm"
+  },
+  "atlas": {
+    "width": 4096,
+    "height": 2112,
+    "vertexLanes": 8,
+    "layout": "x=vertexIndex%width, y=(vertexIndex/width)*frames+frameIndex"
+  },
+  "textureBytes": {
+    "positions.png": 16905537,
+    "normals.png": 14733377
+  },
+  "gpuBytesRgba16PlusRg16": 103809024,
+  "clips": [
+    {
+      "name": "idle",
+      "firstFrame": 0,
+      "frameCount": 91,
+      "durationSeconds": 3.0,
+      "loopByDefault": true
+    },
+    {
+      "name": "walk",
+      "firstFrame": 91,
+      "frameCount": 17,
+      "durationSeconds": 0.5333333333333333,
+      "loopByDefault": true
+    },
+    {
+      "name": "run",
+      "firstFrame": 108,
+      "frameCount": 15,
+      "durationSeconds": 0.4666666666666667,
+      "loopByDefault": true
+    },
+    {
+      "name": "attack",
+      "firstFrame": 123,
+      "frameCount": 41,
+      "durationSeconds": 1.3333333333333333,
+      "loopByDefault": false
+    },
+    {
+      "name": "death",
+      "firstFrame": 164,
+      "frameCount": 45,
+      "durationSeconds": 1.4666666666666666,
+      "loopByDefault": false
+    },
+    {
+      "name": "brace",
+      "firstFrame": 209,
+      "frameCount": 55,
+      "durationSeconds": 1.8,
+      "loopByDefault": true
+    }
+  ]
+}

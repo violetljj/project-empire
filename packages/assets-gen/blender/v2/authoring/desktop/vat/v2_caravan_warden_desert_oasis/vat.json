@@ -1,0 +1,90 @@
+{
+  "formatVersion": 1,
+  "assetId": "v2_caravan_warden_desert_oasis",
+  "blenderVersion": "5.3.1",
+  "sourceSha256": "d4bd0c9c69a3b743aa8e281198d047f746a1dc3a99ac6607507794e18e78b54b",
+  "fps": 30,
+  "vertices": 25841,
+  "frames": 224,
+  "primitives": [
+    {
+      "node": 0,
+      "mesh": 0,
+      "primitive": 0,
+      "positionAccessor": 0,
+      "vertexOffset": 0,
+      "vertexCount": 25841,
+      "isTeamColor": false,
+      "teamColorAttribute": "COLOR_0.r"
+    }
+  ],
+  "positionSpace": "glTF asset-root meters (+Y up, +Z forward)",
+  "bounds": {
+    "min": [
+      -0.5070866942405701,
+      -0.007936122827231884,
+      -0.6373178362846375
+    ],
+    "max": [
+      0.4494006633758545,
+      1.0759812593460083,
+      0.7440252304077148
+    ]
+  },
+  "encoding": {
+    "range": [
+      0,
+      65535
+    ],
+    "positions": "rgb16-unorm",
+    "normals": "gray-alpha16-octahedral-unorm"
+  },
+  "atlas": {
+    "width": 4096,
+    "height": 1568,
+    "vertexLanes": 7,
+    "layout": "x=vertexIndex%width, y=(vertexIndex/width)*frames+frameIndex"
+  },
+  "textureBytes": {
+    "positions.png": 14641772,
+    "normals.png": 11353259
+  },
+  "gpuBytesRgba16PlusRg16": 77070336,
+  "clips": [
+    {
+      "name": "idle",
+      "firstFrame": 0,
+      "frameCount": 97,
+      "durationSeconds": 3.2,
+      "loopByDefault": true
+    },
+    {
+      "name": "walk",
+      "firstFrame": 97,
+      "frameCount": 19,
+      "durationSeconds": 0.6,
+      "loopByDefault": true
+    },
+    {
+      "name": "run",
+      "firstFrame": 116,
+      "frameCount": 16,
+      "durationSeconds": 0.5,
+      "loopByDefault": true
+    },
+    {
+      "name": "attack",
+      "firstFrame": 132,
+      "frameCount": 45,
+      "durationSeconds": 1.4666666666666666,
+      "loopByDefault": false
+    },
+    {
+      "name": "death",
+      "firstFrame": 177,
+      "frameCount": 47,
+      "durationSeconds": 1.5333333333333334,
+      "loopByDefault": false
+    }
+  ]
+}
