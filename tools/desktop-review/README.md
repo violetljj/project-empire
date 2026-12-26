@@ -39,6 +39,20 @@ python -B -X utf8 tools/desktop-review/frame_budget.py --before tmp/A1 tmp/A2 --
 
 读取每场 `raw.json` 的计时窗口与 `report.json`。按两组各自时间顺序配对，列每对平均帧时、P95 的增幅及其中位数；`aboveReference` 列出超过 +2% / +3% 的项目，**提示复核，不是退件或自动通过**。样本重复、顺序单一、机位或场景不一致等无法比较的输入才报错。核对 P99、最长帧、超过 33/50 ms 的次数、推进速度、加载和显存，回看异常时刻；看不出差异时增加交替轮次。小样本不能证明没有卡顿，也不能由一个镜头推断全局。
 
+`fps` 是窗口内完整帧数除以这些帧的总耗时，`low1Fps` 是最慢 1% 帧的平均帧时取倒数。`resources` 保留原峰值报告；`sustained` 使用窗口内原生进程的采样中位数，`privateWorkingMiB` 为私有驻留、`workingMiB` 含共享页、`privateMiB` 为私有提交。三者不能相加；独显分配也不等于物理常驻。`meanProcessCores` 按计数器首末两点的 CPU 时间差除以对应墙钟时长，`cpuMsPerFrame` 按同一段内完成的帧数分摊。计数器跨度不足窗口八成、可用样本太少或基线为零时不算对应变化率。原始 I/O 计数含设备与缓存，不是物理盘流量。以上进程读数均不含 WebView2 子进程。
+
+另报本次游戏及其独立 WebView2 进程树：`meanFamilyCores`、`familyCpuMsPerFrame`、`familyPrivateWorkingMiB`（私有驻留，不重复累计共享 DLL）、`familyPrivateMiB`（私有提交）。只统计采样能看到的进程，已观察后退出的子进程仍计入已见 CPU，两个采样点之间快速退出的工作可能漏计。未能读取的数值留空。`webviewCount`、`otherCoresEstimate`（全机忙时减去进程树的估算）、`minAvailableMiB` 只作负载背景；系统回收驻留页时，不能拿工作集变小当作游戏分配减少。
+
+**取真实对局测量**：`match` 默认是黑林 #1221、一名对手，正常模拟速度。也可续跑当前内容版本、所有席位由 AI 接管的离线 `.empire-lab` 检查点，不用玩家存档。探针检查席位、暂停、接档指纹和速度，续跑时先等 4 秒再发 P，开局或续跑至少 140 tick 后才计时。复验时保留原文件，核对 `report.json → match` 中的内容与存档 SHA-256、视角、起点和推进速度；不要用历史哈希代替当前内容复验。
+
+```powershell
+# 用当轮 profiling 客户端；下面各行分开排队。--limit 只写本次临时配置，0 为不设上限（显示器仍可能限帧）。
+node tools/job-lock/cli.mjs run --name opening --exclusive -- python -B -X utf8 tools/desktop-review/field_trial.py match --size 1920x1080 --quality high --zoom 19 --motion pan --seconds 20 --limit 60 --out tmp/opening-A1
+node tools/job-lock/cli.mjs run --name frontline --exclusive -- python -B -X utf8 tools/desktop-review/field_trial.py match --checkpoint tmp/late.empire-lab --seat 2 --focus 68,91 --zoom 18 --size 1920x1080 --quality high --seconds 20 --out tmp/frontline-A1
+```
+
+诊断另跑一组加 `--passes`。设备提供管线统计时，`diagnostics.log` 中的 `EMPIRE_GPU_WORK` 按渲染阶段列着色器调用和裁剪图元计数；它们不是耗时，也不是屏幕可见像素数。没有计数不能解释为零负载。
+
 ### 逐路静音和试听
 
 ```powershell

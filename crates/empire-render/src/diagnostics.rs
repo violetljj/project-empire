@@ -142,10 +142,24 @@ fn stop_watch(world: &'static str) -> impl FnMut(ResMut<Stopwatch>) {
     move |mut watch| lap(world, &mut watch)
 }
 
+// Keep the individual tails as well as the two-second averages. These
+// are wall times between markers (including waits), not summed thread CPU.
+// The window probe timestamps presentation on the same clock.
+fn slow_span(marker: &str, ms: f32) {
+    if ms >= 12.0 {
+        debug!(target: "empire_client::render::spikes",
+            "EMPIRE_CPU_SPAN marker={marker} ms={ms:.3} end_unix_us={}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default().as_micros());
+    }
+}
+
 fn lap(world: &str, watch: &mut Stopwatch) {
     let now = std::time::Instant::now();
     let Some(started) = watch.started.take() else { return };
-    watch.spans.push((now - started).as_secs_f32() * 1000.0);
+    let ms = (now - started).as_secs_f32() * 1000.0;
+    slow_span(world, ms);
+    watch.spans.push(ms);
     let since = *watch.since.get_or_insert(now);
     if (now - since).as_secs_f32() < 2.0 {
         return;
@@ -241,7 +255,9 @@ fn phase_mark(i: usize) -> impl FnMut(ResMut<Phases>) {
         if let Some((j, at)) = phases.last
             && j < i
         {
-            phases.sums[j] += (now - at).as_secs_f32() * 1000.0;
+            let ms = (now - at).as_secs_f32() * 1000.0;
+            slow_span(PHASES[j].0, ms);
+            phases.sums[j] += ms;
         }
         phases.last = Some((i, now));
         if i + 1 < PHASES.len() {
@@ -280,6 +296,7 @@ fn gpu_pass_report(store: Res<DiagnosticsStore>, time: Res<Time>, mut next: Loca
     passes.sort_by(|a, b| b.1.total_cmp(&a.1));
     let list: Vec<String> = passes.iter().map(|(name, ms)| format!("{name}={ms:.2}")).collect();
     info!(target: "empire_client::render::diagnostics", "EMPIRE_GPU_PASSES {}", list.join(" "));
+    pipeline_counts(&store);
     let mut cpu: Vec<(String, f64)> = store
         .iter()
         .filter_map(|d| Some((d.path().as_str().strip_suffix("/elapsed_cpu")?.trim_start_matches("render/").to_owned(), d.average()?)))
@@ -288,6 +305,43 @@ fn gpu_pass_report(store: Res<DiagnosticsStore>, time: Res<Time>, mut next: Loca
     cpu.sort_by(|a, b| b.1.total_cmp(&a.1));
     let list: Vec<String> = cpu.iter().map(|(name, ms)| format!("{name}={ms:.2}")).collect();
     info!(target: "empire_client::render::diagnostics", "EMPIRE_CPU_PASSES {}", list.join(" "));
+}
+
+/// Bevy stamps each GPU readback once. Show one actual readback alongside
+/// the rolling pass times. Never combine a previous scene's counters with
+/// a new one; a missing query (e.g. a timestamp-only span) is not zero work.
+fn pipeline_counts(store: &DiagnosticsStore) {
+    let Some(latest) = store.iter()
+        .filter(|d| d.path().as_str().ends_with("/elapsed_gpu"))
+        .filter_map(|d| Some(d.measurement()?.time))
+        .max()
+    else { return };
+    let mut counts = std::collections::BTreeMap::new();
+    for d in store.iter() {
+        let Some((pass, counter)) = d.path().as_str().rsplit_once('/') else { continue };
+        let key = match counter {
+            "vertex_shader_invocations" => "vs",
+            "fragment_shader_invocations" => "fs",
+            "clipper_invocations" => "clip",
+            "clipper_primitives_out" => "out",
+            "compute_shader_invocations" => "cs",
+            _ => continue,
+        };
+        if d.measurement().is_some_and(|m| m.time == latest) {
+            let value: u64 = d.measurements()
+                .filter(|m| m.time == latest)
+                .map(|m| m.value as u64)
+                .sum();
+            counts.entry(pass.trim_start_matches("render/"))
+                .or_insert_with(std::collections::BTreeMap::new)
+                .insert(key, value);
+        }
+    }
+    if !counts.is_empty()
+        && let Ok(json) = serde_json::to_string(&counts)
+    {
+        info!(target: "empire_client::render::diagnostics", "EMPIRE_GPU_WORK {json}");
+    }
 }
 
 fn gpu_report(

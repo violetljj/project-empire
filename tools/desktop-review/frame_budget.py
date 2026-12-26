@@ -8,6 +8,8 @@ from statistics import median
 
 
 REFERENCES = {"meanMs": 2, "p95Ms": 3}
+GAUGES = ("workingMiB", "privateWorkingMiB", "privateMiB", "gpuDedicatedMiB", "gpuSharedMiB",
+          "familyPrivateWorkingMiB", "familyPrivateMiB")
 
 
 def timings(raw):
@@ -17,9 +19,46 @@ def timings(raw):
     if not samples or samples[0] <= 0 or end <= start or abs(sum(samples)/(end-start)-1) > .05:
         raise ValueError("incomplete or invalid presentation intervals")
     n = len(samples)
-    return dict(n=n, meanMs=sum(samples)/n/1000, p95Ms=samples[math.ceil(n*.95)-1]/1000,
+    slow = math.ceil(n/100)
+    return dict(n=n, fps=1e6*n/sum(samples), low1Fps=1e6*slow/sum(samples[-slow:]),
+                meanMs=sum(samples)/n/1000, p95Ms=samples[math.ceil(n*.95)-1]/1000,
                 p99Ms=samples[math.ceil(n*.99)-1]/1000, maxMs=samples[-1]/1000,
                 over33ms=sum(dt > 33333 for dt in samples), over50ms=sum(dt > 50000 for dt in samples))
+
+
+def sustained(raw):
+    """Typical in-game allocation and CPU; the original report retains peaks."""
+    start, end = raw["boundsUs"]
+    rows = [r for r in raw.get("counters", ()) if start <= r["unixUs"] <= end]
+    if len(rows) < 2:
+        return {}
+    first, last = rows[0], rows[-1]
+    a, b = first["unixUs"], last["unixUs"]
+    if b-a < (end-start)*.8:
+        return {}
+    metrics = {}
+    for key in (*GAUGES, "webviewCount"):
+        values = [r[key] for r in rows if key in r]
+        if len(values)*2 > len(rows):
+            metrics[key] = median(values)
+    frames = sum(a < stamp <= b for stamp, _ in raw["allPresentUs"])
+    for key, cores, cost in (("cpuMs", "meanProcessCores", "cpuMsPerFrame"),
+                             ("familyCpuMs", "meanFamilyCores", "familyCpuMsPerFrame")):
+        if key not in first or key not in last:
+            continue
+        cpu = last[key]-first[key]
+        if cpu >= 0 and frames:
+            metrics[cores] = 1000*cpu/(b-a)
+            metrics[cost] = cpu/frames
+    # Context, never a change attributed to the game. Do not throw out
+    # a slow frame just because another job was busy at that moment.
+    if "meanFamilyCores" in metrics and "busyMs" in first and "busyMs" in last:
+        busy = 1000*(last["busyMs"]-first["busyMs"])/(b-a)
+        if busy >= 0:
+            metrics["otherCoresEstimate"] = max(0, busy-metrics["meanFamilyCores"])
+    if all("availableMiB" in r for r in rows):
+        metrics["minAvailableMiB"] = min(r["availableMiB"] for r in rows)
+    return metrics
 
 
 def read(folder):
@@ -41,8 +80,12 @@ def read(folder):
     zoom = settings.get("EMPIRE_LAB_ZOOM", opts.get("zoom"))
     if zoom is None or not math.isfinite(float(zoom)) or float(zoom) <= 0:
         raise ValueError(f"{folder}: no reliable camera height")
-    case.update(zoom=float(zoom), focus=settings.get("EMPIRE_LAB_FOCUS"))
-    if opts["case"] != "fog":
+    case.update(zoom=float(zoom), focus=settings.get("EMPIRE_LAB_FOCUS", opts.get("focus")),
+                hold=opts.get("hold", False))
+    case["limit"] = opts.get("limit", 0)
+    if opts["case"] == "match":
+        case["scenario"] = report["match"]
+    elif opts["case"] != "fog":
         case["scenario"] = hashlib.sha256((folder/"scenario.json").read_bytes()).hexdigest()
     stats = timings(raw)
     start, end = raw["boundsUs"]
@@ -53,7 +96,7 @@ def read(folder):
     return dict(folder=str(folder), case=case, start=start, end=end, binary=report["binary"],
                 fullFormation=opts["full_formation"], png=opts["png"],
                 **stats, tickRate=report["tickRate"], startupMs=report["startupMs"],
-                resources=report["pidResources"])
+                resources=report["pidResources"], sustained=sustained(raw))
 
 
 def compare(before, after):
@@ -70,8 +113,12 @@ def compare(before, after):
     pairs = list(zip(sorted(before, key=lambda r: r["start"]), sorted(after, key=lambda r: r["start"])))
     if len({a["start"] < b["start"] for a, b in pairs}) != 2:
         raise ValueError("include both A/B and B/A order")
-    deltas = [{k: (b[k]-a[k])*100/a[k] for k in REFERENCES} for a, b in pairs]
-    change = {k: median(d[k] for d in deltas) for k in REFERENCES}
+    flat = [({**a, **a.get("sustained", {})}, {**b, **b.get("sustained", {})}) for a, b in pairs]
+    keys = (*REFERENCES, "fps", "low1Fps", "p99Ms", "tickRate", "meanProcessCores", "cpuMsPerFrame",
+            "meanFamilyCores", "familyCpuMsPerFrame", *GAUGES)
+    comparable = [k for k in keys if all(k in a and k in b and a[k] > 0 for a, b in flat)]
+    deltas = [{k: (b[k]-a[k])*100/a[k] for k in comparable} for a, b in flat]
+    change = {k: median(d[k] for d in deltas) for k in comparable}
     review = [k for k, limit in REFERENCES.items() if change[k] > limit + 1e-9]
     return dict(aboveReference=review, referencePct=REFERENCES, medianChangePct=change, pairsPct=deltas,
                 review="Check stalls, loading, memory, simulation speed and visual parity separately.",

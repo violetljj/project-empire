@@ -19,6 +19,8 @@ import time
 from types import SimpleNamespace
 import wave
 
+import field_match
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools" / name) for name in ("desktop-playtest", "desktop-probe", "qa-desktop")]
 
@@ -244,7 +246,7 @@ def summarize(out, options, start, finish, pid_samples, match, actions, log):
         summary["audio"] = audio_segments(out,log)
     if options.passes:
         (out/"diagnostics.log").write_text("\n".join(l for l in log.splitlines() if
-            re.search("EMPIRE_CPU_|EMPIRE_GPU_PASSES|EMPIRE_PHASE", l)),"utf8")
+            re.search("EMPIRE_CPU_|EMPIRE_GPU_PASSES|EMPIRE_GPU_WORK|EMPIRE_RENDER_PHASES", l)),"utf8")
     return summary
 
 
@@ -261,12 +263,21 @@ def run(o):
     session.profile.mkdir()
     env = [f"APPDATA={session.profile}","EMPIRE_ASSET_WATCH=0","EMPIRE_PROBE_INPUT=1",
            "EMPIRE_PROBE_TRACE=1","EMPIRE_MATCH_PROBE=1","EMPIRE_PROBE_FPS=1","EMPIRE_FRAME_US=1",
-           "EMPIRE_AI=off",f"EMPIRE_GRAPHICS={o.quality}",f"EMPIRE_AUDIO={int(not o.mute)}",
+           f"EMPIRE_GRAPHICS={o.quality}",f"EMPIRE_AUDIO={int(not o.mute)}",
            f"EMPIRE_WEBVIEW2_HUD={int(not o.no_hud)}"]
+    live = None
+    if getattr(o, "limit", 0):
+        prefs = session.profile/"ProjectEmpire"/"player-settings.json"
+        prefs.parent.mkdir()
+        prefs.write_text(json.dumps({"frameLimit": o.limit}), "utf8")
+    if o.case == "match":
+        live = field_match.Match(o, ROOT/"crates/empire-client/src/host/registry.generated.json", env)
+    else:
+        env.append("EMPIRE_AI=off")
     if o.case == "fog":
         env.extend(["EMPIRE_MAP_SKELETON=blackwood_pass","EMPIRE_MAP_SEED=1221","EMPIRE_MAP_SEATS=2",
                     "EMPIRE_MAP_CIVS=aegis_kingdom,random"])
-    else:
+    elif live is None:
         (folder/"scenario.json").write_text(json.dumps(fixture(o.case),ensure_ascii=False),"utf8")
         env.extend(["EMPIRE_CONTENT_REGISTRY="+str(ROOT/"crates/empire-client/src/host/registry.generated.json"),
                     "EMPIRE_MATCH_CONFIG="+str(folder/"scenario.json")])
@@ -301,11 +312,11 @@ def run(o):
             session.run = Path(session.game["log"]).parent
             session.stream = Path(session.game["log"]).open("rb")
             session.owned()
-            monitor = Counters(session.game["pid"])
+            monitor = Counters(session.game["pid"], include_hud=True)
             with (session.run/"empire-client.exe").open("rb") as exe:
                 binary = file_digest(exe,"sha256").hexdigest()
             print("Client",binary[:12],session.game["log"],flush=True)
-            deadline = time.monotonic()+40
+            deadline = time.monotonic()+(100 if live else 40)
             next_sample = 0
             while True:
                 now = time.time_ns()//1000
@@ -317,6 +328,8 @@ def run(o):
                         # window is attaching. Anchor all motions to 4 seconds of
                         # actual play, not four seconds after finding the HWND.
                         target = round(80*sample["speed"])
+                        if live:
+                            target = live.sample(match[-1], lambda: win32.key(session.owned(), "P", 90))
                         if not sample["paused"] and start is None and sample["tick"] >= target:
                             start = now
                             finish = start + int(o.seconds * 1_000_000)
@@ -342,6 +355,8 @@ def run(o):
     logfile = session.run/"game.log"
     log = logfile.read_text(encoding="utf8",errors="replace")
     report = summarize(folder,o,start,finish,samples,match,actions,log)
+    if live:
+        report["match"] = live.receipt(match, log)
     if o.adapter or o.backend:
         check = gpu_request(log, o.adapter, o.backend)
         report["gpuRequest"] = check
@@ -380,7 +395,11 @@ def run(o):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("case",choices=["throng","siege","army","fog","ward","civic"])
+    parser.add_argument("case",choices=["throng","siege","army","fog","match","ward","civic"])
+    parser.add_argument("--checkpoint", help="Resume an autonomous .empire-lab image for match")
+    parser.add_argument("--seat", type=int, help="Observer's player ID in a checkpoint")
+    parser.add_argument("--focus", help="Match camera focus x,z")
+    parser.add_argument("--limit", type=int, choices=[0,30,60,90,120], default=0, help="Private client FPS setting")
     parser.add_argument("--out",required=True)
     parser.add_argument("--size",choices=["1280x720","1920x1080"],default="1280x720")
     parser.add_argument("--adapter", type=str.strip, help="Require an actual GPU name containing this text")
@@ -394,6 +413,10 @@ if __name__=="__main__":
     for option in ("passes","no-hud","mute","png"):
         parser.add_argument("--"+option,action="store_true")
     options=parser.parse_args()
+    try:
+        field_match.validate(options)
+    except ValueError as error:
+        parser.error(str(error))
     if options.zoom is None:
         options.zoom = {"fog": 19, "army": 25}.get(options.case, 17)
     if not math.isfinite(options.zoom) or options.zoom <= 0:

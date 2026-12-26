@@ -222,6 +222,15 @@ fn sample(
     {
         return;
     }
+    // First can observe the simulation's new tick before PreUpdate installs
+    // the corresponding Bevy map. Keep the frame interval above but don't
+    // attribute a restored army to yesterday's battlefield (or throttle the
+    // first coherent sample for a whole second).
+    if view.native_map.as_ref().is_some_and(|doc| {
+        !std::sync::Arc::ptr_eq(doc, &map.document) && *doc != map.document
+    }) {
+        return;
+    }
     probe.last_state = Some((now, view.paused, has_outcome, ended));
     let teams: Vec<_> = map.seats.iter().map(|seat| seat.team).collect();
     let co_rulers = runtime.network_hud().co_rule.map(|hud| hud.members.len());
