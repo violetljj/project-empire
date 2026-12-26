@@ -17,6 +17,12 @@ use empire_contracts::generated::{
 };
 
 pub(super) fn default_rally(world: &World, building: &Entity, def: &EntityDef) -> Option<Vec2i> {
+    // Post guards already spawn on separate, reachable tiles. Sending them
+    // to one automatic flag leaves subsequent guards pushing into the first.
+    // Explicit rally orders still go through rally_command.
+    if has_tag(def, "vanguard_post") {
+        return None;
+    }
     let first = def
         .production
         .as_ref()

@@ -195,6 +195,26 @@ fn unlocks_patents_once_per_research_and_pays_once_per_queued_age() {
 }
 
 #[test]
+fn support_hammers_speed_only_an_adjacent_furnace_and_never_receive_arms() {
+    let mut e = fixture();
+    let w = e.world_mut();
+    let forge = place(w, "market", 0, 6, 6);
+    let near = place(w, "rail_hammer", 0, 9, 6);
+    place(w, "rail_hammer", 0, 4, 4); // Corner contact only.
+    place(w, "rail_hammer", 1, 4, 7);
+    let frame = |w: &World| {
+        let shops = workshops(w, 0, rule(w, 0).unwrap());
+        neighbors(shops.iter().find(|s| s.id == forge).unwrap(), &shops)
+    };
+    assert_eq!(frame(w), (1, false));
+    w.entities.get_mut(near).unwrap().is_complete = false;
+    assert_eq!(frame(w), (0, false));
+    w.entities.get_mut(near).unwrap().is_complete = true;
+    place(w, "barracks", 0, 6, 9);
+    assert_eq!(frame(w), (2, true));
+}
+
+#[test]
 fn foundry_hud_projects_its_live_inputs_and_only_actual_delivery_neighbors() {
     use empire_contracts::generated::DesktopHudFoundryStatus as FurnaceStatus;
     let mut e = fixture();

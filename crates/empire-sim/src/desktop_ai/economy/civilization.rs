@@ -146,7 +146,7 @@ mod mounted;
 mod mounted_tests;
 
 pub(super) use herd::{food_reserve, needs_pasture, slaughter};
-pub(super) use mounted::{mounted_project, mounted_training};
+pub(super) use mounted::{mounted_project, mounted_training, reserve_animals};
 
 const DECISION_PERIOD: u32 = super::DECISION_TICKS * 5;
 

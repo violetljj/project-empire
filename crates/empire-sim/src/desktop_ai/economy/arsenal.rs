@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 type Cell = (i32, i32);
 const SIDES: [Cell; 4] = [(0, -1), (-1, 0), (1, 0), (0, 1)];
 
-fn gap(a: Plot, b: Plot) -> i32 {
+pub(super) fn gap(a: Plot, b: Plot) -> i32 {
     (a.x - b.x - b.width + 1)
         .max(b.x - a.x - a.width + 1)
         .max(0)
@@ -17,7 +17,7 @@ fn gap(a: Plot, b: Plot) -> i32 {
             .max(0)
 }
 
-fn footprint(entity: &VisibleEntityView, def: &EntityDef) -> Plot {
+pub(super) fn footprint(entity: &VisibleEntityView, def: &EntityDef) -> Plot {
     let w = entity
         .footprint_tiles_x
         .or(def.footprint.tiles_x)

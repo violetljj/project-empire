@@ -31,7 +31,7 @@ impl Quote<'_> {
     }
 }
 
-pub(super) fn reserve_animals(sites: &Sites, kind: &str) -> usize {
+pub(in crate::desktop_ai::economy) fn reserve_animals(sites: &Sites, kind: &str) -> usize {
     sites
         .city
         .livestock_costs

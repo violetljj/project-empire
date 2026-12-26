@@ -32,6 +32,12 @@ pub(super) fn projectile_kind(weapon: &WeaponDef, def: &EntityDef) -> &'static s
     if weapon.id.contains("bolt") || tagged(def, "anti_siege") {
         return "bolt";
     }
+    if tagged(def, "throws_spear") {
+        return "spear";
+    }
+    if tagged(def, "throws_axe") {
+        return "axe";
+    }
     if weapon.splash_radius_milli > 0 {
         "boulder"
     } else {

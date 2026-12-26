@@ -32,9 +32,22 @@ export function reserveWarning(action, state, count = 1) {
   return `<span class="reserve-risk">余 ${after}/${goal} · 经济计时归零</span>`;
 }
 
+const siting = {
+  manor_grange: '给谷院留一个岗位，靠庄园布置能多收粮。可练钩镰卫。',
+  remount_corral: '派人值守育马，再用马训练游骑。可随营迁移。',
+  ward_drum: '与民居、坊区作坊同坊可提速生产；串联鼓楼扩大警戒。可练短弓手。',
+  caravan_court: '临水或靠井落脚，串联市场延伸商路，不代替市场。可练护商卫。',
+  fjord_beacon: '可离城前置，向外扩展建造范围。可就地训练投斧手。',
+  cistern_gate: '接入蓄水网，照应周边修缮和训练开销。可练长盾卫。',
+  snare_lodge: '与金字塔连成共视网；俘虏仍需押回金字塔。可练缚手。',
+  rail_hammer: '贴炉坊共边加快锻造；不能代替军械坊。可练锤卫。',
+};
+
 // Read the same per-civilization plan as placement. Do not offer a
 // second entrance on a classic map or a compact-only scenario.
 export function planHint(action, state) {
+  const tip = action.id.startsWith('build/') && siting[action.id.slice(6)];
+  if (tip) return tip;
   const site = state.civMechanics?.buildingPlots?.find(p => action.id === 'build/' + p.buildingDefId);
   if (!site) return '';
   if (site.arcadeWidth) return `R 切换跨街式 · 中间 ${site.arcadeWidth-2} 格敌我通行`;

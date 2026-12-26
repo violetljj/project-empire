@@ -189,7 +189,7 @@ pub(super) fn track_momentum(world: &mut World, id: u32, over_gate: bool) {
                             .get("cavalry")
                             .is_some_and(|&damage| damage > 0)
                     }));
-            (tagged(def, "cavalry"), pike)
+            (tagged(def, "cavalry") && !tagged(def, "no_charge"), pike)
         });
     if !cavalry && !pike {
         return;

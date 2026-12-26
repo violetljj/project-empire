@@ -13,8 +13,8 @@ const pct = bps => `${bps > 0 ? '+' : ''}${Math.round(bps / 100)}%`;
 const RES = { food: '食', wood: '木', gold: '金', stone: '石' };
 const bundle = b => Object.entries(b ?? {}).filter(([, v]) => v > 0).map(([k, v]) => `${RES[k] ?? k} ${fmt(v)}`).join(' · ');
 
-export const TAG = { house: '房屋', market: '市场', barracks: '兵营', ward_workshop: '坊区作坊', ward_drill: '校场', ward_arsenal: '坊区武库' };
-export const COMBO = { artisan_quarter: '匠作坊', garrison_quarter: '营坊' };
+export const TAG = { house: '房屋', market: '市场', barracks: '兵营', ward_workshop: '坊区作坊', ward_drill: '校场', ward_arsenal: '坊区武库', ward_drum: '巡坊鼓楼' };
+export const COMBO = { artisan_quarter: '匠作坊', garrison_quarter: '营坊', drum_watch: '巡鼓坊' };
 const PHASE = { dawn: '黎明', noon: '正午', dusk: '黄昏', night: '长夜' };
 const FOUNDRY = { waiting_ore: ['等矿', 'warn'], waiting_charcoal: ['缺木材', 'warn'], smelting: ['熔炼', 'ok'], ready: ['出炉', 'ok'] };
 const RAIL = { no_track: ['未接轨', 'stop'], to_mine: ['回矿', 'ok'], to_foundry: ['运矿', 'ok'], depleted: ['矿竭', 'stop'], no_cart: ['等待配车', 'warn'] };

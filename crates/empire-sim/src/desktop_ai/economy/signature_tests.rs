@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 mod commercial;
 mod timber_recovery;
+mod vanguard_posts;
 
 fn opening(mechanic: &str) -> Engine {
     opening_with_rival(mechanic, false)

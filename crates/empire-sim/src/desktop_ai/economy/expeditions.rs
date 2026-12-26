@@ -202,7 +202,7 @@ fn soldiers<'a>(view: &'a PlayerView, tags: &'a [String]) -> impl Iterator<Item 
     })
 }
 
-fn inventory(view: &PlayerView, id: &str) -> usize {
+pub(super) fn inventory(view: &PlayerView, id: &str) -> usize {
     view.own_entities
         .iter()
         .filter(|e| e.hp > 0)

@@ -36,6 +36,13 @@ pub(super) fn complete_combination(
     let wards = sites.city.mechanics.as_ref()?.wards.as_ref()?;
     let recipe =
         civil_project(sites).or_else(|| rule.combinations.iter().find(|r| !completed(wards, r)))?;
+    if !sites.view.military_delegated
+        && recipe.required_tags.iter().any(|tag| {
+            tagged_building(sites, tag).is_some_and(|d| super::tagged(d, "vanguard_post"))
+        })
+    {
+        return None;
+    }
     let (cx, cy) = tile(center);
     let size = rule.grid_size_tiles;
     let mut candidates: Vec<_> = wards

@@ -13,12 +13,31 @@ fn hub(def: &EntityDef) -> bool {
 /// Place a second building within link range. Space markets far enough apart to run a real route.
 pub(super) fn extend(sites: &Sites, center: &VisibleEntityView) -> Option<SimCommand> {
     let view = sites.view;
-    let rule = sites.city.rules.as_ref()?.network.as_ref()?;
+    let rules = sites.city.rules.as_ref()?;
+    let rule = rules.network.as_ref()?;
     let nodes = sites.city.mechanics.as_ref()?.networks.as_ref()?;
-    if nodes.iter().any(|network| network.entity_ids.len() >= 2) {
+    let trade = rule.trade_bonus_per_node_bps > 0;
+    // Courtyards extend a route, but cannot buy or dispatch cargo. A market
+    // plus a relay still needs a second trading endpoint.
+    let matches = |def: &EntityDef| {
+        def.tags.iter().any(|tag| rule.building_tags.contains(tag))
+            && (!trade || crate::economy::is_trade_origin(def))
+    };
+    if nodes.iter().any(|network| {
+        network.entity_ids.len() >= 2
+            && (!trade
+                || view
+                    .own_entities
+                    .iter()
+                    .filter(|e| {
+                        network.entity_ids.contains(&e.id)
+                            && view.resolved_defs.get(&e.def_id).is_some_and(matches)
+                    })
+                    .nth(1)
+                    .is_some())
+    }) {
         return None;
     }
-    let matches = |def: &EntityDef| def.tags.iter().any(|tag| rule.building_tags.contains(tag));
     if view.own_entities.iter().any(|e| {
         e.hp > 0 && !e.is_complete && view.resolved_defs.get(&e.def_id).is_some_and(matches)
     }) {
@@ -27,7 +46,6 @@ pub(super) fn extend(sites: &Sites, center: &VisibleEntityView) -> Option<SimCom
     let existing = view.own_entities.iter().find(|e| {
         e.hp > 0 && e.is_complete && view.resolved_defs.get(&e.def_id).is_some_and(matches)
     });
-    let trade = rule.trade_bonus_per_node_bps > 0;
     let def = sites
         .city
         .available
@@ -37,7 +55,11 @@ pub(super) fn extend(sites: &Sites, center: &VisibleEntityView) -> Option<SimCom
             matches(def)
                 && def.age as u8 <= view.age as u8
                 && sites.affords(def)
-                && (!trade || def.tags.iter().any(|tag| tag == "market"))
+                && !super::tagged(def, "vanguard_post")
+                && rules
+                    .staged_building
+                    .as_ref()
+                    .is_none_or(|stage| stage.building_def_id != def.id)
         })
         .min_by_key(|def| {
             let cost = def.cost.as_ref().expect("affordable building");
@@ -99,8 +121,11 @@ pub(super) fn caravan(sites: &Sites) -> Option<SimCommand> {
             e.hp > 0
                 && e.is_complete
                 && distance(e) >= 8_000_i64.pow(2)
-                && (view.resolved_defs.get(&e.def_id).is_some_and(hub)
-                    || connected.is_some_and(|nodes| nodes.entity_ids.contains(&e.id)))
+                && view.resolved_defs.get(&e.def_id).is_some_and(|def| {
+                    hub(def)
+                        || (crate::economy::is_trade_origin(def)
+                            && connected.is_some_and(|nodes| nodes.entity_ids.contains(&e.id)))
+                })
         })
         .min_by_key(|e| (distance(e), e.id))?;
     let carts = view.own_entities.iter().filter(|e| {

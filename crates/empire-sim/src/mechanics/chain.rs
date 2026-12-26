@@ -180,6 +180,7 @@ type Footprint = (i32, i32, i32, i32);
 struct Workshop {
     id: u32,
     foundry: bool,
+    armory: bool,
     at: Footprint,
 }
 fn workshops(w: &World, owner: i32, r: &ChainMechanic) -> Vec<Workshop> {
@@ -189,11 +190,18 @@ fn workshops(w: &World, owner: i32, r: &ChainMechanic) -> Vec<Workshop> {
             e.owner_id == owner
                 && e.hp > 0
                 && e.is_complete
-                && (e.def_id == r.foundry_def_id || e.def_id == r.armory_def_id)
+                && (e.def_id == r.foundry_def_id
+                    || e.def_id == r.armory_def_id
+                    || e.tile_x.is_some()
+                        && w.get_def_for_entity(e)
+                            .tags
+                            .iter()
+                            .any(|t| t == "forge_support"))
         })
         .map(|e| Workshop {
             id: e.id,
             foundry: e.def_id == r.foundry_def_id,
+            armory: e.def_id == r.armory_def_id,
             at: rect(w, e),
         })
         .collect()
@@ -204,7 +212,8 @@ fn neighbors(site: &Workshop, workshops: &[Workshop]) -> (i64, bool) {
     for other in workshops {
         if site.id != other.id && gap(site.at, other.at) == 1 {
             count += 1;
-            armory |= !other.foundry;
+            // A support workshop lends hammers, but cannot receive finished arms.
+            armory |= other.armory;
         }
     }
     (count, armory)

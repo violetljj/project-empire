@@ -308,11 +308,12 @@ fn activate(world: &mut World, owner: i32, entity_ids: &[u32], ability_id: &str)
         {
             continue;
         }
+        let charge = ability.effects.charge_instant && !def.tags.iter().any(|t| t == "no_charge");
         let unit = world.entities.get_mut(id).expect("unit is still present");
         unit.active_ability_id = Some(ability.id.clone());
         unit.active_ability_ticks = ability.duration_ticks;
         unit.ability_cooldown_ticks = ability.cooldown_ticks;
-        if ability.effects.charge_instant {
+        if charge {
             unit.charge_ready = true;
             unit.charge_dist_milli = 0;
         }

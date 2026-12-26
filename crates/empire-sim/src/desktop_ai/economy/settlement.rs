@@ -217,12 +217,24 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
     {
         return Some(order);
     }
+    // The dark-age watch can complete a workshop ward before markets
+    // unlock. Once eligible, the civic market has first claim on timber.
+    if sites.view.age == AgeId::Dark
+        && let Some(order) = super::vanguard::project(sites, center)
+    {
+        return Some(order);
+    }
     if super::ward::civil_project(sites).is_some() {
         return super::ward::complete_combination(sites, center);
     }
 
     if let Some(order) = super::civilization::mounted_project(sites, center) {
         return order;
+    }
+    if sites.view.age == AgeId::Feudal
+        && let Some(order) = super::vanguard::project(sites, center)
+    {
+        return Some(order);
     }
     if let Some((gold_id, gold)) = workplace(sites, ResourceType::Gold)
         && needs_mine(sites, gold_id)

@@ -12,6 +12,7 @@ mod settlement;
 mod signature_tests;
 mod study;
 mod timber;
+mod vanguard;
 mod view;
 pub(super) mod ward;
 mod water_market;
@@ -146,6 +147,13 @@ impl Controller {
             orders.push(order);
         } else if let Some(order) = civilization::mounted_training(&sites) {
             orders.push(order);
+        }
+        // A completed outpost should see use before the next optional
+        // building spends the lumber. Do not bid against a prior order.
+        if orders.is_empty()
+            && let Some(order) = vanguard::train(&sites)
+        {
+            return vec![order];
         }
         let recovery = self.recovery.orders(&sites, center);
         if !recovery.is_empty() {

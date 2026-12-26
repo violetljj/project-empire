@@ -26,7 +26,17 @@ const field = {
   'formation/line': ['formationLine', '横队', '横向展开，拉宽接敌正面。'],
 };
 export const orderGlyph = id => field[id]?.[0];
-export const orderEffect = id => field[id]?.[2];
+const fieldRoles = {
+  manor_bill: '拦截骑兵，守住谷院和田埂，别追着远射兵跑。',
+  herd_outrider: '骑马投枪，绕到侧面打完就走。训练消耗马匹。',
+  ward_bow: '从后排射击，隔着前排守街巷。',
+  caravan_warden: '抗箭，贴身压制远射兵，适合沿商路护送。',
+  fjord_axe: '短程投斧，优先打轻甲目标。',
+  cistern_guard: '长盾抗箭，站在队伍前列掩护后排。',
+  sun_snare: '追猎俘获，记得把俘虏押回金字塔。',
+  rail_maul: '不用武备即可出战，贴身拆除前哨。',
+};
+export const orderEffect = id => field[id]?.[2] ?? (id.startsWith('train/') ? fieldRoles[id.split('/')[2]] : undefined);
 function group(a) {
   if (a.id.startsWith('exchange/')) return 6;
   if (a.id.startsWith('formation/')) return 5;
