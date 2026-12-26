@@ -25,9 +25,15 @@ pub enum OrderKind {
 }
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+// The desktop checkpoint is a named map. An absent optional key and an
+// explicit nil both read as None, including in older builds. Preserve all
+// Some values (including 0) and the trade fields inspected by replay tools.
 pub struct Entity {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub momentum: Option<(i32, i32, i32)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub march_goal: Option<Vec2i>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub motion_hash: Option<super::MotionHash>,
     pub id: u32,
     pub def_id: String,
@@ -64,42 +70,76 @@ pub struct Entity {
     pub formation: FormationType,
     pub waypoints_revision: u64,
     pub waypoints: Vec<Vec2i>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub attack_move_target: Option<Vec2i>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub wildlife_home: Option<Vec2i>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub transport_landing: Option<Vec2i>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rally_point: Option<Vec2i>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub attack_ground_target: Option<Vec2i>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub previous_velocity: Option<Vec2i>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub target_entity_id: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub explicit_attack_target_id: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub guard_target_id: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub gather_target_id: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub drop_off_target_id: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub carrying_relic_id: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub garrisoned_in_id: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub mounted_on_wall_id: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rally_target_entity_id: Option<u32>,
     pub trade_home_market_id: Option<u32>,
     pub trade_remote_market_id: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub convert_target_id: Option<u32>,
     pub command_queue: Vec<QueuedOrder>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub carry_type: Option<ResourceType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub trade_cargo_resource: Option<ResourceType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub villager_role: Option<VillagerRole>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub resource_remaining: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tile_x: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tile_y: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub footprint_tiles_x: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub footprint_tiles_y: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub waystation_owner_id: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub waystation_capturing_player_id: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub sacred_owner_id: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub sacred_capturing_player_id: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub siege_transition_tick: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub last_tactical_attack_tick: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub stake_slow_ticks: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub stake_cooldown_ticks: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub last_combat_tick: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub disengaging_until: Option<i32>,
     pub is_complete: bool,
     pub resource_felled: bool,
@@ -113,20 +153,48 @@ pub struct Entity {
     pub charge_ready: bool,
     pub stealthed: bool,
     pub ambush_ready: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub landmark_age_target: Option<AgeId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub landmark_branch_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub active_ability_id: Option<String>,
     pub trade_leg: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub siege_deployment: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub turret_upgrade: Option<TurretUpgradeId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub pending_turret_upgrade: Option<TurretUpgradeId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tactical_formation: Option<FormationType>,
     pub production_queue: Vec<ProductionQueueItemView>,
     pub production_payments: Vec<Option<(i32, ResourceBundle)>>,
     pub garrisoned_ids: Vec<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub saved_job: Option<(EntityActionState, u32)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub paid_build_cost: Option<ResourceBundle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub garrison_order: Option<(u32, u32)>,
+}
+
+#[test]
+fn checkpoint_can_omit_nil_but_not_an_explicit_zero() -> serde_json::Result<()> {
+    let mut entity = Entity::new(1, String::from("unit"), 0, 0);
+    entity.stake_cooldown_ticks = Some(0);
+    let mut sparse = serde_json::to_value(entity)?;
+    assert!(sparse.get("target_entity_id").is_none());
+    assert_eq!(sparse["stake_cooldown_ticks"], 0);
+    assert!(sparse.get("trade_leg").is_some());
+    let restored: Entity = serde_json::from_value(sparse.clone())?;
+    assert_eq!(restored.target_entity_id, None);
+    assert_eq!(restored.stake_cooldown_ticks, Some(0));
+    sparse["target_entity_id"] = serde_json::Value::Null;
+    let old: Entity = serde_json::from_value(sparse)?;
+    assert_eq!(old.target_entity_id, None);
+    assert_eq!(old.stake_cooldown_ticks, Some(0));
+    Ok(())
 }
 impl Entity {
     pub fn cancel_march(&mut self) {
