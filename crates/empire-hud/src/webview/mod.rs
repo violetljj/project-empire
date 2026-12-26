@@ -5,6 +5,7 @@ mod bridge;
 mod chart;
 mod keeper;
 mod lesson;
+mod menu;
 mod native;
 mod outgoing;
 mod pointer;
@@ -192,7 +193,7 @@ impl Battlefield<'_> {
 #[allow(clippy::too_many_arguments)] // the overlay pump owns each of these once per frame
 fn pump(
     mut overlay: NonSendMut<Overlay>,
-    window: Query<(&Window, &RawHandleWrapper), With<PrimaryWindow>>,
+    window: Query<(Entity, &Window, &RawHandleWrapper), With<PrimaryWindow>>,
     mut field: Battlefield,
     mut telemetry: ResMut<HudTelemetry>,
     mut probes: Option<ResMut<stress::Probes>>,
@@ -204,9 +205,13 @@ fn pump(
     lobby: Option<Res<LobbyCatalog>>,
     mut mailbox: Option<ResMut<LobbyMailbox>>,
     mut lobby_ready: Local<bool>,
+    mut menu: menu::Menu,
 ) {
     // A live host under the map painting is warming up, not accepting orders.
     let want_lobby = lobby.is_some();
+    let primary = window.single();
+    let painting = want_lobby && *lobby_ready && field.host.is_none() && matches!(*overlay, Overlay::Active(_));
+    menu.set(painting || primary.as_ref().is_ok_and(|(entity, _, _)| menu::minimized(*entity)));
     let pending = std::mem::take(&mut telemetry.pending_field);
     let reloading = !want_lobby && (field.reloading.is_some() || pending);
     let mut deploying = want_lobby && field.host.as_ref().is_some_and(|host| host.is_added());
@@ -220,7 +225,7 @@ fn pump(
         outbox.reset();
         *cancellations = CancelGate::default();
     }
-    let Ok((window, handle)) = window.single() else {
+    let Ok((_, window, handle)) = primary else {
         *lobby_ready = false;
         *telemetry = HudTelemetry::default();
         *overlay = Overlay::Waiting;
@@ -247,7 +252,7 @@ fn pump(
         && let Overlay::Creating(hwnd, pending) =
             std::mem::replace(&mut *overlay, Overlay::Disabled)
     {
-        match result.and_then(|composition| pending.connect(hwnd, composition, want_lobby)) {
+        match result.and_then(|composition| pending.connect(hwnd, composition, want_lobby, menu.watch())) {
             Ok(active) => {
                 *overlay = Overlay::Active(active);
                 outbox.reset();
@@ -329,7 +334,7 @@ fn pump(
             HudMessage::Jump(..) | HudMessage::Modal(false) | HudMessage::Editing(false));
         if holding && !restore_notice && !matches!(&message, HudMessage::Ready | HudMessage::FieldReady |
             HudMessage::Regions{..} | HudMessage::Probe(_) | HudMessage::ResearchIndex |
-            HudMessage::Crashed) {
+            HudMessage::Crashed | HudMessage::StateStream) {
             continue;
         }
         match message {
@@ -427,7 +432,9 @@ fn pump(
                 telemetry.regions.clear();
                 let _ = active.show_lobby(active.lobby());
             }
+            HudMessage::StateStream => outbox.listen(!active.lobby()),
             HudMessage::Ready => {
+                outbox.listen(false);
                 if empire_client_core::support::probe_ui() {
                     let _ = active.push(r#"{"type":"probe_ui"}"#);
                 }

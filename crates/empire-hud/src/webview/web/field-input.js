@@ -176,7 +176,7 @@ export function createFieldInput({ send, hudIcon, onLayout }) {
     const watch = playing() && !state.review && !placement?.building && lastWatch(state);
     const data = playing() && (echo || intentions(reading.field, placement, !!steps)
       || (watch && ['最后一队', watch, true]));
-    cue.hidden = !data;
+    cue.toggleAttribute('hidden', !data);
     if (data) {
       if (label.textContent !== data[0]) label.textContent = data[0];
       if (line.textContent !== data[1]) line.textContent = data[1];
@@ -195,6 +195,9 @@ export function createFieldInput({ send, hudIcon, onLayout }) {
     combat = fromBattle;
     if (data) clock = setTimeout(() => { flashed = null; signal(); }, data[2] ? 2450 : 1000);
   }
+  function setLabel(element, name, value) {
+    if (element.getAttribute(name) !== value) element.setAttribute(name, value);
+  }
   function shortcuts() {
     const { tab, target } = reading.field;
     const key = binding('jump_to_attack', 'F3');
@@ -204,17 +207,17 @@ export function createFieldInput({ send, hudIcon, onLayout }) {
       alarm.querySelector('kbd').textContent = preferred;
       onLayout();
     }
-    alarm.setAttribute('aria-keyshortcuts', active ? key : 'Tab ' + key);
-    alarm.title = preferred + ' 定位遇袭地点，连续点击轮切战线';
+    setLabel(alarm, 'aria-keyshortcuts', active ? key : 'Tab ' + key);
+    setLabel(alarm, 'title', preferred + ' 定位遇袭地点，连续点击轮切战线');
     const enabled = state?.actions?.find(a => a.id === 'target/attack_ground')?.enabled;
     const title = enabled ? '本国科技图志（当前 T 轰击地面）' : '本国科技图志（T）';
-    crest.title = title;
-    crest.setAttribute('aria-label', title);
+    setLabel(crest, 'title', title);
+    setLabel(crest, 'aria-label', title);
     if (enabled) crest.removeAttribute('aria-keyshortcuts');
-    else crest.setAttribute('aria-keyshortcuts', 'T');
+    else setLabel(crest, 'aria-keyshortcuts', 'T');
     for (const button of $('command-grid').querySelectorAll('.cmd-btn[data-id^="target/"]')) {
       const mode = button.dataset.id.slice(7);
-      if (TARGET[mode]) button.setAttribute('aria-pressed', String(mode === target || (mode === 'deploy_line' && target === 'deploy_end')));
+      if (TARGET[mode]) setLabel(button, 'aria-pressed', String(mode === target || (mode === 'deploy_line' && target === 'deploy_end')));
     }
   }
   for (const button of [watch, pick]) {
@@ -236,7 +239,7 @@ export function createFieldInput({ send, hudIcon, onLayout }) {
       rescue.hidden = watch.hidden = !crisis;
       onLayout();
     }
-    pick.hidden = !crisis?.pick;
+    pick.toggleAttribute('hidden', !crisis?.pick);
     if (!crisis) return;
     const { troops, full, withdrawing, threats, tenths, distance, dir } = crisis;
     const others = threats > 1 ? ' · 另' + (threats-1) + '队' : '';

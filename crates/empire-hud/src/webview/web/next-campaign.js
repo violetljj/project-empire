@@ -74,7 +74,7 @@ export function createVariations(panel, rematch, onLayout) {
         || next.civId !== state.civId || next.variations?.seed !== state.variations?.seed)) flip(false, false);
     state = next;
     const v = state?.variations;
-    open.hidden = !(v?.nations?.length || v?.fields?.length);
+    open.toggleAttribute('hidden', !(v?.nations?.length || v?.fields?.length));
     if (open.hidden && !sheet.hidden) flip(false, false);
   };
 }

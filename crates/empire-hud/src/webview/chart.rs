@@ -61,10 +61,10 @@ impl Chart {
 
     // Capture progress, ownership and the local home marker also depend
     // on the most recently delivered status, not only the moving dots.
-    pub(super) fn status(&mut self, bytes: usize) {
+    pub(super) fn status(&mut self, bytes: usize, full: usize) {
         self.status_dirty = true;
         if let Some(traffic) = &mut self.probe.0 {
-            traffic.status(bytes);
+            traffic.status(bytes, full);
         }
     }
 

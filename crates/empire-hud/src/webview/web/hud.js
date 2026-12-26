@@ -1,4 +1,5 @@
 import { fieldLayout } from './field-layout.js';
+import { stateFrames } from './state-frames.js';
 import { dismissSheet } from './sheets.js';
 // Desktop overlay mounted in the native WebView. One host snapshot drives all readouts.
 import { observeHitRegions } from './hit-regions.js';
@@ -763,6 +764,7 @@ $('btn-center-tc').addEventListener('click', () => {
 
 if (host) {
   let observing = false;
+  const frames = stateFrames(send);
   host.addEventListener('message', e => {
     if (e.data?.type === 'probe_ui') {
       import('./field-proof.js').then(m => m.observeControls(send, () =>
@@ -824,7 +826,13 @@ if (host) {
         putHtml($('map-name'), esc(name).replace(/(\s+#\d+)$/, '<span>$1</span>'));
       }
     } else if (e.data?.type === 'seat') observing = e.data.observing;
-    else if (e.data?.type === 'state') { minimap.setPlayer(e.data.playerId); render({ ...e.data, observing, review, practice }); }
+    else if (e.data?.type === 'state' || e.data?.type === 'state_patch') {
+      const frame = frames.read(e.data);
+      if (frame) {
+        minimap.setPlayer(frame.playerId);
+        render({ ...frame, observing, review, practice });
+      }
+    }
     else if (e.data?.type === 'marquee') drawMarquee(e.data.rect);
     else if (e.data?.type === 'lesson') guidance.sample(e.data);
     else if (e.data?.type === 'placement') {
@@ -869,6 +877,7 @@ if (host) {
   document.addEventListener('focusout', e => { if (typing(e.target) && !typing(e.relatedTarget)) send({ type: 'editing', active: false }); });
   // Tell the host this page is listening (a hot reload replaces the page mid-session).
   send({ type: 'ready' });
+  frames.listen();
   refreshRegions();
 } else {
   const { review } = await import('./field-review.js');

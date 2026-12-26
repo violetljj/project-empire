@@ -77,7 +77,11 @@ export function createForecast({ esc, putHtml }) {
     render(state) {
       const f = state?.engagementForecast;
       const { mixed, company, foe } = reading.field;
-      if ((!f && foe == null) || state?.matchEnded || state?.observing) { slip.hidden = true; shown = ''; return; }
+      if ((!f && foe == null) || state?.matchEnded || state?.observing) {
+        if (!slip.hidden) slip.hidden = true;
+        shown = '';
+        return;
+      }
       const unavailable = unableToCompare(f, state);
       if (unavailable || !f || !Object.hasOwn(ARCHETYPE_ZH, f.ourArchetype) || !Object.hasOwn(ARCHETYPE_ZH, f.theirArchetype)
           || !Object.hasOwn(STEP, f.verdict)) {

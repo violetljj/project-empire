@@ -11,6 +11,7 @@ pub(super) struct Traffic {
     sent: usize,
     full: usize,
     state: usize,
+    full_state: usize,
 }
 
 pub(super) struct Probe(pub(super) Option<Traffic>);
@@ -22,8 +23,9 @@ impl Default for Probe {
 }
 
 impl Traffic {
-    pub(super) fn status(&mut self, bytes: usize) {
+    pub(super) fn status(&mut self, bytes: usize, full: usize) {
         self.state += bytes;
+        self.full_state += full;
     }
 
     pub(super) fn sample(&mut self, now: Instant, sent: usize, full: usize) {
@@ -34,8 +36,8 @@ impl Traffic {
         self.full += full;
         if elapsed >= Duration::from_secs(5) {
             bevy::log::info!(target: "empire_client::hud::webview",
-                "EMPIRE_CHART_SAMPLE elapsed_ms={} samples={} packets={} sent_bytes={} full_bytes={} state_bytes={}",
-                elapsed.as_millis(), self.samples, self.packets, self.sent, self.full, self.state);
+                "EMPIRE_CHART_SAMPLE elapsed_ms={} samples={} packets={} sent_bytes={} full_bytes={} state_bytes={} full_state_bytes={}",
+                elapsed.as_millis(), self.samples, self.packets, self.sent, self.full, self.state, self.full_state);
             *self = Self {
                 since: Some(now),
                 ..Default::default()

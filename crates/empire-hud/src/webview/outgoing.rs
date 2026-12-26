@@ -10,6 +10,7 @@ use empire_input::{BattlefieldInput, BattlefieldUiShortcut};
 
 use super::{Battlefield, HudTelemetry, Overlay, chart};
 mod field;
+mod status;
 
 const STATUS_INTERVAL: Duration = Duration::from_millis(100);
 const HOVER_INTERVAL: Duration = Duration::from_millis(50);
@@ -17,6 +18,7 @@ const HOVER_INTERVAL: Duration = Duration::from_millis(50);
 #[derive(Default, Resource)]
 pub(super) struct Outbox {
     chart: chart::Chart,
+    stream: status::Stream,
     marquee: Option<[i32; 4]>,
     field: field::Field,
     cadence: Cadence,
@@ -30,8 +32,15 @@ pub(super) struct Outbox {
 }
 
 impl Outbox {
+    pub(super) fn listen(&mut self, enabled: bool) {
+        self.stream.reset();
+        self.stream.enabled = enabled;
+        self.cadence.sent = None;
+    }
+
     pub(super) fn reset(&mut self) {
         self.chart.reset();
+        self.stream.reset();
         self.marquee = None;
         self.field = field::Field::default();
         self.cadence = Cadence::default();
@@ -275,8 +284,12 @@ pub(super) fn send(
             let _ = active.push(&data.to_string());
         }
         let wire = state.wire();
-        if active.push(&wire).is_ok() {
-            outbox.chart.status(wire.len());
+        let full = wire.len();
+        if outbox.cadence.sent.is_none() || state.tick < outbox.cadence.tick {
+            outbox.stream.reset();
+        }
+        if let Some(sent) = outbox.stream.post(wire, |json| active.push(json).is_ok()) {
+            outbox.chart.status(sent, full);
             telemetry.hud_pushes += 1;
             telemetry.rally_applied = telemetry.command_count > 0 && state.rally_applied;
             outbox.cadence.delivered(&frame, selected, forecast, now);

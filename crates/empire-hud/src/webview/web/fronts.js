@@ -96,8 +96,11 @@ export function createFronts(strips, { send, onLayout }) {
     const pair = [last[0], last[index]].filter(Boolean);
     const changed = strips.children.length !== pair.length + 1;
     let resized = changed || more.hidden !== (last.length < 3);
-    more.hidden = last.length < 3;
-    if (!more.hidden) more.textContent = `其余战线　${index} / ${last.length - 1} ›`;
+    more.toggleAttribute('hidden', last.length < 3);
+    if (!more.hidden) {
+      const label = `其余战线　${index} / ${last.length - 1} ›`;
+      if (label !== more.textContent) more.textContent = label;
+    }
     while (strips.childElementCount > pair.length + 1) more.previousElementSibling.remove();
     for (const [i, row] of pair.entries()) {
       const { g, text, tone, status, progress } = row;

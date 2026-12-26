@@ -19,7 +19,7 @@ empire-client-core = { path = "../empire-client-core", default-features = false 
 empire-contracts = { path = "../empire-contracts" }
 empire-host = { path = "../empire-host" }
 empire-input = { path = "../empire-input", default-features = false }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = { version = "0.6", optional = true }

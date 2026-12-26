@@ -159,9 +159,9 @@ export function createChronicle({ survey, put, putHtml, onOrder, send, onLayout,
   function render(next) {
     state = next;
     journal(state);
-    rematch.hidden = network || !state.rematch;
-    retry.hidden = network || state.observing || !state.trial?.id;
-    study.hidden = network || !review || state.observing;
+    rematch.toggleAttribute('hidden', network || !state.rematch);
+    retry.toggleAttribute('hidden', network || state.observing || !state.trial?.id);
+    study.toggleAttribute('hidden', network || !review || !!state.observing);
     const outcome = state?.review ? null : state?.outcome;
     variations(outcome && !rematch.hidden && !state.observing ? state : null);
     if (!outcome) {

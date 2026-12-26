@@ -49,6 +49,8 @@ pub(super) enum HudMessage {
     Graphics(GraphicsQuality),
     /// A freshly loaded page is listening: the map and state go to it from scratch.
     Ready,
+    /// Current battlefield page requests a fresh baseline for status patches.
+    StateStream,
     /// The first battlefield snapshot has populated the controls.
     FieldReady,
     /// A read-only reference for the current seat. The page never supplies a player id.
@@ -84,6 +86,7 @@ impl HudMessage {
                 Some(Self::Cue(name.to_owned()))
             }
             "ready" => Some(Self::Ready),
+            "state_stream" => Some(Self::StateStream),
             "field_ready" => Some(Self::FieldReady),
             "narrow" => Some(Self::Narrow(u32::try_from(data["entityId"].as_u64()?).ok()?)),
             "pick_crisis" => Some(Self::PickCrisis(i32::try_from(data["regimentId"].as_u64()?).ok()?)),

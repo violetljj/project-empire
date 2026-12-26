@@ -32,7 +32,7 @@ fn sleeping_chart_tracks_camera_status_same_tick_replacements_and_reload() {
     let pan = decode(chart.update(&frame, view, now + MARKS_INTERVAL * 2));
     assert_eq!(pan["view"], json!([-12, 28, -12, 28, -12, 28, -12, 28]));
     assert!(pan.get("marks").is_none());
-    chart.status(100);
+    chart.status(100, 100);
     assert!(chart.update(&frame, view, now + MARKS_INTERVAL * 3).is_some());
 
     let empty = Arc::new(WorldView {

@@ -91,7 +91,9 @@ export function createSortie({ send, put, onLayout }) {
   return (state, reset) => {
     const t = state.trial;
     const show = !!t && !state.outcome && !state.observing && !state.defeated;
-    root.hidden = !show;
+    // The fronts observer reflows the capture strips when this flips.
+    // Setting .hidden on every tick notifies it even when nothing changed.
+    root.toggleAttribute('hidden', !show);
     if (!show) { serial = undefined; return; }
     const turn = t.id + '/' + t.chapter + '/' + t.path;
     if (reset || turn !== serial) {

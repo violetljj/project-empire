@@ -191,6 +191,7 @@ impl Pending {
         hwnd: HWND,
         composition: ICoreWebView2CompositionController,
         lobby: bool,
+        wake_menu: impl Fn() + 'static,
     ) -> Result<Active> {
         // `windows::core::Interface` validates that the same composition controller also supports
         // the resize, focus and background interfaces. Every COM call remains in this STA.
@@ -258,7 +259,9 @@ impl Pending {
                             if let (Some(rects), Ok(mut current)) = (message.regions(), routed.lock()) {
                                 *current = rects;
                             }
-                            let _ = self.message_outbox.send(message);
+                            if self.message_outbox.send(message).is_ok() {
+                                wake_menu();
+                            }
                         }
                     }
                     Ok(())
