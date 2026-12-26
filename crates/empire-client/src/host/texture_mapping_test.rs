@@ -216,22 +216,37 @@ pub(super) fn delivery_roots() -> [PathBuf; 2] {
     [original, packed]
 }
 
-/// Check actual material bindings on both the KTX and fallback paths. This needs
-/// the original catalogue and a separately generated *universal* installation.
+/// A universal package must match each adapter's source path. A PNG-only
+/// package must match the non-BC path even when moved to a BC-capable PC.
 #[test]
 #[ignore = "set EMPIRE_VAT_PACKAGE_ROOT to the directory containing the new assets/"]
 fn delivered_models_match_bevy_material_images() {
     let [source, packed] = delivery_roots();
     let manifest: Value =
         serde_json::from_slice(&fs::read(packed.join("texture-formats.json")).unwrap()).unwrap();
+    let png_only = ["support/version.json", "ready.json"]
+        .map(|file| packed.parent().unwrap().join(file))
+        .into_iter()
+        .find(|file| file.is_file())
+        .is_some_and(|file| {
+            serde_json::from_slice::<Value>(&fs::read(file).unwrap()).unwrap()["profile"] == "png"
+        });
     let timings = std::env::var("EMPIRE_VAT_TIMINGS").ok();
     let reverse = usize::from(timings.as_deref() == Some("2"));
     for support in [CompressedImageFormats::BC, CompressedImageFormats::NONE] {
-        let mut apps = [&source, &packed].map(|p| make_app(p, support, true));
+        let reference = if png_only {
+            CompressedImageFormats::NONE
+        } else {
+            support
+        };
+        let mut apps = [
+            make_app(&source, reference, true),
+            make_app(&packed, support, true),
+        ];
         let mut elapsed = [Duration::ZERO; 2];
         let (mut count, mut slots, mut bytes) = (0usize, 0usize, 0usize);
         for (name, model) in manifest["models"].as_object().unwrap() {
-            if !model["pngFallbacks"].is_array() {
+            if !png_only && !model["pngFallbacks"].is_array() {
                 continue;
             }
             let mut handles = [None, None];
