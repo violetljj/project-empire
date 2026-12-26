@@ -9,12 +9,16 @@ use std::{
 
 use empire_contracts::generated::{DesktopHudSaveSlot, ReplayPlayer};
 use empire_sim::engine::EngineSave;
-use flate2::{Compression, Decompress, FlushDecompress, Status, write::ZlibEncoder};
+use flate2::{Compression, write::ZlibEncoder};
 use serde::{Deserialize, Serialize};
 
 use crate::{engine_runner::SavedMatch, replay::FileSaves};
 
 pub(crate) mod identity;
+mod payload;
+pub(crate) use payload::decode as decode_payload;
+#[cfg(test)]
+use payload::inflate as read_save_payload;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -65,38 +69,6 @@ pub(crate) fn checked_body(bytes: &[u8]) -> io::Result<&[u8]> {
         return Err(invalid("存档不完整或已损坏，原件已保留"));
     }
     Ok(payload)
-}
-
-pub(crate) fn read_save_payload(compressed: &[u8], limit: u64) -> io::Result<Vec<u8>> {
-    // A Read decoder can reach EOF after producing a valid message but
-    // before consuming the zlib trailer. Older unsealed slots need an
-    // explicit StreamEnd and cannot contain a second trailing stream.
-    let mut decoder = Decompress::new(true);
-    let mut block = [0; 16 * 1024];
-    let mut bytes = Vec::new();
-    let broken = || invalid("存档压缩数据不完整或已损坏，原件已保留");
-    loop {
-        let from = decoder.total_in() as usize;
-        let status = decoder
-            .decompress(&compressed[from..], &mut block, FlushDecompress::None)
-            .map_err(|_| broken())?;
-        if decoder.total_out() > limit {
-            return Err(invalid("存档解压后超出大小上限"));
-        }
-        let size = decoder.total_out() as usize - bytes.len();
-        bytes.extend_from_slice(&block[..size]);
-        let read = decoder.total_in() as usize;
-        if status == Status::StreamEnd {
-            return if read == compressed.len() {
-                Ok(bytes)
-            } else {
-                Err(broken())
-            };
-        }
-        if read == from && size == 0 {
-            return Err(broken());
-        }
-    }
 }
 
 fn invalid(text: impl Into<String>) -> io::Error {
@@ -212,13 +184,7 @@ impl SaveStore {
                 .get(..reader.len().saturating_sub(blake3::OUT_LEN))
                 .ok_or_else(|| invalid("存档缺少内容"))?;
         }
-        let payload = read_save_payload(reader, MAX_INFLATED_SAVE_BYTES)?;
-        let mut decoded = io::Cursor::new(payload.as_slice());
-        let image: SavedMatch = rmp_serde::from_read(&mut decoded)
-            .map_err(|_| invalid("存档内容无法读取，原件已保留"))?;
-        if decoded.position() != payload.len() as u64 {
-            return Err(invalid("存档内容包含多余数据"));
-        }
+        let image: SavedMatch = decode_payload(reader, MAX_INFLATED_SAVE_BYTES)?;
         if image.engine.tick() != header.summary.tick
             || image.engine.config().seed != header.seed
             || image.engine.config().players != header.players

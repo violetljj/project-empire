@@ -21,7 +21,7 @@ use crate::{
     EngineRunner,
     engine_runner::SavedMatch,
     runner::{Moment, SimRunner},
-    saves::{checked_body, compressed_image, read_bounded, read_save_payload},
+    saves::{checked_body, compressed_image, decode_payload, read_bounded},
 };
 
 use super::FileSaves;
@@ -166,14 +166,11 @@ impl Recording {
         let data = body
             .strip_prefix(MAGIC)
             .ok_or_else(|| io::Error::other("录像格式不兼容"))?;
-        let decoded = read_save_payload(data, LIMIT).map_err(|_| corrupt())?;
-        let mut reader = io::Cursor::new(decoded.as_slice());
-        let film: Self = rmp_serde::from_read(&mut reader).map_err(|_| corrupt())?;
+        let film: Self = decode_payload(data, LIMIT).map_err(|_| corrupt())?;
         let engine = &film.origin.engine;
         let start = engine.tick();
         let end = film.film.end_tick;
-        if reader.position() != decoded.len() as u64
-            || start >= end
+        if start >= end
             || film
                 .film
                 .inputs
