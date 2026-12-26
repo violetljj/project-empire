@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import sys
 
-from sources import source_index
+from sources import ALLOCATOR_NOTICE, source_index
 
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS.parent / "qa-desktop"))
@@ -35,13 +35,13 @@ def origin(root):
     return {"revision": revision, "dirty": state["dirty"], "dirtyFiles": state["dirtyFiles"]}
 
 
-def start(root, build, version, bc):
+def start(root, build, version, bc, *, png=False):
     # Never include machine paths, Git remotes, environment values or player data in a public file.
     summary = sources(build)
     initial = {
         **origin(build), "sourceSha256": summary["sourceSha256"], "sourceFiles": summary["sourceFiles"],
         "assetCheckout": origin(root), "version": version,
-        "profile": "bc7" if bc else "universal", "target": "windows-x86_64",
+        "profile": "bc7" if bc else "png" if png else "universal", "target": "windows-x86_64",
     }
     return {"build": str(build), "root": str(root), "summary": initial}
 
@@ -77,9 +77,15 @@ start "" /D "%~dp0" "%~dp0empire-client.exe"
 """
 
 
-def quickstart(meta, records):
-    label = "通用版，保留 PNG 回退" if meta["profile"] == "universal" else "BC7 版，仅适用于支持 BC7 的设备"
+def quickstart(meta, records, *, allocator=False):
+    label = {
+        "universal": "通用版，保留 PNG 回退。显卡能力不确定或要跨机使用时选此版。",
+        "bc7": "BC7 专版，要求显卡支持 BC7。其他设备请用通用版；兼容启动不会补回贴图。",
+        "png": "PNG 专版，供不支持 BC7 的设备使用。支持 BC7 的设备请选 BC7 版，"
+               "不要为节省下载量误选 PNG 版：它可能增加载入时间和显存用量。跨机或不确定时请选通用版。",
+    }[meta["profile"]]
     status = "含本地变更" if meta["dirty"] else "源工作树干净"
+    notice = f"显存分配器许可见 {ALLOCATOR_NOTICE}。\n" if allocator else ""
     return f"""代号：帝国    {meta["version"]}  ·  Windows x64 便携版
 {label}
 构建 {meta["revision"][:12]}（{status}）  /  程序 {meta["executableSha256"][:12]}
@@ -103,6 +109,7 @@ player-settings.json 和 graphics.txt 保存个人设置。读档前的回退点
 · 缺件或损坏：核实可用空间，把同一版本重新解压到新目录。
 · 没有界面：检查 WebView2 Runtime 和个人目录写入权限，修复后重启。
 · 黑屏：更新显卡驱动，试“兼容启动.cmd”。它只为本次选择 DX12、低画质和静音。
+· P07：当前设备不支持专版所需的 BC7 贴图。请改用通用版，解压到新目录。
 · 没有声音：先从主程序正常启动，检查系统输出设备和游戏中的总音量、各分轨静音。
 · 无法保存：检查个人目录可用空间与权限。不要用新档覆盖仅有的备份。
 · 可从 Esc → 设置 → 本局诊断 查看摘要。部分启动故障另记入个人目录
@@ -114,7 +121,7 @@ record/source 为仓库相对路径；relay/ 开头的是随包材料，git:blob
 仅有运行材料 {records.get("runtime_only",0)} 项；材料不完整 {records.get("incomplete",0)} 项；
 未映射 {records.get("unmapped",0)} 项。来源线索不等于发行许可或权属结论。
 随包依赖说明见 relay\\THIRD-PARTY-NOTICES.txt、relay\\NODE-LICENSE.txt。
-大厅题字为 Noto Serif SC 子集，字体信息和许可文本见 ui\\fonts\\NotoSerifSC-OFL.txt。
+{notice}大厅题字为 Noto Serif SC 子集，字体信息和许可文本见 ui\\fonts\\NotoSerifSC-OFL.txt。
 """
 
 
@@ -146,7 +153,8 @@ def emit(scratch, inputs, metadata, references):
     meta = dict(metadata, schema=1, executableSha256=sha(files["empire-client.exe"]))
     counts = Counter(row["status"] for row in references.values())
     (scratch / "support").mkdir(exist_ok=True)
-    for name, data in ((CHECK, checker()), (COMPAT, compatible()), (README, quickstart(meta, counts))):
+    guide = quickstart(meta, counts, allocator=ALLOCATOR_NOTICE in files)
+    for name, data in ((CHECK, checker()), (COMPAT, compatible()), (README, guide)):
         path = scratch / name
         path.write_text(data, encoding="utf-8-sig" if name==README else "utf-8", newline="\r\n")
         files[name] = path

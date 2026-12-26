@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import sources as s
+from package import build_notices
 
 
 class SourceIndexTest(unittest.TestCase):
@@ -33,6 +34,20 @@ class SourceIndexTest(unittest.TestCase):
         self.assertNotIn(self.root.name, json.dumps(rows))
         self.assertTrue(all(set(row) == {"source", "record", "status"} for row in rows.values()))
         return rows
+
+    def test_allocator_notice_tracks_the_checkout_that_builds_the_exe(self):
+        build = self.root / "独立工作树"
+        note = s.ALLOCATOR_NOTICE
+        self.assertEqual(build_notices(build, self.root), {})
+        primary = self.write(note, b"MIT License\nCopyright: original")
+        self.assertEqual(build_notices(build, self.root), {note: primary})
+        actual = self.write("独立工作树/" + note, b"MIT License\nCopyright: patched")
+        self.files.update(build_notices(build, self.root))
+        self.assertEqual(self.files, {note: actual})
+        self.assertEqual(self.rows()[note], {"source": note, "record": note, "status": "notice_record"})
+        actual.write_bytes(b"")
+        with self.assertRaisesRegex(ValueError, "dependency notice"):
+            build_notices(build, self.root)
 
     def test_legacy_is_a_pinned_object_not_a_path_in_the_web_checkout(self):
         model = "models/v2/oak.glb"
@@ -76,6 +91,12 @@ class SourceIndexTest(unittest.TestCase):
         self.assertNotIn("unshipped", str(mapped))
         self.assertIn(s.PACKAGE + "compact.py", rows["assets/" + models[0]]["source"])
         self.assertEqual(rows["assets/textures/v2/unknown.ktx2"]["status"], "incomplete")
+        # Add the geometry recipe only when the delivered file is packed.
+        self.write(s.PACKAGE + "geometry.py")
+        self.files["assets/" + models[0]].write_bytes(b"\x28\xb5\x2f\xfd")
+        packed = self.rows()
+        self.assertIn(s.PACKAGE + "geometry.py", packed["assets/" + models[0]]["source"])
+        self.assertNotIn(s.PACKAGE + "geometry.py", packed["assets/" + models[1]]["source"])
 
     def test_vat_requires_the_matching_author_glb(self):
         master = s.AUTHOR + "desktop/"
@@ -87,8 +108,33 @@ class SourceIndexTest(unittest.TestCase):
         name = "assets/vat/horse/positions.png"
         self.ship(name)
         self.assertEqual(self.rows()[name]["status"], "source_record")
+        packed = "assets/vat/horse/positions.evat"
+        self.ship(packed, original="scratch/" + packed)
+        self.write(s.PACKAGE + "motion.py")
+        row = self.rows()[packed]
+        self.assertEqual(row["status"], "source_record")
+        self.assertIn(master + "vat/horse/positions.png", row["source"])
+        self.assertIn(s.PACKAGE + "motion.py", row["source"])
+        page = "assets/vat/horse/positions." + "2" * 64 + ".evp"
+        self.ship(page, original="scratch/" + page)
+        self.assertEqual(self.rows()[page]["source"], row["source"])
         glb.write_bytes(b"different")
         self.assertEqual(self.rows()[name]["status"], "incomplete")
+        self.assertEqual(self.rows()[packed]["status"], "incomplete")
+
+    def test_external_png_retains_parent_model_and_packaging_recipe(self):
+        model = "models/v2/oak.glb"
+        digest = "1" * 64
+        self.write(s.MAPPING, {"models": {model: {"images": [{"png": f"textures/v2/{digest}-srgb.png"}]}}})
+        self.write(s.CONVERT + "v2-textures.ts")
+        self.write(s.PACKAGE + "compact.py")
+        self.ship("assets/" + model)
+        page = f"assets/textures/fallback/{digest}.png"
+        self.ship(page, original="pack/" + page)
+        row = self.rows()[page]
+        self.assertEqual(row["status"], "source_record")
+        self.assertIn(s.ASSETS + model, row["source"])
+        self.assertIn(s.PACKAGE + "compact.py", row["source"])
 
     def test_material_checks_specific_credit_not_just_the_file(self):
         self.write(s.TERRAIN + "catalogue.json", {"materials": [

@@ -15,26 +15,27 @@ const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 async function main() {
   const { values } = parseArgs({ options: {
     'build-checkout': { type: 'string' }, 'out-dir': { type: 'string' },
-    bc: { type: 'boolean' }, 'assets-dir': { type: 'string' },
+    bc: { type: 'boolean' }, png: { type: 'boolean' }, 'assets-dir': { type: 'string' },
     check: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   } });
   if (values.help) {
-    console.log('pnpm desktop:package [--bc] [--check | --out-dir <new-directory> | --assets-dir <new-directory>] [--build-checkout <checkout>]\n--check checks the complete runtime inventory without compiling or writing an archive.\n--out-dir reserves a new directory instead of replacing the default ZIP.\n--bc writes a distinct -bc ZIP requiring BC7 hardware. Default: universal PNG fallback.\n--bc --assets-dir prepares only the BC runtime files for BEVY_ASSET_ROOT (no Cargo or ZIP).\nBuild the Windows x64 release in an exclusive job and archive this checkout’s desktop assets.');
+    console.log('pnpm desktop:package [--bc | --png] [--check | --out-dir <new-directory> | --assets-dir <new-directory>] [--build-checkout <checkout>]\n--check checks the complete runtime inventory without compiling or writing an archive.\n--out-dir reserves a new directory instead of replacing the default ZIP.\nDefault: universal with PNG fallback. Use this for unknown or mixed hardware.\n--bc writes a distinct -bc ZIP requiring BC7 hardware.\n--png writes a distinct -png ZIP for hardware without BC7. Prefer --bc on BC7 devices.\n--assets-dir prepares runtime files for a matching BEVY_ASSET_ROOT client (no Cargo or ZIP).\nPython 3.14+ with NumPy enables lossless motion and mapped-model packing. Otherwise retain PNGs and regular GLBs.\nBuild the Windows x64 release in an exclusive job and archive this checkout’s desktop assets.');
     return 0;
   }
   if (process.platform !== 'win32') throw new Error('The desktop release needs Windows x64.');
-  const profile = values.bc ? ['--bc'] : [];
+  if (values.bc && values.png) throw new Error('--bc and --png are mutually exclusive.');
+  const profile = values.bc ? ['--bc'] : values.png ? ['--png'] : [];
   const python = ['-B', join(dirname(entry), 'package.py'), ...profile];
   const options = { cwd: source, windowsHide: true, stdio: 'inherit',
     env: { ...process.env, PYTHONUTF8: '1', EMPIRE_PACKAGE_NODE: process.execPath } };
   if (values['assets-dir'] !== undefined) {
-    if (!values.bc || values.check || values['out-dir'] !== undefined || values['build-checkout'] !== undefined) {
-      throw new Error('--assets-dir requires --bc and no other options.');
+    if (values.check || values['out-dir'] !== undefined || values['build-checkout'] !== undefined) {
+      throw new Error('--assets-dir accepts only an optional --bc or --png flag.');
     }
     const folder = resolve(values['assets-dir']);
     if (existsSync(folder)) throw new Error('--assets-dir must be a new directory.');
     if (!inheritedLease()) {
-      return queueJob('BC runtime assets', [process.execPath, entry, '--bc', '--assets-dir', folder],
+      return queueJob('desktop runtime assets', [process.execPath, entry, ...profile, '--assets-dir', folder],
         { cwd: source, resource: 'light', outputs: [folder] });
     }
     await requireLease();

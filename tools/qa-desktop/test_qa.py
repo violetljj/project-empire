@@ -266,6 +266,37 @@ class SelectionTest(unittest.TestCase):
 
 
 class ProvenanceTest(unittest.TestCase):
+    def test_allocator_patch_changes_the_build_digest_without_a_registry_checksum(self):
+        with sandbox() as work:
+            root = Path(work)
+            for name in (*provenance.INPUTS, "crates/empire-client/Cargo.toml"):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            (root / "Cargo.toml").write_bytes(b"# before third_party/offset-allocator\n")
+            original = provenance.sources(root)
+            allocator = root / "third_party/offset-allocator"
+            (root / "Cargo.toml").write_text(
+                '[patch.crates-io]\noffset-allocator = { path = "third_party/offset-allocator" }\n')
+            with self.assertRaises(FileNotFoundError):
+                provenance.sources(root)
+            (allocator / "src").mkdir(parents=True)
+            names = ("Cargo.toml", "README.md", "src/lib.rs", "src/ext.rs", "src/small_float.rs")
+            for name in names:
+                (allocator / name).write_bytes(b"1")
+            patched = provenance.sources(root)
+            self.assertEqual(patched["sourceFiles"], original["sourceFiles"] + len(names))
+            (allocator / "src/tests.rs").touch()
+            (allocator / "LICENSE-MIT").touch()  # shipped separately, not compiled
+            self.assertEqual(provenance.sources(root), patched)
+            for name in ("README.md", "src/lib.rs"):
+                path = allocator / name
+                info = path.stat()
+                path.write_bytes(b"2")
+                os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+                self.assertNotEqual(provenance.sources(root)["sourceSha256"], patched["sourceSha256"])
+                path.write_bytes(b"1")
+
     def test_launch_script_not_embedded_but_lobby_script_is(self):
         with sandbox() as work:
             root = Path(work)

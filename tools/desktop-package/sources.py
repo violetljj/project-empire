@@ -40,6 +40,7 @@ TAKES = SCORES + "recordings.json"
 FIELD = "tools/audio-gen/field-sources.json"
 CURSORS = ASSETS + "ui/cursors/cursors.json"
 NOTICES = "relay/THIRD-PARTY-NOTICES.txt"
+ALLOCATOR_NOTICE = "third_party/offset-allocator/LICENSE-MIT"
 FONT = "ui/fonts/empire-serif.woff2"
 FONT_NOTICE = "ui/fonts/NotoSerifSC-OFL.txt"
 
@@ -128,6 +129,8 @@ class _Index:
             if "assets/" + model in files and model.endswith(".glb"):
                 for image in data.get("images", []):
                     self.textures[image.get("ktx2")].add(model)
+                    if match := re.match(r"textures/v2/([a-f0-9]{64})-", image.get("png") or ""):
+                        self.textures[f"textures/fallback/{match[1]}.png"].add(model)
 
     def has(self, path):
         if path not in self.checked:
@@ -155,6 +158,11 @@ class _Index:
         steps = [CONVERT + "pipeline.ts"]
         if compact:
             steps.extend([ASSETS + file, PACKAGE + "compact.py"])
+            if file.endswith(".glb"):
+                from geometry import compressed
+                packed = self.files["assets/" + file]
+                if _present(packed) and compressed(packed):
+                    steps.append(PACKAGE + "geometry.py")
         if file.startswith("models/v2/"):
             # Matches authoredDesktopSource() then buildingAtlasModel(); do
             # not let an older shared model with the same ID shadow either.
@@ -171,6 +179,11 @@ class _Index:
 
     def animation(self, file):
         _, model, layer = file.split("/")
+        steps = [CONVERT + "authored-vat.ts"]
+        if re.fullmatch(r"(positions|normals)\.(evat|[a-f0-9]{64}\.evp)", layer):
+            layer = layer.split(".")[0] + ".png"
+            file = f"vat/{model}/{layer}"
+            steps.extend([ASSETS + file, PACKAGE + "motion.py"])
         original = AUTHOR + "desktop/" + model + ".glb"
         record = AUTHOR + "desktop/vat/" + model + "/vat.json"
         if model not in self.vat:
@@ -178,7 +191,7 @@ class _Index:
             self.vat[model] = (bake.get("assetId") == model and bool(bake.get("sourceSha256"))
                                and bake["sourceSha256"] == _digest(self.root / original))
         source = AUTHOR + "desktop/" + file
-        return self.link([original, source, CONVERT + "authored-vat.ts"], record,
+        return self.link([original, source, *steps], record,
                          valid=self.vat[model] and layer in {"positions.png", "normals.png", "vat.json"})
 
     def material(self, model, channel):
@@ -257,6 +270,12 @@ class _Index:
     def locate(self, name, path):
         if name.startswith("relay/"):
             return self.relay(name)
+        if name == ALLOCATOR_NOTICE:
+            # The EXE's checkout can differ from this asset checkout. The
+            # notice keeps its repository-relative path inside the ZIP.
+            text = path.read_bytes() if _present(path) else b""
+            valid = b"MIT License" in text and b"Copyright" in text
+            return _entry(name, name, "notice_record" if valid else "incomplete")
         if name == "empire-client.exe":
             return self.link(["crates/empire-client/src/main.rs", "crates/empire-client/Cargo.toml",
                               PACKAGE + "build.ps1"], "Cargo.lock", "build_record")
@@ -306,6 +325,10 @@ class _Index:
             parents = sorted(self.textures[file])
             return self.link([*(ASSETS + model for model in parents), converter], MAPPING,
                              valid=bool(parents))
+        if re.fullmatch(r"textures/fallback/[a-f0-9]{64}\.png", file):
+            parents = sorted(self.textures[file])
+            return self.link([*(ASSETS + model for model in parents), converter, PACKAGE + "compact.py"],
+                             MAPPING, valid=bool(parents))
         return _entry(master, None, "unmapped")
 
 

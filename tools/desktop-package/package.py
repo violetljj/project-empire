@@ -23,6 +23,11 @@ RUNTIME_TYPES = {".glb", ".bin", ".ktx2", ".png", ".ogg", ".meta", ".json", ".jp
 WEB_TYPES = {".css", ".js", ".mjs", ".html", ".woff2", ".webp", ".jpg", ".png", ".svg", ".json"}
 SCORE_NOTES = "assets/audio/music/STANDARDS.txt"
 FONT_NOTICE = "ui/fonts/NotoSerifSC-OFL.txt"
+TERRAIN_LAYERS = (
+    "terrain_grass", "terrain_dirt_road", "terrain_forest_floor", "terrain_gravel",
+    "terrain_steppe_turf", "terrain_dry_track", "terrain_dry_rock",
+    "terrain_frost_litter", "terrain_north_rock", "terrain_tropical_gravel",
+)
 DEFLATE = {".glb", ".exe", ".json", ".meta", ".css", ".js", ".html", ".svg"}
 RELAY_FILES = {"relay/node.exe", "relay/server.cjs", "relay/NODE-LICENSE.txt", "relay/THIRD-PARTY-NOTICES.txt"}
 RELAY_MODULES = json.loads(Path(__file__).with_name("relay-runtime.json").read_bytes())
@@ -78,6 +83,39 @@ def reject_link(path):
         raise ValueError(f"Not packaging a linked or redirected source: {path}")
 
 
+def build_notices(*checkouts):
+    """Prefer the executable's checkout; older checkouts can predate this local patch."""
+    from sources import ALLOCATOR_NOTICE
+    for checkout in checkouts:
+        path = checkout / ALLOCATOR_NOTICE
+        if path.exists():
+            for entry in (path.parent.parent, path.parent, path):
+                reject_link(entry)
+            if not path.is_file() or not path.stat().st_size:
+                raise ValueError(f"Invalid dependency notice: {path}")
+            return {ALLOCATOR_NOTICE: path}
+    return {}
+
+
+def unit_variants(unit, catalog, bakes):
+    """Mirror the complete casts in actors::unit_look and the six kits in actors::colours."""
+    yield unit  # The original remains the runtime fallback for an incomplete or failed kit.
+    pair = (unit + "_man", unit + "_woman")
+    if all(name in bakes and name in catalog for name in pair):
+        yield from pair
+    for style in ("west_europe", "steppe_nomad"):
+        roles = {"spearman": "spearman", "knight": "heavy_cavalry"}
+        if style == "west_europe":
+            roles["archer"] = "archer"
+        else:
+            roles["scout_cavalry"] = "light_cavalry"
+        for base, role in roles.items():
+            if unit == f"v2_{base}_{style}":
+                kit = f"v2_standard_bearer_{role}_{style}"
+                if kit in bakes and kit in catalog:
+                    yield kit
+
+
 def runtime_model_paths(root, mappings):
     """Mirror the normal actor, state, and terrain lookups on the full inventory, before filtering."""
     assets = root / "crates/empire-client/assets"
@@ -96,8 +134,9 @@ def runtime_model_paths(root, mappings):
         results.add(f"models/v2/{id}.glb")
 
     def vat(id):
-        model(id)
-        results.update(f"vat/{id}/{file}" for file in ("vat.json", "positions.png", "normals.png"))
+        for name in unit_variants(id, catalog, bakes):
+            model(name)
+            results.update(f"vat/{name}/{file}" for file in ("vat.json", "positions.png", "normals.png"))
 
     def variants(key):
         return ("v2_" + key + suffix for suffix in ("", "_v2", "_v3"))
@@ -306,16 +345,19 @@ def png_signature(data):
     return "".join(crcs)
 
 
-def inputs(root):
+def inputs(root, *, release_bc=False):
     inventory = {}
     for target, relative in TREES.items():
         add_tree(inventory, root / relative, target, RUNTIME_TYPES if target == "assets" else WEB_TYPES)
     files = {}
+    selected = {}
 
     def require(name):
         path = inventory.get(name)
-        if path is None or path.stat().st_size == 0:
+        info = path.stat() if path else None
+        if not info or not info.st_size:
             raise ValueError(f"Desktop runtime is incomplete: {name}. Build/populate this checkout's assets before compiling.")
+        selected.setdefault(name, (info.st_size, info.st_mtime_ns))
         files[name] = path
         return path
 
@@ -365,14 +407,16 @@ def inputs(root):
 
     # Terrain uses pre-mipped BC7 on supported adapters and PNG elsewhere.
     # Match empire_render::terrain::palette. Only four are bound on any map.
-    for layer in (
-        "terrain_grass", "terrain_dirt_road", "terrain_forest_floor", "terrain_gravel",
-        "terrain_steppe_turf", "terrain_dry_track", "terrain_dry_rock",
-        "terrain_frost_litter", "terrain_north_rock", "terrain_tropical_gravel",
-    ):
+    for layer in TERRAIN_LAYERS:
         for channel in ("basecolor", "normal", "orm"):
-            asset(f"materials/{layer}/{channel}.png")
-            asset(f"materials/{layer}/{channel}.ktx2")
+            key = f"materials/{layer}/{channel}"
+            name = f"assets/{key}.png"
+            needed_elsewhere = name in files
+            png, texture = asset(key + ".png"), asset(key + ".ktx2")
+            if release_bc and not needed_elsewhere:
+                from compact import verified_ground
+                if verified_ground(png, texture, channel):
+                    del files[name]
     for cursor in json_data(asset("ui/cursors/cursors.json")).values():
         for size in ("file32", "file48"):
             asset("ui/cursors/" + cursor[size])
@@ -386,7 +430,33 @@ def inputs(root):
             asset("audio/" + clip)
     for cue in music:
         asset("audio/" + cue["file"])
+    # Selection itself reads the GLBs, mapping and HUD. A concurrent model export
+    # can otherwise select the old KTX dependencies for a new model *before*
+    # the later packing/ZIP guards start tracking files.
+    for name, before in selected.items():
+        info = inventory[name].stat()
+        if before != (info.st_size, info.st_mtime_ns):
+            raise ValueError(f"Source changed while selecting desktop resources: {name}")
     return files
+
+
+def write_zip(target, files, *, expected=None):
+    """The same ZIP64 writer accepts a real file or a seekable size-counting stream."""
+    with ZipFile(target, "w", compression=ZIP_STORED, allowZip64=True) as output:
+        for name, path in files.items():
+            original = path.stat()
+            if expected is not None and expected[name] != (original.st_size, original.st_mtime_ns):
+                raise ValueError(f"Input changed after recording its digest: {name}")
+            method = ZIP_DEFLATED if name.startswith("relay/") or path.suffix.lower() in DEFLATE else ZIP_STORED
+            # zlib-ng's level 1 can expand the already-compressed PNG payloads
+            # in GLBs. Change only ZIP compression, not the GLB or its PNG CRCs:
+            # the host checks those before substituting BC7 textures.
+            level = 9 if name.startswith("relay/") else 4 if path.suffix.lower() == ".glb" else 1
+            output.write(path, name, compress_type=method, compresslevel=level if method == ZIP_DEFLATED else None)
+            current = path.stat()
+            if (current.st_size, current.st_mtime_ns) != (original.st_size, original.st_mtime_ns):
+                raise ValueError(f"Input changed while archiving: {path}")
+        return output.infolist()
 
 
 def archive(destination, files, *, fresh=False, expected=None):
@@ -395,20 +465,7 @@ def archive(destination, files, *, fresh=False, expected=None):
     with NamedTemporaryFile(prefix=destination.stem+"-", suffix=".partial", dir=destination.parent, delete=False) as temp:
         candidate = Path(temp.name)
     try:
-        with ZipFile(candidate, "w", compression=ZIP_STORED, allowZip64=True) as output:
-            for name, path in files.items():
-                original = path.stat()
-                if expected is not None and expected[name] != (original.st_size, original.st_mtime_ns):
-                    raise ValueError(f"Input changed after recording its digest: {name}")
-                method = ZIP_DEFLATED if name.startswith("relay/") or path.suffix.lower() in DEFLATE else ZIP_STORED
-                # zlib-ng's level 1 can expand the already-compressed PNG payloads
-                # in GLBs. Change only ZIP compression, not the GLB or its PNG CRCs:
-                # the host checks those before substituting BC7 textures.
-                level = 9 if name.startswith("relay/") else 4 if path.suffix.lower() == ".glb" else 1
-                output.write(path, name, compress_type=method, compresslevel=level if method == ZIP_DEFLATED else None)
-                current = path.stat()
-                if (current.st_size, current.st_mtime_ns) != (original.st_size, original.st_mtime_ns):
-                    raise ValueError(f"Input changed while archiving: {path}")
+        write_zip(candidate, files, expected=expected)
         with ZipFile(candidate) as verify:
             if set(verify.namelist()) != files.keys() or any(
                 item.file_size != files[item.filename].stat().st_size for item in verify.infolist()
@@ -423,28 +480,50 @@ def archive(destination, files, *, fresh=False, expected=None):
         candidate.unlink(missing_ok=True)
 
 
-def main(root, build, target, output=None, *, bc=False):
+def main(root, build, target, output=None, *, bc=False, png=False):
     from release_support import start
+    def matches(*paths):
+        return root == build or all((build / p).is_file() and (root / p).read_text(encoding="utf8") ==
+                                    (build / p).read_text(encoding="utf8") for p in paths)
+
     version = json_data(root / "package.json")["version"]
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][a-zA-Z0-9.+-]+)?", version):
         raise ValueError(f"Invalid package version: {version}")
-    files = inputs(root)
+    files = inputs(root, release_bc=bc and matches("crates/empire-render/src/terrain.rs"))
+    files.update(build_notices(build, root))
     size = sum(path.stat().st_size for path in files.values())
     print(f"[desktop-package] Verified {len(files):,} resource files / {size/2**30:.2f} GiB before Cargo", flush=True)
     work = root / "tmp/task-286"
     work.mkdir(parents=True, exist_ok=True)
     scratch = Path(mkdtemp(dir=work, prefix="portable-"))
-    suffix = "-bc" if bc else ""
+    suffix = "-bc" if bc else "-png" if png else ""
     destination = (output or root / "dist/desktop") / f"ProjectEmpire-{version}-win64{suffix}.zip"
     try:
-        params = start(root, build, version, bc)
+        params = start(root, build, version, bc, png=png)
         (scratch / "origin.json").write_text(json.dumps(params), encoding="utf-8")
         files.update(relay_inputs(scratch))
         if output is not None:
             output.mkdir(parents=True, exist_ok=False)
-        if bc:
+        # A different build checkout can predate the new decoders. Never install
+        # an archive that its executable cannot open; retain the old layout then.
+        codecs = ("crates/empire-client/src/host/texture_mapping.rs",
+                  "crates/empire-client/src/host/texture_mapping/frame.rs",
+                  "crates/empire-client/src/host/texture_mapping/transport.rs",
+                  "crates/empire-client/src/host/texture_mapping/portable.rs",
+                  "crates/empire-client/src/host/texture_mapping/motion.rs",
+                  "crates/empire-client/src/host/texture_mapping/motion/compact.rs",
+                  "crates/empire-render/src/vat.rs")
+        modern = matches(*codecs)
+        if png and not matches("crates/empire-client/src/host/texture_mapping.rs",
+                               "crates/empire-client/src/host/texture_mapping/portable.rs",
+                               "crates/empire-render/src/terrain.rs"):
+            raise ValueError("The PNG package requires matching model and terrain loaders.")
+        if bc or png or modern:
             from compact import prepare
-            files = prepare(files, png_signature, scratch / "bc")
+            files = prepare(files, png_signature, scratch / "runtime", universal=not bc,
+                            png_only=png, pack_vat=modern, pack_models=modern)
+        if not modern:
+            print("[desktop-package] Different runtime decoders: retaining standard GLBs and VAT PNGs.", flush=True)
         if output is not None:
             (scratch / "fresh-output").touch()
         manifest = {name: str(path) for name, path in files.items()}
@@ -471,17 +550,23 @@ def main(root, build, target, output=None, *, bc=False):
 
 if __name__ == "__main__":
     bc = sys.argv[1] == "--bc"
-    if bc:
+    png = sys.argv[1] == "--png"
+    if bc or png:
         from compact import prepare
         sys.argv.pop(1)
-    if bc and sys.argv[1] == "--assets-dir":
-        prepare(inputs(Path(sys.argv[2]).resolve(strict=True)), png_signature, Path(sys.argv[3]), deploy=True)
+        if sys.argv[1] in ("--bc", "--png"):
+            raise ValueError("Choose only one texture profile")
+    if sys.argv[1] == "--assets-dir":
+        from compact import prepare
+        prepare(inputs(Path(sys.argv[2]).resolve(strict=True), release_bc=bc), png_signature, Path(sys.argv[3]),
+                deploy=True, universal=not bc, png_only=png, pack_vat=True, pack_models=True)
     elif sys.argv[1] == "--check":
         relay_inputs()
-        verified = inputs(Path(sys.argv[2]).resolve(strict=True))
-        if bc:
-            prepare(verified, png_signature)
-        print(f"[desktop-package] Verified {len(verified):,} runtime files; no Cargo or ZIP")
+        verified = inputs(Path(sys.argv[2]).resolve(strict=True), release_bc=bc)
+        verified.update(build_notices(Path(sys.argv[2])))
+        if bc or png:
+            prepare(verified, png_signature, universal=png, png_only=png)
+        print(f"[desktop-package] Verified {len(verified):,} runtime files from the checkout; no Cargo or ZIP")
     elif sys.argv[1] == "--archive":
         from release_support import finish
         scratch, destination = map(Path, sys.argv[2:])
@@ -497,4 +582,4 @@ if __name__ == "__main__":
         archive(destination, members, expected=stamps, fresh=(scratch / "fresh-output").exists())
     else:
         root, build, target, *output = map(Path, sys.argv[1:])
-        main(root.resolve(strict=True), build.resolve(strict=True), target.resolve(), *output, bc=bc)
+        main(root.resolve(strict=True), build.resolve(strict=True), target.resolve(), *output, bc=bc, png=png)

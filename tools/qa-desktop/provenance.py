@@ -22,6 +22,7 @@ INPUTS = ("Cargo.toml", "Cargo.lock", ".cargo/config.toml", "packages/contracts/
 # Do not treat launchers, measurement scripts or generators as compiler inputs.
 # Explicit script exceptions above are embedded or consumed by build.rs.
 COMPILED = (".rs", ".wesl", ".wgsl", ".json", ".html")
+OFFSET_ALLOCATOR = "third_party/offset-allocator"
 TEST_PARITY = "crates/empire-sim/src/nav/parity.rs"
 HUD = "crates/empire-hud/src/webview/web"
 UI = "packages/assets-gen/interface"
@@ -36,7 +37,9 @@ def sha(path):
 
 
 def checkout(root):
-    sources = [f":(glob)crates/empire-*/src/**/*{suffix}" for suffix in COMPILED]
+    sources = [f":(glob){package}/src/**/*{suffix}"
+               for package in ("crates/empire-*", OFFSET_ALLOCATOR) for suffix in COMPILED]
+    sources.extend(f"{OFFSET_ALLOCATOR}/{name}" for name in ("Cargo.toml", "build.rs", "README.md"))
     git = subprocess.run(["git", "--no-optional-locks", "status", "--porcelain=v2", "--branch",
                           "--no-ahead-behind", "--", *INPUTS, *sources, "crates/*/fonts",
                           "crates/*/Cargo.toml", "crates/*/build.rs", f":(exclude){HUD}", f":(exclude){TEST_PARITY}",
@@ -69,7 +72,17 @@ def identity(provenance, mode, inputs, root=ROOT):
 def source_inputs(root):
     for name in INPUTS:
         yield root / name
-    for package in sorted((root / "crates").glob("empire-*")):
+    packages = sorted((root / "crates").glob("empire-*"))
+    # Cargo.lock does not checksum a local patch. Keep old registry-only
+    # checkouts unchanged, but don't silently omit a missing sparse subtree.
+    allocator = root / OFFSET_ALLOCATOR
+    manifest = root / "Cargo.toml"
+    declared = manifest.is_file() and any(OFFSET_ALLOCATOR.encode() in line.partition(b"#")[0]
+                                          for line in manifest.read_bytes().splitlines())
+    if declared or (allocator / "Cargo.toml").is_file():
+        packages.append(allocator)
+        yield allocator / "README.md"  # included by src/lib.rs
+    for package in packages:
         yield package / "Cargo.toml"
         if (package / "build.rs").is_file():
             yield package / "build.rs"
