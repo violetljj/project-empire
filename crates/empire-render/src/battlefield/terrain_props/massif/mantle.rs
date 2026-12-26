@@ -147,8 +147,8 @@ impl Spine {
 
 // Shallow, canted flakes collecting under exposed ribs. No freestanding
 // props on the travel lane; their crests get lower the further they roll.
-pub(super) fn debris(map: &MapDocument, kind: Kind) -> Quarry {
-    let mut out = Quarry::default();
+pub(super) fn debris(map: &MapDocument, kind: Kind) -> super::Apron {
+    let mut shards = super::Apron::default();
     for fan in fans(map) {
         let mut rng = Rng::new(
             map.seed as u64,
@@ -189,10 +189,11 @@ pub(super) fn debris(map: &MapDocument, kind: Kind) -> Quarry {
                     tint: tint * rng.range(0.25, 0.70),
                 };
             }
+            let out = shards.at(p);
             for k in 0..6 {
                 out.face(top, ring[(k + 1) % 6], ring[k], 1.);
             }
         }
     }
-    out
+    shards
 }

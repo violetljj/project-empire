@@ -94,8 +94,8 @@ fn heath(out: &mut Quarry, rng: &mut Rng, root: Vec3, height: f32) {
     }
 }
 
-pub(super) fn apron(map: &MapDocument, foliage: &mut super::scrub::Thicket) -> Quarry {
-    let mut rock = Quarry::default();
+pub(super) fn apron(map: &MapDocument, foliage: &mut super::scrub::Thicket) -> super::Apron {
+    let mut shards = super::Apron::default();
     for fan in fans(map) {
         let mut rng = Rng::new(
             map.seed as u64,
@@ -117,14 +117,15 @@ pub(super) fn apron(map: &MapDocument, foliage: &mut super::scrub::Thicket) -> Q
             let scale = (1. - t * 0.83) * (1. - side.abs() * 0.47);
             let size = rng.range(0.13, 0.42) * scale;
             let dir = fan.axis.rotate(Vec2::from_angle(rng.range(-0.73, 0.73)));
-            slab(map, &mut rng, &mut rock, p, dir, size);
+            let rock = shards.at(p);
+            slab(map, &mut rng, rock, p, dir, size);
             for _ in 0..3 {
                 let q = p + Vec2::from_angle(rng.range(0., TAU)) * size * rng.range(0.89, 2.3);
                 if !soil(map, q) {
                     continue;
                 }
                 let chip = size * rng.range(0.15, 0.49);
-                slab(map, &mut rng, &mut rock, q, dir, chip);
+                slab(map, &mut rng, rock, q, dir, chip);
             }
             if rng.float() < 0.36 + side.abs() * 0.36 {
                 let q = p + dir.perp() * size * side.signum();
@@ -136,5 +137,5 @@ pub(super) fn apron(map: &MapDocument, foliage: &mut super::scrub::Thicket) -> Q
             }
         }
     }
-    rock
+    shards
 }

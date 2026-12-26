@@ -22,6 +22,7 @@ mod framing;
 mod dressing;
 mod ecotones;
 mod landforms;
+mod relief;
 pub(crate) mod settlement;
 mod shore;
 mod terrain_props;
@@ -111,8 +112,8 @@ pub fn ground_height(map: &MapDocument, x: f32, z: f32) -> f32 {
     let (x0, z0) = (fx.floor() as usize, fz.floor() as usize);
     let (x1, z1) = ((x0 + 1).min(w - 1), (z0 + 1).min(h - 1));
     let (tx, tz) = (fx - x0 as f32, fz - z0 as f32);
-    let at = |x: usize, z: usize| tile_height(map, z * w + x);
-    face_height([at(x0, z0), at(x1, z0), at(x0, z1), at(x1, z1)], tx, tz)
+    let taps = [z0 * w + x0, z0 * w + x1, z1 * w + x0, z1 * w + x1];
+    face_height(relief::heights(map, taps), tx, tz)
 }
 
 // The grid vertices lie exactly on the bilinear patch through these four
@@ -169,7 +170,7 @@ fn ground_mesh(map: &MapDocument) -> Mesh {
             let (mut sum, mut count) = (0.0, 0.0);
             for tz in touching(j, h).into_iter().flatten() {
                 for tx in touching(i, w).into_iter().flatten() {
-                    sum += tile_height(map, tz * w + tx);
+                    sum += relief::heights(map, [tz * w + tx])[0];
                     count += 1.0;
                 }
             }
@@ -307,6 +308,7 @@ fn build_battlefield(
     previous_surfaces: Query<Entity, With<BattlefieldSurface>>,
 ) {
     let map = &field.document;
+    relief::prepare(map);
     let harvest = f32::from(preset.0 == super::look::Preset::Harvest);
     let fog = images.add(super::fog::fog_image(map.width as u32, map.height as u32));
     commands.insert_resource(super::fog::FogImage(fog.clone()));

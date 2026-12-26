@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use empire_contracts::map::{MapDocument, TerrainType};
 
 mod cirque;
+mod crags;
 mod cut;
 mod highlands;
 mod krummholz;
@@ -15,6 +16,48 @@ mod scree;
 mod scrub;
 mod window;
 use cut::{Bed, Quarry};
+
+// A map-wide apron makes even a tight camera submit every chip in every
+// pass. Bin whole rocks as they are made; the actual vertices, not the
+// nominal tile edges, determine each draw's culling bounds.
+#[derive(Default)]
+struct Apron(std::collections::BTreeMap<(i32, i32), Quarry>);
+
+impl Apron {
+    fn at(&mut self, center: Vec2) -> &mut Quarry {
+        let key = (center / 8.).floor().as_ivec2();
+        self.0.entry((key.x, key.y)).or_default()
+    }
+
+    fn finish(self) -> Vec<Mesh> {
+        self.0.into_values().filter_map(Quarry::finish).collect()
+    }
+}
+
+#[test]
+fn apron_keeps_overhanging_chips_in_the_parent_rocks_bounds() {
+    use bevy::camera::primitives::MeshAabb;
+    let mut stones = Apron::default();
+    for x in [7.9, 8.1, 31.0] {
+        let [a, b, c] = [Vec3::ZERO, Vec3::Z, Vec3::X].map(|p| cut::Corner {
+            at: p + x * Vec3::X,
+            tint: Vec3::ONE,
+        });
+        stones.at(Vec2::new(x, 0.)).face(a, b, c, 1.);
+    }
+    let spans: Vec<_> = stones
+        .finish()
+        .iter()
+        .map(|mesh| {
+            let bounds = mesh.get_aabb().expect("triangle bounds");
+            (bounds.min().x, bounds.max().x)
+        })
+        .collect();
+    assert_eq!(spans.len(), 3);
+    assert!(spans[0].0 < 8. && spans[0].1 > 8.8);
+    assert!(spans[1].0 > 8. && spans[1].1 < 10.);
+    assert!(spans[2].0 > 30.);
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -184,7 +227,7 @@ pub(super) fn spawn(commands: &mut Commands, ground: &Ground) -> Vec<bool> {
                 let mut brush = scrub::Thicket::default();
                 spine.carve(&ridge, &mut rng, &mut mesh);
                 brush.colonise(&ridge, &spine, &mesh, &mut rng);
-                (cells, mesh.finish(), brush.finish())
+                (cells, mesh.finish().into_iter().flat_map(crags::fragments).collect::<Vec<_>>(), brush.finish())
             });
         }
         // Scree follows the map, not the exposed spines. Carry its meshes
@@ -202,8 +245,8 @@ pub(super) fn spawn(commands: &mut Commands, ground: &Ground) -> Vec<bool> {
     let mut count = 0;
     for (cells, mesh, plants) in pieces {
         patches.extend(plants);
-        if let Some(mesh) = mesh {
-            quarries.push(mesh);
+        if !mesh.is_empty() {
+            quarries.extend(mesh);
             count += usize::from(!cells.is_empty());
             for j in cells {
                 covered[j] = true;
