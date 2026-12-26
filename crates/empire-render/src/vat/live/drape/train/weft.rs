@@ -1,6 +1,6 @@
 //! A transverse section has a spine and two independently sprung hems.
 //! All corrections live in mounted actor space, on top of the six bends.
-use super::{Cage, Drive, Frame, Harness, Palette, ROWS, Sample, brush, pose};
+use super::{Cage, Drive, Frame, Harness, Palette, ROWS, Sample, pocket::Pocket, pose};
 use bevy::prelude::*;
 
 #[derive(Clone, Copy, Default)]
@@ -195,6 +195,7 @@ impl Weft {
     pub(super) fn play(&mut self, env: &Surface<'_>, out: &mut Palette) {
         let Surface {
             f,
+            pocket,
             drive,
             cage,
             harness,
@@ -218,9 +219,9 @@ impl Weft {
                     for &(stitch, p) in strip {
                         let mut v = p + stitch.delta(&self.shape);
                         if occupied && pass < 2 {
-                            let hit = brush(f, v);
+                            let hit = pocket.query(v);
                             if hit.depth > 0.0005 {
-                                let push = escape(f, harness, v, hit);
+                                let push = escape(pocket, harness, v, hit);
                                 stitch.push(&mut self.shape, push);
                                 v = p + stitch.delta(&self.shape);
                             }
@@ -264,6 +265,7 @@ impl Weft {
 
 pub(super) struct Surface<'a> {
     pub f: &'a Frame<'a>,
+    pub pocket: &'a Pocket<'a>,
     pub drive: Drive,
     pub cage: &'a Cage,
     pub harness: &'a Harness,
@@ -271,7 +273,7 @@ pub(super) struct Surface<'a> {
     pub wind: Vec3,
 }
 
-fn escape(f: &Frame, h: &Harness, p: Vec3, hit: super::Contact) -> Vec3 {
+fn escape(pocket: &Pocket, h: &Harness, p: Vec3, hit: super::Contact) -> Vec3 {
     let project = |mut d: Vec3| {
         d.y = d.y.max(-0.025);
         d.z = d.z.min(0.065);
@@ -281,7 +283,7 @@ fn escape(f: &Frame, h: &Harness, p: Vec3, hit: super::Contact) -> Vec3 {
     let mut best = project(hit.offset);
     if hit.depth > 0.009 {
         let cost = |d: Vec3| {
-            brush(f, p + d).depth + h.clearance(p + d).length() * 1.5 + 0.034 * d.length()
+            pocket.query(p + d).depth + h.clearance(p + d).length() * 1.5 + 0.034 * d.length()
         };
         let mut price = cost(best);
         if price > 0.005 {

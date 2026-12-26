@@ -7,6 +7,7 @@ use super::{
 };
 use bevy::prelude::*;
 use std::f32::consts::TAU;
+mod pocket;
 #[cfg(test)]
 mod tests;
 mod weft;
@@ -165,6 +166,7 @@ impl Train {
     pub fn play(&mut self, panel: &Panel, d: Drive, f: &Frame, out: &mut Palette) {
         let cage = panel.sample(d.keys);
         let harness = Harness::new(&cage, out);
+        let pocket = pocket::Pocket::new(f);
         let width = panel.width();
         if f.dt > 0. {
             self.advance(panel, d, f, &cage, out);
@@ -195,7 +197,7 @@ impl Train {
             let mut repel = Contact::default();
             for s in band {
                 let v = poise(s.position);
-                let hit = brush(f, v + gather);
+                let hit = pocket.query(v + gather);
                 if hit.depth > repel.depth {
                     repel = hit;
                 }
@@ -235,6 +237,7 @@ impl Train {
             let snapshot = if tracing_mantle() { Some(*out) } else { None };
             let surface = weft::Surface {
                 f,
+                pocket: &pocket,
                 drive: d,
                 cage: &cage,
                 harness: &harness,
