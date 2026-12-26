@@ -17,6 +17,7 @@ pub enum Problem {
     Data,
     Graphics,
     Interrupted,
+    Bc7,
 }
 
 impl Problem {
@@ -39,6 +40,9 @@ impl Problem {
             }
             Self::Interrupted => {
                 "P06 · 游戏意外中断。请先检查安装，重新启动，从最近的完好存档继续。"
+            }
+            Self::Bc7 => {
+                "P07 · 当前显卡或图形后端不支持 BC7 贴图。请将带 PNG 回退的通用版解压到新目录并从那里启动；兼容启动不能补回专版中省略的贴图。"
             }
         }
     }
@@ -190,6 +194,22 @@ pub fn preflight() -> Result<(), Problem> {
     inspect(&dir, &v)
 }
 
+/// Only the running executable's own release profile can require BC7. A lab
+/// asset root, missing renderer or unversioned checkout is not a hardware test.
+pub fn texture_preflight(assets: &Path, bc: Option<bool>) -> Result<(), Problem> {
+    root().map_or(Ok(()), |dir| texture_profile(&dir, assets, bc))
+}
+
+fn texture_profile(dir: &Path, assets: &Path, bc: Option<bool>) -> Result<(), Problem> {
+    if bc == Some(false)
+        && dir.join("assets") == assets
+        && version(dir).is_some_and(|v| v["profile"] == "bc7")
+    {
+        return Err(Problem::Bc7);
+    }
+    Ok(())
+}
+
 pub fn failure_summary(problem: Problem) -> String {
     format!(
         "代号：帝国 · 本地诊断\n{}\n构建：{}\n桌面规则：{}\n系统：{} / {}\n",
@@ -242,6 +262,26 @@ mod tests {
         json!({"revision":"a".repeat(40),"dirty":true,
             "executableSha256":"b".repeat(64),"payloadSha256":"c".repeat(64),
             "invite":"104923/NeverInclude","startup":ESSENTIAL.iter().map(|&k|(k,1)).collect::<std::collections::BTreeMap<_,_>>()})
+    }
+
+    #[test]
+    fn only_an_explicit_bc_release_needs_the_capability() {
+        let dir = std::env::temp_dir().join(format!("帝国 BC7-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::create_dir(dir.join("support")).unwrap();
+        let file = dir.join("support/version.json");
+        let root = dir.join("assets");
+        let missing = texture_profile(&dir, &root, Some(false));
+        fs::write(&file, br#"{"schema":1,"profile":"universal"}"#).unwrap();
+        let universal = texture_profile(&dir, &root, Some(false));
+        fs::write(&file, br#"{"schema":1,"profile":"bc7"}"#).unwrap();
+        let lab = texture_profile(&dir, &dir.join("lab/assets"), Some(false));
+        let variants = [None, Some(true), Some(false)].map(|bc| texture_profile(&dir, &root, bc));
+        fs::remove_file(file).unwrap();
+        fs::remove_dir(dir.join("support")).unwrap();
+        fs::remove_dir(dir).unwrap();
+        assert_eq!([missing, universal, lab], [Ok(()); 3]);
+        assert_eq!(variants, [Ok(()), Ok(()), Err(Problem::Bc7)]);
     }
 
     #[test]

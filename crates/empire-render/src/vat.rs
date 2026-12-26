@@ -23,6 +23,9 @@ mod clock;
 mod contour;
 mod grasp;
 pub(crate) mod formation;
+mod packed;
+pub(crate) mod pages;
+pub use packed::{PackedBake, PackedLayout};
 mod playback;
 mod response;
 mod saddle;
@@ -82,6 +85,8 @@ pub struct VatParams {
     pub guard_atlas: u32,
     /// Difference between the mounted walk and canter contact clocks.
     pub canter_lag: f32,
+    /// Direct bakes address one column shared by the complete pose and normal.
+    pub paired: u32,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -254,6 +259,7 @@ impl VatBake {
                 actions: 0,
                 guard_atlas: 0,
                 canter_lag: saddle::canter_lag(v["assetId"].as_str().unwrap_or_default()),
+                paired: 0,
             },
             civil_step: matches!(v["assetId"].as_str(),
                 Some("v2_ward_official_east_asia" | "v2_hospitaller_standard_east_asia")),
@@ -288,6 +294,7 @@ impl Plugin for VatPlugin {
         // Keep the per-frame clock in Bevy globals. A material edit re-specializes
         // every mesh using it, so only pause/resume edges change the clock mapping.
         app.add_plugins(MaterialPlugin::<VatMaterial>::default())
+            .init_asset::<PackedBake>()
             .init_resource::<Playback>()
             .add_systems(Startup, (response::setup, live::setup))
             .add_systems(PostUpdate, (playback::synchronize, response::publish));
@@ -306,7 +313,7 @@ impl Plugin for VatPlugin {
 }
 
 
-fn bake_texture_settings(s: &mut ImageLoaderSettings) {
+pub fn bake_texture_settings(s: &mut ImageLoaderSettings) {
     s.is_srgb = false;
     s.expand_grayscale = false;
     s.sampler = ImageSampler::nearest();
@@ -314,11 +321,22 @@ fn bake_texture_settings(s: &mut ImageLoaderSettings) {
     s.asset_usage = RenderAssetUsages::RENDER_WORLD;
 }
 
+/// The portable packer may compress either layer independently. Never require a
+/// particular format from an authored bake, a source checkout or an older install.
+pub(crate) fn bake_texture_paths(unit: &str) -> [String; 2] {
+    let root = super::lab::asset_root();
+    ["positions", "normals"].map(|layer| {
+        let packed = format!("vat/{unit}/{layer}.evat");
+        if root.join(&packed).is_file() { packed } else { format!("vat/{unit}/{layer}.png") }
+    })
+}
+
 /// Load the two bake textures as raw 16-bit unorm data: no sRGB, no grayscale expansion, nearest.
 pub fn load_bake_textures(assets: &AssetServer, unit: &str) -> (Handle<Image>, Handle<Image>) {
+    let [positions, normals] = bake_texture_paths(unit);
     (
-        assets.load_builder().with_settings(bake_texture_settings).load(format!("vat/{unit}/positions.png")),
-        assets.load_builder().with_settings(bake_texture_settings).load(format!("vat/{unit}/normals.png")),
+        assets.load_builder().with_settings(bake_texture_settings).load(positions),
+        assets.load_builder().with_settings(bake_texture_settings).load(normals),
     )
 }
 
@@ -632,6 +650,9 @@ pub fn build_unit_kind(
             && std::env::var("EMPIRE_CAMERA_POSE").as_deref() != Ok("off")
         {
             formation::group_faces(&mut vat);
+        }
+        if direct_guard && team_mask && gltf.skins.is_empty() {
+            formation::pack_mask(&mut vat);
         }
         let material = match id {
             Some(id) if Some(id) == team_slot => VatSurface::Team,

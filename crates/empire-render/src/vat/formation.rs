@@ -16,6 +16,7 @@ mod guard;
 mod indices;
 mod pack;
 pub(super) use pack::group_faces;
+pub(super) use guard::pack_mask;
 
 #[derive(Resource, Default)]
 pub(crate) struct Formation {
@@ -39,6 +40,16 @@ struct Source {
 }
 
 impl Formation {
+    /// Mesh IDs can be recycled. Drop both directions of each abandoned
+    /// family, as well as work still queued or awaiting GPU extraction.
+    pub(crate) fn retain(&mut self, active: &std::collections::HashSet<AssetId<Mesh>>) {
+        self.waiting.retain(|s| active.contains(&s.near.id()));
+        self.warm = self.warm.take().filter(|(near, _)| active.contains(&near.id()));
+        self.outward.retain(|near, _| active.contains(near));
+        self.inward.retain(|_, near| active.contains(&near.id()));
+        self.guard.retain(active);
+    }
+
     /// Keep only a handle to the original source plus seven bytes per vertex
     /// until the staggered build consumes it.
     pub(crate) fn register(

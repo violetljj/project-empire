@@ -7,7 +7,7 @@
 //! dims them; anything in neither list is removed, except units that died, which lie a while.
 use std::collections::{BTreeMap, btree_map::Entry};
 
-use bevy::gltf::{Gltf, GltfMaterial, GltfMesh};
+use bevy::gltf::{Gltf, GltfMaterial};
 use bevy::prelude::*;
 use bevy::world_serialization::WorldAssetRoot;
 
@@ -27,6 +27,7 @@ use empire_client_core::BattlefieldMap;
 use empire_contracts::generated::{DesktopCampStatePhase, DesktopEntityActivity, RegimentState, ResourceType};
 
 mod colours;
+mod wardrobe;
 mod epoch;
 mod ford;
 mod identity;
@@ -66,7 +67,7 @@ fn reset_map_actors(mut commands: Commands, mut actors: ResMut<Actors>, roots: Q
     for entity in &roots {
         commands.entity(entity).despawn();
     }
-    *actors = Actors::default();
+    *actors = Actors { reclaim: true, ..default() };
 }
 
 /// Which v2 model an entity uses, worked out once per (definition, owner).
@@ -94,6 +95,7 @@ struct Instance {
 
 #[derive(Resource, Default)]
 struct Actors {
+    reclaim: bool,
     by_id: BTreeMap<u32, Instance>,
     epoch: epoch::Epoch,
     // The host shares the same slice until a remembered actor changes.
@@ -208,7 +210,7 @@ use motion::{clip_start, unit_clip};
 /// fifth of a second, rather than a snap.
 const TURN_RATE: f32 = 11.0;
 enum KindState {
-    Loading { gltf: Handle<Gltf>, textures: (Handle<Image>, Handle<Image>), bake: VatBake },
+    Loading { gltf: Handle<Gltf>, textures: vat::pages::Atlas, bake: VatBake },
     Ready(VatUnitKind),
     Failed,
 }
@@ -404,8 +406,12 @@ fn unit_look(name: String, grazer: bool, library: &mut UnitLibrary, assets: &Ass
             .and_then(|json| VatBake::read(&json));
         match bake {
             Ok(bake) => KindState::Loading {
-                gltf: assets.load(format!("models/v2/{name}.glb")),
-                textures: vat::load_bake_textures(assets, &name),
+                // Source primitives feed the VAT builder and its authored LODs.
+                // Only those derived meshes are ever submitted for drawing.
+                gltf: assets.load_builder().with_settings(|s: &mut bevy::gltf::GltfLoaderSettings| {
+                    s.load_meshes = bevy::asset::RenderAssetUsages::MAIN_WORLD;
+                }).load(format!("models/v2/{name}.glb")),
+                textures: vat::pages::Atlas::request(assets, &name),
                 bake,
             },
             Err(error) => {
@@ -422,36 +428,29 @@ fn unit_look(name: String, grazer: bool, library: &mut UnitLibrary, assets: &Ass
 fn load_unit_kinds(
     mut library: ResMut<UnitLibrary>,
     mut formation: ResMut<vat::formation::Formation>,
-    assets: Res<AssetServer>,
+    mut upload: vat::pages::Upload,
     mut actors: ResMut<Actors>,
     gltfs: Res<Assets<Gltf>>,
     skins: Res<Assets<bevy::gltf::GltfSkin>>,
-    gltf_meshes: Res<Assets<GltfMesh>>,
     gltf_materials: Res<Assets<GltfMaterial>>,
-    images: Res<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<VatMaterial>>,
 ) {
     for (name, state) in &mut library.0 {
-        let KindState::Loading { gltf: handle, textures, .. } = state else { continue };
-        if assets.load_state(handle.id()).is_failed()
-            || assets.load_state(textures.0.id()).is_failed()
-            || assets.load_state(textures.1.id()).is_failed()
-        {
+        let KindState::Loading { gltf: handle, textures, bake } = state else { continue };
+        if upload.assets.load_state(handle.id()).is_failed() || textures.failed(&upload.assets, name) {
             // Reconsider the alias once. Do not queue the broken bake every frame.
             *state = KindState::Failed;
             actors.looks.retain(|_, look| !matches!(look, Look::Unit(unit, _) if unit == name));
             continue;
         }
         let Some(gltf) = gltfs.get(&*handle) else { continue };
-        if images.get(&textures.0).is_none() || images.get(&textures.1).is_none() {
-            continue;
-        }
-        let (handle, textures) = (handle.clone(), textures.clone());
-        let KindState::Loading { bake, .. } = std::mem::replace(state, KindState::Failed) else { continue };
-        *state = match vat::build_unit_kind(bake, gltf, &skins, &gltf_meshes, &gltf_materials, &mut meshes, &mut materials, textures.clone(), &TEAM_COLOURS) {
+        let Some(pair) = textures.prepare(name, bake, gltf, &meshes, &mut upload) else { continue };
+        let KindState::Loading { gltf: handle, textures, bake } = std::mem::replace(state, KindState::Failed) else { continue };
+        *state = match vat::build_unit_kind(bake, gltf, &skins, &upload.primitives, &gltf_materials, &mut meshes, &mut materials, pair, &TEAM_COLOURS) {
             Ok(kind) => {
-                formation.register(name, &kind, gltf, &gltf_meshes, &meshes);
+                textures.rekey(&kind, &mut meshes);
+                formation.register(name, &kind, gltf, &upload.primitives, &meshes);
                 KindState::Ready(kind)
             }
             // Meshes or materials inside the glTF still loading: try again next frame.
@@ -927,6 +926,9 @@ fn sync_actors(
         actors.by_id.insert(e.id, Instance { root: entity, built, colours, settled_hp: None });
     }
     actors.epoch.finish();
+    if std::mem::take(&mut actors.reclaim) {
+        commands.run_system_cached(wardrobe::retire);
+    }
 }
 
 /// The VAT kind behind an entity, if it is a loaded unit, and whether it grazes.

@@ -3,7 +3,7 @@
 use super::{KindState, Look, UnitLibrary, unit_look, v2_exists};
 use bevy::prelude::AssetServer;
 
-fn variant(base: &str) -> Option<&'static str> {
+pub(super) fn variant(base: &str) -> Option<&'static str> {
     match base {
         "v2_spearman_west_europe" => Some("v2_standard_bearer_spearman_west_europe"),
         "v2_archer_west_europe" => Some("v2_standard_bearer_archer_west_europe"),

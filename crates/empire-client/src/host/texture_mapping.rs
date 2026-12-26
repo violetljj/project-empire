@@ -19,6 +19,13 @@ use bevy::image::{
 use bevy::prelude::*;
 use serde_json::{Value, json};
 
+mod frame;
+mod motion;
+mod portable;
+mod transport;
+
+#[cfg(test)]
+mod read_test;
 #[cfg(test)]
 #[path = "texture_mapping_test.rs"]
 mod tests;
@@ -27,6 +34,8 @@ pub(super) struct TextureMappingPlugin;
 
 impl Plugin for TextureMappingPlugin {
     fn build(&self, app: &mut App) {
+        app.register_asset_loader(motion::MotionLoader)
+            .register_asset_loader(motion::PackedBakeLoader);
         app.add_systems(
             PostUpdate,
             keep_trilinear_anisotropy.after(bevy::asset::AssetEventSystems),
@@ -39,10 +48,13 @@ impl Plugin for TextureMappingPlugin {
             .root_path()
             .clone();
         let world = app.world();
+        let formats = world.get_resource::<CompressedImageFormatSupport>();
+        // An absent adapter is different from one reporting no BC support.
+        let bc = formats
+            .filter(|_| world.contains_resource::<bevy::render::renderer::RenderAdapterInfo>())
+            .map(|support| support.0.contains(CompressedImageFormats::BC));
         let gltf = GltfLoader {
-            supported_compressed_formats: world
-                .get_resource::<CompressedImageFormatSupport>()
-                .map_or(CompressedImageFormats::NONE, |support| support.0),
+            supported_compressed_formats: formats.map_or(CompressedImageFormats::NONE, |s| s.0),
             custom_vertex_attributes: config.custom_vertex_attributes.clone(),
             default_sampler: world.resource::<DefaultGltfImageSampler>().get_internal(),
             default_convert_coordinates: config.convert_coordinates,
@@ -55,6 +67,10 @@ impl Plugin for TextureMappingPlugin {
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
             .and_then(|mut value| (value["schemaVersion"] == 1).then(|| value["models"].take()))
             .unwrap_or_default();
+        if let Err(problem) = empire_client_core::support::texture_preflight(&root, bc) {
+            crate::platform::support::notify(problem);
+            app.world_mut().write_message(AppExit::error());
+        }
         app.register_asset_loader(MappedGltfLoader { root, models, gltf });
     }
 }
@@ -127,19 +143,26 @@ impl AssetLoader for MappedGltfLoader {
     ) -> Result<Gltf, GltfError> {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).await?;
+        let bytes = transport::decode(bytes)?;
         let path = context.path().path().to_string_lossy().replace('\\', "/");
-        if self
+        let bc = self
             .gltf
             .supported_compressed_formats
-            .contains(CompressedImageFormats::BC)
-            && let Some(images) = self.models[&path]["images"].as_array()
-        {
+            .contains(CompressedImageFormats::BC);
+        if let Some(pages) = self.models[&path]["pngFallbacks"].as_array() {
+            let data = portable::resolve(bytes, pages, &self.root, bc, context).await?;
+            return GltfLoader::load_gltf(&self.gltf, &data, context, settings).await;
+        }
+        if bc && let Some(images) = self.models[&path]["images"].as_array() {
             let glb = Glb::from_slice(&bytes)?;
             if let Some((mapped, count)) =
                 redirect_images(glb, images, &self.root, settings, context).await
             {
                 debug!(target: "empire_client::textures", "{path}: {count} KTX2 bindings, {} -> {} GLB bytes",
                     bytes.len(), mapped.len());
+                // The remapped GLB owns every live range. Do not pin the original
+                // embedded PNGs while Bevy builds the scene and awaits dependencies.
+                drop(bytes);
                 return GltfLoader::load_gltf(&self.gltf, &mapped, context, settings).await;
             }
         }

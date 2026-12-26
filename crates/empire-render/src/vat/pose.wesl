@@ -26,6 +26,7 @@ struct VatParams {
     actions: u32,
     guard_atlas: u32,
     canter_lag: f32,
+    paired: u32,
 }
 
 struct Step {
@@ -122,7 +123,12 @@ fn read_texel(at: vec2<i32>) -> Pose {
     @if(EMPIRE_SHADOW)
     return Pose(position_texel(at), vec3<f32>(0.0, 1.0, 0.0));
     @else
-    return Pose(position_texel(at), oct_decode(textureLoad(vat_normals, at, 0).xy));
+    {
+        let p = textureLoad(vat_positions, at, 0);
+        let n = textureLoad(vat_normals, at, 0).xy;
+        let uv = vec2(n.x, select(n.y, p.w, vat.paired != 0u));
+        return Pose(vat.position_min + p.xyz * vat.position_span, oct_decode(uv));
+    }
 }
 
 fn read_frame(id: u32, frame: u32) -> Pose {
@@ -401,10 +407,18 @@ fn flex_mount(pose: Pose, rest: vec3<f32>, envelope: u32) -> Pose {
     return Pose(pose.position + d, normalize(pose.normal + cross(turn, pose.normal)));
 }
 
+@if(EMPIRE_DIRECT && !EMPIRE_FORM)
+fn direct_coord(id: u32, frame: u32) -> vec2<i32> {
+    if vat.paired != 0u {
+        return vec2<i32>(i32(id & 65535u), i32((id >> 16u) + frame));
+    }
+    return coord(id & 0xffffffu, frame);
+}
+
 fn interpolate_keys(vertex: Vertex, frame: u32, w: f32, curved: bool) -> Pose {
     // All taps are in the same atlas column. No per-tap address division.
     @if(EMPIRE_DIRECT && !EMPIRE_FORM)
-    let at = coord(vertex.vat_id & 0xffffffu, frame);
+    let at = direct_coord(vertex.vat_id, frame);
     @if(EMPIRE_DIRECT && !EMPIRE_FORM)
     let a = read_texel(at);
     @else

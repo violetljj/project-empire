@@ -26,30 +26,22 @@ pub(in crate::vat) fn group_faces(mesh: &mut Mesh) {
 }
 
 pub(super) fn referenced(mesh: &mut Mesh) {
+    if let Some(compact) = mesh.indices().and_then(|indices| gathered(mesh, indices)) {
+        *mesh = compact;
+    }
+}
+
+/// Build a tier directly from the prepared VAT streams. The source has no
+/// skin, morph targets or compressed positions (see vat_mesh). Do not
+/// clone all near vertices and faces just to throw most of them away.
+pub(super) fn gathered(mesh: &Mesh, indices: &Indices) -> Option<Mesh> {
     let count = mesh.count_vertices();
-    let Some(indices) = mesh.indices() else {
-        return;
-    };
-    if count > 65536
-        || indices.is_empty()
-        || mesh.attributes().any(|(_, v)| {
-            v.len() != count
-                || !matches!(
-                    v,
-                    V::Float32x2(_)
-                        | V::Float32x3(_)
-                        | V::Float32x4(_)
-                        | V::Uint32(_)
-                        | V::Uint8x4(_)
-                        | V::Uint32x4(_)
-                )
-        })
-    {
-        return;
+    if count > 65536 || indices.is_empty() || mesh.attributes().any(|(_, v)| v.len() != count) {
+        return None;
     }
     let list: Vec<_> = indices.iter().collect();
     if list.iter().any(|&v| v >= count) {
-        return;
+        return None;
     }
     let mut remap = vec![None; count];
     let mut order = Vec::with_capacity(count);
@@ -67,21 +59,25 @@ pub(super) fn referenced(mesh: &mut Mesh) {
         });
         compact.push(*index);
     }
-    fn gather<T: Copy>(v: &mut Vec<T>, order: &[usize]) {
-        *v = order.iter().map(|&i| v[i]).collect();
+    fn gather<T: Copy>(v: &[T], order: &[usize]) -> Vec<T> {
+        order.iter().map(|&i| v[i]).collect()
     }
-    for (_, values) in mesh.attributes_mut() {
-        match values {
-            V::Float32x2(v) => gather(v, &order),
-            V::Float32x3(v) => gather(v, &order),
-            V::Float32x4(v) => gather(v, &order),
-            V::Uint32(v) => gather(v, &order),
-            V::Uint8x4(v) => gather(v, &order),
-            V::Uint32x4(v) => gather(v, &order),
-            _ => unreachable!("stream layout checked above"),
-        }
+    let mut result = Mesh::new(mesh.primitive_topology(), mesh.asset_usage);
+    result.enable_raytracing = mesh.enable_raytracing;
+    for (attribute, values) in mesh.attributes() {
+        let values = match values {
+            V::Float32x2(v) => V::Float32x2(gather(v, &order)),
+            V::Float32x3(v) => V::Float32x3(gather(v, &order)),
+            V::Float32x4(v) => V::Float32x4(gather(v, &order)),
+            V::Uint32(v) => V::Uint32(gather(v, &order)),
+            V::Uint8x4(v) => V::Uint8x4(gather(v, &order)),
+            V::Unorm8x4(v) => V::Unorm8x4(gather(v, &order)),
+            V::Uint32x4(v) => V::Uint32x4(gather(v, &order)),
+            _ => return None,
+        };
+        result.insert_attribute(*attribute, values);
     }
-    mesh.insert_indices(Indices::U16(compact));
+    Some(result.with_inserted_indices(Indices::U16(compact)))
 }
 
 // Walk one connected patch at a time. Adjacent faces can then reuse the

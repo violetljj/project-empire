@@ -42,9 +42,8 @@ fn reduce(vat: &Mesh, source: &Mesh) -> Option<Mesh> {
     {
         return None;
     }
-    let mut compact = vat.clone();
-    compact.insert_indices(indices.clone());
-    pack::referenced(&mut compact);
+    let mut compact = pack::gathered(vat, indices)
+        .unwrap_or_else(|| vat.clone().with_inserted_indices(indices.clone()));
     pack_mask(&mut compact);
     Some(compact)
 }
@@ -52,7 +51,7 @@ fn reduce(vat: &Mesh, source: &Mesh) -> Option<Mesh> {
 // Direct bakes use a binary livery mask. The vertex stage receives the
 // same vec4<f32> from UNORM as from floats, with 12 fewer bytes per vertex
 // in every pass. Leave graded colours and packed tailoring data untouched.
-fn pack_mask(mesh: &mut Mesh) {
+pub(in crate::vat) fn pack_mask(mesh: &mut Mesh) {
     let Some(VertexAttributeValues::Float32x4(values)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
     else {
         return;
@@ -114,6 +113,18 @@ impl Pending {
 }
 
 impl Tiers {
+    pub(super) fn retain(&mut self, active: &std::collections::HashSet<AssetId<Mesh>>) {
+        self.pending.retain(|set| active.contains(&set.near.id()));
+        self.ready.retain(|set| active.contains(&set.meshes[0].id()));
+        // Vec::retain can move every subsequent family one slot earlier.
+        self.lookup.clear();
+        for (slot, family) in self.ready.iter().enumerate() {
+            for (tier, mesh) in family.meshes.iter().enumerate() {
+                self.lookup.insert(mesh.id(), (slot, tier));
+            }
+        }
+    }
+
     pub(super) fn register(
         &mut self,
         name: &str,
@@ -274,6 +285,51 @@ mod tests {
         );
         source.insert_indices(Indices::U16(vec![3, 4, 5]));
         assert!(reduce(&vat, &source).is_none());
+    }
+
+    #[test]
+    fn gathered_colours_keep_their_uv_seams_and_encoded_pose_rows() {
+        let mut vat = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.; 3]; 4])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0.; 4], [1.; 4], [0.; 4], [1.; 4]])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.; 2], [1.; 2], [0.5; 2], [0.; 2]])
+        .with_inserted_attribute(ATTRIBUTE_VAT_ID, vec![1u32, 2, 0x7010003, 0x7010003]);
+        let source = vat.clone().with_inserted_indices(Indices::U32(vec![3, 2, 0]));
+        pack_mask(&mut vat);
+        let lower = reduce(&vat, &source).expect("valid tier");
+        assert_eq!(lower.asset_usage, RenderAssetUsages::RENDER_WORLD);
+        assert_eq!(lower.attribute(ATTRIBUTE_VAT_ID), Some(&V::Uint32(vec![0x7010003, 0x7010003, 1])));
+        assert_eq!(lower.attribute(Mesh::ATTRIBUTE_COLOR), Some(&V::Unorm8x4(vec![[255; 4], [0; 4], [0; 4]])));
+        assert_eq!(lower.attribute(Mesh::ATTRIBUTE_UV_0), Some(&V::Float32x2(vec![[0.; 2], [0.5; 2], [0.; 2]])));
+    }
+
+    #[test]
+    fn removing_a_family_reindexes_all_levels_of_the_next() {
+        let mut assets = Assets::<Mesh>::default();
+        let create = || Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        let mut tiers = Tiers::default();
+        let mut add = |name: &str| Pending {
+            name: name.into(),
+            near: assets.add(create()),
+            faces: [40, 30, 20, 10],
+            reduced: std::array::from_fn(|_| create()),
+        };
+        let old = add("lancer");
+        let keep = add("archer");
+        let queued = add("scout");
+        let (a, b) = (old.near.id(), keep.near.id());
+        tiers.pending.extend([old, keep]);
+        assert!(tiers.prepare(GraphicsQuality::High, 28., &mut assets));
+        let far = tiers.swap(b).expect("distant archer").id();
+        tiers.pending.push(queued);
+        tiers.retain(&std::collections::HashSet::from([b]));
+        assert!(tiers.pending.is_empty() && tiers.swap(a).is_none());
+        assert_eq!(tiers.swap(b).expect("retained archer").id(), far);
+        assert!(tiers.prepare(GraphicsQuality::High, 500., &mut assets));
+        assert_eq!(tiers.swap(far).expect("near archer").id(), b);
     }
 
     #[test]

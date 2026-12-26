@@ -1,7 +1,7 @@
 //! A portable build must be able to explain a failure *before* the HUD exists.
 use empire_client_core::support::{self, Problem};
 
-fn notify(problem: Problem) {
+pub(crate) fn notify(problem: Problem) {
     let saved = support::record(problem);
     let mut message = String::from(problem.explanation());
     if saved {
