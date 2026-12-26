@@ -25,10 +25,10 @@ pub enum AuraEffect {
     Attack,
 }
 
-#[derive(PartialEq)]
 struct Source {
     id: u32,
     owner: i32,
+    definition: String,
     position: Vec2i,
     aura: BuildingAuraDef,
     scale: i32,
@@ -61,10 +61,41 @@ impl Source {
 }
 
 const AURA_CELL: i32 = 4 * MILLI_TILE;
+const EFFECTS: [AuraEffect; 6] = [
+    AuraEffect::FarmYield,
+    AuraEffect::FarmGold,
+    AuraEffect::MilitaryTraining,
+    AuraEffect::BuildSpeed,
+    AuraEffect::Mining,
+    AuraEffect::Attack,
+];
+const DIRECT_LIMIT: usize = 12;
+
+// Most cities have at most one or two sources for a given effect. In
+// particular, do not look up a cell for every actor to find a lone hero.
+struct Field {
+    owner: i32,
+    x: i32,
+    y: i32,
+    radius: u32,
+    value: i32,
+}
+
+impl Field {
+    fn applies(&self, target: &Entity) -> bool {
+        let dx = self.x.abs_diff(target.x);
+        let dy = self.y.abs_diff(target.y);
+        self.owner == target.owner_id
+            && dx <= self.radius
+            && dy <= self.radius
+            && u64::from(dx).pow(2) + u64::from(dy).pow(2) <= u64::from(self.radius).pow(2)
+    }
+}
 
 #[derive(Default)]
 pub struct AuraFrame {
     sources: Vec<Source>,
+    fields: [Vec<Field>; EFFECTS.len()],
     cells: BTreeMap<(i32, i32), Vec<usize>>,
 }
 
@@ -76,9 +107,12 @@ impl AuraFrame {
     }
 
     pub fn refresh(&mut self, world: &World) {
-        let mut sources = Vec::new();
-        let mut copies: BTreeMap<(i32, &str), i32> = BTreeMap::new();
-        let mut keys = Vec::new();
+        // Roster order is stable. A moving hero changes the field geometry
+        // but not a network's copy counts. Stationary sources usually need
+        // neither allocations nor a rebuild.
+        let mut count = 0;
+        let mut moved = false;
+        let mut changed = false;
         for entity in world.entities.roster(crate::engine::Roster::Auras) {
             if !entity.is_complete
                 || !present(entity)
@@ -96,29 +130,88 @@ impl AuraFrame {
             }) else {
                 continue;
             };
-            let key = (entity.owner_id, entity.def_id.as_str());
-            if aura.network_scale_per_copy_pct.unwrap_or_default() != 0 {
-                let count = copies.entry(key).or_default();
-                *count = (*count + 1).min(5);
+            let index = count;
+            count += 1;
+            if let Some(old) = self.sources.get_mut(index)
+                && old.id == entity.id
+                && old.owner == entity.owner_id
+                && old.definition == entity.def_id
+                && &old.aura == aura
+            {
+                if (old.position.x, old.position.y) != (entity.x, entity.y) {
+                    old.position = point(entity);
+                    moved = true;
+                }
+                continue;
             }
-            keys.push(key);
-            sources.push(Source {
+            changed = true;
+            let source = Source {
                 id: entity.id,
                 owner: entity.owner_id,
+                definition: entity.def_id.clone(),
                 position: point(entity),
                 aura: aura.clone(),
                 scale: 100,
-            });
+            };
+            if let Some(slot) = self.sources.get_mut(index) {
+                *slot = source;
+            } else {
+                self.sources.push(source);
+            }
         }
-        for (source, key) in sources.iter_mut().zip(keys) {
-            source.scale += (copies.get(&key).copied().unwrap_or(1) - 1)
-                * source.aura.network_scale_per_copy_pct.unwrap_or_default();
-        }
-        if sources == self.sources {
+        if changed || count != self.sources.len() {
+            self.sources.truncate(count);
+            let mut copies = BTreeMap::<(i32, &str), i32>::new();
+            for source in &self.sources {
+                if source.aura.network_scale_per_copy_pct.unwrap_or_default() != 0 {
+                    let n = copies
+                        .entry((source.owner, &source.definition))
+                        .or_default();
+                    *n = (*n + 1).min(5);
+                }
+            }
+            if !copies.is_empty() {
+                let scales: Vec<_> = self
+                    .sources
+                    .iter()
+                    .map(|source| {
+                        let scale = source.aura.network_scale_per_copy_pct.unwrap_or_default();
+                        let n = copies
+                            .get(&(source.owner, source.definition.as_str()))
+                            .copied()
+                            .unwrap_or(1);
+                        100 + (n - 1) * scale
+                    })
+                    .collect();
+                for (source, scale) in self.sources.iter_mut().zip(scales) {
+                    source.scale = scale;
+                }
+            }
+        } else if !moved {
             return;
         }
+        for area in &mut self.fields {
+            area.clear();
+        }
+        for source in &self.sources {
+            for effect in EFFECTS {
+                let value = source.bonus(effect);
+                if value > 0 {
+                    self.fields[effect as usize].push(Field {
+                        owner: source.owner,
+                        x: source.position.x,
+                        y: source.position.y,
+                        radius: source.radius().unsigned_abs(),
+                        value,
+                    });
+                }
+            }
+        }
         self.cells.clear();
-        for (index, source) in sources.iter().enumerate() {
+        if self.fields.iter().all(|area| area.len() <= DIRECT_LIMIT) {
+            return;
+        }
+        for (index, source) in self.sources.iter().enumerate() {
             let radius = source.radius();
             for y in (source.position.y - radius).div_euclid(AURA_CELL)
                 ..=(source.position.y + radius).div_euclid(AURA_CELL)
@@ -130,10 +223,18 @@ impl AuraFrame {
                 }
             }
         }
-        self.sources = sources;
     }
 
     pub fn bonus(&self, target: &Entity, effect: AuraEffect) -> i32 {
+        let fields = &self.fields[effect as usize];
+        if fields.len() <= DIRECT_LIMIT {
+            return fields
+                .iter()
+                .filter(|field| field.applies(target))
+                .map(|field| field.value)
+                .max()
+                .unwrap_or_default();
+        }
         let cell = (
             target.x.div_euclid(AURA_CELL),
             target.y.div_euclid(AURA_CELL),
@@ -196,7 +297,9 @@ fn pulse(world: &mut World, source: &Source, healing: &mut BTreeMap<u32, i32>) {
     if radius_effects.into_iter().flatten().any(|value| value != 0) {
         let mut distinct = BTreeSet::new();
         let mut houses = 0;
-        for target in world.entities.iter() {
+        // An aura is registered only for a live player and only affects that
+        // owner's entities. Static neutral scenery cannot contribute.
+        for target in world.entities.owned() {
             if target.owner_id != source.owner || !present(target) || !source.includes(target) {
                 continue;
             }

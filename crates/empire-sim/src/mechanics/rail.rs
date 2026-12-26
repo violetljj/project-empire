@@ -126,7 +126,7 @@ fn install(
     let start = point(first);
     let cart = w
         .entities
-        .iter()
+        .owned()
         .filter(|e| {
             e.hp > 0
                 && e.is_complete
@@ -316,12 +316,15 @@ pub(super) fn step(w: &mut World) {
             let c = s.mechanics.chain.as_ref().expect("rail chain");
             let sites: Vec<_> = w
                 .entities
-                .iter()
+                .owned()
                 .filter(|e| {
                     e.owner_id == o && e.hp > 0 && e.is_complete && e.def_id == c.foundry_def_id
                 })
                 .map(|e| e.id)
                 .collect();
+            if sites.is_empty() {
+                continue;
+            }
             let layout = path::Layout::collect(w, o, r);
             for id in sites {
                 install(w, id, o, r, &layout, &mut state, &mut taken);

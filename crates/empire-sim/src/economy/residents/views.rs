@@ -5,8 +5,11 @@ use empire_contracts::generated::{
     WorkPriority, WorkersView, WorkplaceOutput, WorkplaceStopReason,
 };
 
-use super::Residents;
-use crate::{engine::World, mechanics};
+use super::{House, Resident, Residents, Workplace};
+use crate::{
+    engine::{PlayerView, VisibleEntityView, World},
+    mechanics,
+};
 
 impl World {
     pub fn packable_building_ids(&self, owner: i32) -> impl Iterator<Item = &str> {
@@ -100,10 +103,93 @@ pub struct CityPlayerView {
     pub housing_tags: std::sync::Arc<HousingTags>,
 }
 
+pub(crate) struct WorkerObservation {
+    pub state: ResidentState,
+    pub job: Option<u32>,
+    pub draft_group_id: Option<i32>,
+}
+
+/// A seat's actors and all three city tables are in ID order. Keep one
+/// cursor per table; a hand-built or reordered view can still seek backwards.
+fn in_order<'a, T>(rows: &'a super::ByEntity<T>) -> impl FnMut(u32) -> Option<&'a T> {
+    let mut remaining = rows.iter();
+    let mut next = remaining.next();
+    let mut last = 0;
+    move |id| {
+        if id < last {
+            return rows.get(&id);
+        }
+        last = id;
+        while next.is_some_and(|(&key, _)| key < id) {
+            next = remaining.next();
+        }
+        next.and_then(|(&key, value)| (key == id).then_some(value))
+    }
+}
+
 impl Residents {
+    /// Movement only needs the worker's state and reservation, not a HUD projection.
+    pub(crate) fn resident_status(&self, id: u32) -> Option<(ResidentState, Option<u32>)> {
+        self.people
+            .get(&id)
+            .map(|person| (person.state, person.job))
+    }
+
     pub fn entity_view(&self, id: u32) -> CityEntityView {
+        let home = self.homes.get(&id);
+        let occupants = home.map_or(0, |_| {
+            self.people.values().filter(|p| p.home == Some(id)).count() as i32
+        });
+        self.describe(self.jobs.get(&id), home, self.people.get(&id), occupants)
+    }
+
+    /// Only materialize HUD rows for places in the seat's actual observation.
+    /// A sheltered person missing from the actor list still occupies a bed.
+    pub(crate) fn observe_owned(
+        &self,
+        seat: &PlayerView,
+        mut visit: impl FnMut(&VisibleEntityView, Option<WorkerObservation>),
+    ) -> BTreeMap<u32, CityEntityView> {
+        let mut worker = in_order(&self.people);
+        let mut home = in_order(&self.homes);
+        let mut job = in_order(&self.jobs);
+        let mut places = BTreeMap::new();
+        let mut has_homes = false;
+        for e in &seat.own_entities {
+            let person = worker(e.id);
+            visit(
+                e,
+                person.map(|p| WorkerObservation {
+                    state: p.state,
+                    job: p.job,
+                    draft_group_id: p.draft.map(|(group, _)| group),
+                }),
+            );
+            let (post, house) = (job(e.id), home(e.id));
+            if post.is_some() || house.is_some() {
+                has_homes |= house.is_some();
+                places.insert(e.id, self.describe(post, house, person, 0));
+            }
+        }
+        if has_homes {
+            for id in self.people.values().filter_map(|p| p.home) {
+                if let Some(n) = places.get_mut(&id).and_then(|p| p.residents.as_mut()) {
+                    *n += 1;
+                }
+            }
+        }
+        places
+    }
+
+    fn describe(
+        &self,
+        job: Option<&Workplace>,
+        home: Option<&House>,
+        person: Option<&Resident>,
+        occupants: i32,
+    ) -> CityEntityView {
         let mut view = CityEntityView::default();
-        if let Some(job) = self.jobs.get(&id) {
+        if let Some(job) = job {
             let recipe = self.rules.workplaces[&job.def_id];
             view.max_worker_slots = Some(recipe.max_slots);
             view.defaults = Some(JobDefaults {
@@ -119,9 +205,8 @@ impl Residents {
             view.output = Some(job.output);
             view.stop_reason = job.stop_reason;
         }
-        if let Some(home) = self.homes.get(&id) {
-            view.residents =
-                Some(self.people.values().filter(|p| p.home == Some(id)).count() as i32);
+        if let Some(home) = home {
+            view.residents = Some(occupants);
             view.capacity = Some(self.rules.tiers[home.tier].capacity);
             view.house_tier = Some(home.tier as i32 + 1);
             view.market_receipt = home.receipt.clone();
@@ -130,7 +215,7 @@ impl Residents {
             view.census = home.census;
             view.unmet_needs = Some(home.needs.clone());
         }
-        if let Some(person) = self.people.get(&id) {
+        if let Some(person) = person {
             view.resident_state = Some(person.state);
             view.draft_group_id = person.draft.map(|(group, _)| group);
             view.home = person.home;

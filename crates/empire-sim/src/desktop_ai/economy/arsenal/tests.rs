@@ -1,6 +1,73 @@
 use super::*;
 
 #[test]
+fn bounded_street_queue_preserves_probe_order_in_pockets_and_bends() {
+    use std::cell::RefCell;
+    fn original(start: Cell, open: impl Fn(Cell) -> bool) -> bool {
+        if !open(start) {
+            return false;
+        }
+        let mut queue = VecDeque::from([start]);
+        let mut visited = BTreeSet::from([start]);
+        while let Some((x, y)) = queue.pop_front() {
+            for (dx, dy) in SIDES {
+                let next = (x + dx, y + dy);
+                if !visited.insert(next) || !open(next) {
+                    continue;
+                }
+                if (next.0 - start.0).abs().max((next.1 - start.1).abs()) >= 3 {
+                    return true;
+                }
+                queue.push_back(next);
+            }
+        }
+        false
+    }
+    let start = (4, 7);
+    for k in 0..=128 {
+        let trace = RefCell::new(Vec::new());
+        let open = |p: Cell| {
+            trace.borrow_mut().push(p);
+            let (x, y) = (p.0 - start.0, p.1 - start.1);
+            match k {
+                0 => x.abs().max(y.abs()) < 3, // Visit the entire 5x5 interior.
+                _ => (x * 7 + y * k + x * y).rem_euclid(13) < k % 14,
+            }
+        };
+        let expected = original(start, open);
+        let probes = trace.take();
+        assert_eq!(exit_reaches_street(start, open), expected);
+        assert_eq!(trace.take(), probes);
+    }
+}
+
+#[test]
+fn known_forest_cells_match_full_obstacles_for_muster_doors() {
+    use crate::desktop_ai::economy::signature_tests::{opening_with_rival, place_for};
+    let mut engine = opening_with_rival("chain", false);
+    for i in 0..32 {
+        place_for(&mut engine, "oak_tree", -1, 2 + i % 16, 5 + i / 16);
+    }
+    engine.world_mut().update_fog();
+    let w = engine.world();
+    let mut full = w.player_view(0).unwrap();
+    let mut indexed = w.player_view_with_ratings(0, &w.power_ratings()).unwrap();
+    assert!(indexed.surveyed_cells()(3, 5));
+    for inward in [false, true] {
+        full.inward_muster = inward;
+        indexed.inward_muster = inward;
+        for x in 0..20 {
+            for y in 1..8 {
+                let plot = Plot::new(x, y, &full.resolved_defs["barracks"]);
+                assert!(
+                    muster_exit(&full, plot, None, None) == muster_exit(&indexed, plot, None, None)
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn an_enemy_settlement_is_not_a_work_site_for_a_lone_scout() {
     use crate::desktop_ai::economy::{
         signature_tests::{opening_with_rival, place_for},

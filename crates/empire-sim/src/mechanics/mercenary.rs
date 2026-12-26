@@ -134,7 +134,7 @@ pub(super) fn hud(world: &World, owner: i32) -> Option<DesktopHudMercenary> {
     let rule = super::rules(world, owner)?.mechanics.mercenary.as_ref()?;
     world
         .entities
-        .iter()
+        .owned()
         .any(|e| market(e, owner, rule))
         .then(|| inventory(world, owner, rule))
 }

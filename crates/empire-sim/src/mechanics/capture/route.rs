@@ -69,12 +69,16 @@ pub(super) fn detour(w: &World, escort: &Entity, altar: &Entity, retry: u32) -> 
     };
     let mut occupied = BTreeSet::new();
     let mut berths = Vec::new();
-    for other in w.entities.iter().filter(|e| {
-        e.id != escort.id
-            && e.hp > 0
-            && e.garrisoned_in_id.is_none()
-            && w.get_def_for_entity(e).locomotion.is_some()
-    }) {
+    for other in w
+        .entities
+        .roster(crate::engine::Roster::Mobile)
+        .filter(|e| {
+            e.id != escort.id
+                && e.hp > 0
+                && e.garrisoned_in_id.is_none()
+                && w.get_def_for_entity(e).locomotion.is_some()
+        })
+    {
         let point = at(other);
         let (x, y) = (point.x.div_euclid(1000), point.y.div_euclid(1000));
         let near_start = dist(&start, &point) <= 8000_i64.pow(2);
@@ -127,7 +131,7 @@ pub(super) fn withdraw(w: &mut World, id: u32) {
     let unit = w.entities.get(id).expect("released captive");
     let mut havens: Vec<_> = w
         .entities
-        .iter()
+        .owned()
         .filter(|e| {
             e.owner_id == unit.owner_id
                 && e.id != id

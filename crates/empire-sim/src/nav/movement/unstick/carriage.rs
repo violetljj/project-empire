@@ -1,14 +1,30 @@
 //! A file trapped between a storage yard and the river cannot move in pairs:
 //! the next pair of feet may already be against the second soldier's heels.
 //! Ask a short chain to take one short step each; never change a route or a post.
-use super::{Action, BTreeSet, LAND, MovementSystem, Vec2i, World, clear_sweep, dot};
+use super::{Action, LAND, MovementSystem, Stalled, Vec2i, World, clear_sweep, dot};
 use empire_contracts::generated::{CombatStance, SIM_TPS};
 
 mod bend;
 mod dray;
+#[cfg(test)]
+mod tests;
 
 const LIMIT: usize = 14;
 const MAX_STEP: i32 = 56;
+// A previously assigned escort head can take a diagonal free_step:
+// ceil(hypot(64, 64)). Unplanned cart contacts only add 30, not both.
+const OTHER_REACH: i32 = 91;
+
+// Workspace only; plans and per-depth contacts are always overwritten
+// before they can be read by the next attempt.
+#[derive(Default)]
+pub(in crate::nav::movement) struct Relays {
+    pub(super) paired: Stalled,
+    assigned: Stalled,
+    queue: Vec<(bool, bool, u32, i32)>,
+    plan: Vec<(i32, Vec2i)>,
+    queries: [Vec<i32>; LIMIT],
+}
 
 #[derive(Clone, Copy)]
 struct Pressure {
@@ -108,50 +124,53 @@ impl MovementSystem {
     }
 
     pub(super) fn clear_files(&mut self, w: &World) {
-        let mut assigned = BTreeSet::new();
+        let mut scratch = std::mem::take(&mut self.relays);
+        let Relays {
+            assigned,
+            queue,
+            plan,
+            queries,
+            ..
+        } = &mut scratch;
+        assigned.clear();
+        queue.clear();
         // An explicit march takes precedence over opposing automatic
         // traffic. Otherwise haulers repeatedly undo the previous shift
         // while they head for the far end of the same one-body passage.
-        let mut queue: Vec<_> = self
-            .stalled
-            .iter()
-            .filter_map(|&id| {
-                let m = self.memory.get(&(id as u32))?;
-                let automatic = !self.march.orders.contains_key(&(id as u32));
-                if automatic && !w.tick.is_multiple_of(2) {
-                    return None;
-                }
-                let cart = automatic
-                    && w.entities.get(id as u32)?.action == Action::Trading
-                    && m.exit.is_none()
-                    && m.escape.is_none();
-                // A file can rock at the mouth of a lane indefinitely. A
-                // single sideways step resets last_travel, not its blocked
-                // march. Let a repeatedly stalled walk ask for room before
-                // waiting another full three seconds. Don't unlock a chase.
-                let blocked = !automatic
-                    && m.attempts >= 6
-                    && w.tick.saturating_sub(m.since) >= 6
-                    && m.exit.is_none()
-                    && !m.engaged
-                    && w.entities.get(id as u32).is_some_and(|e| {
-                        e.action == Action::Moving
-                            && e.target_entity_id.is_none()
-                            && e.guard_target_id.is_none()
-                            && e.waypoints.len() > 1
-                    });
-                (cart || blocked || w.tick - m.last_travel >= 3 * SIM_TPS).then_some((
-                    automatic,
-                    !cart,
-                    m.last_travel,
-                    id,
-                ))
-            })
-            .collect();
+        queue.extend(self.stalled.iter().filter_map(|&id| {
+            let m = self.memory.get(&(id as u32))?;
+            let automatic = !self.march.orders.contains_key(&(id as u32));
+            if automatic && !w.tick.is_multiple_of(2) {
+                return None;
+            }
+            let cart = automatic
+                && w.entities.get(id as u32)?.action == Action::Trading
+                && m.exit.is_none()
+                && m.escape.is_none();
+            // A file can rock at the mouth of a lane indefinitely. A
+            // single sideways step resets last_travel, not its blocked
+            // march. Let a repeatedly stalled walk ask for room before
+            // waiting another full three seconds. Don't unlock a chase.
+            let blocked = !automatic
+                && m.attempts >= 6
+                && w.tick.saturating_sub(m.since) >= 6
+                && m.exit.is_none()
+                && !m.engaged
+                && w.entities.get(id as u32).is_some_and(|e| {
+                    e.action == Action::Moving
+                        && e.target_entity_id.is_none()
+                        && e.guard_target_id.is_none()
+                        && e.waypoints.len() > 1
+                });
+            (cart || blocked || w.tick - m.last_travel >= 3 * SIM_TPS).then_some((
+                automatic,
+                !cart,
+                m.last_travel,
+                id,
+            ))
+        }));
         queue.sort_unstable();
-        let mut plan = Vec::new();
-        let mut queries: [Vec<i32>; LIMIT] = std::array::from_fn(|_| Vec::new());
-        for (automatic, normal, _, id) in queue {
+        for &(automatic, normal, _, id) in queue.iter() {
             if assigned.contains(&id) {
                 continue;
             }
@@ -168,7 +187,7 @@ impl MovementSystem {
                 continue;
             }
             if !automatic {
-                self.escort_file(w, e, &mut assigned, &mut queries[0]);
+                self.escort_file(w, e, assigned, &mut queries[0]);
             }
             // Leave a full normal frame between short shifts. Walking 12 milli
             // every tick would never refresh the 15-milli progress marker.
@@ -182,9 +201,9 @@ impl MovementSystem {
                 world: w,
                 owner: e.owner_id,
                 cart: !normal,
-                assigned: &assigned,
-                plan: &mut plan,
-                queries: &mut queries,
+                assigned,
+                plan,
+                queries,
                 tries: 0,
             };
             if relay.request(id, dx, dy, None) {
@@ -194,6 +213,7 @@ impl MovementSystem {
                 }
             }
         }
+        self.relays = scratch;
     }
 }
 
@@ -205,7 +225,7 @@ struct Relay<'a> {
     world: &'a World,
     owner: i32,
     cart: bool,
-    assigned: &'a BTreeSet<i32>,
+    assigned: &'a Stalled,
     plan: &'a mut Vec<(i32, Vec2i)>,
     queries: &'a mut [Vec<i32>; LIMIT],
     tries: usize,
@@ -245,12 +265,28 @@ impl Relay<'_> {
         ];
 
         dirs.sort_unstable_by_key(|&(x, y)| -dot(dx, dy, x, y));
-        m.frame.spatial.query_radius_into(
+        // Clip the expanded rectangle to the original four-tile cells.
+        m.frame.nearby::<{ OTHER_REACH - MAX_STEP }>(
             a.x,
             a.y,
             a.radius + m.frame.max_radius + 2 * MAX_STEP,
             &mut self.queries[at],
         );
+        // Cull once, not for every direction/recursive retry.
+        self.queries[at].retain(|&other| {
+            if other == id {
+                return false;
+            }
+            m.frame.get(other).is_some_and(|b| {
+                let (px, py) = (b.x - a.x, b.y - a.y);
+                let reach = a.radius + b.radius + MAX_STEP + OTHER_REACH;
+                a.layer == b.layer && dot(px, py, px, py) < i64::from(reach).pow(2)
+            })
+        });
+        if self.queries[at].is_empty() && self.cart && at == 0 {
+            return false;
+        }
+        let exiting = m.memory.get(&(id as u32)).is_some_and(|p| p.exit.is_some());
         // Try translating together first. If that would hit a wall,
         // take just enough of a tangential step to relieve the pressure.
         let cart = self.cart;
@@ -325,7 +361,7 @@ impl Relay<'_> {
                 x: a.x + x,
                 y: a.y + y,
             };
-            let clear = if m.memory.get(&(id as u32)).is_some_and(|p| p.exit.is_some()) {
+            let clear = if exiting {
                 dray::separates(&self.world.nav, &a.position(), &end, body.profile)
             } else {
                 clear_sweep(&self.world.nav, &a.position(), &end, body.profile)
@@ -339,9 +375,6 @@ impl Relay<'_> {
                 let Some(b) = m.frame.get(other) else {
                     continue;
                 };
-                if id == other || a.layer != b.layer {
-                    continue;
-                }
                 let (px, py) = (b.x - a.x, b.y - a.y);
                 let planned = self
                     .plan

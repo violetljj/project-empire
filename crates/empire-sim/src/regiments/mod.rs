@@ -4,6 +4,8 @@ pub(crate) mod cohesion;
 pub mod config;
 mod contact;
 pub mod forecast;
+#[cfg(test)]
+mod membership;
 mod orders;
 mod outlets;
 pub(crate) use outlets::{ROOM as OUTLET_ROOM, prefer_room_by};
@@ -17,8 +19,8 @@ use crate::{
     engine::{EngineError, Entity, Phase, TickSystem, World},
     math::StateHasher,
 };
-pub use config::RegimentRules;
 pub use cohesion::Withdrawal;
+pub use config::RegimentRules;
 pub(crate) use contact::{clear_order_contact, shared_target};
 use empire_contracts::generated::{
     CombatStance, EntityActionState as Action, FormationType, RegimentArchetype, RegimentState,
@@ -29,13 +31,16 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+pub use training::{
+    RefillBlock, ReinforcementHint, regiment_cost, spawn_trained, training_cost,
+    training_population,
+};
 pub(crate) use training::{refill_site, reinforce_price, spawn as spawn_recruits, spawn_tiles};
-pub use training::{RefillBlock, ReinforcementHint, regiment_cost, spawn_trained, training_cost, training_population};
 
 pub struct Regiments {
     pub rules: Arc<RegimentRules>,
-    pub(crate) groups: BTreeMap<u32, Regiment>,
-    pub(crate) membership: BTreeMap<u32, u32>,
+    pub(crate) groups: crate::engine::ByEntity<Regiment>,
+    pub(crate) membership: crate::engine::ByEntity<u32>,
 }
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
@@ -66,14 +71,14 @@ pub(crate) struct SavedRegiments {
 impl Regiments {
     pub(crate) fn save(&self) -> SavedRegiments {
         SavedRegiments {
-            groups: self.groups.clone(),
-            membership: self.membership.clone(),
+            groups: self.groups.save(),
+            membership: self.membership.save(),
         }
     }
 
     pub(crate) fn restore(&mut self, state: SavedRegiments) {
-        self.groups = state.groups;
-        self.membership = state.membership;
+        self.groups = crate::engine::ByEntity::from_map(state.groups);
+        self.membership = crate::engine::ByEntity::from_map(state.membership);
     }
 }
 
@@ -111,8 +116,8 @@ impl Regiments {
     pub fn new(registry: &ContentRegistry) -> Result<Self, EngineError> {
         Ok(Self {
             rules: Arc::new(RegimentRules::from_registry(registry)?),
-            groups: BTreeMap::new(),
-            membership: BTreeMap::new(),
+            groups: crate::engine::ByEntity::default(),
+            membership: crate::engine::ByEntity::default(),
         })
     }
     pub fn id_for(&self, member: u32) -> Option<u32> {

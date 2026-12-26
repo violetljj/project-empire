@@ -9,9 +9,16 @@ mod heroes;
 mod tests;
 pub use analytics::MatchTracker;
 mod actor_view;
+mod by_entity;
+pub(crate) use by_entity::ByEntity;
+pub use by_entity::IdRows;
 #[cfg(test)]
 mod bench;
+mod catalogue;
 mod commands;
+pub use catalogue::Catalogue;
+mod definitions;
+pub(crate) use definitions::ActorProfile;
 mod deputy;
 mod desktop;
 mod dispatch;
@@ -50,7 +57,7 @@ pub use actor_view::VisibleEntityView;
 pub use entity::{Entity, EntityStore, OrderKind, Projectile, QueuedOrder};
 pub use hash_entity::entity_state_hash;
 pub use motion_hash::{HashWord, MotionHash, write as write_movement_hash};
-pub(crate) use view::SurveyRow;
+pub(crate) use view::{PlannerCache, SurveyRow};
 pub use view::{PlayerView, PublicSeat};
 pub use world::{AlliedFlareView, EngineError, MatchConfig, Player, World};
 
@@ -93,7 +100,17 @@ pub enum TickStage {
     Commands,
     Rules(Phase),
     Navigation(NavigationStage),
+    Economy(EconomyStage),
     Finish,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EconomyStage {
+    Workers,
+    Residents,
+    Mechanics,
+    Shelter,
+    Attendance,
 }
 
 /// Boundaries inside the movement phase. Workers and state never read the timer.
@@ -112,6 +129,11 @@ pub enum NavigationStage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AiStage {
     View,
+    // Nested spans within View, not independent additions to tick time.
+    Ratings,
+    Projection,
+    Economy,
+    Recruitment,
     Planning,
 }
 
@@ -246,6 +268,7 @@ impl Engine {
     pub fn state_hash(&self) -> u32 {
         hash::state_hash(&self.world)
     }
+    /// Last sampled replay checkpoint; outcome-only steps do not sample one.
     pub fn checkpoint_hash(&self) -> u32 {
         self.checkpoint
     }
@@ -296,7 +319,7 @@ impl Engine {
     }
     fn phase<const PROFILED: bool>(&mut self, phase: Phase, observe: &mut dyn FnMut(TickStage)) {
         for s in &mut self.systems {
-            if PROFILED && phase == Phase::Movement {
+            if PROFILED && matches!(phase, Phase::Movement | Phase::Economy | Phase::AutoShelter) {
                 s.run_profiled(phase, &mut self.world, observe);
             } else {
                 s.run(phase, &mut self.world);
@@ -307,7 +330,15 @@ impl Engine {
         }
     }
     pub fn step(&mut self, external: &[SimCommand]) {
-        self.step_inner::<false>(external, None, |_| {});
+        self.step_inner::<false>(external, None, |_| {}, true);
+    }
+
+    /// Autonomous, outcome-only games have no reader for the every-100-tick
+    /// replay checksum. Keep the complete tick (including recorded orders)
+    /// and let the caller take the final state hash. Recording engines always
+    /// keep their checkpoints, even when advanced through this entry point.
+    pub fn step_for_outcome(&mut self) {
+        self.step_inner::<false>(&[], None, |_| {}, false);
     }
 
     /// Observe each active desktop seat before and after its decision. The observer lives only
@@ -322,7 +353,7 @@ impl Engine {
                 observe(seat, begin);
             }
         };
-        self.step_inner::<false>(external, Some(&planning), |_| {});
+        self.step_inner::<false>(external, Some(&planning), |_| {}, true);
     }
 
     /// Observe the start of each stage for this tick, without changing the saved engine state.
@@ -331,7 +362,7 @@ impl Engine {
         external: &[SimCommand],
         observe_stage: impl FnMut(TickStage),
     ) {
-        self.step_inner::<true>(external, None, observe_stage);
+        self.step_inner::<true>(external, None, observe_stage, true);
     }
 
     /// Capture simulation phases and the parallel seat spans without merging their durations.
@@ -341,7 +372,17 @@ impl Engine {
         observe_stage: impl FnMut(TickStage),
         observe_ai: &(dyn Fn(i32, AiStage, bool) + Sync),
     ) {
-        self.step_inner::<true>(external, Some(observe_ai), observe_stage);
+        self.step_inner::<true>(external, Some(observe_ai), observe_stage, true);
+    }
+
+    /// Profile exactly the autonomous path, without adding unused checkpoint
+    /// work to unrecorded matches. Recording engines still retain every hash.
+    pub fn step_for_outcome_with_observers(
+        &mut self,
+        observe_stage: impl FnMut(TickStage),
+        observe_ai: &(dyn Fn(i32, AiStage, bool) + Sync),
+    ) {
+        self.step_inner::<true>(&[], Some(observe_ai), observe_stage, false);
     }
 
     fn step_inner<const PROFILED: bool>(
@@ -349,6 +390,7 @@ impl Engine {
         external: &[SimCommand],
         observe: Option<&(dyn Fn(i32, AiStage, bool) + Sync)>,
         mut observe_stage: impl FnMut(TickStage),
+        sample_checkpoint: bool,
     ) {
         if self.world.config.ruleset != Some(RulesetId::DesktopV1) {
             for c in external
@@ -483,7 +525,9 @@ impl Engine {
             a.step(&self.world);
             self.world.analytics = Some(a);
         }
-        if self.world.tick.is_multiple_of(100) {
+        if self.world.tick.is_multiple_of(100)
+            && (sample_checkpoint || self.world.config.retain_history != Some(false))
+        {
             self.checkpoint = self.state_hash();
             if self.world.config.retain_history != Some(false) {
                 self.checksums.push(ReplayChecksum {

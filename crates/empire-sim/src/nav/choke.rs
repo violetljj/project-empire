@@ -86,6 +86,7 @@ impl ChokePassage {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct ChokeEntry<'a> {
     pub id: u32,
     pub order: u64,
@@ -152,9 +153,10 @@ pub struct ChokeTraffic {
 }
 
 impl ChokeTraffic {
-    pub(crate) fn keep(&mut self, orders: &BTreeSet<u64>, groups: &BTreeSet<u64>) {
-        self.routes.retain(|id, _| orders.contains(id));
-        self.peaks.retain(|(id, _), _| groups.contains(id));
+    pub(super) fn keep(&mut self, orders: &[u64], groups: &[u64]) {
+        self.routes.retain(|id, _| orders.binary_search(id).is_ok());
+        self.peaks
+            .retain(|(id, _), _| groups.binary_search(id).is_ok());
     }
 
     pub fn queued_passage(
@@ -175,24 +177,48 @@ impl ChokeTraffic {
     }
 
     pub fn schedule(&mut self, nav: &NavGrid, entries: &[ChokeEntry<'_>]) -> ChokeSchedule {
+        self.schedule_rows(nav, entries.iter().copied())
+    }
+
+    /// Consume each approach immediately. Only shared units actually at
+    /// a choke need to survive the scan, and only as ID, radius and pose.
+    pub(super) fn schedule_rows<'a>(
+        &mut self,
+        nav: &NavGrid,
+        entries: impl Iterator<Item = ChokeEntry<'a>>,
+    ) -> ChokeSchedule {
         let mut result = ChokeSchedule::default();
-        let mut batches = BTreeMap::<(u64, ChokePassage), Vec<&ChokeEntry<'_>>>::new();
-        for e in entries.iter().filter(|e| !e.route.is_empty()) {
+        let mut batches = BTreeMap::<(u64, ChokePassage), Vec<_>>::new();
+        let mut count = 0;
+        for e in entries {
+            count += 1;
+            if e.route.is_empty() {
+                continue;
+            }
             let slot = self
                 .routes
                 .entry(e.order)
-                .or_insert_with(|| RouteScan::new(nav, e));
+                .or_insert_with(|| RouteScan::new(nav, &e));
             if slot.is_stale(nav, e.route_epoch) {
-                *slot = RouteScan::new(nav, e);
+                *slot = RouteScan::new(nav, &e);
             }
             slot.revision = nav.revision;
             let Some(gate) = slot.gate else { continue };
-            if guide_lane(nav, e, gate, &mut result) {
+            if guide_lane(nav, &e, gate, &mut result) {
                 self.routes.remove(&e.order);
             }
-            if e.shared && entries.len() > PRESSURE {
-                batches.entry((e.group, gate)).or_default().push(e);
+            if e.shared {
+                batches.entry((e.group, gate)).or_default().push((
+                    e.id,
+                    e.profile.radius,
+                    e.position,
+                ));
             }
+        }
+        // The threshold uses the complete input, not just those with a
+        // passage or those with a non-empty route.
+        if count <= PRESSURE {
+            return result;
         }
         for ((group, gate), members) in batches {
             let peak = self.peaks.entry((group, gate)).or_default();
@@ -202,14 +228,14 @@ impl ChokeTraffic {
             }
             let (mut spacing, mut at_entrance) = (0, 0);
             let mut pending = Vec::new();
-            for e in members {
-                spacing = spacing.max(2 * e.profile.radius + 90);
-                let depth = gate.sign * (gate.entrance - gate.axis.along(e.position));
+            for (id, radius, position) in members {
+                spacing = spacing.max(2 * radius + 90);
+                let depth = gate.sign * (gate.entrance - gate.axis.along(position));
                 if depth <= 0 {
-                    at_entrance += usize::from(-depth < 2 * e.profile.radius);
+                    at_entrance += usize::from(-depth < 2 * radius);
                 } else {
-                    let offset = gate.axis.across(e.position) - gate.middle;
-                    pending.push((i64::from(depth).pow(2) + i64::from(offset).pow(2), e.id));
+                    let offset = gate.axis.across(position) - gate.middle;
+                    pending.push((i64::from(depth).pow(2) + i64::from(offset).pow(2), id));
                 }
             }
             pending.sort_unstable();

@@ -8,19 +8,28 @@ pub(super) struct Projection {
 }
 
 impl Projection {
-    pub fn anchor(&self) -> (i64, i64) {
-        (
-            self.x.div_euclid(self.denominator),
-            self.y.div_euclid(self.denominator),
-        )
-    }
-
-    pub fn distance_lower_bound(&self, (x, y): (i64, i64), speed: i64) -> Option<i64> {
+    /// Recover floor(P) from the same quotient/remainder as the distance
+    /// bound, including for negative fractional offsets from the origin.
+    pub fn bounds(&self, (x, y): (i64, i64), speed: i64) -> Option<((i64, i64), i64)> {
         let d = self.denominator;
-        let (dx, dy) = ((self.x - x * d).abs(), (self.y - y * d).abs());
-        let (qx, qy) = (dx / d, dy / d);
-        (qx <= 2 * speed && qy <= 2 * speed)
-            .then(|| squared(qx, qy) + 2 * (qx * (dx - d * qx) + qy * (dy - d * qy)) / d)
+        let component = |value: i64, origin: i64| {
+            let delta = value - origin * d;
+            let whole = delta.abs() / d;
+            let rest = delta.abs() - whole * d;
+            let anchor = if delta < 0 {
+                origin - whole - i64::from(rest != 0)
+            } else {
+                origin + whole
+            };
+            (anchor, whole, rest)
+        };
+        let (cx, qx, rx) = component(self.x, x);
+        let (cy, qy, ry) = component(self.y, y);
+        if qx > 2 * speed || qy > 2 * speed {
+            return None;
+        }
+        let lower = squared(qx, qy) + 2 * (qx * rx + qy * ry) / d;
+        Some(((cx, cy), lower))
     }
 }
 

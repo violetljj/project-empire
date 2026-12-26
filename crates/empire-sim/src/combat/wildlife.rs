@@ -1,16 +1,17 @@
+mod plots;
 use super::{
-    frame::footprint,
     point, sq_distance, tagged,
     territory::{flee, territory},
     wildlife_neighbors::{self, UnitArea, WILDLIFE_GAP},
 };
-use crate::engine::{Entity, World};
+use crate::engine::{ByEntity, Entity, World};
 use crate::math::{atan2_milli_deg, cos_deg_milli, milli_to_tile, sin_deg_milli};
 use crate::nav::{LAND, TravelProfile, clear_sweep, exit_point, plan_route};
 use empire_contracts::generated::{
-    EntityActionState as Action, EntityDef, EntityKind, Vec2i,
-    WildlifeBehaviorDefTemperament as Temperament,
+    EntityActionState as Action, Vec2i, WildlifeBehaviorDefTemperament as Temperament,
 };
+pub(super) use plots::Plots;
+use plots::grazing_exclusions;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const STEP: i32 = 22;
@@ -36,49 +37,31 @@ struct Grazing {
     next_walk: u32,
 }
 
-#[derive(Default, serde::Deserialize, serde::Serialize)]
-pub(super) struct Wildlife {
+// Only grazing timers and homes cross a save boundary. Do not carry the
+// footprint of a blank spatial workspace in every saved system variant.
+#[derive(serde::Deserialize, serde::Serialize)]
+pub(super) struct SavedWildlife {
     grazing: BTreeMap<u32, Grazing>,
-    #[serde(skip)]
+}
+
+#[derive(Default)]
+pub(super) struct Wildlife {
+    grazing: ByEntity<Grazing>,
     space: UnitArea,
+    animals: Vec<Animal>,
 }
 
 impl Wildlife {
-    pub(super) fn save(&self) -> Self {
-        Self {
-            grazing: self.grazing.clone(),
-            space: UnitArea::default(),
+    pub(super) fn save(&self) -> SavedWildlife {
+        SavedWildlife {
+            grazing: self.grazing.save(),
         }
     }
-}
 
-fn grazing_exclusions(world: &World) -> BTreeSet<usize> {
-    let mut indices = BTreeSet::new();
-    for e in world
-        .entities
-        .roster(crate::engine::Roster::UnitsAndBuildings)
-    {
-        exclude_building_tiles(world, e, world.get_def_for_entity(e), &mut indices);
-    }
-    indices
-}
-
-pub(super) fn exclude_building_tiles(
-    world: &World,
-    e: &Entity,
-    def: &EntityDef,
-    indices: &mut BTreeSet<usize>,
-) {
-    if def.kind != EntityKind::Building || def.footprint.blocks_movement {
-        return;
-    }
-    let (Some(x), Some(y)) = (e.tile_x, e.tile_y) else {
-        return;
-    };
-    let (w, h) = footprint(e, def);
-    for y in y..y + h {
-        for x in x..x + w {
-            indices.insert(world.nav.index(x, y));
+    pub(super) fn restore(saved: SavedWildlife) -> Self {
+        Self {
+            grazing: ByEntity::from_map(saved.grazing),
+            ..Self::default()
         }
     }
 }
@@ -249,38 +232,56 @@ pub(super) fn step_toward(
 
 impl Wildlife {
     pub fn step(&mut self, world: &mut World) {
-        let mut animals = world
+        // Contact lists are scratch, not animal state. Reuse even when an
+        // earlier animal left the roster and subsequent slots shifted.
+        let mut wildlife = world
             .entities
             .roster(crate::engine::Roster::Wildlife)
-            .filter_map(|e| {
-                if e.resource_remaining == Some(0) {
-                    return None;
-                }
-                let def = world.get_def_for_entity(e);
-                Some(Animal {
-                    id: e.id,
-                    radius: def.footprint.radius_milli.unwrap_or(300),
-                    start: point(e),
-                    movable: false,
-                    active: false,
-                    nearest: None,
-                    nearby_owner: None,
-                    contacts: Vec::new(),
-                    pasture: None,
-                })
-            })
-            .collect::<Vec<_>>();
-        if animals.is_empty() {
+            .filter(|e| e.resource_remaining != Some(0))
+            .peekable();
+        if wildlife.peek().is_none() {
+            self.animals.clear();
             return;
         }
+        let mut animals = std::mem::take(&mut self.animals);
+        let mut len = 0;
         let excludes = self.space.rebuild(world);
-        for animal in &mut animals {
-            self.space.observe(world, animal);
+        for e in wildlife {
+            let mut contacts = animals
+                .get_mut(len)
+                .map(|a| std::mem::take(&mut a.contacts))
+                .unwrap_or_default();
+            contacts.clear();
+            let mut entry = Animal {
+                id: e.id,
+                radius: world.actor_profile(e).radius,
+                start: point(e),
+                movable: false,
+                active: false,
+                nearest: None,
+                nearby_owner: None,
+                contacts,
+                pasture: None,
+            };
+            self.space.observe(world, e, &mut entry);
+            if len == animals.len() {
+                animals.push(entry);
+            } else {
+                animals[len] = entry;
+            }
+            len += 1;
         }
+        animals.truncate(len);
         for index in 0..animals.len() {
             self.step_animal(world, &mut animals, index, &excludes);
+            let e = world
+                .entities
+                .get(animals[index].id)
+                .expect("animal exists");
+            self.space.moved(index, e);
         }
-        wildlife_neighbors::separate(world, &animals, &excludes);
+        wildlife_neighbors::separate(world, &animals, &excludes, &mut self.space);
+        self.animals = animals;
         self.grazing.retain(|id, _| {
             world
                 .entities
@@ -319,7 +320,10 @@ impl Wildlife {
             animal.action = Action::Idle;
         }
         let animal = world.entities.get(id).expect("animal exists");
-        if felled || (!territorial && self.space.claimed.contains(&id)) {
+        if felled || (!territorial && self.space.claimed.binary_search(&id).is_ok()) {
+            if animal.waypoints.is_empty() && animal.action != Action::Moving {
+                return;
+            }
             let animal = world.entities.get_mut(id).expect("animal exists");
             animal.waypoints.clear();
             if animal.action == Action::Moving {
@@ -369,7 +373,7 @@ impl Wildlife {
         let seed = world.config.seed as u32;
         let animal = world.entities.get(id).expect("animal exists");
         let state = wild.then(|| {
-            self.grazing.entry(id).or_insert_with(|| Grazing {
+            self.grazing.get_or_insert_with(id, || Grazing {
                 home: point(animal),
                 next_walk: world.tick + graze_hash(seed, id, 0) % 12,
             })
@@ -383,7 +387,9 @@ impl Wildlife {
         {
             let rested = animal.hp == animal.max_hp;
             let start = point(animal);
-            world.entities.get_mut(id).expect("animal exists").action = Action::Idle;
+            if animal.action != Action::Idle {
+                world.entities.get_mut(id).expect("animal exists").action = Action::Idle;
+            }
             if world.tick < state.next_walk || (!active && rested && world.tick % 4 != id % 4) {
                 return;
             }
@@ -399,14 +405,7 @@ impl Wildlife {
                 };
                 if within_pasture(&goal, &state.home)
                     && clear_sweep(&world.nav, &start, &goal, ground)
-                    && !wildlife_neighbors::overlaps(
-                        world,
-                        animals,
-                        id,
-                        radius,
-                        &goal,
-                        WILDLIFE_GAP + 20,
-                    )
+                    && !self.space.overlaps(index, &goal, WILDLIFE_GAP + 20)
                 {
                     world
                         .entities
@@ -425,7 +424,7 @@ impl Wildlife {
             && animal.waypoints.len() == 1
             && sq_distance(animal.x, animal.y, goal.x, goal.y)
                 <= i64::from(radius * 2 + 260).pow(2)
-            && wildlife_neighbors::overlaps(world, animals, id, radius, &goal, WILDLIFE_GAP - 20);
+            && self.space.overlaps(index, &goal, WILDLIFE_GAP - 20);
         let advanced = !crowded && step_toward(world, id, &goal, STEP, ground, home.as_ref());
         let animal = world.entities.get_mut(id).expect("animal exists");
         if !advanced {

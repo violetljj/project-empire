@@ -121,7 +121,7 @@ fn valid_drop(world: &World, worker: &Entity, drop: &Entity, resource: ResourceT
 fn nearest_drop(world: &World, worker: &Entity, resource: ResourceType) -> Option<u32> {
     let mut choices: Vec<_> = world
         .entities
-        .iter()
+        .owned()
         .filter(|drop| valid_drop(world, worker, drop, resource))
         .collect();
     choices.sort_unstable_by_key(|drop| (dist_milli(worker.x, worker.y, drop.x, drop.y), drop.id));

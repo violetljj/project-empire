@@ -7,21 +7,6 @@ use crate::nav::MarchOrder;
 const ZERO: Vec2i = Vec2i { x: 0, y: 0 };
 const NO_MARCH_ORDER: [i32; 10] = [-1, -1, 0, -1, -1, 0, 0, 0, 0, -1];
 
-fn set_integer_words<const N: usize>(words: &mut Vec<HashWord>, values: [i32; N]) {
-    if words.len() == N {
-        for (word, value) in words.iter_mut().zip(values) {
-            if let HashWord::Int(old) = word {
-                *old = value;
-            } else {
-                *word = HashWord::Int(value);
-            }
-        }
-    } else {
-        words.clear();
-        words.extend(values.map(HashWord::Int));
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 enum PointId {
     Head(u64),
@@ -102,6 +87,10 @@ impl Motion {
         self.linked_target = target.map(|id| (e.waypoints_revision, id));
     }
 
+    pub fn has_link(&self) -> bool {
+        self.linked_target.is_some()
+    }
+
     pub fn target(&self, e: &Entity) -> Option<u32> {
         self.lookup_target(|| Some(e))
     }
@@ -164,44 +153,40 @@ impl Motion {
     ) {
         use HashWord::{Int, Text};
         let recovery = self.recovery_words(e);
-        let hash = e.motion_hash.get_or_insert_with(|| MotionHash {
-            deployment: Vec::with_capacity(3),
-            march_and_recovery: Vec::with_capacity(29),
+        let march = order.map_or(NO_MARCH_ORDER, |o| {
+            [
+                o.group.target.x,
+                o.group.target.y,
+                o.group.size as i32,
+                o.goal.x,
+                o.goal.y,
+                o.group.facing.x,
+                o.group.facing.y,
+                i32::from(o.shared),
+                i32::from(o.group.attack_move),
+                o.revision as i32,
+            ]
         });
-        set_integer_words(&mut hash.deployment, deployment);
-        let words = &mut hash.march_and_recovery;
-        if order.is_none() && self.parked_failures == 0 {
-            let mut values = [0; 29];
-            values[..NO_MARCH_ORDER.len()].copy_from_slice(&NO_MARCH_ORDER);
-            values[NO_MARCH_ORDER.len()..].copy_from_slice(&recovery);
-            set_integer_words(words, values);
+        let facing = order.and_then(|o| o.group.arrival_facing_milli_deg);
+        let passage = order.and_then(|o| o.after_passage.as_ref());
+        if passage.is_none() {
+            MotionHash::set_regular(
+                &mut e.motion_hash,
+                deployment,
+                march,
+                facing,
+                recovery,
+                self.parked_failures as i32,
+            );
             return;
         }
-        words.clear();
-        words.extend(
-            [
-                order.map_or(-1, |o| o.group.target.x),
-                order.map_or(-1, |o| o.group.target.y),
-                order.map_or(0, |o| o.group.size as i32),
-                order.map_or(-1, |o| o.goal.x),
-                order.map_or(-1, |o| o.goal.y),
-                order.map_or(0, |o| o.group.facing.x),
-                order.map_or(0, |o| o.group.facing.y),
-            ]
-            .map(Int),
-        );
-        if let Some(facing) = order.and_then(|o| o.group.arrival_facing_milli_deg) {
+        let words = MotionHash::begin_tagged(&mut e.motion_hash, deployment);
+        words.extend(march[..7].iter().copied().map(Int));
+        if let Some(facing) = facing {
             words.extend([Text("lineFacing".into()), Int(facing)]);
         }
-        words.extend(
-            [
-                i32::from(order.is_some_and(|o| o.shared)),
-                i32::from(order.is_some_and(|o| o.group.attack_move)),
-                order.map_or(-1, |o| o.revision as i32),
-            ]
-            .map(Int),
-        );
-        if let Some((gate, next)) = order.and_then(|o| o.after_passage.as_ref()) {
+        words.extend(march[7..].iter().copied().map(Int));
+        if let Some((gate, next)) = passage {
             words.extend([Text("afterPassage".into()), Text(gate.key())]);
             words.extend(future_deployment.map(Int));
             words.extend(

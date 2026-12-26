@@ -39,7 +39,7 @@ pub use influence::BuildInfluence;
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub(crate) struct Mechanics {
     #[serde(skip)]
-    seats: BTreeMap<i32, Arc<config::SeatRules>>,
+    seats: crate::engine::IdRows<i32, Arc<config::SeatRules>>,
     #[serde(skip)]
     exclusive: BTreeMap<String, String>,
     plunder: BTreeMap<i32, i32>,
@@ -249,62 +249,66 @@ pub(crate) fn unlocked(world: &World, owner: i32, id: &str, tech: bool) -> bool 
     age::unlocked(world, owner, id, tech) && temple::unlocked(world, owner, id, tech)
 }
 
+/// Stable rule order, including duplicate restrictions from different
+/// sources. A local planner can compare the gates without building either
+/// HUD set, and still sees the current temple and branch on every visit.
+pub(crate) fn unavailable_ids(world: &World, owner: i32, tech: bool) -> impl Iterator<Item = &str> {
+    let state = world.mechanics.as_ref().zip(world.players.get(&owner));
+    let seat = state.and_then(|_| rules(world, owner));
+    let exclusive = state
+        .filter(|_| !tech)
+        .into_iter()
+        .flat_map(|(state, player)| {
+            state
+                .exclusive
+                .iter()
+                .filter(move |(_, civilization)| civilization.as_str() != player.civ_id)
+                .map(|(id, _)| id)
+        });
+    let disabled = seat
+        .filter(|_| !tech)
+        .into_iter()
+        .flat_map(|r| &r.disabled_entities);
+    let stages = seat
+        .and_then(|r| r.mechanics.staged_building.as_ref())
+        .into_iter()
+        .flat_map(|building| &building.stages)
+        .flat_map(move |stage| {
+            if tech {
+                &stage.unlock_tech_ids
+            } else {
+                &stage.unlock_entity_def_ids
+            }
+        })
+        .filter(move |id| !temple::unlocked(world, owner, id, tech));
+    let choices = seat
+        .and_then(|r| r.mechanics.age_branch.as_ref())
+        .into_iter()
+        .flat_map(|branches| &branches.transitions)
+        .flat_map(|branch| &branch.choices)
+        .flat_map(move |choice| {
+            if tech {
+                &choice.unlock_tech_ids
+            } else {
+                &choice.unlock_entity_def_ids
+            }
+        })
+        .filter(move |id| !unlocked(world, owner, id, tech));
+    exclusive
+        .chain(disabled)
+        .chain(stages)
+        .chain(choices)
+        .map(String::as_str)
+}
+
 /// Content entries that the local seat's command card should suppress.
 pub fn unavailable_content(world: &World, owner: i32) -> (BTreeSet<String>, BTreeSet<String>) {
-    let (Some(state), Some(player)) = (&world.mechanics, world.players.get(&owner)) else {
-        return Default::default();
+    let collect = |tech| {
+        unavailable_ids(world, owner, tech)
+            .map(str::to_owned)
+            .collect()
     };
-    let mut entities: BTreeSet<_> = state
-        .exclusive
-        .iter()
-        .filter(|(_, civilization)| civilization.as_str() != player.civ_id)
-        .map(|(id, _)| id.clone())
-        .collect();
-    let mut technologies = BTreeSet::new();
-    if let Some(rules) = rules(world, owner) {
-        entities.extend(rules.disabled_entities.iter().cloned());
-        if let Some(building) = &rules.mechanics.staged_building {
-            for stage in &building.stages {
-                entities.extend(
-                    stage
-                        .unlock_entity_def_ids
-                        .iter()
-                        .filter(|id| !temple::unlocked(world, owner, id, false))
-                        .cloned(),
-                );
-                technologies.extend(
-                    stage
-                        .unlock_tech_ids
-                        .iter()
-                        .filter(|id| !temple::unlocked(world, owner, id, true))
-                        .cloned(),
-                );
-            }
-        }
-        if let Some(branches) = &rules.mechanics.age_branch {
-            for choice in branches
-                .transitions
-                .iter()
-                .flat_map(|branch| &branch.choices)
-            {
-                entities.extend(
-                    choice
-                        .unlock_entity_def_ids
-                        .iter()
-                        .filter(|id| !unlocked(world, owner, id, false))
-                        .cloned(),
-                );
-                technologies.extend(
-                    choice
-                        .unlock_tech_ids
-                        .iter()
-                        .filter(|id| !unlocked(world, owner, id, true))
-                        .cloned(),
-                );
-            }
-        }
-    }
-    (entities, technologies)
+    (collect(false), collect(true))
 }
 
 impl Mechanics {

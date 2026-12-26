@@ -44,6 +44,85 @@ fn worker(w: &mut World, x: i32, y: i32) -> u32 {
     id
 }
 
+#[test]
+fn movement_memory_follows_a_same_size_roster_change_and_live_pursuit_links() {
+    let mut engine = arena(true);
+    let w = engine.world_mut();
+    let first = worker(w, 7500, 7500);
+    let second = worker(w, 8500, 7500);
+    let target = worker(w, 9500, 7500);
+    let mut movement = MovementSystem::default();
+    movement.step(w, &mut |_| {});
+
+    w.entities.get_mut(first).unwrap().garrisoned_in_id = Some(target);
+    let added = worker(w, 10500, 7500);
+    w.tick += 1;
+    movement.step(w, &mut |_| {});
+    let active = [second, target, added];
+    assert!(movement.memory.iter().map(|(id, _)| id).eq(active));
+    assert!(w.entities.get(first).unwrap().previous_velocity.is_none());
+    for id in [second, added] {
+        let e = w.entities.get_mut(id).unwrap();
+        e.replace_waypoints(vec![Vec2i { x: 8000, y: 8000 }]);
+        movement
+            .memory
+            .get_mut(&id)
+            .unwrap()
+            .bind_target(e, Some(target));
+    }
+
+    // A save contains the motions, never a derived index. A replacement
+    // command before the next tick must invalidate only its own link.
+    let mut movement = MovementSystem::restore(super::super::SavedMovement {
+        march: movement.march,
+        memory: movement.memory.save(),
+        deployment: movement.deployment,
+    });
+    let replacement = Vec2i { x: 11000, y: 8200 };
+    w.entities
+        .get_mut(added)
+        .unwrap()
+        .replace_waypoints(vec![replacement.clone()]);
+    let expected: Vec<_> = movement
+        .memory
+        .iter()
+        .filter_map(|(id, state)| {
+            state
+                .lookup_target(|| w.entities.get(id))
+                .map(|to| (id, to))
+        })
+        .collect();
+    assert_eq!(expected, [(second, target)]);
+    movement.followers.refresh_targets(w, &mut movement.memory);
+    let live = position(w.entities.get(target).unwrap());
+    assert_eq!(
+        w.entities.get(second).unwrap().waypoints.last(),
+        Some(&live)
+    );
+    assert_eq!(
+        w.entities.get(added).unwrap().waypoints.last(),
+        Some(&replacement)
+    );
+
+    for (id, state) in movement.memory.iter() {
+        movement.followers.record(id, state);
+    }
+    movement.followers.sample(w, &movement.memory);
+    w.entities.get_mut(target).unwrap().x += 10;
+    movement
+        .followers
+        .refresh_one(w, &mut movement.memory, target);
+    let live = position(w.entities.get(target).unwrap());
+    assert_eq!(
+        w.entities.get(second).unwrap().waypoints.last(),
+        Some(&live)
+    );
+    assert_eq!(
+        w.entities.get(added).unwrap().waypoints.last(),
+        Some(&replacement)
+    );
+}
+
 // Twin Rivers 1304: the same 2x2 foundation covered a worker at the
 // butcher's north face and a second resident. Translate X by -20 tiles.
 fn corner(w: &mut World, wedged: bool) -> [u32; 2] {
@@ -108,8 +187,8 @@ fn a_saved_pair_aiming_for_the_same_door_retries_even_without_a_map_edit() {
         motion.exit = Some(Vec2i { x: 8500, y: 15500 });
         movement.memory.insert(id, motion);
     }
-    let bytes = serde_json::to_vec(&movement.memory).unwrap();
-    movement.memory = serde_json::from_slice(&bytes).unwrap();
+    let bytes = serde_json::to_vec(&movement.memory.save()).unwrap();
+    movement.memory = super::super::Motions::restore(serde_json::from_slice(&bytes).unwrap());
     check_release(w, &mut movement, pair);
 }
 

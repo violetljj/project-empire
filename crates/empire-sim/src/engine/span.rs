@@ -14,7 +14,7 @@ impl World {
             .entry(base)
             .or_default();
         if let Some(&index) = sizes.get(&size) {
-            self.indexed_definitions[index as usize] = def;
+            self.indexed_definitions.replace(index as usize, def);
             e.definition_index = index;
             return;
         }

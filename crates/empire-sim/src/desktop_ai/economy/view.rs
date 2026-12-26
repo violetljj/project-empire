@@ -14,6 +14,8 @@ use crate::{
     mechanics,
 };
 
+mod menu;
+pub(crate) use menu::MenuCache;
 #[cfg(test)]
 mod recruit_tests;
 
@@ -53,39 +55,24 @@ pub(crate) struct CityView {
 }
 
 pub(crate) fn observe(world: &World, view: &PlayerView) -> Option<CityView> {
+    observe_with(world, view, None)
+}
+
+fn observe_with(
+    world: &World,
+    view: &PlayerView,
+    cache: Option<&mut MenuCache>,
+) -> Option<CityView> {
     let residents = world.residents.as_ref()?;
     let owner = view.player_id;
-    let (blocked, _) = mechanics::unavailable_content(world, owner);
-    let civs = world.registry.table("civilizations").unwrap_or_default();
-    let exclusive = |row: &serde_json::Value, id: &str| {
-        row["uniqueBuildingId"] == id
-            || row["extraUniqueBuildingIds"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|extra| extra == id)
-    };
-    let civ = world.table_row("civilizations", &view.civ_id)?;
-    let disabled: BTreeSet<_> = civ["disabledEntityIds"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|id| id.as_str())
-        .collect();
-    let available = view
-        .resolved_defs
-        .values()
-        .filter(|def| {
-            def.kind == EntityKind::Building
-                && def.cost.is_some()
-                && !def.is_trade_waystation.unwrap_or(false)
-                && !tagged(def, "age_landmark")
-                && !disabled.contains(def.id.as_str())
-                && !blocked.contains(&def.id)
-                && (exclusive(civ, &def.id) || !civs.iter().any(|other| exclusive(other, &def.id)))
-        })
-        .map(|def| def.id.clone())
-        .collect();
+    let menu::Entries {
+        available,
+        blocked,
+        unavailable_recruits,
+        rules,
+        livestock_costs,
+        workplaces,
+    } = menu::project(world, view, cache)?;
     let mut seeking_shelter = BTreeSet::new();
     let mut levies = BTreeMap::new();
     let mut cart_wood = 0_i32;
@@ -94,80 +81,60 @@ pub(crate) fn observe(world: &World, view: &PlayerView) -> Option<CityView> {
     let mut trading_homes = BTreeSet::new();
     let player = &world.players[&owner];
     let mut stopped_workers = Vec::new();
-    let places = view
-        .own_entities
-        .iter()
-        .filter_map(|e| {
-            let info = residents.entity_view(e.id);
-            if let Some(group) = info.draft_group_id {
-                levies.insert(e.id, group);
+    let places = residents.observe_owned(view, |e, worker| {
+        // Only the home of our own dispatched cart. A route is not
+        // proof of a paid return or of activity at the other end.
+        if e.hp > 0
+            && e.action == EntityActionState::Trading
+            && let Some(cart) = world.entities.get(e.id)
+            && let Some(home) = cart.trade_home_market_id
+        {
+            trading_homes.insert(home);
+            if e.trade_cargo_resource == Some(ResourceType::Wood) {
+                // The trade subsystem stores the selected commodity's
+                // amount here, including for a non-gold shipment.
+                cart_wood = cart_wood.saturating_add(cart.trade_gold_carried.max(0));
             }
-            // Only the home of our own dispatched cart. A route is not
-            // proof of a paid return or of activity at the other end.
-            if e.hp > 0
-                && e.action == EntityActionState::Trading
-                && let Some(cart) = world.entities.get(e.id)
-                && let Some(home) = cart.trade_home_market_id
+        }
+        let Some(worker) = worker else { return };
+        if let Some(group) = worker.draft_group_id {
+            levies.insert(e.id, group);
+        }
+        // The public resident state changes when the shelter order starts,
+        // before the worker acquires a garrisoned_in_id at the door.
+        if e.garrisoned_in_id.is_none() && worker.state == ResidentState::Sheltered {
+            seeking_shelter.insert(e.id);
+        }
+        if e.hp > 0 && e.garrisoned_in_id.is_none() && !e.queued_waypoints {
+            if worker.state == ResidentState::Idle {
+                idle_workers.push(e.id);
+            } else if player.is_ai
+                && worker.state == ResidentState::Working
+                && e.action == EntityActionState::Idle
+                && e.carry_amount == 0
+                && let Some(post) = worker.job
             {
-                trading_homes.insert(home);
-                if e.trade_cargo_resource == Some(ResourceType::Wood) {
-                    // The trade subsystem stores the selected commodity's
-                    // amount here, including for a non-gold shipment.
-                    cart_wood = cart_wood.saturating_add(cart.trade_gold_carried.max(0));
-                }
-            }
-            // The public resident state changes when the shelter order starts,
-            // before the worker acquires a garrisoned_in_id at the door.
-            if e.garrisoned_in_id.is_none() && info.resident_state == Some(ResidentState::Sheltered)
+                relief_posts.push((e.id, post));
+            } else if matches!(
+                worker.state,
+                ResidentState::Working | ResidentState::Hauling
+            ) && matches!(
+                e.action,
+                EntityActionState::Moving | EntityActionState::Building
+            ) && let Some(actor) = world.entities.get(e.id)
+                && actor
+                    .previous_velocity
+                    .as_ref()
+                    .is_some_and(|v| v.x == 0 && v.y == 0)
+                && let Some(waypoint) = actor.waypoints.first()
             {
-                seeking_shelter.insert(e.id);
+                stopped_workers.push((e.id, waypoint.clone()));
             }
-            if e.hp > 0 && e.garrisoned_in_id.is_none() && !e.queued_waypoints {
-                if info.resident_state == Some(ResidentState::Idle) {
-                    idle_workers.push(e.id);
-                } else if player.is_ai
-                    && info.resident_state == Some(ResidentState::Working)
-                    && e.action == EntityActionState::Idle
-                    && e.carry_amount == 0
-                    && let Some(post) = residents.reserved_workplace(e.id)
-                {
-                    relief_posts.push((e.id, post));
-                } else if matches!(
-                    info.resident_state,
-                    Some(ResidentState::Working | ResidentState::Hauling)
-                ) && matches!(
-                    e.action,
-                    EntityActionState::Moving | EntityActionState::Building
-                ) && let Some(actor) = world.entities.get(e.id)
-                    && actor
-                        .previous_velocity
-                        .as_ref()
-                        .is_some_and(|v| v.x == 0 && v.y == 0)
-                    && let Some(waypoint) = actor.waypoints.first()
-                {
-                    stopped_workers.push((e.id, waypoint.clone()));
-                }
-            }
-            (info.workers.is_some() || info.house_tier.is_some()).then_some((e.id, info))
-        })
-        .collect();
-    let rules = mechanics::civilization_rules(world, owner);
-    // Shared producer menus include other civilizations' unique recruits.
-    // Ask the training gate once per unit before any planner ranks their costs.
-    let unavailable_recruits: BTreeSet<_> = view
-        .resolved_defs
-        .values()
-        .filter(|d| {
-            d.kind == EntityKind::Unit && !crate::economy::unit_available(world, player, &d.id)
-        })
-        .map(|d| d.id.clone())
-        .collect();
-    let livestock_costs = rules
-        .as_ref()
-        .map_or_else(BTreeMap::new, |rules| rules.livestock_costs.clone());
+        }
+    });
     // Overlapping catchments can see the same animals. Use the player's
     // uncommitted IDs, not the HUD's nearest five or a guessed free subset.
-    let herd = rules.as_ref().and_then(|r| r.mechanics.herd.as_ref());
+    let herd = rules.as_ref().and_then(|r| r.herd.as_ref());
     let mut free_herd: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
     if let Some(herd) = herd {
         for recipe in herd.pastures.iter().filter(|r| r.food_per_animal > 0) {
@@ -223,31 +190,20 @@ pub(crate) fn observe(world: &World, view: &PlayerView) -> Option<CityView> {
         seeking_shelter,
         levies,
         cart_wood,
-        workplaces: residents
-            .workplace_kinds()
-            .map(|(id, kind)| (id.to_owned(), kind))
-            .collect(),
+        workplaces,
         available,
-        blocked: blocked
-            .into_iter()
-            .chain(disabled.into_iter().map(str::to_owned))
-            .chain(unavailable_recruits.iter().cloned())
-            .collect(),
+        blocked,
         unavailable_recruits,
         studies: rules
-            .as_ref()
-            .filter(|r| r.mechanics.patent.is_some())
-            .map_or_else(Vec::new, |r| {
-                super::study::offers(world, view, &r.mechanics)
-            }),
+            .as_deref()
+            .filter(|r| r.patent.is_some())
+            .map_or_else(Vec::new, |r| super::study::offers(world, view, r)),
         standard_age: rules
-            .as_ref()
-            .filter(|r| r.mechanics.fortification.is_some() && r.mechanics.age_progress.is_none())
+            .as_deref()
+            .filter(|r| r.fortification.is_some() && r.age_progress.is_none())
             .and_then(|_| super::study::standard_age(world, view)),
         mechanics: mechanics::hud(world, owner),
-        rules: rules
-            .as_ref()
-            .map(|rules| Arc::new(rules.mechanics.clone())),
+        rules,
         livestock_costs,
         reservable_livestock,
         free_herd,

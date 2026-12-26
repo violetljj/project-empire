@@ -27,7 +27,7 @@ pub(super) fn arena() -> Engine {
     Engine::new(Arc::new(registry), config).unwrap()
 }
 
-fn put(w: &mut World, unit: &str, x: i32, y: i32, head: Option<(i32, i32)>) -> u32 {
+pub(super) fn put(w: &mut World, unit: &str, x: i32, y: i32, head: Option<(i32, i32)>) -> u32 {
     let id = w
         .spawn_entity_at_tile(
             &MapEntityPlacement {
@@ -429,7 +429,7 @@ fn a_packed_bridge_line_may_face_out_but_a_crossing_must_continue() {
                 &m.spatial,
                 p,
                 state,
-                2100
+                2100 * 2100
             ),
             done
         );

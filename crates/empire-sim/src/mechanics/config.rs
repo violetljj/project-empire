@@ -11,8 +11,6 @@ use crate::{content::ContentRegistry, engine::EngineError};
 
 use super::Mechanics;
 
-const PACK: &[u8] = include_bytes!("../../../../packages/data/src/packs/desktop/content.json");
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SeatRules {
@@ -35,7 +33,14 @@ pub(crate) struct DesktopPack {
 pub(crate) type DesktopCache = std::sync::OnceLock<Result<Option<Arc<DesktopPack>>, String>>;
 
 fn prepare(registry: &ContentRegistry) -> Result<Option<Arc<DesktopPack>>, EngineError> {
-    let pack: Value = serde_json::from_slice(PACK)?;
+    let bundled;
+    let pack = match registry.desktop_source.as_deref() {
+        Some(trial) => trial,
+        None => {
+            bundled = ContentRegistry::bundled_desktop_pack()?;
+            &bundled
+        }
+    };
     let locate = |triggers: &[Value]| {
         triggers
             .iter()
@@ -91,7 +96,7 @@ fn prepare(registry: &ContentRegistry) -> Result<Option<Arc<DesktopPack>>, Engin
             }
         }
     }
-    let registry = Arc::new(registry.with_desktop_overlays(&pack)?);
+    let registry = Arc::new(registry.with_desktop_overlays(pack)?);
     let exclusive = civilizations
         .iter()
         .flat_map(|(civ, rules)| {
@@ -108,16 +113,21 @@ fn prepare(registry: &ContentRegistry) -> Result<Option<Arc<DesktopPack>>, Engin
     })))
 }
 
+impl ContentRegistry {
+    pub(crate) fn desktop_pack(&self) -> Result<Option<&Arc<DesktopPack>>, EngineError> {
+        self.desktop
+            .get_or_init(|| prepare(self).map_err(|e| e.0))
+            .as_ref()
+            .map(Option::as_ref)
+            .map_err(|why| EngineError(why.clone()))
+    }
+}
+
 pub(crate) fn load(
     registry: Arc<ContentRegistry>,
     players: &[ReplayPlayer],
 ) -> Result<(Arc<ContentRegistry>, Option<Mechanics>), EngineError> {
-    let Some(prepared) = registry
-        .desktop
-        .get_or_init(|| prepare(&registry).map_err(|e| e.0))
-        .as_ref()
-        .map_err(|why| EngineError(why.clone()))?
-    else {
+    let Some(prepared) = registry.desktop_pack()? else {
         return Ok((registry, None));
     };
     let seats: BTreeMap<i32, Arc<SeatRules>> = players
@@ -142,7 +152,7 @@ pub(crate) fn load(
     Ok((
         registry,
         Some(Mechanics {
-            seats,
+            seats: crate::engine::IdRows::from_map(seats),
             exclusive: prepared.exclusive.clone(),
             plunder: BTreeMap::new(),
             raids: BTreeMap::new(),

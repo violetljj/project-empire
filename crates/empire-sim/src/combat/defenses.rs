@@ -10,16 +10,23 @@ use crate::engine::World;
 use crate::rules::has_truce;
 use empire_contracts::generated::{
     DiplomaticStance, EntityActionState as Action, EntityKind,
-    SimEventTacticalCalloutKind as Callout, TurretUpgradeId, WeaponDef,
+    SimEventTacticalCalloutKind as Callout, TurretUpgradeId,
 };
 
 impl CombatSystem {
-    pub(super) fn step_wildlife_attack(&mut self, world: &mut World, id: u32, weapon: &WeaponDef) {
-        let animal = world
+    pub(super) fn step_wildlife_attack(&mut self, world: &mut World, id: u32) {
+        let cooldown = world
             .entities
-            .get_mut(id)
-            .expect("wildlife actor is present");
-        animal.attack_cooldown_ticks = (animal.attack_cooldown_ticks - 1).max(0);
+            .get(id)
+            .expect("wildlife actor is present")
+            .attack_cooldown_ticks;
+        if cooldown != 0 {
+            world
+                .entities
+                .get_mut(id)
+                .expect("wildlife actor is present")
+                .attack_cooldown_ticks = (cooldown - 1).max(0);
+        }
         let animal = world.entities.get(id).expect("wildlife actor is present");
         if !animal.wildlife_enraged || animal.hp <= 0 || animal.attack_cooldown_ticks > 0 {
             return;
@@ -32,6 +39,13 @@ impl CombatSystem {
             return;
         };
         let def = world.get_def_for_entity(animal);
+        let Some(weapon) = def
+            .combat
+            .as_ref()
+            .and_then(|combat| combat.weapons.first())
+        else {
+            return;
+        };
         let Some(behavior) = &def.wildlife_behavior else {
             return;
         };
@@ -45,11 +59,12 @@ impl CombatSystem {
         let (target_id, owner_id) = (prey.id, animal.owner_id);
         let elevation = elevation_at(world, &point(animal));
         let amount = damage_at_target(world, prey, &weapon.damage_by_class, elevation, 0).amount;
+        let reload = weapon.reload_ticks;
         let animal = world
             .entities
             .get_mut(id)
             .expect("wildlife actor is present");
-        animal.attack_cooldown_ticks = weapon.reload_ticks;
+        animal.attack_cooldown_ticks = reload;
         animal.last_combat_tick = Some(world.tick as i32);
         deal_damage(
             world,

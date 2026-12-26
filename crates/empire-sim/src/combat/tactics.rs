@@ -25,7 +25,7 @@ pub(super) fn wading(world: &World, entity: &Entity, def: &EntityDef) -> bool {
     !world.nav.is_bridge_tile(tile) && world.nav.is_unfrozen_shallows(tile)
 }
 
-pub(super) fn can_hide(def: &EntityDef) -> bool {
+pub(crate) fn can_hide(def: &EntityDef) -> bool {
     def.kind == EntityKind::Unit
         && (tagged(def, "infantry") || tagged(def, "archer"))
         && !["cavalry", "camel", "siege", "ship"]
@@ -111,11 +111,11 @@ pub fn update_after_movement(world: &mut World, id: u32, old_tile: usize) {
         return;
     };
     if world.forest_cover.is_none()
-        || !can_hide(world.get_def_for_entity(entity))
         || world
             .nav
             .index(milli_to_tile(entity.x), milli_to_tile(entity.y))
             == old_tile
+        || !world.actor_profile(entity).concealable
     {
         return;
     }
@@ -172,30 +172,39 @@ pub(super) fn high_ground_sight(elevation: i32) -> i32 {
     i32::from(elevation >= 2) + i32::from(elevation >= 3)
 }
 
+pub(crate) fn default_momentum(def: &EntityDef) -> (bool, bool) {
+    let Some(combat) = &def.combat else {
+        return (false, false);
+    };
+    let pike = tagged(def, "anti_cavalry")
+        || (tagged(def, "infantry")
+            && combat.weapons.iter().any(|weapon| {
+                weapon
+                    .damage_by_class
+                    .get("cavalry")
+                    .is_some_and(|&damage| damage > 0)
+            }));
+    (tagged(def, "cavalry") && !tagged(def, "no_charge"), pike)
+}
+
 pub(super) fn track_momentum(world: &mut World, id: u32, over_gate: bool) {
     let entity = world
         .entities
         .get(id)
         .expect("combat actors retain their IDs");
-    let def = world.get_def_for_entity(entity);
-    let Some(combat) = &def.combat else { return };
+    let profile = world.actor_profile(entity);
+    if !profile.combat {
+        return;
+    }
     let (cavalry, pike) =
-        crate::regiments::battle::charge_and_brace(world, id).unwrap_or_else(|| {
-            let pike = tagged(def, "anti_cavalry")
-                || (tagged(def, "infantry")
-                    && combat.weapons.iter().any(|weapon| {
-                        weapon
-                            .damage_by_class
-                            .get("cavalry")
-                            .is_some_and(|&damage| damage > 0)
-                    }));
-            (tagged(def, "cavalry") && !tagged(def, "no_charge"), pike)
-        });
+        crate::regiments::battle::charge_and_brace(world, id).unwrap_or(profile.momentum);
     if !cavalry && !pike {
         return;
     }
     let obstructed = cavalry
-        && (over_gate || wading(world, entity, def) || canopy(world, entity.x, entity.y) >= 2);
+        && (over_gate
+            || wading(world, entity, world.get_def_for_entity(entity))
+            || canopy(world, entity.x, entity.y) >= 2);
     let entity = world.entities.get_mut(id).expect("combat actor exists");
     let distance = entity
         .momentum

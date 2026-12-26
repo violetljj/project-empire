@@ -185,7 +185,7 @@ struct Workshop {
 }
 fn workshops(w: &World, owner: i32, r: &ChainMechanic) -> Vec<Workshop> {
     w.entities
-        .iter()
+        .owned()
         .filter(|e| {
             e.owner_id == owner
                 && e.hp > 0

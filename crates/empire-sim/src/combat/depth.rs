@@ -140,7 +140,7 @@ pub(super) fn step(world: &mut World) {
     if !repairs.is_empty() {
         let buildings: Vec<_> = world
             .entities
-            .iter()
+            .roster(crate::engine::Roster::UnitsAndBuildings)
             .filter_map(|building| {
                 let hp = repairs.get(&building.owner_id)?;
                 let def = world.get_def_for_entity(building);

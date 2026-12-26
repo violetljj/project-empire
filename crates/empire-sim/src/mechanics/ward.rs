@@ -118,7 +118,7 @@ impl Layout {
         };
         for site in world
             .entities
-            .iter()
+            .roster(crate::engine::Roster::UnitsAndBuildings)
             .filter(|site| site.is_complete && site.hp > 0)
         {
             let Some(rule) = rule(world, site.owner_id) else {
@@ -191,7 +191,7 @@ pub(super) struct Patrol {
 fn officials(world: &World, owner: i32, rule: &WardMechanic) -> Vec<u32> {
     world
         .entities
-        .iter()
+        .owned()
         .filter(|e| {
             e.owner_id == owner && e.def_id == rule.official_def_id && e.is_complete && e.hp > 0
         })

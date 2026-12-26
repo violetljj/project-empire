@@ -3,12 +3,10 @@ use super::{
     has_tag, targeting::select_front,
 };
 use crate::engine::{PlayerView, VisibleEntityView};
-use empire_contracts::generated::{
-    DiplomaticStance, EntityActionState, EntityDef, EntityKind, Vec2i,
-};
+use empire_contracts::generated::{DiplomaticStance, EntityActionState, EntityKind, Vec2i};
 use std::collections::BTreeMap;
 
-pub type Definitions = BTreeMap<String, EntityDef>;
+pub type Definitions = crate::engine::Catalogue;
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct Sighting {

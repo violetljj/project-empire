@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod land_tests;
 mod territorial;
 
 use std::collections::BTreeMap;
@@ -274,16 +276,16 @@ pub(super) fn favorable(
         })
 }
 
-pub(super) fn land_near(view: &PlayerView, at: &Vec2i, guard: bool) -> Vec2i {
-    let x = at.x.div_euclid(1000);
-    let y = at.y.div_euclid(1000);
-    let region = guard.then(|| view.known_region_id_at(x, y)).flatten();
-    // Only the nine-by-nine neighbourhood around the target can be tested.
-    // Keep the same centre cull for large plots and the full plot reservation.
-    let (mut blocked, actors) =
-        view.survey_ground(|_, tx, ty| (tx - x).abs() <= 6 && (ty - y).abs() <= 6);
+// Three tiles of search plus one neighbour for the room check. Every
+// single-cell deposit queried here is inside the six-tile centre cull.
+// Larger plots keep both that cull and the full reservation, even on a street.
+fn nearby_blockers(view: &PlayerView, x: i32, y: i32) -> impl Fn(i32, i32) -> bool + '_ {
+    let cells = view.surveyed_cells();
+    let mut blocked = [false; 9 * 9];
+    let (x0, y0) = (x - 4, y - 4);
+    let index = move |tx, ty| ((ty - y0) * 9 + (tx - x0)) as usize;
     let mut resolve = crate::desktop_ai::observed_def(view);
-    for actor in actors {
+    for actor in view.survey_actors() {
         if actor.hp <= 0
             || (actor.x.div_euclid(1000) - x).abs() > 6
             || (actor.y.div_euclid(1000) - y).abs() > 6
@@ -306,19 +308,27 @@ pub(super) fn land_near(view: &PlayerView, at: &Vec2i, guard: bool) -> Vec2i {
             .unwrap_or(1);
         let left = (actor.x - 500 * w).div_euclid(1000);
         let top = (actor.y - 500 * h).div_euclid(1000);
-        for ty in top.max(0)..(top + h).min(view.map_height) {
-            for tx in left.max(0)..(left + w).min(view.map_width) {
-                blocked[(ty * view.map_width + tx) as usize] = true;
+        for ty in top.max(y0)..(top + h).min(y0 + 9) {
+            for tx in left.max(x0)..(left + w).min(x0 + 9) {
+                blocked[index(tx, ty)] = true;
             }
         }
     }
+    move |tx, ty| blocked[index(tx, ty)] || cells(tx, ty)
+}
+
+pub(super) fn land_near(view: &PlayerView, at: &Vec2i, guard: bool) -> Vec2i {
+    let x = at.x.div_euclid(1000);
+    let y = at.y.div_euclid(1000);
+    let region = guard.then(|| view.known_region_id_at(x, y)).flatten();
+    let blocked = nearby_blockers(view, x, y);
     let open = |tx, ty| {
         view.tile_terrain(tx, ty).is_some_and(|terrain| {
             !matches!(
                 terrain,
                 TerrainType::DeepWater | TerrainType::ShallowWater | TerrainType::Rock
             )
-        }) && !blocked[(ty * view.map_width + tx) as usize]
+        }) && !blocked(tx, ty)
             && region.is_none_or(|id| view.known_region_id_at(tx, ty) == Some(id))
     };
     // Zero distance with four open neighbours already wins every tie.

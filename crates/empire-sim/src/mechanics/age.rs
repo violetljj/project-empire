@@ -55,7 +55,7 @@ fn score(
                 AgeProgressSource::Renown => seat.prestige,
                 AgeProgressSource::TradeScale => world
                     .entities
-                    .iter()
+                    .owned()
                     .filter(|entity| {
                         entity.owner_id == owner
                             && entity.hp > 0
@@ -86,7 +86,7 @@ pub(super) fn progress(world: &World, owner: i32) -> Option<DesktopHudAgeProgres
     let stage = stage(world, owner, age)?;
     let in_progress = world
         .entities
-        .iter()
+        .owned()
         .filter(|entity| entity.owner_id == owner && entity.hp > 0)
         .any(|entity| {
             entity.landmark_age_target.is_some()

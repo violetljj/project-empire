@@ -68,14 +68,21 @@ impl Residents {
         let Some(rule) = self.rules.idle_walk else {
             return;
         };
-        if self.homes.is_empty() || self.people.is_empty() {
+        // A started walk must still be retired. Otherwise there is no
+        // reason to reserve the whole street until someone can leave home.
+        if self.homes.is_empty()
+            || !self.people.values().any(|p| {
+                p.stroll.goal.is_some()
+                    || (p.job.is_none() && p.draft.is_none() && world.tick >= p.stroll.next_tick)
+            })
+        {
             return;
         }
 
         // Reserve the occupied tiles and the ends of trips that are already under way.
         let mut reserved: BTreeSet<_> = world
             .entities
-            .iter()
+            .roster(crate::engine::Roster::UnitsAndBuildings)
             .filter(|e| {
                 alive(e)
                     && e.garrisoned_in_id.is_none()

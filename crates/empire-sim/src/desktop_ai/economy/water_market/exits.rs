@@ -57,7 +57,7 @@ fn room(sites: &Sites, market: &VisibleEntityView, need: usize, radius: i32) -> 
     // them out of the static street map: a door clears as its worker moves.
     let nearby: Vec<_> = sites
         .view
-        .visible_entities()
+        .survey_actors()
         .filter_map(|actor| {
             if actor.hp <= 0
                 || actor.garrisoned_in_id.is_some()

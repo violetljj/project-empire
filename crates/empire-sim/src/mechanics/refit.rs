@@ -84,13 +84,13 @@ pub(super) fn offers(w: &World, owner: i32) -> Option<Vec<DesktopHudRefit>> {
     let r = super::rules(w, owner)?.mechanics.refit.as_ref()?;
     let armories: Vec<_> = w
         .entities
-        .iter()
+        .owned()
         .filter(|e| e.owner_id == owner && e.hp > 0 && e.is_complete && e.def_id == r.armory_def_id)
         .collect();
     let mut out = Vec::new();
     for e in w
         .entities
-        .iter()
+        .owned()
         .filter(|e| e.owner_id == owner && e.hp > 0)
     {
         for recipe in r.recipes.iter().filter(|rule| rule.from_def_id == e.def_id) {

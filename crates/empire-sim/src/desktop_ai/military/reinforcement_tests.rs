@@ -129,12 +129,13 @@ fn a_known_refit_hold_allows_recruitment_and_releases_at_expiry() {
     let world = engine.world();
     let view = world.player_view(0).unwrap();
     assert!(view.refill_holds.contains(&(group as i32)));
-    let visible = view.own_entities.iter().map(|e| e.id).collect();
-    let (_, foreign) = world
-        .regiments
-        .as_ref()
-        .unwrap()
-        .views_for(world, 1, &visible);
+    let visible: std::collections::BTreeSet<_> = view.own_entities.iter().map(|e| e.id).collect();
+    let (_, foreign) = world.regiments.as_ref().unwrap().views_for(
+        world,
+        1,
+        |id| visible.contains(&id),
+        Vec::new(),
+    );
     assert!(foreign.is_empty());
     assert!(orders(&mut engine, &mut ai, 320).iter().any(|order| {
         matches!(order, SimCommand::Reinforce { regiment_id, .. } if *regiment_id == group as i32)

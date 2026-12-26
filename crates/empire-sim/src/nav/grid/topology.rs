@@ -64,8 +64,10 @@ impl NavGrid {
                 let chunk = self.tile_chunk(tx, ty);
                 if old == 0 {
                     self.chunks[chunk].obstacles += 1;
+                    self.refresh_quads(tx, ty);
                 } else if next == 0 {
                     self.chunks[chunk].obstacles -= 1;
+                    self.refresh_quads(tx, ty);
                 }
                 self.dirty_tile(tx, ty, version);
                 self.revision = version;
@@ -172,6 +174,7 @@ impl NavGrid {
             }
             self.masks[tile] = next;
             let (x, y) = (tile as i32 % self.width, tile as i32 / self.width);
+            self.refresh_quads(x, y);
             chunks.insert(self.tile_chunk(x, y));
             self.dirty_tile(x, y, version);
         }

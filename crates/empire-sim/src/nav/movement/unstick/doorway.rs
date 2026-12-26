@@ -110,11 +110,11 @@ impl MovementSystem {
             if actor.def_id != city.resident_def_id()
                 || (actor.action != Action::Idle && !stranded_march(w, &self.march, actor))
                 || !clear_to_release(actor, w.tick)
-                || city.entity_view(key).resident_state != Some(ResidentState::Working)
+                || !matches!(city.resident_status(key), Some((ResidentState::Working, _)))
             {
                 continue;
             }
-            self.frame.spatial.query_radius_into(
+            self.frame.nearby::<0>(
                 a.x,
                 a.y,
                 a.radius + self.frame.max_radius + a.speed,
@@ -140,13 +140,11 @@ impl MovementSystem {
                     || helper.action != Action::Idle
                     || !clear_to_release(helper, w.tick)
                     || self.march.orders.contains_key(&helper.id)
-                    || city.entity_view(helper.id).resident_state != Some(ResidentState::Working)
                 {
                     continue;
                 }
-                if let Some(site) = city
-                    .reserved_workplace(helper.id)
-                    .and_then(|site| w.entities.get(site))
+                if let Some((ResidentState::Working, Some(job))) = city.resident_status(helper.id)
+                    && let Some(site) = w.entities.get(job)
                     && site.hp > 0
                     && site.is_complete
                     && site.owner_id == actor.owner_id

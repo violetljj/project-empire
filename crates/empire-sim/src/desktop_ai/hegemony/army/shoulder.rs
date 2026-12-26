@@ -90,7 +90,7 @@ fn side(v: &PlayerView, engine: &Actor, shooter: &Actor) -> Option<Vec2i> {
             y: y * 1000 + 500,
         })
         .filter(|at| {
-            !v.visible_entities().any(|u| {
+            !v.survey_actors().any(|u| {
                 u.id != shooter.id
                     && u.hp > 0
                     && u.garrisoned_in_id.is_none()
@@ -218,5 +218,52 @@ impl Orders {
             }
             self.contacts.push(sample);
         }
+    }
+}
+
+#[test]
+fn a_surveyed_tree_blocks_one_shoulder_and_a_live_unit_blocks_the_other() {
+    use empire_contracts::map::MapEntityPlacement;
+    let mut engine = super::super::objective_tests::district_scene();
+    let w = engine.world_mut();
+    let probe = |v: &PlayerView| {
+        let mut shooter = v
+            .own_entities
+            .iter()
+            .find(|e| e.def_id == "militia")
+            .unwrap()
+            .clone();
+        shooter.x = 14_500;
+        shooter.y = 11_500;
+        let mut ram = shooter.clone();
+        ram.x += 760;
+        side(v, &ram, &shooter)
+    };
+    for (kind, owner_id, tile_y) in [("pine_tree", -1, 10), ("militia", 0, 12)] {
+        w.spawn_entity_at_tile(
+            &MapEntityPlacement {
+                def_id: kind.into(),
+                owner_id,
+                tile_x: 14,
+                tile_y,
+                facing_milli_deg: 0,
+                footprint_tiles_x: None,
+                footprint_tiles_y: None,
+            },
+            true,
+        )
+        .unwrap();
+        w.update_fog();
+        let full = w.player_view(0).unwrap();
+        let indexed = w.player_view_with_ratings(0, &w.power_ratings()).unwrap();
+        assert!(indexed.surveyed_cells()(14, 10));
+        assert_eq!(probe(&indexed), probe(&full));
+        assert_eq!(
+            probe(&full),
+            (tile_y == 10).then_some(Vec2i {
+                x: 14_500,
+                y: 12_500
+            })
+        );
     }
 }

@@ -23,14 +23,14 @@ pub struct CombatSystem {
 #[derive(serde::Deserialize, serde::Serialize)]
 pub(crate) struct SavedCombat {
     turret_research: Vec<u32>,
-    wildlife: super::wildlife::Wildlife,
+    wildlife: super::wildlife::SavedWildlife,
 }
 
 impl CombatSystem {
     pub(crate) fn restore(saved: SavedCombat) -> Self {
         Self {
             turret_research: saved.turret_research,
-            wildlife: saved.wildlife,
+            wildlife: super::wildlife::Wildlife::restore(saved.wildlife),
             ..Self::default()
         }
     }
@@ -118,7 +118,7 @@ impl CombatSystem {
             for (query, output) in queries.iter().zip(output) {
                 *output = query.map(|query| CandidateIntent {
                     query,
-                    candidates: self.frame.nearby_enemies(world, query),
+                    candidates: self.frame.nearby_enemies(world, query).into_owned(),
                 });
             }
         };
@@ -176,14 +176,13 @@ impl CombatSystem {
             .entities
             .get(id)
             .expect("combat actor remains addressable");
-        let def = world.get_def_for_entity(entity);
-        let Some(first) = def.combat.as_ref().and_then(|c| c.weapons.first()) else {
+        let def = world.actor_profile(entity);
+        if !def.armed {
             return;
-        };
-        let mobile = def.locomotion.is_some();
+        }
+        let mobile = def.speed.is_some();
         if !world.players.contains_key(&entity.owner_id) {
-            let first = first.clone();
-            self.step_wildlife_attack(world, id, &first);
+            self.step_wildlife_attack(world, id);
             return;
         }
         let can_chase = mobile
@@ -196,6 +195,17 @@ impl CombatSystem {
         }
         if entity.action != Action::Attacking || entity.target_entity_id.is_some() {
             entity.attack_ground_target = None;
+        }
+        // No present target to invalidate and no possible automatic order.
+        // Keep this *after* withdrawal, cooldown and stale ground-order cleanup.
+        if entity.target_entity_id.is_none()
+            && entity.attack_ground_target.is_none()
+            && (entity.stance == CombatStance::NoAttack
+                || (entity.guard_target_id.is_none()
+                    && entity.attack_move_target.is_none()
+                    && !can_acquire_while_idle(entity, entity.action)))
+        {
+            return;
         }
         let entity = world.entities.get(id).expect("combat actor is present");
         let def = world.get_def_for_entity(entity);
@@ -244,10 +254,7 @@ impl CombatSystem {
             && if ward.is_some() {
                 escort_nearby
             } else {
-                (action == Action::Idle
-                    && entity.command_queue.is_empty()
-                    && entity.disengaging_until.is_none())
-                    || entity.attack_move_target.is_some()
+                can_acquire_while_idle(entity, action) || entity.attack_move_target.is_some()
             };
         let acquired = if acquire {
             attack
@@ -261,6 +268,9 @@ impl CombatSystem {
             None
         };
         let target_id = existing.map(|e| e.id).or(acquired);
+        if !invalidate && ground.is_none() && target_id.is_none() {
+            return;
+        }
         let escort_attack = acquired.is_some() && ward.is_some();
         let entity = world.entities.get_mut(id).expect("combat actor is present");
         if invalidate {
@@ -388,30 +398,32 @@ impl CombatSystem {
 
 fn update_actor(world: &mut World, id: u32) {
     let entity = world.entities.get(id).expect("combat actor retains its ID");
-    let regen = world
-        .get_def_for_entity(entity)
-        .health
-        .as_ref()
-        .map_or(0, |health| health.regen_per_minute);
-    let entity = world
-        .entities
-        .get_mut(id)
-        .expect("combat actor retains its ID");
-    if regen != 0
-        && entity.hp > 0
+    let reset = entity.explicit_attack_target_id.is_some()
+        && (entity.action != Action::Attacking
+            || entity.target_entity_id != entity.explicit_attack_target_id);
+    let mut heal = 0;
+    if entity.hp > 0
         && entity.hp < entity.max_hp
         && entity.is_complete
         && entity.garrisoned_in_id.is_none()
+        && world.actor_profile(entity).regen != 0
     {
+        let regen = world.actor_profile(entity).regen;
         let phase = (world.tick % 1200) as i32;
-        let heal = ((phase + 1) * regen / 1200) - (phase * regen / 1200);
-        entity.hp = (entity.hp + heal).min(entity.max_hp);
+        heal = ((phase + 1) * regen / 1200) - (phase * regen / 1200);
     }
-    if entity.explicit_attack_target_id.is_some()
-        && (entity.action != Action::Attacking
-            || entity.target_entity_id != entity.explicit_attack_target_id)
-    {
-        entity.explicit_attack_target_id = None;
+    // Even an unchanged mutable borrow dirties a neutral projection page.
+    if heal != 0 || reset {
+        let entity = world
+            .entities
+            .get_mut(id)
+            .expect("combat actor retains its ID");
+        if heal != 0 {
+            entity.hp = (entity.hp + heal).min(entity.max_hp);
+        }
+        if reset {
+            entity.explicit_attack_target_id = None;
+        }
     }
 }
 
@@ -433,6 +445,10 @@ fn update_withdrawal(entity: &mut Entity, tick: u32) {
     }) {
         entity.disengaging_until = None;
     }
+}
+
+fn can_acquire_while_idle(entity: &Entity, action: Action) -> bool {
+    action == Action::Idle && entity.command_queue.is_empty() && entity.disengaging_until.is_none()
 }
 
 fn may_act(entity: &Entity) -> bool {

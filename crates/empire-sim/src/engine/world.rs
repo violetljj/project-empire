@@ -59,7 +59,7 @@ pub struct Player {
     pub strategic_intent: Option<StrategicIntent>,
     pub autopilot_status: Option<String>,
     #[serde(skip)]
-    pub resolved_defs: Arc<BTreeMap<String, EntityDef>>,
+    pub resolved_defs: Arc<super::Catalogue>,
     pub diplomacy: BTreeMap<i32, DiplomaticStance>,
     pub auto_reseed_farms: bool,
     pub auto_shelter_villagers: bool,
@@ -126,7 +126,7 @@ impl Player {
             build_power_milli: Arc::default(),
             strategic_intent: None,
             autopilot_status: None,
-            resolved_defs: Arc::new(BTreeMap::new()),
+            resolved_defs: Arc::default(),
             diplomacy: BTreeMap::new(),
             auto_reseed_farms: cfg.is_ai,
             auto_shelter_villagers: false,
@@ -187,7 +187,7 @@ pub struct World {
     pub tick: u32,
     pub(crate) building_topology_version: u64,
     pub entities: EntityStore,
-    pub players: BTreeMap<i32, Player>,
+    pub players: super::IdRows<i32, Player>,
     pub map: Arc<MapDocument>,
     pub registry: Arc<ContentRegistry>,
     pub rng: SeededRng,
@@ -196,7 +196,7 @@ pub struct World {
     pub nav: NavGrid,
     pub base_defs: BTreeMap<String, EntityDef>,
     pub(super) definition_ids: BTreeMap<String, u32>,
-    pub(super) indexed_definitions: Vec<EntityDef>,
+    pub(super) indexed_definitions: super::definitions::DefinitionTable,
     pub(super) player_definition_offsets: BTreeMap<i32, u32>,
     pub(super) span_defs: BTreeMap<i32, super::span::SpanDefs>,
     pub config: MatchConfig,
@@ -241,6 +241,14 @@ impl World {
         };
         let max_hp = crate::combat::veteran_hit_points(health.max_hp, entity.veteran_rank).max(1);
         let hp = i64::from(entity.hp) * i64::from(max_hp) / i64::from(entity.max_hp.max(1));
+        // Refit recipes may change stable tags (trade, healer, etc.) while
+        // retaining the same entity ID. Match the roster rebuilt on reload.
+        let owner = entity.owner_id;
+        if entity.definition_index != index && entity.action != EntityActionState::Dead {
+            let captured = entity.captured();
+            self.entities.rosters.remove(id);
+            self.entities.rosters.add(id, owner, target, captured);
+        }
         let entity = self.entities.get_mut(id).expect("living resident exists");
         entity.hp = hp.clamp(1, i64::from(max_hp)) as i32;
         entity.max_hp = max_hp;
@@ -278,10 +286,14 @@ impl World {
             mechanics.invalidate_districts();
         }
         if (e.owner_id == -1) != (owner == -1) && e.action != EntityActionState::Dead {
+            let captured = e.captured();
             self.entities.rosters.remove(id);
-            self.entities
-                .rosters
-                .add(id, owner, &self.indexed_definitions[index as usize]);
+            self.entities.rosters.add(
+                id,
+                owner,
+                &self.indexed_definitions[index as usize],
+                captured,
+            );
         }
         let e = self.entities.get_mut(id).expect("entity exists");
         e.owner_id = owner;

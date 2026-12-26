@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::engine::{PlayerView, VisibleEntityView};
 
 pub(super) use self::network::queued_caravans;
-pub(crate) use self::view::{CityView, observe};
+pub(crate) use self::view::{CityView, MenuCache, observe};
 use self::{civilization::Relocation, placement::Sites, recovery::Recovery, view::tagged};
 
 pub const DECISION_TICKS: u32 = 24;

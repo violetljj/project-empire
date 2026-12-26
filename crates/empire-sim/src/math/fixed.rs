@@ -49,15 +49,24 @@ pub fn isqrt_big_int(value: i128) -> i128 {
     value.max(0).isqrt()
 }
 pub fn isqrt(value: i64) -> i64 {
-    value.max(0).isqrt()
+    super::length_from_sq(value.max(0))
 }
 pub fn dist_sq_big_int(ax: i32, ay: i32, bx: i32, by: i32) -> i128 {
-    let dx = i128::from(bx) - i128::from(ax);
-    let dy = i128::from(by) - i128::from(ay);
-    dx * dx + dy * dy
+    // The difference fits u32 and each square fits u64. Only their sum
+    // needs the wider representation, even for MIN..MAX coordinates.
+    let dx = u64::from(ax.abs_diff(bx));
+    let dy = u64::from(ay.abs_diff(by));
+    i128::from(dx * dx) + i128::from(dy * dy)
 }
 pub fn dist_milli(ax: i32, ay: i32, bx: i32, by: i32) -> i64 {
-    dist_sq_big_int(ax, ay, bx, by).isqrt() as i64
+    let square = dist_sq_big_int(ax, ay, bx, by);
+    if let Ok(short) = u32::try_from(square) {
+        i64::from(super::short_root::short_root(short))
+    } else if let Ok(normal) = u64::try_from(square) {
+        normal.isqrt() as i64
+    } else {
+        square.isqrt() as i64
+    }
 }
 pub fn normalize_milli(dx: i32, dy: i32) -> (i32, i32) {
     let len = dist_milli(0, 0, dx, dy);
@@ -90,6 +99,29 @@ pub fn atan2_milli_deg(dy: i32, dx: i32) -> i32 {
 pub fn tile_to_milli_center(tile: i32) -> i64 {
     i64::from(tile) * 1000 + 500
 }
+/// Floor division by 1000 on the full signed coordinate domain. With
+/// k = ceil(2^38/1000), 1000*k - 2^38 = 56. The bias keeps
+/// 0 <= 56*milli + 1000*2^27 < 2^38 for every i32. Thus the shift adds
+/// less than 1/1000 to the true quotient and cannot cross a tile edge.
+#[inline]
 pub fn milli_to_tile(milli: i32) -> i32 {
-    milli.div_euclid(1000)
+    const K: i64 = ((1_i64 << 38) + 999) / 1000;
+    ((i64::from(milli) * K + (1 << 27)) >> 38) as i32
+}
+
+#[test]
+fn signed_tiles_keep_all_remainders_at_both_extremes_and_zero() {
+    for base in [
+        i32::MIN,
+        -2_147_482_000,
+        -1000,
+        0,
+        2_147_482_000,
+        i32::MAX - 999,
+    ] {
+        for offset in 0..1000 {
+            let v = base + offset;
+            assert_eq!(milli_to_tile(v), v.div_euclid(MILLI_TILE));
+        }
+    }
 }

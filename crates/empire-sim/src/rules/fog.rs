@@ -1,8 +1,13 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use empire_contracts::generated::RevealMode;
 
 mod snapshot;
+mod stencil;
+use stencil::{Stamp, Stencil};
 #[cfg(test)]
 mod tests;
 
@@ -12,6 +17,7 @@ pub const UNEXPLORED: u8 = 0;
 pub const EXPLORED: u8 = 1;
 pub const VISIBLE: u8 = 2;
 
+#[derive(Clone, Eq, PartialEq)]
 pub struct SightSeat {
     pub id: i32,
     pub team: i32,
@@ -34,6 +40,19 @@ struct SeatGrid {
     cells: FogSnapshot,
     coverage: Vec<u32>,
     explored: Vec<usize>,
+    #[serde(skip)]
+    exploration: ExplorationId,
+}
+
+// Each seat's explored list only grows: uncovering a tile appends it,
+// losing sight never erases it. A fork can explore a different suffix.
+#[derive(Default)]
+struct ExplorationId(Arc<()>);
+
+impl Clone for ExplorationId {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
 }
 
 impl SeatGrid {
@@ -47,6 +66,7 @@ impl SeatGrid {
             receives_from: BTreeSet::new(),
             cells: vec![initial; area].into(),
             coverage: vec![0; area],
+            exploration: ExplorationId::default(),
             explored: if initial == UNEXPLORED {
                 Vec::new()
             } else {
@@ -55,11 +75,17 @@ impl SeatGrid {
         }
     }
 
-    fn cover(&mut self, start: usize, end: usize, add: bool) {
-        let cells = self.cells.cells_mut();
+    fn cover(
+        cells: &mut [u8],
+        coverage: &mut [u32],
+        explored: &mut Vec<usize>,
+        start: usize,
+        end: usize,
+        add: bool,
+    ) {
         for (offset, (cell, count)) in cells[start..=end]
             .iter_mut()
-            .zip(&mut self.coverage[start..=end])
+            .zip(&mut coverage[start..=end])
             .enumerate()
         {
             if add {
@@ -67,7 +93,7 @@ impl SeatGrid {
                 *count += 1;
                 if !previously_visible {
                     if *cell == UNEXPLORED {
-                        self.explored.push(start + offset);
+                        explored.push(start + offset);
                     }
                     *cell = VISIBLE;
                 }
@@ -81,18 +107,13 @@ impl SeatGrid {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Stamp {
-    source: SightSource,
-    add: bool,
-}
-
 #[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 struct Bounds {
     width: i32,
     height: i32,
 }
 
+#[cfg(test)]
 impl Bounds {
     fn spans(self, source: SightSource, widths: &[i32], mut visit: impl FnMut(usize, usize)) {
         for y in (source.tile_y - source.radius).max(0)
@@ -132,12 +153,16 @@ pub struct FogOfWar {
     players: BTreeMap<i32, SeatGrid>,
     teams: BTreeMap<i32, i32>,
     personal: BTreeMap<i32, Vec<bool>>,
-    sources: BTreeMap<u32, (SightSource, u32)>,
+    sources: crate::engine::ByEntity<(SightSource, u32)>,
     #[serde(skip)]
-    widths: BTreeMap<i32, Vec<i32>>,
+    stencils: BTreeMap<(i32, i32, i32), Stencil>,
+    #[serde(skip)]
+    pub(crate) sample: Vec<SightSource>,
     revision: u32,
     #[serde(skip)]
     stamps: Vec<Stamp>,
+    #[serde(skip)]
+    last_seats: Option<Vec<SightSeat>>,
 }
 
 impl FogOfWar {
@@ -149,10 +174,12 @@ impl FogOfWar {
             players: BTreeMap::new(),
             teams: BTreeMap::new(),
             personal: BTreeMap::new(),
-            sources: BTreeMap::new(),
-            widths: BTreeMap::new(),
+            sources: Default::default(),
+            stencils: BTreeMap::new(),
+            sample: Vec::new(),
             revision: 0,
             stamps: Vec::new(),
+            last_seats: None,
         }
     }
 
@@ -164,6 +191,11 @@ impl FogOfWar {
             && self.players.values().all(|seat| {
                 seat.cells.as_slice().len() == area
                     && seat.coverage.len() == area
+                    // Removing a source may turn VISIBLE into EXPLORED without
+                    // adding to the exploration log. Never let a loaded source
+                    // hide an unlogged first discovery in that transition.
+                    && seat.coverage.iter().zip(seat.cells.as_slice())
+                        .all(|(&count, &state)| count == 0 || state == VISIBLE)
                     && seat.explored.iter().all(|&tile| tile < area)
             })
             && self.personal.values().all(|cells| cells.len() == area)
@@ -195,6 +227,13 @@ impl FogOfWar {
             .map_or(&[], |seat| &seat.explored)
     }
 
+    /// The token identifies the append-only history, not the current sight
+    /// level. New, cloned and deserialized grids have independent histories.
+    pub(crate) fn exploration_log(&self, player_id: i32) -> Option<(&Arc<()>, &[usize])> {
+        let seat = self.players.get(&player_id)?;
+        Some((&seat.exploration.0, &seat.explored))
+    }
+
     pub fn is_visible(&self, player_id: i32, x: i32, y: i32) -> bool {
         (0..self.bounds.width).contains(&x)
             && (0..self.bounds.height).contains(&y)
@@ -202,13 +241,32 @@ impl FogOfWar {
     }
 
     pub fn update(&mut self, seats: &[SightSeat], sources: &[SightSource]) {
-        self.refresh_sharing(seats);
+        if self.last_seats.as_deref() != Some(seats) {
+            self.refresh_sharing(seats);
+            self.last_seats = Some(seats.to_vec());
+        }
         if self.mode == RevealMode::Visible {
             return;
         }
         self.revision = self.revision.wrapping_add(1);
         let revision = self.revision;
-        for &source in sources {
+        // The engine normally supplies exactly the same ordered IDs as the
+        // previous update. Merge the common prefix linearly. A cold start,
+        // spawn, transfer, duplicate or unsorted caller keeps the map path.
+        let mut matched = 0;
+        for ((&id, (old, seen)), &source) in self.sources.iter_mut().zip(sources) {
+            if id != source.id || old.owner_id != source.owner_id || source.radius < 0 {
+                break;
+            }
+            *seen = revision;
+            matched += 1;
+            if *old != source {
+                self.stamps.extend(Stamp::replace(*old, source));
+                *old = source;
+            }
+        }
+        let missing = matched < self.sources.len();
+        for &source in &sources[matched..] {
             if source.radius < 0 || !self.players.contains_key(&source.owner_id) {
                 continue;
             }
@@ -217,52 +275,67 @@ impl FogOfWar {
                 if *old == source {
                     continue;
                 }
-                self.stamps.push(Stamp {
-                    source: *old,
-                    add: false,
-                });
+                self.stamps.extend(Stamp::replace(*old, source));
                 *old = source;
             } else {
                 self.sources.insert(source.id, (source, revision));
+                self.stamps.push(Stamp::full(source, true));
             }
-            self.stamps.push(Stamp { source, add: true });
         }
-        self.sources.retain(|_, (source, seen)| {
-            if *seen == revision {
-                return true;
-            }
-            self.stamps.push(Stamp {
-                source: *source,
-                add: false,
+        if missing {
+            self.sources.retain(|_, (source, seen)| {
+                if *seen == revision {
+                    return true;
+                }
+                self.stamps.push(Stamp::full(*source, false));
+                false
             });
-            false
-        });
+        }
+        if self.stamps.is_empty() {
+            return;
+        }
 
         for stamp in &self.stamps {
             let source = stamp.source;
-            let widths = self
-                .widths
-                .entry(source.radius)
-                .or_insert_with(|| disc_widths(source.radius));
+            let stencil = self
+                .stencils
+                .entry(stamp.key())
+                .or_insert_with(|| stamp.build());
             if stamp.add {
                 let personal = self
                     .personal
                     .get_mut(&source.owner_id)
                     .expect("sight owner belongs to a seat");
-                self.bounds.spans(source, widths, |start, end| {
+                stencil.paint(self.bounds, source, |start, end| {
                     personal[start..=end].fill(true)
                 });
             }
         }
         let bounds = self.bounds;
         let stamps = &self.stamps;
-        let widths = &self.widths;
+        let stencils = &self.stencils;
         let apply = |seat: &mut SeatGrid| {
+            if !stamps
+                .iter()
+                .any(|s| seat.receives_from.contains(&s.source.owner_id))
+            {
+                return;
+            }
+            // Snapshots are copy-on-write. Take one write lease per seat,
+            // not one atomic uniqueness check per row of every sight disc.
+            let cells = seat.cells.cells_mut();
             for stamp in stamps {
                 let source = stamp.source;
                 if seat.receives_from.contains(&source.owner_id) {
-                    bounds.spans(source, &widths[&source.radius], |start, end| {
-                        seat.cover(start, end, stamp.add)
+                    stencils[&stamp.key()].paint(bounds, source, |start, end| {
+                        SeatGrid::cover(
+                            cells,
+                            &mut seat.coverage,
+                            &mut seat.explored,
+                            start,
+                            end,
+                            stamp.add,
+                        )
                     });
                 }
             }
@@ -334,7 +407,7 @@ impl FogOfWar {
             state.receives_from = sharing;
         }
         if changed {
-            self.sources.clear();
+            self.sources = Default::default();
             for state in self.players.values_mut() {
                 state.coverage.fill(0);
                 for cell in state.cells.cells_mut() {

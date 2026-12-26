@@ -95,11 +95,10 @@ impl Residents {
             let def = world.get_def_for_entity(e);
             if e.def_id == self.rules.resident_def_id {
                 self.people
-                    .entry(e.id)
-                    .or_insert_with(|| Resident::new(e.owner_id, None));
+                    .get_or_insert_with(e.id, || Resident::new(e.owner_id, None));
             } else if def.kind == EntityKind::Building {
                 if has_tag(def, &self.rules.house_tag) {
-                    self.homes.entry(e.id).or_insert_with(|| House {
+                    self.homes.get_or_insert_with(e.id, || House {
                         owner: e.owner_id,
                         tier: 0,
                         needs: Vec::new(),
@@ -113,17 +112,21 @@ impl Residents {
                     });
                 }
                 if let Some(rule) = self.rules.workplace(def)
-                    && let std::collections::btree_map::Entry::Vacant(entry) = self.jobs.entry(e.id)
+                    && !self.jobs.contains_key(&e.id)
                 {
-                    entry.insert(Workplace {
-                        owner: e.owner_id,
-                        def_id: e.def_id.clone(),
-                        slots: rule.slots,
-                        priority: rule.priority,
-                        assigned: 0,
-                        output: WorkplaceOutput::Stopped,
-                        stop_reason: Some(WorkplaceStopReason::NoWorkers),
-                    });
+                    self.jobs.insert(
+                        e.id,
+                        Workplace {
+                            owner: e.owner_id,
+                            def_id: e.def_id.clone(),
+                            slots: rule.slots,
+                            priority: rule.priority,
+                            assigned: 0,
+                            attendance: Default::default(),
+                            output: WorkplaceOutput::Stopped,
+                            stop_reason: Some(WorkplaceStopReason::NoWorkers),
+                        },
+                    );
                     if rule.resource == empire_contracts::generated::ResourceType::Wood {
                         self.lost_timber.remove(&e.owner_id);
                     }

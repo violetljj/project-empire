@@ -2,7 +2,7 @@
 //! Passing on the shoulder is impossible here. Use the already committed
 //! march's route as a local one-way section until the opposing file clears.
 //! Orders, selected jobs, goods and future routes are never edited.
-use super::{Action, BTreeSet, MovementSystem, Vec2i, World, clear_sweep, dot, dray};
+use super::{Action, MovementSystem, Stalled, Vec2i, World, clear_sweep, dot, dray};
 use crate::{
     engine::Entity,
     math::{MILLI_TILE, milli_to_tile},
@@ -128,10 +128,9 @@ impl MovementSystem {
         if city.resident_def_id() != e.def_id {
             return false;
         }
-        let view = city.entity_view(key);
-        match view.resident_state {
-            Some(ResidentState::Hauling) => view.job.is_some(),
-            Some(ResidentState::Idle | ResidentState::Working) => e.action == Action::Moving,
+        match city.resident_status(key) {
+            Some((ResidentState::Hauling, job)) => job.is_some(),
+            Some((ResidentState::Idle | ResidentState::Working, _)) => e.action == Action::Moving,
             _ => false,
         }
     }
@@ -168,7 +167,7 @@ impl MovementSystem {
         &mut self,
         w: &World,
         e: &Entity,
-        assigned: &mut BTreeSet<i32>,
+        assigned: &mut Stalled,
         buf: &mut Vec<i32>,
     ) {
         if w.residents.is_none() || !self.yieldable(w, e.id as i32, e.owner_id) {
@@ -178,12 +177,8 @@ impl MovementSystem {
         let mut index = 0;
         let mut centre = e.id as i32;
         while let Some(a) = self.frame.get(centre) {
-            self.frame.spatial.query_radius_into(
-                a.x,
-                a.y,
-                a.radius + self.frame.max_radius + 300,
-                buf,
-            );
+            self.frame
+                .nearby::<0>(a.x, a.y, a.radius + self.frame.max_radius + 300, buf);
             for &other in buf.iter() {
                 if other == centre
                     || assigned.contains(&other)

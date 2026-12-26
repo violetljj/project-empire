@@ -190,7 +190,7 @@ pub(super) fn seed_animals(world: &World, state: &mut Mechanics) {
         .collect();
     for animal in world
         .entities
-        .iter()
+        .owned()
         .filter(|animal| animal.hp > 0 && !registered.contains(&animal.id))
     {
         let Some(herd) = state

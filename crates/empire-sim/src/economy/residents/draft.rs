@@ -115,7 +115,7 @@ impl Residents {
             let at = point(worker);
             let wall = world
                 .entities
-                .iter()
+                .owned()
                 .filter(|e| {
                     alive(e)
                         && e.is_complete

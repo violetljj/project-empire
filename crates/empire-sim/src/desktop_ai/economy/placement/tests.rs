@@ -2,6 +2,69 @@ use super::{Plot, Sites};
 use crate::desktop_ai::economy::signature_tests::{opening_with_rival, place_for};
 
 #[test]
+fn perimeter_keeps_the_square_scans_first_fit_order() {
+    for radius in 0..=32_i32 {
+        let square = (-radius..=radius)
+            .flat_map(|y| (-radius..=radius).map(move |x| (x, y)))
+            .filter(|(x, y)| x.abs().max(y.abs()) == radius);
+        assert!(super::perimeter(radius).eq(square));
+    }
+}
+
+#[test]
+fn live_surface_matches_separate_fog_height_bridge_and_terrain_checks() {
+    use super::{TerrainType, board_index};
+    use crate::rules::FogOfWar;
+    use empire_contracts::generated::RevealMode;
+    let mut engine = opening_with_rival("estate", false);
+    place_for(&mut engine, "scout_cavalry", 0, 11, 8);
+    place_for(&mut engine, "pine_tree", -1, 6, 9);
+    let w = engine.world_mut();
+    let map = std::sync::Arc::make_mut(&mut w.map);
+    map.terrain[(7 * map.width + 8) as usize] = TerrainType::Rock;
+    map.terrain[(8 * map.width + 8) as usize] = TerrainType::ShallowWater;
+    map.elevation[(10 * map.width + 6) as usize] = 4;
+    w.fog = FogOfWar::new(map.width, map.height, RevealMode::Normal);
+    w.nav.stamp_bridge(9, 6, 1, 1, 1);
+    w.update_fog();
+    let view = w.desktop_player_view(0).unwrap();
+    let sites = Sites::observe(&view, view.desktop_city.as_ref().unwrap());
+    let geometry = sites.geometry();
+    for kind in ["house", "farm", "barracks"] {
+        let def = &view.resolved_defs[kind];
+        for y in -1..=view.map_height {
+            for x in -1..=view.map_width {
+                let plot = Plot::new(x, y, def);
+                let mut low = i32::MAX;
+                let mut high = i32::MIN;
+                let direct = (def.footprint.blocks_movement
+                    || !plot.center_is_blocked(&geometry.parked))
+                    && plot.footprint().all(|(x, y)| {
+                        let Some(elevation) = view.tile_elevation(x, y) else {
+                            return false;
+                        };
+                        low = low.min(elevation);
+                        high = high.max(elevation);
+                        board_index(&view, x, y).is_some_and(|i| !geometry.occupied[i])
+                            && high - low <= 1
+                            && view.is_visible(x, y)
+                            && !view.is_bridge_tile(x, y)
+                            && view.tile_terrain(x, y).is_some_and(|t| {
+                                !matches!(
+                                    t,
+                                    TerrainType::Rock
+                                        | TerrainType::DeepWater
+                                        | TerrainType::ShallowWater
+                                )
+                            })
+                    });
+                assert_eq!(sites.land_site(def, plot), direct, "{kind} {x} {y}");
+            }
+        }
+    }
+}
+
+#[test]
 fn coastal_sites_must_fit_the_whole_dock_not_just_its_centre() {
     let mut engine = opening_with_rival("estate", false);
     let map = std::sync::Arc::make_mut(&mut engine.world_mut().map);

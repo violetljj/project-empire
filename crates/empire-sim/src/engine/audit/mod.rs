@@ -48,6 +48,45 @@ pub(super) fn desktop(civs: &[&str]) -> Engine {
     engine
 }
 
+#[test]
+fn outcome_steps_only_skip_unobserved_checkpoints() {
+    let civs = ["aegis_kingdom", "steppe_khanate"];
+    let mut control = desktop(&civs);
+    let mut outcome = desktop(&civs);
+    let mut measured = desktop(&civs);
+    let mut recording = desktop(&civs);
+    for e in [&mut control, &mut outcome, &mut recording, &mut measured] {
+        e.world_mut().config.retain_history = Some(false);
+        place(e.world_mut(), "archer", 0, 8, 9);
+        place(e.world_mut(), "spearman", 1, 10, 9);
+    }
+    recording.world_mut().config.retain_history = Some(true);
+    let start = outcome.checkpoint_hash();
+    let mut residents = 0;
+    for _ in 0..105 {
+        control.step(&[]);
+        recording.step_for_outcome();
+        outcome.step_for_outcome();
+        measured.step_for_outcome_with_observers(
+            |s| {
+                if matches!(s, super::TickStage::Economy(super::EconomyStage::Residents)) {
+                    residents += 1;
+                }
+            },
+            &|_, _, _| {},
+        );
+    }
+    assert_eq!(residents, 105);
+    assert_eq!(start, measured.checkpoint_hash());
+    assert_eq!(control.state_hash(), measured.state_hash());
+    assert_ne!(start, control.checkpoint_hash());
+    assert_eq!(start, outcome.checkpoint_hash());
+    assert_eq!(control.state_hash(), outcome.state_hash());
+    assert_eq!(control.state_hash(), recording.state_hash());
+    assert_eq!(control.checkpoint_hash(), recording.checkpoint_hash());
+    assert_eq!(recording.export_replay().unwrap().checksums.len(), 2);
+}
+
 fn place(w: &mut World, def: &str, owner: i32, x: i32, y: i32) -> u32 {
     w.spawn_entity_at_tile(
         &MapEntityPlacement {

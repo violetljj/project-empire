@@ -28,8 +28,10 @@ pub(in crate::desktop_ai) fn approach(
 ) -> Option<Vec2i> {
     let center = point(building);
     let (cx, cy) = (center.x.div_euclid(1000), center.y.div_euclid(1000));
+    // Candidate cells and their exits are all inside the ten-tile cull.
+    let cells = view.surveyed_cells();
     let obstacles: Vec<_> = view
-        .visible_entities()
+        .survey_actors()
         .filter(|actor| {
             actor.hp > 0
                 && (actor.x - center.x).abs() < 10_000
@@ -49,6 +51,7 @@ pub(in crate::desktop_ai) fn approach(
         .collect();
     let open = |x, y| {
         land(view, x, y)
+            && !cells(x, y)
             && !obstacles
                 .iter()
                 .any(|&(a, b, w, h)| a <= x && x < a + w && b <= y && y < b + h)

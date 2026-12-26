@@ -1,9 +1,9 @@
-use crate::math::SpatialHashGrid;
+use crate::math::FrameGrid;
 
 /// Key the grid by roster slot to preserve the source's candidate order.
 #[derive(Default)]
 pub struct EntityAreaIndex {
-    grid: SpatialHashGrid,
+    grid: FrameGrid<4_000>,
     members: Vec<u32>,
     slots: Vec<i32>,
     candidates: Vec<u32>,
@@ -11,15 +11,25 @@ pub struct EntityAreaIndex {
 
 impl EntityAreaIndex {
     pub fn sync(&mut self, members: impl IntoIterator<Item = (u32, i32, i32)>) {
-        let old_len = self.members.len();
+        self.begin();
+        for (id, x, y) in members {
+            self.record(id, x, y);
+        }
+        self.finish();
+    }
+
+    pub(super) fn begin(&mut self) {
+        self.grid.begin();
         self.members.clear();
-        for (slot, (id, x, y)) in members.into_iter().enumerate() {
-            self.grid.insert_or_update(slot as i32, x, y);
-            self.members.push(id);
-        }
-        for slot in self.members.len()..old_len {
-            self.grid.remove(slot as i32);
-        }
+    }
+
+    pub(super) fn record(&mut self, id: u32, x: i32, y: i32) {
+        self.grid.record(self.members.len() as i32, x, y);
+        self.members.push(id);
+    }
+
+    pub(super) fn finish(&mut self) {
+        self.grid.finish();
     }
 
     pub fn append(&mut self, id: u32, x: i32, y: i32) {

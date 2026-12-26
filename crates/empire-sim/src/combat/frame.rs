@@ -1,18 +1,19 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use empire_contracts::generated::{
-    DiplomaticStance, EntityActionState, EntityDef, EntityDefFootprintShape, EntityKind,
-    WildlifeBehaviorDefTemperament,
+    DiplomaticStance, EntityActionState, EntityDef, EntityKind, WildlifeBehaviorDefTemperament,
 };
 
-use crate::engine::{Entity, World};
-use crate::math::milli_to_tile;
-use crate::nav::{SpatialHashGrid, hull_separation_radius};
+use crate::engine::{Entity, Roster, World};
+use crate::math::{FrameGrid, FrameSelection, milli_to_tile};
+use crate::nav::hull_separation_radius;
 
 use super::{inside_garrison, sq_distance, tactics};
 
 struct TargetGroup {
     ids: Vec<u32>,
+    selection: FrameSelection,
     min_x: i32,
     max_x: i32,
     min_y: i32,
@@ -23,6 +24,7 @@ impl TargetGroup {
     fn new(e: &Entity) -> Self {
         Self {
             ids: Vec::new(),
+            selection: FrameSelection::default(),
             min_x: e.x,
             max_x: e.x,
             min_y: e.y,
@@ -68,6 +70,7 @@ pub(super) struct CandidateIntent {
     pub candidates: Vec<u32>,
 }
 
+#[derive(Default)]
 pub(super) struct CombatFrame {
     pub actors: Vec<u32>,
     pub commanders: Vec<u32>,
@@ -75,33 +78,17 @@ pub(super) struct CombatFrame {
     pub stake_timers: Vec<u32>,
     pub max_extent: i32,
     pub geometry_revision: u32,
-    spatial: SpatialHashGrid,
-    eyes: SpatialHashGrid,
-    owner_groups: BTreeMap<i32, TargetGroup>,
-    owner_order: Vec<i32>,
+    spatial: FrameGrid<4_000>,
+    eyes: FrameGrid<{ tactics::STEALTH_REVEAL_RADIUS }>,
+    eyes_active: bool,
+    // Store owners in exposure order, not numeric player order. Reuse each
+    // slot's allocation even if the first surviving owner changes next tick.
+    groups: Vec<(i32, TargetGroup)>,
+    active_groups: usize,
     occupants: BTreeMap<u32, Vec<u32>>,
     gate_tiles: BTreeSet<(i32, i32)>,
     concealment: Vec<(u32, u8)>,
-}
-
-impl Default for CombatFrame {
-    fn default() -> Self {
-        Self {
-            actors: Vec::new(),
-            commanders: Vec::new(),
-            wildlife_threats: Vec::new(),
-            stake_timers: Vec::new(),
-            max_extent: 0,
-            geometry_revision: 0,
-            spatial: SpatialHashGrid::new(4000),
-            eyes: SpatialHashGrid::new(tactics::STEALTH_REVEAL_RADIUS),
-            owner_groups: BTreeMap::new(),
-            owner_order: Vec::new(),
-            occupants: BTreeMap::new(),
-            gate_tiles: BTreeSet::new(),
-            concealment: Vec::new(),
-        }
-    }
+    momentum: Vec<u32>,
 }
 
 pub(super) fn footprint(e: &Entity, def: &EntityDef) -> (i32, i32) {
@@ -117,43 +104,46 @@ impl CombatFrame {
         self.commanders.clear();
         self.wildlife_threats.clear();
         self.stake_timers.clear();
-        self.spatial.begin_frame();
-        self.eyes.begin_frame();
-        for group in self.owner_groups.values_mut() {
-            group.ids.clear();
-        }
-        self.owner_order.clear();
+        self.spatial.begin();
+        self.eyes.begin();
+        self.active_groups = 0;
         self.occupants.clear();
         self.gate_tiles.clear();
         self.max_extent = 0;
         self.geometry_revision = 0;
-        let check_concealment = world.forest_cover.is_some();
-        for entity in world.entities.roster(crate::engine::Roster::Actors) {
+        self.eyes_active = false;
+        for entity in world.entities.roster(Roster::Actors) {
             if entity.stake_slow_ticks.is_some() || entity.stake_cooldown_ticks.is_some() {
                 self.stake_timers.push(entity.id);
             }
-            let base = world.base_def_for_entity(entity);
-            let def = world.get_def_for_entity(entity);
-            if check_concealment && tactics::can_hide(def) {
-                self.concealment
-                    .push((entity.id, tactics::canopy(world, entity.x, entity.y)));
+            let base = world.base_profile(entity);
+            let def = world.actor_profile(entity);
+            if world.forest_cover.is_some() && base.concealable {
+                let cover = tactics::canopy(world, entity.x, entity.y);
+                self.eyes_active |= cover >= 2;
+                self.concealment.push((entity.id, cover));
             }
-            if base.health.is_some() {
+            if base.combat
+                && base.kind == EntityKind::Unit
+                && entity.owner_id != -1
+                && world.players.contains_key(&entity.owner_id)
+            {
+                self.momentum.push(entity.id);
+            }
+            self.eyes_active |= entity.stealthed;
+            if base.health {
                 if !inside_garrison(entity) {
-                    self.expose(world, entity, false);
+                    self.spatial.record(entity.id as i32, entity.x, entity.y);
+                    self.expose(world, entity, false, true);
                 }
                 if let Some(host) = entity.garrisoned_in_id {
                     self.occupants.entry(host).or_default().push(entity.id);
                 }
             }
-            if tactics::is_reveal_source(world, entity) {
-                self.eyes
-                    .insert_or_update(entity.id as i32, entity.x, entity.y);
-            }
-            if def.footprint.is_gate
+            if def.gate
                 && let (Some(x), Some(y)) = (entity.tile_x, entity.tile_y)
             {
-                let (w, h) = footprint(entity, def);
+                let (w, h) = footprint(entity, world.get_def_for_entity(entity));
                 for y in y..y + h {
                     for x in x..x + w {
                         self.gate_tiles.insert((x, y));
@@ -161,66 +151,96 @@ impl CombatFrame {
                 }
             }
             if entity.owner_id == -1
-                && base.combat.is_none()
-                && base
-                    .health
-                    .as_ref()
-                    .map_or(0, |health| health.regen_per_minute)
-                    == 0
+                && !base.combat
+                && base.regen == 0
                 && entity.command_queue.is_empty()
             {
                 continue;
             }
-            self.actors.push(entity.id);
+            // A passive structure is still a target, can carry a commander
+            // and contributes to the maximum turret extent. Skip only its
+            // actor turn. Wounds inflicted earlier this tick can trigger
+            // regeneration, and an unarmed regiment can be interrupted.
+            if def.armed
+                || def.regen != 0
+                || entity.turret_upgrade.is_some()
+                || entity.explicit_attack_target_id.is_some()
+                || world
+                    .regiments
+                    .as_ref()
+                    .is_some_and(|r| r.id_for(entity.id).is_some())
+            {
+                self.actors.push(entity.id);
+            }
             if entity.veteran_rank == 3 && entity.is_complete && entity.garrisoned_in_id.is_none() {
                 self.commanders.push(entity.id);
             }
             if entity.owner_id == -1
                 && entity.hp > 0
-                && let Some(behavior) = &base.wildlife_behavior
+                && let Some(behavior) = &world.base_def_for_entity(entity).wildlife_behavior
                 && (entity.wildlife_enraged
                     || behavior.temperament == WildlifeBehaviorDefTemperament::Aggressive)
             {
                 self.wildlife_threats.push(entity.id);
             }
-            let extent = if def.footprint.shape == EntityDefFootprintShape::Grid {
-                let (w, h) = footprint(entity, def);
+            let extent = if def.grid {
+                let (w, h) = footprint(entity, world.get_def_for_entity(entity));
                 w.max(h) * 500
             } else {
-                hull_separation_radius(def.footprint.radius_milli, def.footprint.passability_mask)
+                hull_separation_radius(Some(def.radius), def.mask)
             };
             self.max_extent = self.max_extent.max(extent);
         }
-        self.spatial.end_frame();
-        self.eyes.end_frame();
-        for &id in &self.actors {
-            let entity = world.entities.get(id).expect("actor roster retains IDs");
-            let base = world.base_def_for_entity(entity);
-            if entity.owner_id != -1
-                && base.kind == EntityKind::Unit
-                && base.combat.is_some()
-                && world.players.contains_key(&entity.owner_id)
-            {
-                let tile = (milli_to_tile(entity.x), milli_to_tile(entity.y));
-                tactics::track_momentum(world, id, self.gate_tiles.contains(&tile));
+        self.spatial.finish();
+        // Small engagements rarely test forest concealment. In those, use
+        // the same live reveal-source check as the ordinary visibility path
+        // instead of indexing every sight source for a possible query.
+        self.eyes_active &= self.actors.len() >= 384;
+        if self.eyes_active {
+            for e in world.entities.roster(Roster::Sight) {
+                if tactics::is_reveal_source(world, e) {
+                    self.eyes.record(e.id as i32, e.x, e.y);
+                }
             }
+        }
+        self.eyes.finish();
+        for id in self.momentum.drain(..) {
+            let gate = !self.gate_tiles.is_empty()
+                && world.entities.get(id).is_some_and(|e| {
+                    self.gate_tiles
+                        .contains(&(milli_to_tile(e.x), milli_to_tile(e.y)))
+                });
+            tactics::track_momentum(world, id, gate);
         }
         tactics::apply_forest_concealment(world, self.concealment.drain(..));
     }
 
-    fn expose(&mut self, world: &World, e: &Entity, reposition: bool) {
-        self.spatial.insert_or_update(e.id as i32, e.x, e.y);
+    fn expose(&mut self, world: &World, e: &Entity, reposition: bool, ordered: bool) {
+        if let Some((_, group)) = self.groups[..self.active_groups]
+            .iter_mut()
+            .find(|(owner, _)| *owner == e.owner_id)
+        {
+            group.record(e, reposition);
+            if ordered {
+                self.spatial.select_last(&mut group.selection);
+            }
+            return;
+        }
         if !world.players.contains_key(&e.owner_id) {
             return;
         }
-        let group = self
-            .owner_groups
-            .entry(e.owner_id)
-            .or_insert_with(|| TargetGroup::new(e));
-        if group.ids.is_empty() {
-            self.owner_order.push(e.owner_id);
+        if self.active_groups == self.groups.len() {
+            self.groups.push((e.owner_id, TargetGroup::new(e)));
         }
+        let (owner, group) = &mut self.groups[self.active_groups];
+        self.active_groups += 1;
+        *owner = e.owner_id;
+        group.ids.clear();
+        group.selection = FrameSelection::default();
         group.record(e, reposition);
+        if ordered {
+            self.spatial.select_last(&mut group.selection);
+        }
     }
 
     pub fn candidates(&self, x: i32, y: i32, radius: i32) -> Vec<i32> {
@@ -247,33 +267,69 @@ impl CombatFrame {
         ids
     }
 
-    pub fn nearby_enemies(&self, world: &World, query: Query) -> Vec<u32> {
+    /// Narrow a duel to enemy rows in the attacker's query cells before
+    /// touching individual targets. The group spans can include an entire
+    /// town and one distant scout. Do not use row masks after ejections.
+    pub fn visit_duel(&self, world: &World, query: Query, visit: impl FnMut(i32)) -> bool {
+        if self.geometry_revision != 0
+            || self.active_groups > 2
+            || world.players.len() != 2
+            || query.radius < 0
+        {
+            return false;
+        }
         if world.treaty_remaining_ticks > 0 {
-            return Vec::new();
+            return true;
         }
         let owner = &world.players[&query.owner];
-        let mut nearby = Vec::new();
-        for &other in &self.owner_order {
-            if owner.stance(other) != DiplomaticStance::Enemy {
+        for (other, group) in &self.groups[..self.active_groups] {
+            if *other != query.owner && owner.stance(*other) == DiplomaticStance::Enemy {
+                return !group.overlaps(query.x, query.y, query.radius)
+                    || self.spatial.visit_selection(
+                        query.x,
+                        query.y,
+                        query.radius,
+                        Some(&group.selection),
+                        visit,
+                    );
+            }
+        }
+        true
+    }
+
+    pub fn nearby_enemies(&self, world: &World, query: Query) -> Cow<'_, [u32]> {
+        if world.treaty_remaining_ticks > 0 {
+            return Cow::Borrowed(&[]);
+        }
+        let owner = &world.players[&query.owner];
+        let mut nearby: Cow<'_, [u32]> = Cow::Borrowed(&[]);
+        for (other, group) in &self.groups[..self.active_groups] {
+            if owner.stance(*other) != DiplomaticStance::Enemy {
                 continue;
             }
-            let group = &self.owner_groups[&other];
             if !group.overlaps(query.x, query.y, query.radius) {
                 continue;
             }
             if nearby.len() + group.ids.len() > 96 {
-                return self
-                    .candidates(query.x, query.y, query.radius)
-                    .into_iter()
-                    .filter_map(|id| {
-                        let target = world.entities.get(id as u32)?;
-                        (world.players.contains_key(&target.owner_id)
-                            && owner.stance(target.owner_id) == DiplomaticStance::Enemy)
-                            .then_some(id as u32)
-                    })
-                    .collect();
+                return Cow::Owned(
+                    self.candidates(query.x, query.y, query.radius)
+                        .into_iter()
+                        .filter_map(|id| {
+                            let target = world.entities.get(id as u32)?;
+                            (world.players.contains_key(&target.owner_id)
+                                && owner.stance(target.owner_id) == DiplomaticStance::Enemy)
+                                .then_some(id as u32)
+                        })
+                        .collect(),
+                );
             }
-            nearby.extend(&group.ids);
+            // A duel has exactly one enemy group. Multi-seat games still
+            // concatenate in the original exposure order.
+            if nearby.is_empty() {
+                nearby = Cow::Borrowed(&group.ids);
+            } else {
+                nearby.to_mut().extend_from_slice(&group.ids);
+            }
         }
         nearby
     }
@@ -281,6 +337,9 @@ impl CombatFrame {
     pub fn can_see_stealth(&self, world: &World, viewer: i32, target: &Entity) -> bool {
         if tactics::immediate_visibility(world, viewer, target) {
             return true;
+        }
+        if !self.eyes_active {
+            return tactics::is_entity_visible(world, viewer, target);
         }
         let radius = tactics::STEALTH_REVEAL_RADIUS;
         self.eyes
@@ -316,9 +375,10 @@ impl CombatFrame {
             else {
                 continue;
             };
-            self.expose(world, e, on_wall);
+            self.spatial.insert_or_update(e.id as i32, e.x, e.y);
+            self.expose(world, e, on_wall, false);
             self.geometry_revision += 1;
-            if tactics::is_reveal_source(world, e) {
+            if self.eyes_active && tactics::is_reveal_source(world, e) {
                 self.eyes.insert_or_update(e.id as i32, e.x, e.y);
             }
             if e.veteran_rank == 3 {

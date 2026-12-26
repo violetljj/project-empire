@@ -145,7 +145,11 @@ pub(super) fn target(w: &World, buyer: i32, id: u32, r: &SubvertMechanic) -> Opt
 pub(super) fn quotes(w: &World, buyer: i32, r: &SubvertMechanic) -> Vec<Quote> {
     let mut result = Vec::new();
     let mut offered = std::collections::BTreeSet::<u32>::new();
-    for e in w.entities.iter().filter(|e| e.owner_id != buyer) {
+    for e in w
+        .entities
+        .roster(crate::engine::Roster::UnitsAndBuildings)
+        .filter(|e| e.owner_id != buyer)
+    {
         if offered.contains(&e.id) {
             continue;
         }

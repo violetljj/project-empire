@@ -143,6 +143,9 @@ pub fn clear_sweep(nav: &NavGrid, a: &Vec2i, b: &Vec2i, profile: TravelProfile<'
     };
     let probe = Sweep::new(a, b, radius);
     if hi.x - lo.x <= 1 && hi.y - lo.y <= 1 {
+        if radius > 0 && excluded_tiles.is_none() && nav.plain_quad(lo.x, lo.y, hi.x, hi.y, mask) {
+            return true;
+        }
         return (lo.y..=hi.y).rev().all(|y| {
             (lo.x..=hi.x).rev().all(|x| {
                 nav.is_walkable(x, y, mask, team, excluded_tiles) || probe.clears_tile(x, y)
@@ -185,7 +188,16 @@ fn long_sweep(
         (a.x, a.y, probe.dx)
     };
     let rise = probe.dy.abs();
+    let compact = hi.x - lo.x < 64 && p.excluded_tiles.is_none_or(BTreeSet::is_empty);
     for y in lo.y..=hi.y {
+        let mut candidates = if compact {
+            nav.obstacles_in_row(lo.x, hi.x, y, p.mask)
+        } else {
+            u64::MAX
+        };
+        if candidates == 0 {
+            continue;
+        }
         let (mut first, mut last) = (lo.x, hi.x);
         if rise != 0 && run != 0 && hi.x - lo.x > 3 {
             let top = y * MILLI_TILE;
@@ -201,9 +213,22 @@ fn long_sweep(
             first = first.max(milli_to_tile(left - r - 1));
             last = last.min(milli_to_tile(right + r + 1));
         }
-        if (first..=last).any(|x| {
+        let blocked = |x| {
             !nav.is_walkable(x, y, p.mask, p.team, p.excluded_tiles) && !probe.clears_tile(x, y)
-        }) {
+        };
+        if compact {
+            if first > last {
+                continue;
+            }
+            candidates &= (u64::MAX << (first - lo.x)) & (u64::MAX >> (63 - (last - lo.x)));
+            while candidates != 0 {
+                let x = lo.x + candidates.trailing_zeros() as i32;
+                if blocked(x) {
+                    return false;
+                }
+                candidates &= candidates - 1;
+            }
+        } else if (first..=last).any(blocked) {
             return false;
         }
     }

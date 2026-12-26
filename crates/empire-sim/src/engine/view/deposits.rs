@@ -1,7 +1,8 @@
 //! Compact cells for repeated walks over large known forests. Created only for
-//! an immutable planning snapshot, after the usual visibility filter. No list
-//! of unknown objects, and no reuse across seats, ticks, or restored games.
+//! a planning snapshot, after the usual visibility filter. Only the planner's
+//! private scratch can reuse unmodified, already surveyed cells.
 use super::{EntityDef, EntityDefFootprintShape, EntityKind, PlayerView, VisibleEntityView};
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum SurveyRow<'a> {
@@ -9,23 +10,33 @@ pub(crate) enum SurveyRow<'a> {
     Actor(&'a VisibleEntityView),
 }
 
-pub(super) enum Resources {
+pub(super) enum Resources<'a> {
     Known,
     Live,
-    Planner,
+    Planner(&'a mut super::PlannerCache),
 }
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Deposits {
-    single: Vec<Option<(u32, i32, i32)>>,
+    pub(super) single: Vec<Option<(u32, i32, i32)>>,
     others: Vec<usize>,
+    occupied: OnceLock<Vec<u64>>,
 }
 
 impl Deposits {
+    pub(super) fn reset(&mut self) {
+        self.others.clear();
+        self.occupied.take();
+    }
+
+    pub(super) fn finish(&mut self, count: usize) {
+        self.single.truncate(count);
+    }
+
     // Keep moving animals, camps, unusual plots and every ambiguous row on
     // the full path. A single centred grid cell needs no definition lookup
     // when surveying roads, walking to a flag, or reserving a foundation.
-    pub(super) fn record(&mut self, e: &VisibleEntityView, solid: bool) {
+    pub(super) fn record(&mut self, at: usize, e: &VisibleEntityView, solid: bool) -> bool {
         let cell = solid
             && e.hp > 0
             && e.garrisoned_in_id.is_none()
@@ -35,10 +46,15 @@ impl Deposits {
             && e.x.rem_euclid(1000) == 500
             && e.y.rem_euclid(1000) == 500;
         if !cell {
-            self.others.push(self.single.len());
+            self.others.push(at);
         }
-        self.single
-            .push(cell.then_some((e.id, e.x.div_euclid(1000), e.y.div_euclid(1000))));
+        let entry = cell.then_some((e.id, e.x.div_euclid(1000), e.y.div_euclid(1000)));
+        if let Some(slot) = self.single.get_mut(at) {
+            *slot = entry;
+        } else {
+            self.single.push(entry);
+        }
+        cell
     }
 
     pub(super) fn solid(def: &EntityDef) -> bool {
@@ -76,9 +92,60 @@ impl PlayerView {
     }
 
     pub(crate) fn other_resources(&self) -> impl Iterator<Item = &VisibleEntityView> {
-        let indices = self.deposits.as_ref().map(|d| &d.others);
+        self.survey_resources(false)
+    }
+
+    pub(crate) fn survey_resources(
+        &self,
+        include_cells: bool,
+    ) -> impl Iterator<Item = &VisibleEntityView> {
+        let indices = self
+            .deposits
+            .as_ref()
+            .filter(|_| !include_cells)
+            .map(|d| &d.others);
         (0..indices.map_or(self.discovered_resources.len(), Vec::len))
             .map(move |i| &self.discovered_resources[indices.map_or(i, |v| v[i])])
+    }
+
+    /// A mod may allow ordinary single-tile deposits as raid targets, so
+    /// consult the actual target definitions before omitting those cells.
+    pub(crate) fn can_be_surveyed_cell(&self, id: &str) -> bool {
+        self.resolved_defs.get(id).is_some_and(Deposits::solid)
+    }
+
+    /// All reported actors except the single-tile, non-unit blockers already
+    /// represented by surveyed_cells. Unindexed views keep the ordinary walk.
+    pub(crate) fn survey_actors(&self) -> impl Iterator<Item = &VisibleEntityView> {
+        self.own_entities
+            .iter()
+            .chain(&self.visible_enemies)
+            .chain(&self.allied_entities)
+            .chain(self.other_resources())
+            .chain(&self.visible_objectives)
+            .chain(&self.neutral_entities)
+    }
+
+    /// Repeated local door probes need just the union of surveyed cells.
+    /// Paint lazily once per observation, not once per candidate foundation.
+    pub(crate) fn surveyed_cells(&self) -> impl Fn(i32, i32) -> bool + '_ {
+        let bits = self.deposits.as_ref().map(|deposits| {
+            deposits.occupied.get_or_init(|| {
+                let mut bits = vec![0; self.fog.len().div_ceil(64)];
+                for &(_, x, y) in deposits.single.iter().flatten() {
+                    if let Some(i) = self.index(x, y) {
+                        bits[i / 64] |= 1 << (i % 64);
+                    }
+                }
+                bits
+            })
+        });
+        move |x, y| {
+            bits.is_some_and(|bits| {
+                self.index(x, y)
+                    .is_some_and(|i| bits[i / 64] & (1 << (i % 64)) != 0)
+            })
+        }
     }
 
     /// When only the union of blocked cells is needed, paint known
@@ -99,15 +166,7 @@ impl PlayerView {
                 }
             }
         }
-        let actors = self
-            .own_entities
-            .iter()
-            .chain(&self.visible_enemies)
-            .chain(&self.allied_entities)
-            .chain(self.other_resources())
-            .chain(&self.visible_objectives)
-            .chain(&self.neutral_entities);
-        (land, actors)
+        (land, self.survey_actors())
     }
 
     // Same order as visible_entities, including buildings with open passages.

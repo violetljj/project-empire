@@ -9,12 +9,14 @@ mod crowd;
 mod flow;
 mod formation;
 pub(crate) mod frontage;
+mod frontier;
 mod grid;
 mod hpa;
 mod march;
 mod movement;
 mod parked;
 mod steering;
+mod velocities;
 mod winter;
 mod work;
 
@@ -46,6 +48,7 @@ pub(crate) use movement::SavedMovement;
 pub use movement::{MotionGrid, MovementSystem};
 pub use parked::{ParkedPath, ParkedQuery};
 pub use steering::{YieldBody, terrain_velocity, toward, yield_to_traffic};
+pub use velocities::VelocityMap;
 pub use winter::{
     AIR, GROUND, LAND, SHALLOW, WATER, is_bridge_prop, terrain_passability, winter_crossings,
 };

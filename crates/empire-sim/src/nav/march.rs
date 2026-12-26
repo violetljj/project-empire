@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 mod relief;
@@ -88,11 +88,15 @@ pub struct MarchIssue {
 
 #[derive(Default, serde::Deserialize, serde::Serialize)]
 pub struct MarchPlanner {
-    pub orders: BTreeMap<u32, MarchOrder>,
+    pub orders: crate::engine::IdRows<u32, MarchOrder>,
     #[serde(skip)]
     pub fields: FlowFieldCache,
     pub traffic: ChokeTraffic,
     next_key: u64,
+    #[serde(skip)]
+    active_serials: Vec<u64>,
+    #[serde(skip)]
+    active_groups: Vec<u64>,
 }
 
 impl MarchPlanner {
@@ -102,6 +106,8 @@ impl MarchPlanner {
             traffic: self.traffic.clone(),
             next_key: self.next_key,
             fields: FlowFieldCache::default(),
+            active_serials: Vec::new(),
+            active_groups: Vec::new(),
         }
     }
 }
@@ -410,18 +416,37 @@ impl MarchPlanner {
     }
 
     pub fn keep_orders(&mut self, live: impl Fn(u32) -> bool) {
-        self.orders.retain(|id, _| live(*id));
-        let mut orders = BTreeSet::new();
-        let mut groups = BTreeSet::new();
-        for order in self.orders.values() {
-            orders.insert(order.serial);
-            groups.insert(order.group.id);
-            if let Some((_, next)) = &order.after_passage {
-                orders.insert(next.serial);
-                groups.insert(next.group.id);
+        self.retain_orders(live);
+    }
+
+    /// Pass the same exact, sorted group membership to gate pressure and
+    /// deployment. The scratch spans stop being observable at the next
+    /// mutation of the planner; there is no key or generation to invalidate.
+    pub(super) fn retain_orders(&mut self, live: impl Fn(u32) -> bool) -> &[u64] {
+        let (orders, groups) = (&mut self.active_serials, &mut self.active_groups);
+        orders.clear();
+        groups.clear();
+        let mut record = |o: &MarchOrder| {
+            orders.push(o.serial);
+            if groups.last() != Some(&o.group.id) {
+                groups.push(o.group.id);
             }
-        }
-        self.traffic.keep(&orders, &groups);
+        };
+        self.orders.retain(|id, order| {
+            if !live(*id) {
+                return false;
+            }
+            record(order);
+            if let Some((_, next)) = &order.after_passage {
+                record(next);
+            }
+            true
+        });
+        orders.sort_unstable();
+        groups.sort_unstable();
+        groups.dedup();
+        self.traffic.keep(orders, groups);
+        groups
     }
 }
 

@@ -225,12 +225,17 @@ pub(super) fn unload(w: &mut World, owner: i32, id: u32, target: Option<&Vec2i>)
     }
 }
 pub(super) fn step(w: &mut World) {
-    let orders: Vec<_> = w
-        .entities
-        .roster(super::Roster::Actors)
-        .filter(|e| e.guard_target_id.is_some() || e.transport_landing.is_some())
-        .map(|e| (e.id, e.guard_target_id, e.transport_landing.clone()))
-        .collect();
+    let mut orders = Vec::new();
+    let mut boarding = Vec::new();
+    for e in w.entities.roster(super::Roster::Actors) {
+        if e.guard_target_id.is_some() || e.transport_landing.is_some() {
+            orders.push((e.id, e.guard_target_id, e.transport_landing.clone()));
+        }
+        if let Some(order) = e.garrison_order {
+            boarding.push((e.id, order));
+        }
+    }
+    let refresh = !orders.is_empty();
     for (id, guard, landing) in orders {
         if let Some(target) = guard
             && w.entities
@@ -264,12 +269,17 @@ pub(super) fn step(w: &mut World) {
             }
         }
     }
-    let orders: Vec<_> = w
-        .entities
-        .roster(super::Roster::Actors)
-        .filter_map(|e| e.garrison_order.map(|o| (e.id, o)))
-        .collect();
-    for (id, (mut host_id, mut revision)) in orders {
+    // Landing can release other actors. Take the boarding snapshot after
+    // these orders as before, without a second roster walk on quiet ticks.
+    if refresh {
+        boarding.clear();
+        boarding.extend(
+            w.entities
+                .roster(super::Roster::Actors)
+                .filter_map(|e| e.garrison_order.map(|o| (e.id, o))),
+        );
+    }
+    for (id, (mut host_id, mut revision)) in boarding {
         let unit = w.entities.get(id).expect("occupant");
         if unit.garrisoned_in_id.is_some() {
             w.entities.get_mut(id).expect("unit").garrison_order = None;

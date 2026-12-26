@@ -106,7 +106,7 @@ pub(super) fn index_buildings(world: &World) -> BuildingTiles {
     let mut tiles = BuildingTiles::default();
     for entity in world
         .entities
-        .iter()
+        .roster(crate::engine::Roster::UnitsAndBuildings)
         .filter(|entity| entity.action != EntityActionState::Dead)
     {
         let def = world.get_def_for_entity(entity);
@@ -131,10 +131,10 @@ pub(super) fn reach(world: &World, actor: &Entity, target: &Entity) -> bool {
 }
 
 pub(super) fn profile(world: &World, actor: &Entity) -> TravelProfile<'static> {
-    let footprint = &world.get_def_for_entity(actor).footprint;
+    let profile = world.actor_profile(actor);
     TravelProfile {
-        mask: footprint.passability_mask,
-        radius: footprint.radius_milli.unwrap_or(300),
+        mask: profile.mask,
+        radius: profile.radius,
         team: world.players.get(&actor.owner_id).map(|player| player.team),
         excluded_tiles: None,
     }

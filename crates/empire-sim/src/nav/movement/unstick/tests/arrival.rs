@@ -89,7 +89,7 @@ fn only_the_true_final_slot_can_resolve_against_a_parked_friendly() {
                 &m.spatial,
                 p,
                 state,
-                i64::from((goal.y - 8500).abs())
+                i128::from(goal.y - 8500).pow(2)
             ),
             done,
             "{reason}"

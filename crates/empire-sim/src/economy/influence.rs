@@ -1,49 +1,73 @@
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, Weak},
+};
 
-use empire_contracts::generated::{DiplomaticStance, EntityKind, ResourceType};
+use empire_contracts::generated::DiplomaticStance;
 use serde_json::Value;
 
-use crate::engine::{Entity, Player, World};
+use crate::{
+    content::ContentRegistry,
+    engine::{Entity, Player, Roster, World},
+};
 
 use super::{
     EntityAreaIndex,
     building_auras::{AuraEffect, AuraFrame},
-    gathering::{distance_sq, has_tag, is_farm},
-    world_helpers::{civ, hooks, point, present},
+    world_helpers::{civ, hooks, present},
 };
 
 #[derive(Default)]
 pub struct InfluenceFrame {
     pub bonuses: BTreeMap<u32, i32>,
-    food: EntityAreaIndex,
-    tech: EntityAreaIndex,
-    houses: EntityAreaIndex,
+    food: Vec<Site>,
+    tech: Vec<Site>,
+    houses: Vec<Site>,
     military: EntityAreaIndex,
+    soldiers: Vec<Site>,
+    multipliers: Vec<Multiplier>,
 }
 
-fn nearby(a: &Entity, b: &Entity, radius: i32) -> bool {
-    distance_sq(&point(a), &point(b)) <= u128::from(radius.unsigned_abs()).pow(2)
+// A city usually has only a few food depots or research buildings.
+// Keep all the fields for a distance test adjacent. Large mobile armies
+// still use the spatial index.
+#[derive(Clone, Copy)]
+struct Site {
+    id: u32,
+    owner: i32,
+    x: i32,
+    y: i32,
+}
+
+impl Site {
+    fn of(e: &Entity) -> Self {
+        Self {
+            id: e.id,
+            owner: e.owner_id,
+            x: e.x,
+            y: e.y,
+        }
+    }
+
+    fn near(self, building: &Entity, radius: u32) -> bool {
+        let dx = self.x.abs_diff(building.x);
+        let dy = self.y.abs_diff(building.y);
+        dx <= radius
+            && dy <= radius
+            && u64::from(dx).pow(2) + u64::from(dy).pow(2) <= u64::from(radius).pow(2)
+    }
 }
 
 fn active(entity: &Entity) -> bool {
     entity.is_complete && present(entity)
 }
 
-fn count_friendly(
-    world: &World,
-    area: &mut EntityAreaIndex,
-    building: &Entity,
-    radius: i32,
-    limit: usize,
-) -> i32 {
-    area.around(building.x, building.y, radius)
-        .iter()
-        .filter_map(|id| world.entities.get(*id))
+fn count_friendly(area: &[Site], building: &Entity, radius: u32, limit: usize) -> i32 {
+    area.iter()
         .filter(|other| {
             other.id != building.id
-                && other.owner_id == building.owner_id
-                && active(other)
-                && nearby(other, building, radius)
+                && other.owner == building.owner_id
+                && other.near(building, radius)
         })
         .take(limit)
         .count() as i32
@@ -81,114 +105,141 @@ fn influence_multiplier(world: &World, owner: &Player) -> i32 {
         .sum::<i32>()
 }
 
+// Resolve JSON hooks only on a change. Re-check the actual inputs once per
+// refresh, even if a caller replaced technology on the same tick or loaded
+// a different world with the same seat IDs.
+struct Multiplier {
+    owner: i32,
+    content: Weak<ContentRegistry>,
+    civ: String,
+    researched: BTreeSet<String>,
+    pct: i32,
+    current: bool,
+}
+
+fn multiplier(cache: &mut Vec<Multiplier>, world: &World, owner: i32) -> i32 {
+    let player = &world.players[&owner];
+    let mut previous = cache.iter_mut().find(|row| row.owner == owner);
+    if let Some(row) = previous.as_deref_mut()
+        && (row.current
+            || (row.content.as_ptr() == Arc::as_ptr(&world.registry)
+                && row.civ == player.civ_id
+                && row.researched == player.researched_tech_ids))
+    {
+        row.current = true;
+        return row.pct;
+    }
+    let pct = influence_multiplier(world, player);
+    let next = Multiplier {
+        owner,
+        content: Arc::downgrade(&world.registry),
+        civ: player.civ_id.clone(),
+        researched: player.researched_tech_ids.clone(),
+        pct,
+        current: true,
+    };
+    match previous {
+        Some(row) => *row = next,
+        None => cache.push(next),
+    }
+    pct
+}
+
 impl InfluenceFrame {
     pub fn refresh(&mut self, world: &World, auras: &AuraFrame) {
-        let mut food = Vec::new();
-        let mut tech = Vec::new();
-        let mut houses = Vec::new();
-        let mut military = Vec::new();
-        let mut buildings = Vec::new();
-        for entity in world
-            .entities
-            .roster(crate::engine::Roster::Owned)
-            .filter(|entity| entity.owner_id >= 0 && active(entity))
-        {
-            let def = world.get_def_for_entity(entity);
-            let position = (entity.id, entity.x, entity.y);
-            let defender = def.kind == EntityKind::Unit && has_tag(def, "military");
-            if def.kind == EntityKind::Building || defender {
-                if def.building_aura.is_none() {
-                    if def
-                        .drop_off_resources
-                        .as_ref()
-                        .is_some_and(|items| items.contains(&ResourceType::Food))
-                    {
-                        food.push(position);
-                    }
-                    if has_tag(def, "tech") {
-                        tech.push(position);
-                    }
-                }
-                if has_tag(def, "house") {
-                    houses.push(position);
-                }
-            }
-            if defender {
-                military.push(position);
-            }
-            if def.kind == EntityKind::Building && world.players.contains_key(&entity.owner_id) {
-                buildings.push((entity, def));
+        self.food.clear();
+        self.tech.clear();
+        self.houses.clear();
+        for row in &mut self.multipliers {
+            row.current = false;
+        }
+        self.bonuses.clear();
+        let sites = |group| world.entities.roster(group).filter(|e| active(e));
+        let buildings = |group| sites(group).filter(|b| world.players.contains_key(&b.owner_id));
+        self.food.extend(sites(Roster::FoodSources).map(Site::of));
+        self.tech.extend(sites(Roster::TechSources).map(Site::of));
+        self.houses.extend(sites(Roster::Houses).map(Site::of));
+        for farm in buildings(Roster::Farms) {
+            let base = 15 * count_friendly(&self.food, farm, 4500, 1);
+            let bonus = base.max(auras.bonus(farm, AuraEffect::FarmYield));
+            if bonus != 0 {
+                self.bonuses.insert(farm.id, bonus);
             }
         }
-        self.food.sync(food);
-        self.tech.sync(tech);
-        self.houses.sync(houses);
-        self.military.sync(military);
-        self.bonuses.clear();
-        let multipliers: BTreeMap<_, _> = world
-            .players
-            .values()
-            .map(|player| (player.player_id, influence_multiplier(world, player)))
-            .collect();
-        for (building, def) in buildings {
-            let pct = multipliers[&building.owner_id];
-            let bonus = if is_farm(def) {
-                let base = if count_friendly(world, &mut self.food, building, 4500, 1) != 0 {
-                    15
-                } else {
-                    0
-                };
-                base.max(auras.bonus(building, AuraEffect::FarmYield))
-            } else if has_tag(def, "military")
-                && def
-                    .production
-                    .as_ref()
-                    .is_some_and(|p| !p.trainable_ids.is_empty())
-            {
-                let base = if count_friendly(world, &mut self.tech, building, 4500, 1) != 0 {
-                    (20 * pct + 50).div_euclid(100)
-                } else {
-                    0
-                };
-                base.max(auras.bonus(building, AuraEffect::MilitaryTraining))
-            } else if has_tag(def, "market") {
-                4 * count_friendly(world, &mut self.houses, building, 5000, 6)
+        for building in buildings(Roster::TrainingSites) {
+            let base = if count_friendly(&self.tech, building, 4500, 1) != 0 {
+                self.scaled(world, building.owner_id, 20)
             } else {
                 0
             };
+            let bonus = base.max(auras.bonus(building, AuraEffect::MilitaryTraining));
             if bonus != 0 {
                 self.bonuses.insert(building.id, bonus);
             }
-            if def
-                .tags
-                .iter()
-                .any(|tag| matches!(tag.as_str(), "castle" | "tower" | "town_center"))
-            {
-                self.defend(world, building, (15 * pct + 50).div_euclid(100));
+        }
+        for market in buildings(Roster::Markets) {
+            let bonus = 4 * count_friendly(&self.houses, market, 5000, 6);
+            if bonus != 0 {
+                self.bonuses.insert(market.id, bonus);
+            }
+        }
+        let mut forts = buildings(Roster::Forts).peekable();
+        if forts.peek().is_none() {
+            return;
+        }
+        self.soldiers.clear();
+        self.soldiers.extend(
+            sites(Roster::Defenders)
+                .filter(|e| e.owner_id >= 0)
+                .map(Site::of),
+        );
+        // Building a spatial index costs more than scanning a few packed rows.
+        // For large battles use the same exact test on the bounded candidate set.
+        let indexed = self.soldiers.len() > 128;
+        if indexed {
+            self.military.sync(
+                self.soldiers
+                    .iter()
+                    .enumerate()
+                    .map(|(i, u)| (i as u32, u.x, u.y)),
+            );
+        }
+        for fort in forts {
+            let units = &self.soldiers;
+            let nearby = if indexed {
+                Some(self.military.around(fort.x, fort.y, 7000))
+            } else {
+                None
+            };
+            let owner = &world.players[&fort.owner_id];
+            let enemy = |unit: &Site| {
+                unit.owner != owner.player_id
+                    && unit.near(fort, 7000)
+                    && world.players.contains_key(&unit.owner)
+                    && owner.stance(unit.owner) == DiplomaticStance::Enemy
+            };
+            if !nearby.map_or_else(
+                || units.iter().any(enemy),
+                |ids| ids.iter().any(|&i| enemy(&units[i as usize])),
+            ) {
+                continue;
+            }
+            let pct = multiplier(&mut self.multipliers, world, fort.owner_id);
+            let bonus = (15 * pct + 50).div_euclid(100);
+            let mut grant = |unit: &Site| {
+                if unit.owner == owner.player_id && unit.near(fort, 7000) {
+                    self.bonuses.insert(unit.id, bonus);
+                }
+            };
+            if let Some(ids) = nearby {
+                ids.iter().for_each(|&i| grant(&units[i as usize]));
+            } else {
+                units.iter().for_each(grant);
             }
         }
     }
 
-    fn defend(&mut self, world: &World, building: &Entity, bonus: i32) {
-        let radius = 7000;
-        let owner = &world.players[&building.owner_id];
-        let units = self.military.around(building.x, building.y, radius);
-        if !units
-            .iter()
-            .filter_map(|id| world.entities.get(*id))
-            .any(|unit| {
-                unit.owner_id != owner.player_id
-                    && nearby(unit, building, radius)
-                    && world.players.contains_key(&unit.owner_id)
-                    && owner.stance(unit.owner_id) == DiplomaticStance::Enemy
-            })
-        {
-            return;
-        }
-        for unit in units.iter().filter_map(|id| world.entities.get(*id)) {
-            if unit.owner_id == owner.player_id && nearby(unit, building, radius) {
-                self.bonuses.insert(unit.id, bonus);
-            }
-        }
+    fn scaled(&mut self, world: &World, owner: i32, amount: i32) -> i32 {
+        (amount * multiplier(&mut self.multipliers, world, owner) + 50).div_euclid(100)
     }
 }

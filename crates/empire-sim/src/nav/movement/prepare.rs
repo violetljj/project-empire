@@ -1,12 +1,10 @@
-use empire_contracts::generated::{
-    EntityActionState as Action, EntityDef, EntityKind, FormationType, Vec2i,
-};
+use empire_contracts::generated::{EntityActionState as Action, EntityKind, FormationType, Vec2i};
 
 use super::jobs::{Crews, job_path, job_target, position};
 use super::state::Motion;
 use crate::combat::hold_siege_position;
 use crate::economy::seasonal_movement_pct;
-use crate::engine::{Entity, World};
+use crate::engine::{ActorProfile, Entity, World};
 use crate::math::milli_to_tile;
 use crate::nav::work::sq;
 use crate::nav::{
@@ -43,16 +41,16 @@ pub(super) fn prepare_body(
     id: u32,
 ) -> Option<AgentSetup> {
     let e = world.entities.get(id)?;
-    let def = world.get_def_for_entity(e);
-    let base = def.locomotion.as_ref()?.speed_milli_per_tick;
+    let def = world.actor_profile(e);
+    let base = def.speed?;
     if base == 0 {
         return None;
     }
     let owner = world.players.get(&e.owner_id);
     let p = TravelProfile {
-        mask: def.footprint.passability_mask,
+        mask: def.mask,
         team: owner.map(|p| p.team),
-        radius: def.footprint.radius_milli.unwrap_or(300),
+        radius: def.radius,
         excluded_tiles: None,
     };
     let radius = hull_separation_radius(Some(p.radius), p.mask);
@@ -126,20 +124,16 @@ pub(super) fn prepare_body(
     Some(AgentSetup { a, profile: p })
 }
 
-fn effective_speed(world: &World, e: &Entity, def: &EntityDef, base: i32, edict: bool) -> i32 {
+fn effective_speed(world: &World, e: &Entity, def: &ActorProfile, base: i32, edict: bool) -> i32 {
     let mut speed = base;
     if e.active_ability_ticks != 0 || edict || !e.garrisoned_ids.is_empty() {
         let skill_pct = ability_effects(world, e).map_or(0, |a| a.speed_pct);
-        let edict_pct = if def.tags.iter().any(|tag| tag == "military") {
+        let edict_pct = if def.military {
             edict_effects(world, e.owner_id).map_or(0, |a| a.unit_speed_pct)
         } else {
             0
         };
-        let crew_pct = def
-            .garrison
-            .as_ref()
-            .map_or(0, |a| a.speed_bonus_per_unit_percent)
-            * e.garrisoned_ids.len() as i32;
+        let crew_pct = def.crew_speed_pct * e.garrisoned_ids.len() as i32;
         speed = (i64::from(base)
             * i64::from(100 + crew_pct)
             * i64::from((100 + skill_pct + edict_pct).max(0))
@@ -160,10 +154,7 @@ fn effective_speed(world: &World, e: &Entity, def: &EntityDef, base: i32, edict:
     if e.stake_slow_ticks.is_some_and(|ticks| ticks != 0) {
         pct -= 35;
     }
-    if world.nav.has_shallows
-        && def.kind == EntityKind::Unit
-        && def.footprint.passability_mask & LAND != 0
-    {
+    if world.nav.has_shallows && def.kind == EntityKind::Unit && def.mask & LAND != 0 {
         let tile = world.nav.index(milli_to_tile(e.x), milli_to_tile(e.y));
         if !world.nav.is_bridge_tile(tile) && world.nav.is_unfrozen_shallows(tile) {
             pct -= 20;

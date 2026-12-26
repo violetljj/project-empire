@@ -171,7 +171,8 @@ impl World {
                 .hegemony
                 .as_ref()
                 .filter(|_| self.allows_hegemony());
-            let claims = super::Claims::tally(self, &territory.regions, rule, occupation);
+            let mut claims = super::Claims::default();
+            claims.tally(self, &territory.regions, rule, occupation);
             let (credit, rival, qualified) =
                 claims.compare(self, viewer, self.players.get(&viewer)?.team);
             reading.lead = standing(qualified, claims.leadership, credit, rival);

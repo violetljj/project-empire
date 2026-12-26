@@ -30,7 +30,7 @@ pub(crate) fn delivery(
     let usable = |e: &&Entity| e.owner_id == owner && e.hp > 0 && e.is_complete;
     let Some(manor) = world
         .entities
-        .iter()
+        .owned()
         .filter(usable)
         .filter(|e| e.def_id == rules.manor_def_id && distance(site, e) <= radius_sq)
         .min_by_key(|e| (distance(site, e), e.id))
@@ -58,7 +58,7 @@ pub(crate) fn delivery(
     };
     let Some(collector) = world
         .entities
-        .iter()
+        .owned()
         .filter(usable)
         .filter(|e| e.def_id == tithe.collector_def_id && distance(manor, e) <= radius_sq)
         .min_by_key(|e| (distance(manor, e), e.id))

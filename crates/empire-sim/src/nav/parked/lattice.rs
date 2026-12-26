@@ -1,11 +1,14 @@
-use std::collections::BTreeMap;
+pub(super) mod rims;
+mod visits;
 
 use empire_contracts::generated::Vec2i;
 
-use super::ParkedArea;
+use self::visits::{Layout, Visits};
 use super::edges::TerrainEdge;
+use super::{Extent, ParkedArea};
+use crate::nav::frontier::Frontier;
 
-const STEPS: [(i32, i32); 8] = [
+pub(super) const STEPS: [(i32, i32); 8] = [
     (1, 0),
     (-1, 0),
     (0, 1),
@@ -21,14 +24,23 @@ const POCKET_SIDE: i32 = POCKET_RADIUS * 2 + 1;
 #[derive(Default)]
 pub(super) struct Lattice {
     parents: Vec<u8>,
-    seen: Vec<u32>,
-    epoch: u32,
-    queue: BTreeMap<i32, Vec<usize>>,
+    seen: Visits,
+    queue: Frontier,
     pub(super) sealed: bool,
+    pub(super) tested: Extent,
+    pocket: super::pocket::Pocket,
     enclosure: Enclosure,
+    barrier: super::barrier::Barrier,
+    rim_stack: Vec<(i32, u128)>,
 }
 
 impl Lattice {
+    pub(super) fn begin(&mut self, start: &Vec2i, goal: &Vec2i) {
+        self.tested = Extent::new(start, goal);
+        self.pocket.reset();
+        self.barrier.reset();
+    }
+
     pub fn search(
         &mut self,
         area: &ParkedArea<'_>,
@@ -59,33 +71,26 @@ impl Lattice {
         if !enters {
             return (Vec::new(), false);
         }
-        let index = |x, y| (y * width + x) as usize;
-        let coords = |id: usize| (id as i32 % width, id as i32 / width);
-        let home = index((goal.x - x0) / step, (goal.y - y0) / step);
-        let size = (width * height) as usize;
-        if size > self.parents.len() {
-            self.parents.resize(size, 0);
-            self.seen.resize(size, 0);
+        let layout = Layout::new(width, height);
+        let home = layout.index((goal.x - x0) / step, (goal.y - y0) / step);
+        if layout.cells() > self.parents.len() {
+            self.parents.resize(layout.cells(), 0);
         }
-        self.epoch = self.epoch.wrapping_add(1).max(1);
-        if self.epoch == 1 {
-            self.seen.fill(0);
-        }
-        self.seen[home] = self.epoch;
+        self.seen.begin(layout);
+        self.seen.mark(home);
         self.queue.clear();
-        self.queue.insert(0, vec![home]);
+        self.queue.push(0, home);
         let budget = if step == 160 { 8192 } else { 16384 };
         let check_pocket = step == 40 || area.discs.len() >= 8;
         let mut expanded = 0;
         while expanded < budget {
-            let Some(mut slot) = self.queue.first_entry() else {
+            let Some(id) = self.queue.pop() else {
                 return (Vec::new(), false);
             };
-            let Some(id) = slot.get_mut().pop() else {
-                slot.remove();
-                continue;
-            };
-            if expanded == 256 && check_pocket && area.sealed_pocket(start, goal) {
+            if expanded == 256
+                && check_pocket
+                && self.pocket.sealed(area, start, goal, &mut self.tested)
+            {
                 self.sealed = true;
                 return (Vec::new(), false);
             }
@@ -97,9 +102,33 @@ impl Lattice {
             {
                 return (Vec::new(), false);
             }
+            // The two fine grids share the same forbidden geometry. A
+            // separating obstacle chain rules out both without assuming
+            // that a failed coarse pass implies a failed fine pass.
+            if expanded == 320 && step <= 160 && self.barrier.sealed(area, start, goal) {
+                self.tested.include(left, top);
+                self.tested.include(right, bottom);
+                self.sealed = true;
+                return (Vec::new(), false);
+            }
+            if expanded == 1536
+                && step == 40
+                && rims::sealed(
+                    area,
+                    (target_x, target_y),
+                    (width, height),
+                    point(target_x, target_y),
+                    goal,
+                    &mut self.rim_stack,
+                    &mut self.tested,
+                )
+            {
+                return (Vec::new(), false);
+            }
             expanded += 1;
-            let (x, y) = coords(id);
+            let (x, y) = layout.coords(id);
             let here = point(x, y);
+            self.tested.include(here.x, here.y);
             if within(x, y) && area.clear(start, &here) {
                 let mut path = Vec::new();
                 let mut anchor = start.clone();
@@ -109,7 +138,7 @@ impl Lattice {
                 while node != home {
                     let (dx, dy) = STEPS[self.parents[node] as usize];
                     (x, y) = (x - dx, y - dy);
-                    node = index(x, y);
+                    node = layout.index(x, y);
                     let candidate = point(x, y);
                     if !area.clear(&anchor, &candidate) {
                         anchor = previous;
@@ -132,31 +161,37 @@ impl Lattice {
                 }
                 return (corners, false);
             }
-            for (dir, (dx, dy)) in STEPS.into_iter().enumerate() {
+            let mut pending = self.seen.pending(layout, id, x, y);
+            if pending == 0 {
+                continue;
+            }
+            let near = area.neighborhood(&here, step);
+            pending &= !near.blocked;
+            let open = near.terrain_open();
+            while pending != 0 {
+                let dir = pending.trailing_zeros() as usize;
+                pending &= pending - 1;
+                let (dx, dy) = STEPS[dir];
                 let (nx, ny) = (x + dx, y + dy);
-                if nx < 0 || ny < 0 || nx >= width || ny >= height {
-                    continue;
-                }
-                let child = index(nx, ny);
-                if self.seen[child] == self.epoch {
-                    continue;
-                }
-                match area.lattice_edge(&point(nx, ny), &here, step) {
+                let child = layout.index(nx, ny);
+                let edge = if open {
+                    TerrainEdge::Clear
+                } else {
+                    area.terrain_edge(&point(nx, ny), &here, &near)
+                };
+                match edge {
                     TerrainEdge::Blocked => {}
-                    TerrainEdge::BlockedNode => self.seen[child] = self.epoch,
+                    TerrainEdge::BlockedNode => self.seen.mark(child),
                     TerrainEdge::Clear => {
-                        self.seen[child] = self.epoch;
+                        self.seen.mark(child);
                         self.parents[child] = dir as u8;
                         let rank = (nx - target_x).abs() + (ny - target_y).abs();
-                        self.queue.entry(rank).or_default().push(child);
+                        self.queue.push(rank as usize, child);
                     }
                 }
             }
         }
-        (
-            Vec::new(),
-            self.queue.values().any(|bucket| !bucket.is_empty()),
-        )
+        (Vec::new(), !self.queue.is_empty())
     }
 }
 

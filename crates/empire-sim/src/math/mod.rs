@@ -1,10 +1,16 @@
+pub(crate) mod bands;
 mod fixed;
+mod frame_grid;
 mod hash;
 mod rng;
+mod short_root;
 mod spatial;
 mod trig;
 pub use fixed::*;
+pub use frame_grid::FrameGrid;
+pub(crate) use frame_grid::FrameSelection;
 pub use hash::*;
 pub use rng::*;
+pub(crate) use short_root::length_from_sq;
 pub use spatial::*;
 pub use trig::{cos_deg_milli, sin_deg_milli};

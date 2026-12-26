@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+mod shift;
+
 use empire_contracts::generated::{
     ResidentState, RulesetId, SimCommand, SimCommandDraftRole, Vec2i,
 };

@@ -55,6 +55,17 @@ pub(super) fn territory(
     nearest: Option<u32>,
     profile: TravelProfile<'_>,
 ) {
+    // A resting animal with a home cannot change state without a target.
+    // Do not invalidate the neutral map projection for this no-op.
+    let resting = world.entities.get(id).expect("animal exists");
+    if resting.wildlife_home.is_some()
+        && !resting.wildlife_enraged
+        && !resting.wildlife_returning
+        && resting.target_entity_id.is_none()
+        && (behavior.temperament != Temperament::Aggressive || nearest.is_none())
+    {
+        return;
+    }
     let animal = world.entities.get_mut(id).expect("animal exists");
     let coordinate = point(animal);
     let home = animal.wildlife_home.get_or_insert(coordinate).clone();

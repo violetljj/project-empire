@@ -74,7 +74,7 @@ impl Layout {
     fn add_seat(&mut self, world: &World, owner: i32, rule: &NetworkMechanic) {
         let nodes: Vec<_> = world
             .entities
-            .iter()
+            .owned()
             .filter(|e| e.owner_id == owner && e.is_complete && e.hp > 0)
             .filter_map(|e| {
                 let def = world.get_def_for_entity(e);
@@ -267,7 +267,7 @@ pub(super) fn service(world: &mut World) {
         targets.extend(
             world
                 .entities
-                .iter()
+                .owned()
                 .filter(|e| {
                     e.owner_id == owner
                         && e.is_complete

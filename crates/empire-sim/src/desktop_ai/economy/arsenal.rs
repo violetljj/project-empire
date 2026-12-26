@@ -117,7 +117,8 @@ fn muster_exit(
     };
     let mut obstacles = vec![shop];
     obstacles.extend(furnace);
-    for actor in view.visible_entities().filter(|e| e.hp > 0) {
+    let deposits = view.surveyed_cells();
+    for actor in view.survey_actors().filter(|e| e.hp > 0) {
         if (actor.x / 1000 - origin.0).abs() > 10 || (actor.y / 1000 - origin.1).abs() > 10 {
             continue;
         }
@@ -144,6 +145,9 @@ fn muster_exit(
             && y >= 0
             && x < view.map_width
             && y < view.map_height
+            // The original local probe ignores even known obstacles beyond
+            // ten tiles from the front door. Keep that limit for side exits.
+            && !((x - origin.0).abs() <= 10 && (y - origin.1).abs() <= 10 && deposits(x, y))
             && !obstacles
                 .iter()
                 .any(|p| (p.x..p.x + p.width).contains(&x) && (p.y..p.y + p.height).contains(&y))
@@ -189,18 +193,27 @@ fn exit_reaches_street(origin: Cell, open: impl Fn(Cell) -> bool) -> bool {
     if !open(origin) {
         return false;
     }
-    let mut queue = VecDeque::from([origin]);
-    let mut visited = BTreeSet::from([origin]);
-    while let Some((x, y)) = queue.pop_front() {
+    // Reaching distance three ends the search, so only the 5x5 interior
+    // can enter the queue. Its one-tile rim includes every probed neighbour.
+    let mut queue = [origin; 25];
+    let (mut head, mut tail) = (0, 1);
+    let mut visited = [false; 49];
+    visited[24] = true;
+    while head < tail {
+        let (x, y) = queue[head];
+        head += 1;
         for (dx, dy) in SIDES {
             let next = (x + dx, y + dy);
-            if !visited.insert(next) || !open(next) {
+            let (u, v) = (next.0 - origin.0, next.1 - origin.1);
+            let index = ((v + 3) * 7 + u + 3) as usize;
+            if std::mem::replace(&mut visited[index], true) || !open(next) {
                 continue;
             }
-            if (next.0 - origin.0).abs().max((next.1 - origin.1).abs()) >= 3 {
+            if u.abs().max(v.abs()) >= 3 {
                 return true;
             }
-            queue.push_back(next);
+            queue[tail] = next;
+            tail += 1;
         }
     }
     false
@@ -250,37 +263,43 @@ pub(super) fn project(sites: &Sites, home: &VisibleEntityView) -> Option<SimComm
     let shop = view.resolved_defs.get(&chain.armory_def_id)?;
     let track = view.resolved_defs.get(&rail.track_def_id)?;
     let existing_forge = existing(sites, forge);
-    let mut mines: Vec<_> = view
-        .discovered_resources
-        .iter()
-        .filter(|e| {
-            e.resource_remaining.is_some_and(|amount| amount > 0)
-                && rail.mine_def_ids.contains(&e.def_id)
-        })
-        .collect();
-    mines.sort_by_key(|e| {
-        (
-            (e.x - home.x) as i64 * (e.x - home.x) as i64
-                + (e.y - home.y) as i64 * (e.y - home.y) as i64,
-            e.id,
-        )
-    });
-    let deposits: Vec<Plot> = mines
-        .iter()
-        .filter_map(|e| Some(footprint(e, view.resolved_defs.get(&e.def_id)?)))
-        .collect();
+    // The line only needs its mine survey when choosing a new furnace or
+    // reconnecting inactive tracks. Do not rescan the forest while operating.
+    let deposits = || {
+        let mut mines: Vec<_> = view
+            .discovered_resources
+            .iter()
+            .filter(|e| {
+                e.resource_remaining.is_some_and(|amount| amount > 0)
+                    && rail.mine_def_ids.contains(&e.def_id)
+            })
+            .collect();
+        mines.sort_by_key(|e| {
+            (
+                (e.x - home.x) as i64 * (e.x - home.x) as i64
+                    + (e.y - home.y) as i64 * (e.y - home.y) as i64,
+                e.id,
+            )
+        });
+        mines
+            .iter()
+            .filter_map(|e| Some(footprint(e, view.resolved_defs.get(&e.def_id)?)))
+            .collect::<Vec<_>>()
+    };
     let radius = rail.link_radius_tiles;
-    let issue = |def: &EntityDef, at: Plot| {
-        (def.age as u8 <= view.age as u8
+    let eligible = |def: &EntityDef| {
+        def.age as u8 <= view.age as u8
             && sites.city.available.contains(&def.id)
-            && sites.affords(def))
-        .then(|| sites.order(def, at))
+            && sites.affords(def)
     };
     let Some(furnace) = existing_forge else {
-        if !sites.affords(forge) {
+        if !eligible(forge) {
             return None;
         }
-        for &mine in &deposits {
+        for mine in deposits() {
+            if isolated_mine(sites, home, mine) {
+                continue;
+            }
             for link in around(mine, track, radius).filter(|&p| sites.fits(track, p)) {
                 if let Some(foundation) = around(link, forge, radius).find(|&p| {
                     sites.fits(forge, p)
@@ -290,10 +309,7 @@ pub(super) fn project(sites: &Sites, home: &VisibleEntityView) -> Option<SimComm
                                 && muster_exit(view, q, Some(p), None) != Access::Shut
                         })
                 }) {
-                    if isolated_mine(sites, home, mine) {
-                        break;
-                    }
-                    return issue(forge, foundation);
+                    return Some(sites.order(forge, foundation));
                 }
             }
         }
@@ -303,12 +319,6 @@ pub(super) fn project(sites: &Sites, home: &VisibleEntityView) -> Option<SimComm
         return None;
     }
     let source = footprint(furnace, forge);
-    let tracks: BTreeSet<Cell> = view
-        .own_entities
-        .iter()
-        .filter(|e| e.hp > 0 && e.def_id == track.id)
-        .map(tile)
-        .collect();
     let operating = sites
         .city
         .mechanics
@@ -323,27 +333,36 @@ pub(super) fn project(sites: &Sites, home: &VisibleEntityView) -> Option<SimComm
                     DesktopHudRailStatus::ToMine | DesktopHudRailStatus::ToFoundry
                 )
         });
-    if !operating
-        && !deposits.is_empty()
-        && sites.affords(track)
-        && let Some(cell) = missing_track(sites, source, &deposits, track, &tracks, radius)
-    {
-        return issue(track, Plot::new(cell.0, cell.1, track));
+    if !operating && sites.affords(track) {
+        let deposits = deposits();
+        if !deposits.is_empty() {
+            let tracks: BTreeSet<Cell> = view
+                .own_entities
+                .iter()
+                .filter(|e| e.hp > 0 && e.def_id == track.id)
+                .map(tile)
+                .collect();
+            if let Some(cell) = missing_track(sites, source, &deposits, track, &tracks, radius) {
+                return eligible(track)
+                    .then(|| sites.order(track, Plot::new(cell.0, cell.1, track)));
+            }
+        }
     }
-    if !view
-        .own_entities
-        .iter()
-        .any(|e| e.hp > 0 && e.def_id == shop.id && gap(source, footprint(e, shop)) == 1)
+    if eligible(shop)
+        && !view
+            .own_entities
+            .iter()
+            .any(|e| e.hp > 0 && e.def_id == shop.id && gap(source, footprint(e, shop)) == 1)
     {
         let mut fallback = None;
         for p in around(source, shop, 1).filter(|&p| sites.fits(shop, p)) {
             match muster_exit(view, p, None, None) {
-                Access::Open => return issue(shop, p),
+                Access::Open => return Some(sites.order(shop, p)),
                 Access::Tight if fallback.is_none() => fallback = Some(p),
                 _ => {}
             }
         }
-        return issue(shop, fallback?);
+        return Some(sites.order(shop, fallback?));
     }
     None
 }

@@ -1,7 +1,13 @@
+mod barrier;
 mod edges;
 mod lattice;
+mod misses;
+mod pocket;
+mod portals;
 
-use std::{cell::Cell, collections::BTreeMap};
+use misses::{Extent, Miss};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use empire_contracts::generated::Vec2i;
 
@@ -36,12 +42,11 @@ impl Disc {
 }
 
 type Bounds = (i32, i32, i32, i32);
-type MissKey = (i32, i32, i32, i32, i32, i32, Option<i32>, u32, bool);
-
-struct Miss {
-    key: MissKey,
-    discs: Vec<(i32, i32, i32, i32)>,
-}
+// From any parent in a tile, a 40/160 lattice edge stays in its halo.
+// Every disc the edge can touch is thus indexed at the parent, even at
+// tile corners. Long segments still traverse each crossed tile.
+const LATTICE_HALO: i32 = 160;
+type MissKey = (i32, i32, i32, i32, i32, i32, Option<i32>, u32);
 
 pub struct ParkedQuery {
     pub include_stalled: bool,
@@ -82,15 +87,15 @@ pub struct ParkedPath {
     discs: Vec<Disc>,
     buckets: Vec<Vec<usize>>,
     occupied_buckets: Vec<usize>,
-    lattice_tile_masks: Vec<Cell<Option<u16>>>,
+    lattice_tile_masks: edges::TileMasks,
     neighbors: Vec<i32>,
-    misses: BTreeMap<i32, Miss>,
+    misses: BTreeMap<(i32, bool), Miss>,
     lattice: lattice::Lattice,
 }
 
 impl ParkedPath {
     pub fn keep(&mut self, frame: &AgentFrame) {
-        self.misses.retain(|id, _| frame.get(*id).is_some());
+        self.misses.retain(|&(id, _), _| frame.get(id).is_some());
     }
 
     /// Return a detour and whether the direct line is occupied, even when an
@@ -148,7 +153,12 @@ impl ParkedPath {
             }
             let start_sq = sq(start.x - a.x, start.y - a.y);
             let cap = minimum + 16;
-            let radius = (start_sq.min(end_sq).isqrt() as i32).clamp(minimum, cap);
+            let nearest = start_sq.min(end_sq);
+            let radius = if nearest >= i64::from(cap).pow(2) {
+                cap
+            } else {
+                (crate::math::length_from_sq(nearest) as i32).max(minimum)
+            };
             let radius_sq = i64::from(radius).pow(2);
             let disc = Disc {
                 id,
@@ -158,7 +168,7 @@ impl ParkedPath {
                 radius_sq,
                 reachable_sq: start_sq.min(radius_sq),
             };
-            blocked |= !disc.clears(&position, goal);
+            blocked = blocked || !disc.clears(&position, goal);
             self.discs.push(disc);
             (min_x, min_y, max_x, max_y) = (
                 min_x.min(a.x),
@@ -186,14 +196,26 @@ impl ParkedPath {
             profile.radius,
             profile.team,
             region,
-            query.terrain_detour,
         );
+        let slot = (start.id, query.terrain_detour);
+        let mut skip_lattice = false;
         if profile.excluded_tiles.is_none()
-            && self.misses.get(&start.id).is_some_and(|m| {
-                m.key == key && m.discs.iter().copied().eq(self.discs.iter().map(disc_key))
-            })
+            && let Some(previous) = self.misses.get(&slot)
+            && Arc::ptr_eq(&previous.grid, &nav.lineage)
+            && previous.key == key
+            && (!previous.coarse_only || query.skip_fine_on_exhaustion)
         {
-            return (Vec::new(), true);
+            if previous.exact(&self.discs) {
+                return (Vec::new(), true);
+            }
+            skip_lattice = nav.in_bounds(milli_to_tile(start.x), milli_to_tile(start.y))
+                && previous.same_lattice(&self.discs);
+            if skip_lattice
+                && nav.street_traffic
+                && previous.same_portals(&self.discs, &position, goal)
+            {
+                return (Vec::new(), true);
+            }
         }
         if !clear_sweep(nav, goal, goal, profile) {
             return (Vec::new(), false);
@@ -210,6 +232,10 @@ impl ParkedPath {
         if let Some(path) = area.portal_path(&position, goal) {
             return (path, false);
         }
+        if skip_lattice {
+            return (Vec::new(), true);
+        }
+        self.lattice.begin(&position, goal);
         if query.terrain_detour {
             // A loaded cart can fit down a one-tile lane with only a few
             // centimetres to spare. A 160-unit grid anchored to the next
@@ -221,20 +247,24 @@ impl ParkedPath {
             }
         }
         let (coarse, exhausted) = self.lattice.search(&area, &position, goal, 160);
-        if !coarse.is_empty() || exhausted && query.skip_fine_on_exhaustion {
+        if !coarse.is_empty() {
             return (coarse, true);
         }
         // Coarse search delays the exact face proof until it has seen enough of the pocket.
-        let (fine, _) = if self.lattice.sealed {
+        let coarse_only = exhausted && query.skip_fine_on_exhaustion;
+        let (fine, _) = if self.lattice.sealed || coarse_only {
             (Vec::new(), false)
         } else {
             self.lattice.search(&area, &position, goal, 40)
         };
         if fine.is_empty() && profile.excluded_tiles.is_none() {
             self.misses.insert(
-                start.id,
+                slot,
                 Miss {
                     key,
+                    grid: Arc::clone(&nav.lineage),
+                    coarse_only,
+                    tested: self.lattice.tested,
                     discs: self.discs.iter().map(disc_key).collect(),
                 },
             );
@@ -248,14 +278,14 @@ impl ParkedPath {
         }
         let tiles = (nav.width * nav.height) as usize;
         self.buckets.resize_with(tiles, Vec::new);
-        self.lattice_tile_masks.resize_with(tiles, Cell::default);
         // Each area has its own travel profile, including tile exclusions.
-        self.lattice_tile_masks.fill(Cell::new(None));
+        self.lattice_tile_masks.begin(tiles);
         for (i, a) in self.discs.iter().enumerate() {
-            let x0 = milli_to_tile(a.x - a.radius).max(0);
-            let x1 = milli_to_tile(a.x + a.radius).min(nav.width - 1);
-            let y0 = milli_to_tile(a.y - a.radius).max(0);
-            let y1 = milli_to_tile(a.y + a.radius).min(nav.height - 1);
+            let reach = a.radius + LATTICE_HALO;
+            let x0 = milli_to_tile(a.x - reach).max(0);
+            let x1 = milli_to_tile(a.x + reach).min(nav.width - 1);
+            let y0 = milli_to_tile(a.y - reach).max(0);
+            let y1 = milli_to_tile(a.y + reach).min(nav.height - 1);
             for y in y0..=y1 {
                 for x in x0..=x1 {
                     let index = nav.index(x, y);
@@ -284,7 +314,7 @@ struct ParkedArea<'a> {
     profile: TravelProfile<'a>,
     discs: &'a [Disc],
     buckets: &'a [Vec<usize>],
-    lattice_tile_masks: &'a [Cell<Option<u16>>],
+    lattice_tile_masks: &'a edges::TileMasks,
 }
 
 impl ParkedArea<'_> {
@@ -301,16 +331,29 @@ impl ParkedArea<'_> {
 
     fn clears_people(&self, a: &Vec2i, b: &Vec2i) -> bool {
         let (dx, dy) = (b.x - a.x, b.y - a.y);
-        let steps = (dx.abs().max(dy.abs()) + MILLI_TILE - 1).max(MILLI_TILE) / MILLI_TILE;
+        let longest = dx.abs().max(dy.abs());
         let (mut tx, mut ty) = (milli_to_tile(a.x), milli_to_tile(a.y));
+        if longest <= MILLI_TILE {
+            let (nx, ny) = (milli_to_tile(b.x), milli_to_tile(b.y));
+            return (ty.min(ny)..=ty.max(ny)).all(|y| {
+                (tx.min(nx)..=tx.max(nx)).all(|x| {
+                    self.bucket(self.nav.index(x, y))
+                        .is_none_or(|ids| ids.iter().all(|&id| self.discs[id].clears(a, b)))
+                })
+            });
+        }
+        let steps = (longest + MILLI_TILE - 1) / MILLI_TILE;
         for i in 1..=steps {
             let nx = milli_to_tile(a.x + dx * i / steps);
             let ny = milli_to_tile(a.y + dy * i / steps);
             for y in ty.min(ny)..=ty.max(ny) {
                 for x in tx.min(nx)..=tx.max(nx) {
-                    if self
-                        .bucket(self.nav.index(x, y))
-                        .is_some_and(|bucket| bucket.iter().any(|&id| !self.discs[id].clears(a, b)))
+                    // The previous rectangle already tested its end tile
+                    // against the entire segment, not just that sub-step.
+                    if (i == 1 || (x, y) != (tx, ty))
+                        && self.bucket(self.nav.index(x, y)).is_some_and(|bucket| {
+                            bucket.iter().any(|&id| !self.discs[id].clears(a, b))
+                        })
                     {
                         return false;
                     }
@@ -319,75 +362,6 @@ impl ParkedArea<'_> {
             (tx, ty) = (nx, ny);
         }
         true
-    }
-
-    fn portal_path(&self, start: &Vec2i, goal: &Vec2i) -> Option<Vec<Vec2i>> {
-        let mut portals = Vec::new();
-        for a in self.discs {
-            let reach = a.radius + 350;
-            let mut candidates = Vec::new();
-            for y in milli_to_tile(a.y - reach)..=milli_to_tile(a.y + reach) {
-                for x in milli_to_tile(a.x - reach)..=milli_to_tile(a.x + reach) {
-                    if let Some(bucket) = self.bucket(self.nav.index(x, y)) {
-                        candidates.extend(bucket.iter().copied());
-                    }
-                }
-            }
-            candidates.sort_unstable();
-            candidates.dedup();
-            for index in candidates {
-                let b = self.discs[index];
-                if b.id <= a.id {
-                    continue;
-                }
-                let (dx, dy) = (b.x - a.x, b.y - a.y);
-                let d2 = sq(dx, dy);
-                let inner = a.radius + b.radius;
-                if d2 < i64::from(inner).pow(2) || d2 >= i64::from(inner + 351).pow(2) {
-                    continue;
-                }
-                let len = d2.isqrt();
-                let offset = i64::from(a.radius) + (len - i64::from(inner)) / 2;
-                portals.push(Vec2i {
-                    x: a.x + (i64::from(dx) * offset / len) as i32,
-                    y: a.y + (i64::from(dy) * offset / len) as i32,
-                });
-            }
-        }
-        // The broad search spans twelve tiles to find obstructions, not
-        // shortcuts via a distant crowd. Fall back to the local lattice.
-        if self.nav.street_traffic {
-            let pad = 2 * MILLI_TILE;
-            portals.retain(|p| {
-                (start.x.min(goal.x) - pad..=start.x.max(goal.x) + pad).contains(&p.x)
-                    && (start.y.min(goal.y) - pad..=start.y.max(goal.y) + pad).contains(&p.y)
-            });
-        }
-        let mut nearest = |origin: &Vec2i| {
-            portals.sort_by_key(|p| (sq(p.x - origin.x, p.y - origin.y), p.y, p.x));
-            portals
-                .iter()
-                .filter(|p| self.clear(origin, p))
-                .take(8)
-                .cloned()
-                .collect::<Vec<_>>()
-        };
-        let entrances = nearest(start);
-        if entrances.is_empty() {
-            return None;
-        }
-        let exits = nearest(goal);
-        for entry in entrances {
-            if self.clear(&entry, goal) {
-                return Some(vec![entry, goal.clone()]);
-            }
-            for exit in &exits {
-                if self.clear(&entry, exit) {
-                    return Some(vec![entry, exit.clone(), goal.clone()]);
-                }
-            }
-        }
-        None
     }
 
     fn sealed_face(&self, x: i32, y: i32, nx: i32, ny: i32, discs: &[usize]) -> bool {
@@ -415,64 +389,13 @@ impl ParkedArea<'_> {
                 };
                 let span = d.reachable_sq - i64::from(normal).pow(2);
                 if i64::from(open - along).pow(2) < span {
-                    covered = covered.max(along + span.isqrt() as i32);
+                    covered = covered.max(along + crate::math::length_from_sq(span) as i32);
                 }
             }
             if covered == open {
                 return false;
             }
             open = covered;
-        }
-        true
-    }
-
-    fn sealed_pocket(&self, start: &Vec2i, goal: &Vec2i) -> bool {
-        if self.profile.radius == 0 {
-            return false;
-        }
-        let (x0, y0, x1, y1) = self.bounds;
-        let (left, top, right, bottom) = (
-            milli_to_tile(x0),
-            milli_to_tile(y0),
-            milli_to_tile(x1),
-            milli_to_tile(y1),
-        );
-        let mut seen = std::collections::BTreeSet::new();
-        let first = (milli_to_tile(start.x), milli_to_tile(start.y));
-        let target = (milli_to_tile(goal.x), milli_to_tile(goal.y));
-        let mut queue = vec![first];
-        seen.insert(first);
-        let mut head = 0;
-        while let Some(&(x, y)) = queue.get(head) {
-            head += 1;
-            if (x, y) == target {
-                return false;
-            }
-            let p = self.profile;
-            let discs = self.bucket(self.nav.index(x, y));
-            for (nx, ny) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
-                if !(left..=right).contains(&nx)
-                    || !(top..=bottom).contains(&ny)
-                    || seen.contains(&(nx, ny))
-                {
-                    continue;
-                }
-                if !self
-                    .nav
-                    .is_walkable(nx, ny, p.mask, p.team, p.excluded_tiles)
-                {
-                    seen.insert((nx, ny));
-                    continue;
-                }
-                if discs.is_some_and(|d| self.sealed_face(x, y, nx, ny, d)) {
-                    continue;
-                }
-                if queue.len() == 96 {
-                    return false;
-                }
-                seen.insert((nx, ny));
-                queue.push((nx, ny));
-            }
         }
         true
     }

@@ -90,7 +90,7 @@ fn trade_homes<'a>(
     owner: i32,
     remote: &'a Entity,
 ) -> impl Iterator<Item = &'a Entity> {
-    world.entities.iter().filter(move |entity| {
+    world.entities.owned().filter(move |entity| {
         entity.owner_id == owner
             && home_market(world, entity)
             && distance_sq(&point(entity), &point(remote)) >= MIN_ROUTE_SQUARED
@@ -282,7 +282,7 @@ pub(super) fn assign_trade(world: &mut World, owner: i32, ids: &[u32], remote_id
 fn trade_yield_pct(world: &World, owner: &Player) -> i32 {
     let stations = world
         .entities
-        .iter()
+        .roster(crate::engine::Roster::Waystations)
         .filter(|site| {
             site.waystation_owner_id == Some(owner.player_id)
                 && complete(site)
@@ -483,7 +483,7 @@ pub(super) fn step_trade_and_gates(world: &mut World, bonuses: &BTreeMap<u32, i3
             entity.owner_id >= 0
                 && entity.action != Action::Dead
                 && entity.garrisoned_in_id.is_none()
-                && (world.get_def_for_entity(entity).footprint.is_gate
+                && (world.actor_profile(entity).gate
                     || entity.is_complete
                         && matches!(entity.action, Action::Trading | Action::Repairing))
         })
@@ -494,7 +494,7 @@ pub(super) fn step_trade_and_gates(world: &mut World, bonuses: &BTreeMap<u32, i3
         if !world.players.contains_key(&entity.owner_id) {
             continue;
         }
-        let gate = world.get_def_for_entity(entity).footprint.is_gate;
+        let gate = world.actor_profile(entity).gate;
         if entity.action == Action::Trading {
             step_cart(world, id, bonuses);
         } else if entity.action == Action::Repairing
@@ -536,7 +536,7 @@ pub(super) fn step_trade_and_gates(world: &mut World, bonuses: &BTreeMap<u32, i3
                             && dx * dx + dy * dy <= 1800 * 1800
                             && (other.owner_id == entity.owner_id
                                 || world.mutually_allied(entity.owner_id, other.owner_id))
-                            && world.get_def_for_entity(other).kind == EntityKind::Unit
+                            && world.actor_profile(other).kind == EntityKind::Unit
                     });
             world.entities.get_mut(id).expect("gate exists").gate_open = open;
         }

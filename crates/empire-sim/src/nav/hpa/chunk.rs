@@ -1,15 +1,17 @@
 use super::super::{CHUNK_SIZE, NavGrid};
-use std::collections::{BTreeMap, VecDeque};
+use std::cell::OnceCell;
+use std::collections::BTreeMap;
 
 pub(super) const STRIDE: usize = CHUNK_SIZE as usize + 2;
 pub(super) const CELLS: usize = STRIDE * STRIDE;
 pub(super) const ADJACENT: [isize; 4] = [-(STRIDE as isize), -1, 1, STRIDE as isize];
+const _: () = assert!(2 * CELLS <= i16::MAX as usize);
+type Distances = [i16; CELLS];
 
 pub(super) struct Portal {
     pub tile: usize,
     pub local: usize,
     pub crossings: Vec<usize>,
-    distances: Option<Box<[i16; CELLS]>>,
 }
 
 pub(super) struct Chunk {
@@ -23,6 +25,7 @@ pub(super) struct Chunk {
     weighted: bool,
     pub portals: Vec<Portal>,
     indices: BTreeMap<usize, usize>,
+    fields: Vec<OnceCell<Box<Distances>>>,
 }
 
 impl Chunk {
@@ -50,6 +53,7 @@ impl Chunk {
             weighted: false,
             portals: Vec::new(),
             indices: BTreeMap::new(),
+            fields: Vec::new(),
         };
         if !known_open {
             for dy in 0..height {
@@ -72,6 +76,9 @@ impl Chunk {
                 }
             }
         }
+        if !chunk.clear {
+            chunk.fields.resize_with(CELLS, OnceCell::new);
+        }
         let mut scan = |sx: i32, sy: i32, ax: i32, ay: i32, nx: i32, ny: i32, count: i32| {
             let adjacent = ((sx + nx) >> 4, (sy + ny) >> 4);
             let wet_edge = wades
@@ -93,7 +100,6 @@ impl Chunk {
                             tile,
                             local,
                             crossings: Vec::new(),
-                            distances: None,
                         });
                         chunk.portals.len() - 1
                     });
@@ -165,27 +171,32 @@ impl Chunk {
         self.indices.get(&tile).map(|&i| &self.portals[i])
     }
 
-    pub fn distances(&mut self, source: usize, tile: usize) -> Option<[i16; CELLS]> {
+    /// A chunk belongs to one grid, (mask, team) layer and topology version.
+    /// Local tiles identify the remaining input to flood, including non-portal
+    /// endpoints. Replacing the chunk drops all fields; clear chunks need none.
+    pub fn distances(&self, source: usize) -> Option<&Distances> {
         if self.clear {
             return None;
         }
-        let index = self.indices.get(&tile).copied();
-        if let Some(result) = index.and_then(|i| self.portals[i].distances.as_ref()) {
-            return Some(**result);
-        }
-        let result = self.flood(source);
-        if let Some(index) = index {
-            self.portals[index].distances = Some(Box::new(result));
-        }
-        Some(result)
+        Some(
+            self.fields[source]
+                .get_or_init(|| Box::new(self.flood(source)))
+                .as_ref(),
+        )
     }
 
-    fn flood(&self, source: usize) -> [i16; CELLS] {
+    fn flood(&self, source: usize) -> Distances {
         let mut distance = [-1; CELLS];
         distance[source] = 0;
         if !self.weighted {
-            let mut queue = VecDeque::from([source]);
-            while let Some(tile) = queue.pop_front() {
+            // Each tile is first visited exactly once. No wraparound or
+            // heap growth is needed even for a fully connected chunk.
+            let mut queue = [0u16; CELLS];
+            queue[0] = source as u16;
+            let (mut head, mut tail) = (0, 1);
+            while head < tail {
+                let tile = queue[head] as usize;
+                head += 1;
                 for (dir, offset) in ADJACENT.into_iter().enumerate() {
                     let next = tile.wrapping_add_signed(offset);
                     if self.edges[tile] & (1 << dir) == 0
@@ -193,16 +204,25 @@ impl Chunk {
                         && distance[next] == -1
                     {
                         distance[next] = distance[tile] + 1;
-                        queue.push_back(next);
+                        queue[tail] = next as u16;
+                        tail += 1;
                     }
                 }
             }
             return distance;
         }
-        let mut buckets = [vec![source], Vec::new(), Vec::new()];
+        // Edges cost one or two. A rotating bucket therefore holds only
+        // one cost at a time, and strict improvements add a tile at most
+        // once per cost. Keep the previous LIFO order, including stale hits.
+        let mut buckets = [[0u16; CELLS]; 3];
+        let mut lengths = [1, 0, 0];
+        buckets[0][0] = source as u16;
         let (mut cost, mut pending) = (0i16, 1);
         while pending > 0 {
-            while let Some(tile) = buckets[cost as usize % 3].pop() {
+            let slot = cost as usize % 3;
+            while lengths[slot] != 0 {
+                lengths[slot] -= 1;
+                let tile = buckets[slot][lengths[slot]] as usize;
                 pending -= 1;
                 if distance[tile] != cost {
                     continue;
@@ -215,7 +235,9 @@ impl Chunk {
                     let candidate = cost + i16::from(self.open[tile].max(self.open[next]));
                     if distance[next] < 0 || candidate < distance[next] {
                         distance[next] = candidate;
-                        buckets[candidate as usize % 3].push(next);
+                        let to = candidate as usize % 3;
+                        buckets[to][lengths[to]] = next as u16;
+                        lengths[to] += 1;
                         pending += 1;
                     }
                 }

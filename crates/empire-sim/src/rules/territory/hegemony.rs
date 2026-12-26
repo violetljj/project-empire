@@ -37,11 +37,15 @@ pub struct HegemonyTargets {
 pub(super) struct Hegemony {
     routes: BTreeMap<u32, Route>,
     seats: BTreeMap<i32, SeatProgress>,
+    #[serde(skip)]
+    claims: Claims,
 }
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Route {
     markets: (u32, u32),
+    #[serde(skip)]
+    sampled: bool,
     #[serde(skip)]
     moving_or_queued: bool,
     outbound: bool,
@@ -55,6 +59,7 @@ impl Route {
     fn new(markets: (u32, u32), outbound: bool) -> Self {
         Self {
             markets,
+            sampled: false,
             moving_or_queued: false,
             outbound,
             visited: BTreeSet::new(),
@@ -152,39 +157,45 @@ fn wealth(world: &World, viewer: i32) -> i32 {
 
 /// Shared flag count for the tick and a save opened while paused. The HUD
 /// receives only its own comparison, never an opponent's score or positions.
+#[derive(Clone, Default)]
 struct Claims {
-    controlled: BTreeMap<i32, i64>,
+    controlled: Vec<(i32, i64)>,
     required: Option<i64>,
     leadership: Option<i32>,
 }
 
 impl Claims {
     fn tally(
+        &mut self,
         world: &World,
         regions: &[Region],
         thresholds: Option<&HegemonyThresholds>,
         occupied_permille: i32,
-    ) -> Self {
-        let leadership = thresholds.and_then(|t| t.diplomatic_lead_decay);
-        let required = thresholds
+    ) {
+        self.leadership = thresholds.and_then(|t| t.diplomatic_lead_decay);
+        self.required = thresholds
             .and_then(|t| t.min_region_permille)
             .map(|target| regions.len() as i64 * i64::from(target));
-        let mut controlled = BTreeMap::<i32, i64>::new();
+        self.controlled.clear();
         for region in regions {
             if let Some(seat) = region.controller {
-                *controlled.entry(sovereign(world, seat)).or_default() +=
-                    i64::from(region.control_value(occupied_permille));
+                let realm = sovereign(world, seat);
+                let value = i64::from(region.control_value(occupied_permille));
+                if let Some((_, sum)) = self.controlled.iter_mut().find(|r| r.0 == realm) {
+                    *sum += value;
+                } else {
+                    self.controlled.push((realm, value));
+                }
             }
-        }
-        Self {
-            controlled,
-            required,
-            leadership,
         }
     }
 
     fn compare(&self, world: &World, seat: i32, team: i32) -> (i64, i64, bool) {
-        let credit = self.controlled.get(&seat).copied().unwrap_or(0);
+        let credit = self
+            .controlled
+            .iter()
+            .find(|r| r.0 == seat)
+            .map_or(0, |r| r.1);
         let rival = self
             .leadership
             .and_then(|_| {
@@ -196,7 +207,7 @@ impl Claims {
                             .get(id)
                             .is_some_and(|p| !p.defeated && p.team != team)
                     })
-                    .map(|(_, &value)| value)
+                    .map(|&(_, value)| value)
                     .max()
             })
             .unwrap_or_default();
@@ -212,15 +223,6 @@ impl Hegemony {
         regions: &[Region],
         occupied_permille: i32,
     ) -> BTreeMap<(i32, usize, usize), Corridor> {
-        let guarded_regions: BTreeMap<_, _> = regions
-            .iter()
-            .enumerate()
-            .filter_map(|(index, region)| {
-                let controller = region.guarding_realm(world)?;
-                Some(((controller, index), region.control_value(occupied_permille)))
-            })
-            .collect();
-        let mut old_routes = std::mem::take(&mut self.routes);
         let mut guarded_routes = BTreeMap::<_, Corridor>::new();
         for cart in world
             .entities
@@ -255,10 +257,14 @@ impl Hegemony {
             };
             let markets = (home_id, remote_id);
             let outbound = leg == "to_remote";
-            let mut route = old_routes
-                .remove(&cart.id)
-                .filter(|route| route.markets == markets)
-                .unwrap_or_else(|| Route::new(markets, outbound));
+            let route = self
+                .routes
+                .entry(cart.id)
+                .or_insert_with(|| Route::new(markets, outbound));
+            if route.markets != markets {
+                *route = Route::new(markets, outbound);
+            }
+            route.sampled = true;
             let working = route.sample(outbound, at, [home, remote], (cart.x, cart.y));
             route.moving_or_queued = working || !cart.waypoints.is_empty();
             let realm = sovereign(world, cart.owner_id);
@@ -271,7 +277,12 @@ impl Hegemony {
                 let weight = route
                     .last_leg
                     .iter()
-                    .map(|&index| guarded_regions.get(&(realm, index)).copied().unwrap_or(0))
+                    .map(|&index| {
+                        regions
+                            .get(index)
+                            .filter(|r| r.guarding_realm(world) == Some(realm))
+                            .map_or(0, |r| r.control_value(occupied_permille))
+                    })
                     .min()
                     .unwrap_or(0);
                 if weight > 0 {
@@ -283,8 +294,11 @@ impl Hegemony {
                     }
                 }
             }
-            self.routes.insert(cart.id, route);
         }
+        // Missing, stale and garrisoned carts lose their whole route on
+        // this tick, just as if the map had been rebuilt from scratch.
+        self.routes
+            .retain(|_, route| std::mem::take(&mut route.sampled));
         guarded_routes
     }
 
@@ -298,7 +312,8 @@ impl Hegemony {
         let guarded_routes = self.guarded_routes(world, regions, occupied_permille);
         let thresholds = thresholds.filter(|_| world.allows_hegemony());
         let economic = thresholds.and_then(|t| t.economy.as_ref());
-        let claims = Claims::tally(world, regions, thresholds, occupied_permille);
+        let claims = &mut self.claims;
+        claims.tally(world, regions, thresholds, occupied_permille);
         let leadership = claims.leadership;
         // Simultaneous finishes resolve in seat order, then economy before diplomacy.
         let mut winner = None;

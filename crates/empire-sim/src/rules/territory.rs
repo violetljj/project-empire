@@ -167,6 +167,9 @@ impl Region {
 }
 
 pub(crate) struct Territory {
+    // Scratch reused across capture tiles. Ordered by seat, not by the
+    // first unit to walk into a region. Never part of a save or hash.
+    presence: Vec<(i32, bool)>,
     trial: Option<Box<trial::Trial>>,
     pub(super) config: TerritoryConfig,
     pub(super) treaties: RegionalTreaties,
@@ -360,6 +363,7 @@ impl Territory {
         }
         Ok(Self {
             trial,
+            presence: Vec::new(),
             config,
             treaties: RegionalTreaties::default(),
             regions,
@@ -607,17 +611,21 @@ fn capture(world: &mut World, territory: &mut Territory) {
     let radius = i64::from(territory.config.capture_radius_tiles) * 1000;
     for entity in world
         .entities
-        .roster(crate::engine::Roster::Owned)
+        .roster(crate::engine::Roster::Defenders)
         .filter(|e| {
-            world
-                .players
-                .get(&e.owner_id)
-                .is_some_and(|player| !player.defeated)
-                && military(world, e)
+            living(e)
+                && e.garrisoned_in_id.is_none()
+                && world
+                    .players
+                    .get(&e.owner_id)
+                    .is_some_and(|player| !player.defeated)
         })
     {
-        let Some(index) = region_at(map, entity.x.div_euclid(1000), entity.y.div_euclid(1000))
-        else {
+        let Some(index) = region_at(
+            map,
+            crate::math::milli_to_tile(entity.x),
+            crate::math::milli_to_tile(entity.y),
+        ) else {
             continue;
         };
         let tile = &data[index].capture_tile;
@@ -638,16 +646,20 @@ fn capture(world: &mut World, territory: &mut Territory) {
             region.clear_capture();
             continue;
         }
-        let mut present = BTreeMap::new();
+        let present = &mut territory.presence;
+        present.clear();
         for entity in region
             .participants
             .iter()
             .filter_map(|&id| world.entities.get(id))
         {
-            *present.entry(entity.owner_id).or_insert(false) |=
-                entity.action != EntityActionState::Moving;
+            let stationary = entity.action != EntityActionState::Moving;
+            match present.binary_search_by_key(&entity.owner_id, |p| p.0) {
+                Ok(i) => present[i].1 |= stationary,
+                Err(i) => present.insert(i, (entity.owner_id, stationary)),
+            }
         }
-        let mut attackers = present.iter().filter_map(|(&seat, &stationary)| {
+        let mut attackers = present.iter().filter_map(|&(seat, stationary)| {
             (stationary
                 && region.controller.is_none_or(|owner| {
                     owner != seat
@@ -670,8 +682,8 @@ fn capture(world: &mut World, territory: &mut Territory) {
                 && !world.players[owner].defeated
                 && !region
                     .controller
-                    .is_some_and(|controller| present.contains_key(&controller))
-                && !present.keys().any(|seat| {
+                    .is_some_and(|controller| present.iter().any(|p| p.0 == controller))
+                && !present.iter().any(|(seat, _)| {
                     seat != owner && hostile(&world.players[owner], &world.players[seat])
                 })
         });
@@ -687,7 +699,7 @@ fn capture(world: &mut World, territory: &mut Territory) {
             region.capture_player = Some(contender);
             region.capture_ticks = 0;
         }
-        region.contested = present.keys().any(|&other| {
+        region.contested = present.iter().any(|&(other, _)| {
             other != contender && hostile(&world.players[&contender], &world.players[&other])
         });
         if region.contested {

@@ -1,22 +1,26 @@
 use empire_contracts::generated::Vec2i;
 
-use super::{AgentFrame, ContactNeighbors, OrcaSolver, ZERO};
+use super::neighbors::RowContacts;
+use super::{AgentFrame, ContactNeighbors, OrcaSolver, Sample, ZERO};
 
 pub struct VelocityRequest {
     pub id: i32,
     pub preferred: Vec2i,
 }
 
-pub struct VelocityAnswer {
+pub type VelocityAnswer = SampledVelocity<ContactNeighbors>;
+pub(in crate::nav) type MotionAnswer = SampledVelocity<RowContacts>;
+
+pub struct SampledVelocity<C> {
     pub velocity: Vec2i,
-    pub contacts: ContactNeighbors,
+    pub contacts: C,
 }
 
-impl Default for VelocityAnswer {
+impl<C: Default> Default for SampledVelocity<C> {
     fn default() -> Self {
         Self {
             velocity: ZERO,
-            contacts: ContactNeighbors::default(),
+            contacts: C::default(),
         }
     }
 }
@@ -36,6 +40,20 @@ impl ParallelOrca {
         answers: &mut Vec<VelocityAnswer>,
     ) {
         answers.resize_with(requests.len(), VelocityAnswer::default);
+        self.solve_motion(frame, requests, &[], answers);
+    }
+
+    /// Docking is a property of a sampled row, not a separate crowd. The
+    /// same worker can share moving/moving planes across both kinds of order.
+    pub(in crate::nav) fn solve_motion(
+        &mut self,
+        frame: &AgentFrame,
+        requests: &[VelocityRequest],
+        docking: &[bool],
+        answers: &mut [SampledVelocity<impl Sample>],
+    ) {
+        debug_assert!(docking.is_empty() || docking.len() == frame.agents().len());
+        debug_assert_eq!(requests.len(), answers.len());
         if requests.is_empty() {
             return;
         }
@@ -44,10 +62,10 @@ impl ParallelOrca {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if requests.len() >= 256 && requests.windows(2).all(|pair| pair[0].id < pair[1].id) {
-            self.parallel(frame, requests, answers);
+            self.parallel(frame, requests, docking, answers);
             return;
         }
-        solve_range(&mut self.solvers[0], frame, requests, answers);
+        solve_range(&mut self.solvers[0], frame, requests, docking, answers);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -55,7 +73,8 @@ impl ParallelOrca {
         &mut self,
         frame: &AgentFrame,
         requests: &[VelocityRequest],
-        answers: &mut [VelocityAnswer],
+        docking: &[bool],
+        answers: &mut [SampledVelocity<impl Sample>],
     ) {
         const ID_BLOCK: i32 = 128;
         const WORKERS: usize = 4;
@@ -78,9 +97,9 @@ impl ParallelOrca {
                     continue;
                 }
                 if serial || requests.is_empty() {
-                    solve_range(solver, frame, job, out);
+                    solve_range(solver, frame, job, docking, out);
                 } else {
-                    scope.spawn(move || solve_range(solver, frame, job, out));
+                    scope.spawn(move || solve_range(solver, frame, job, docking, out));
                 }
             }
         });
@@ -91,17 +110,26 @@ fn solve_range(
     solver: &mut OrcaSolver,
     frame: &AgentFrame,
     requests: &[VelocityRequest],
-    answers: &mut [VelocityAnswer],
+    docking: &[bool],
+    answers: &mut [SampledVelocity<impl Sample>],
 ) {
-    solver.begin_frame(frame);
+    let paired = solver.begin_range(frame, requests);
     for (request, answer) in requests.iter().zip(answers) {
-        answer.velocity = if let Some(a) = frame.get(request.id).filter(|a| a.moving && a.speed > 0)
-        {
-            solver.solve(a, &request.preferred, frame, Some(&mut answer.contacts))
-        } else {
-            answer.contacts.radius = -1;
-            answer.contacts.ids.clear();
-            ZERO
-        };
+        if let Some(row) = frame.index(request.id) {
+            let a = &frame.agents()[row];
+            if a.moving && a.speed > 0 {
+                answer.velocity = solver.solve_for(
+                    a,
+                    &request.preferred,
+                    frame,
+                    Some(&mut answer.contacts),
+                    paired.then_some(row),
+                    docking.get(row).copied().unwrap_or(false),
+                );
+                continue;
+            }
+        }
+        answer.contacts.reset(frame, -1);
+        answer.velocity = ZERO;
     }
 }

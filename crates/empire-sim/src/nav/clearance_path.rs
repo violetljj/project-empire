@@ -1,8 +1,11 @@
+mod half_step;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::PoisonError;
 
 use empire_contracts::generated::Vec2i;
 
+use super::frontier::Frontier;
 use super::{
     CHUNK_SIZE, FlowField, NavGrid, TravelProfile, clear_shortcut, clear_sweep, standing_point,
 };
@@ -26,8 +29,21 @@ pub(super) struct RepairCache {
     revision: u32,
     paths: BTreeMap<RepairKey, Vec<Vec2i>>,
     order: VecDeque<RepairKey>,
+    lattice: Lattice,
 }
 
+const NO_PARENT: usize = usize::MAX;
+const UNREACHED: i32 = 0x3fff_ffff;
+const CLOSED: i32 = -1;
+
+#[derive(Clone, Copy, Default)]
+struct Visit {
+    epoch: u32,
+    cost: i32,
+    parent: usize,
+}
+
+#[derive(Default)]
 struct Lattice {
     left: i32,
     top: i32,
@@ -35,14 +51,13 @@ struct Lattice {
     height: i32,
     goal_x: i32,
     goal_y: i32,
-    distance: Vec<i32>,
-    parent: Vec<Option<usize>>,
-    closed: Vec<bool>,
-    buckets: BTreeMap<i32, Vec<usize>>,
+    visits: Vec<Visit>,
+    epoch: u32,
+    frontier: Frontier,
 }
 
 impl Lattice {
-    fn new(nav: &NavGrid, start: &Vec2i, end: &Vec2i, local: bool) -> Self {
+    fn begin(&mut self, nav: &NavGrid, start: &Vec2i, end: &Vec2i, local: bool) {
         let (ax, ay) = (start.x.div_euclid(HALF_TILE), start.y.div_euclid(HALF_TILE));
         let (bx, by) = (end.x.div_euclid(HALF_TILE), end.y.div_euclid(HALF_TILE));
         let (left, top, right, bottom) = if local {
@@ -57,17 +72,35 @@ impl Lattice {
         };
         let (width, height) = (right - left + 1, bottom - top + 1);
         let cells = (width * height) as usize;
-        Self {
-            left,
-            top,
-            width,
-            height,
-            goal_x: (end.x + HALF_TILE / 2).div_euclid(HALF_TILE),
-            goal_y: (end.y + HALF_TILE / 2).div_euclid(HALF_TILE),
-            distance: vec![0x3fff_ffff; cells],
-            parent: vec![None; cells],
-            closed: vec![false; cells],
-            buckets: BTreeMap::new(),
+        self.left = left;
+        self.top = top;
+        self.width = width;
+        self.height = height;
+        self.goal_x = (end.x + HALF_TILE / 2).div_euclid(HALF_TILE);
+        self.goal_y = (end.y + HALF_TILE / 2).div_euclid(HALF_TILE);
+        self.reset(cells);
+    }
+
+    // A local repair and a full-map fallback can use different origins,
+    // dimensions and exclusions. Only this search's visits have meaning.
+    fn reset(&mut self, cells: usize) {
+        if self.visits.len() < cells {
+            self.visits.resize(cells, Visit::default());
+        }
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            self.visits.fill(Visit::default());
+            self.epoch = 1;
+        }
+        self.frontier.clear();
+    }
+
+    fn cost(&self, id: usize) -> i32 {
+        let visit = &self.visits[id];
+        if visit.epoch == self.epoch {
+            visit.cost
+        } else {
+            UNREACHED
         }
     }
 
@@ -82,13 +115,16 @@ impl Lattice {
         )
     }
 
-    fn enqueue(&mut self, x: i32, y: i32, cost: i32, parent: Option<usize>) {
+    fn enqueue(&mut self, x: i32, y: i32, cost: i32, parent: usize) {
         let id = self.index(x, y);
         let (dx, dy) = ((x - self.goal_x).abs(), (y - self.goal_y).abs());
         let score = cost + 10 * dx.max(dy) + 4 * dx.min(dy);
-        self.buckets.entry(score).or_default().push(id);
-        self.distance[id] = cost;
-        self.parent[id] = parent;
+        self.frontier.push(score as usize, id);
+        self.visits[id] = Visit {
+            epoch: self.epoch,
+            cost,
+            parent,
+        };
     }
 }
 
@@ -100,13 +136,14 @@ fn lattice_point(x: i32, y: i32) -> Vec2i {
 }
 
 fn lattice_path(
+    lattice: &mut Lattice,
     nav: &NavGrid,
     start: &Vec2i,
     end: &Vec2i,
     profile: TravelProfile<'_>,
     local: bool,
 ) -> Vec<Vec2i> {
-    let mut lattice = Lattice::new(nav, start, end, local);
+    lattice.begin(nav, start, end, local);
     let (fx, fy) = (start.x.div_euclid(HALF_TILE), start.y.div_euclid(HALF_TILE));
     let (cx, cy) = (
         fx + i32::from(start.x.rem_euclid(HALF_TILE) != 0),
@@ -115,31 +152,29 @@ fn lattice_path(
     for y in fy..=cy {
         for x in fx..=cx {
             if clear_sweep(nav, start, &lattice_point(x, y), profile) {
-                lattice.enqueue(x, y, 0, None);
+                lattice.enqueue(x, y, 0, NO_PARENT);
             }
         }
     }
     let wades = nav.shortcut_mask(profile.mask) != profile.mask;
-    while let Some(mut first) = lattice.buckets.first_entry() {
-        let Some(id) = first.get_mut().pop() else {
-            first.remove();
-            continue;
-        };
-        if lattice.closed[id] {
+    while let Some(id) = lattice.frontier.pop() {
+        // All path costs are non-negative. A closed node cannot be
+        // improved and any older copy still in the frontier is ignored.
+        let distance = std::mem::replace(&mut lattice.visits[id].cost, CLOSED);
+        if distance == CLOSED {
             continue;
         }
-        lattice.closed[id] = true;
         let (x, y) = lattice.coordinates(id);
         let point = lattice_point(x, y);
         if (point.x - end.x).abs().max((point.y - end.y).abs()) <= HALF_TILE
             && clear_sweep(nav, &point, end, profile)
         {
             let mut path = vec![end.clone()];
-            let mut node = Some(id);
-            while let Some(id) = node {
-                let (x, y) = lattice.coordinates(id);
+            let mut node = id;
+            while node != NO_PARENT {
+                let (x, y) = lattice.coordinates(node);
                 path.push(lattice_point(x, y));
-                node = lattice.parent[id];
+                node = lattice.visits[node].parent;
             }
             path.reverse();
             return pull(nav, start, &path, profile);
@@ -153,12 +188,22 @@ fn lattice_path(
             }
             let next = lattice.index(nx, ny);
             let wet = wades && nav.is_unfrozen_shallows(nav.index(nx / 2, ny / 2));
-            let cost = lattice.distance[id] + weight * if wet { 2 } else { 1 };
-            if !lattice.closed[next]
-                && cost < lattice.distance[next]
-                && clear_sweep(nav, &point, &lattice_point(nx, ny), profile)
-            {
-                lattice.enqueue(nx, ny, cost, Some(id));
+            let cost = distance + weight * if wet { 2 } else { 1 };
+            let old = lattice.cost(next);
+            if cost >= old {
+                continue;
+            }
+            match half_step::edge(nav, profile, (x, y), (nx, ny), old != UNREACHED) {
+                half_step::Edge::Clear => lattice.enqueue(nx, ny, cost, id),
+                half_step::Edge::Blocked => {}
+                half_step::Edge::BlockedNode => {
+                    // An invalid endpoint cannot be entered from another side.
+                    lattice.visits[next] = Visit {
+                        epoch: lattice.epoch,
+                        cost: CLOSED,
+                        parent: NO_PARENT,
+                    };
+                }
             }
         }
     }
@@ -212,8 +257,9 @@ fn repair_edge(
     end: &Vec2i,
     profile: TravelProfile<'_>,
 ) -> Vec<Vec2i> {
+    let mut cache = nav.repairs.lock().unwrap_or_else(PoisonError::into_inner);
     if profile.excluded_tiles.is_some() {
-        return lattice_path(nav, start, end, profile, true);
+        return lattice_path(&mut cache.lattice, nav, start, end, profile, true);
     }
     let key = (
         start.x,
@@ -224,7 +270,6 @@ fn repair_edge(
         profile.radius,
         profile.team,
     );
-    let mut cache = nav.repairs.lock().unwrap_or_else(PoisonError::into_inner);
     if cache.revision != nav.revision {
         cache.revision = nav.revision;
         cache.paths.clear();
@@ -233,7 +278,7 @@ fn repair_edge(
     if let Some(path) = cache.paths.get(&key) {
         return path.clone();
     }
-    let path = lattice_path(nav, start, end, profile, true);
+    let path = lattice_path(&mut cache.lattice, nav, start, end, profile, true);
     if cache.paths.len() == 64
         && let Some(old) = cache.order.pop_front()
     {
@@ -319,7 +364,8 @@ pub fn find_clearance_path(
     if previous == end {
         pull(nav, start, &points, profile)
     } else {
-        lattice_path(nav, start, &end, profile, false)
+        let mut cache = nav.repairs.lock().unwrap_or_else(PoisonError::into_inner);
+        lattice_path(&mut cache.lattice, nav, start, &end, profile, false)
     }
 }
 
@@ -367,4 +413,29 @@ pub fn route_around_obstacle(
     } else {
         find_clearance_path(nav, start, goal, profile, Some(&raw))
     }
+}
+
+#[test]
+fn reused_clearance_lattice_forgets_open_and_closed_cells_and_pending_ties() {
+    let mut lattice = Lattice {
+        width: 5,
+        height: 5,
+        ..Lattice::default()
+    };
+    lattice.reset(25);
+    lattice.enqueue(1, 0, 10, 0);
+    lattice.enqueue(0, 1, 10, 0);
+    lattice.enqueue(4, 4, 0, NO_PARENT);
+    assert_eq!(lattice.frontier.pop(), Some(5));
+    lattice.visits[5].cost = CLOSED;
+    lattice.reset(4);
+    assert!(lattice.frontier.is_empty());
+    assert_eq!(lattice.cost(1), UNREACHED);
+    lattice.enqueue(1, 0, 3, NO_PARENT);
+    assert_eq!(lattice.cost(1), 3);
+    lattice.epoch = u32::MAX;
+    lattice.reset(25);
+    assert_eq!(lattice.cost(5), UNREACHED);
+    assert_eq!(lattice.cost(24), UNREACHED);
+    assert!(lattice.frontier.is_empty());
 }

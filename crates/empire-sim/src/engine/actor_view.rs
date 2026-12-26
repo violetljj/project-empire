@@ -1,5 +1,44 @@
 use super::Entity;
 use empire_contracts::generated::*;
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct ObservationTags {
+    pub(super) objective: bool,
+    pub(super) sacred: bool,
+    pub(super) trade: bool,
+    pub(super) herdable: bool,
+    pub(super) relic: bool,
+    pub(super) waystation: bool,
+    pub(super) quarter_turn: bool,
+    pub(super) arcade: bool,
+    pub(super) wildlife: Option<WildlifeBehaviorDefTemperament>,
+}
+
+// Owner, visibility and orders still come from each observation, not this row.
+impl From<&EntityDef> for ObservationTags {
+    fn from(def: &EntityDef) -> Self {
+        let mut tags = ObservationTags {
+            waystation: def.is_trade_waystation.unwrap_or(false),
+            quarter_turn: def.footprint.quarter_turn == Some(true),
+            arcade: def.footprint.arcade_width.is_some(),
+            wildlife: def.wildlife_behavior.as_ref().map(|w| w.temperament),
+            ..Default::default()
+        };
+        for tag in &def.tags {
+            match tag.as_str() {
+                "neutral_market" => tags.objective = true,
+                "sacred_site" => tags.sacred = true,
+                "trade" => tags.trade = true,
+                "herdable" => tags.herdable = true,
+                "relic" => tags.relic = true,
+                _ => {}
+            }
+        }
+        tags.objective |= tags.sacred || tags.waystation;
+        tags
+    }
+}
+
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct VisibleEntityView {
     pub id: u32,
@@ -68,10 +107,75 @@ impl VisibleEntityView {
     }
 
     pub(super) fn observe(e: &Entity, own: bool, open_passage: bool) -> Self {
+        Self::project(
+            e,
+            own,
+            open_passage,
+            e.def_id.clone(),
+            if own {
+                e.production_queue.clone()
+            } else {
+                Vec::new()
+            },
+            if own {
+                e.garrisoned_ids.clone()
+            } else {
+                Vec::new()
+            },
+        )
+    }
+
+    pub(super) fn observe_at<'a>(
+        rows: &'a mut Vec<Self>,
+        at: usize,
+        e: &Entity,
+        own: bool,
+        open_passage: bool,
+    ) -> &'a mut Self {
+        if at == rows.len() {
+            rows.push(Self::observe(e, own, open_passage));
+            return &mut rows[at];
+        }
+        let row = &mut rows[at];
+        if row.def_id != e.def_id {
+            row.def_id.clone_from(&e.def_id);
+        }
+        if own && !e.production_queue.is_empty() {
+            refresh_queue(&mut row.production_queue, &e.production_queue);
+        } else {
+            row.production_queue.clear();
+        }
+        if own && !e.garrisoned_ids.is_empty() {
+            row.garrisoned_ids.clone_from(&e.garrisoned_ids);
+        } else {
+            row.garrisoned_ids.clear();
+        }
+        *row = Self::project(
+            e,
+            own,
+            open_passage,
+            std::mem::take(&mut row.def_id),
+            std::mem::take(&mut row.production_queue),
+            std::mem::take(&mut row.garrisoned_ids),
+        );
+        row
+    }
+
+    /// Keep one exhaustive field list for both new and recycled observations.
+    /// Inline the plain field writes into the destination, not the vector work.
+    #[inline(always)]
+    fn project(
+        e: &Entity,
+        own: bool,
+        open_passage: bool,
+        def_id: String,
+        production_queue: Vec<ProductionQueueItemView>,
+        garrisoned_ids: Vec<u32>,
+    ) -> Self {
         Self {
             id: e.id,
             regiment_id: None,
-            def_id: e.def_id.clone(),
+            def_id,
             owner_id: e.owner_id,
             x: e.x,
             y: e.y,
@@ -88,16 +192,8 @@ impl VisibleEntityView {
             guard_target_id: own.then_some(e.guard_target_id).flatten(),
             gather_target_id: own.then_some(e.gather_target_id).flatten(),
             garrisoned_in_id: e.garrisoned_in_id,
-            production_queue: if own {
-                e.production_queue.clone()
-            } else {
-                Vec::new()
-            },
-            garrisoned_ids: if own {
-                e.garrisoned_ids.clone()
-            } else {
-                Vec::new()
-            },
+            production_queue,
+            garrisoned_ids,
             footprint_tiles_x: e.footprint_tiles_x,
             footprint_tiles_y: e.footprint_tiles_y,
             open_passage,
@@ -145,6 +241,94 @@ impl VisibleEntityView {
             rally_target_entity_id: own.then_some(e.rally_target_entity_id).flatten(),
         }
     }
+}
+
+// Queue progress changes much more frequently than its IDs. The derived
+// clone_from of a queue item would allocate fresh strings even for progress.
+fn refresh_queue(rows: &mut Vec<ProductionQueueItemView>, current: &[ProductionQueueItemView]) {
+    rows.truncate(current.len());
+    for (row, item) in rows.iter_mut().zip(current) {
+        let ProductionQueueItemView {
+            kind,
+            id,
+            branch_id,
+            progress_ticks,
+            total_ticks,
+        } = item;
+        row.kind = *kind;
+        if row.id != *id {
+            row.id.clone_from(id);
+        }
+        if row.branch_id != *branch_id {
+            row.branch_id.clone_from(branch_id);
+        }
+        row.progress_ticks = *progress_ticks;
+        row.total_ticks = *total_ticks;
+    }
+    rows.extend_from_slice(&current[rows.len()..]);
+}
+
+#[test]
+fn observation_tags_match_direct_checks_for_all_definitions() {
+    let engine = super::audit::desktop(&["aegis_kingdom"]);
+    for def in engine.world().indexed_definitions.iter() {
+        let tagged = |key: &str| def.tags.iter().any(|t| t == key);
+        let tags = ObservationTags::from(def);
+        assert_eq!(tags.trade, tagged("trade"));
+        assert_eq!(tags.sacred, tagged("sacred_site"));
+        assert_eq!(tags.relic, tagged("relic"));
+        assert_eq!(tags.herdable, tagged("herdable"));
+        assert_eq!(tags.waystation, def.is_trade_waystation == Some(true));
+        assert_eq!(tags.quarter_turn, def.footprint.quarter_turn == Some(true));
+        assert_eq!(tags.arcade, def.footprint.arcade_width.is_some());
+        assert_eq!(
+            tags.wildlife,
+            def.wildlife_behavior.as_ref().map(|w| w.temperament)
+        );
+        assert_eq!(
+            tags.objective,
+            tagged("neutral_market")
+                || tagged("sacred_site")
+                || def.is_trade_waystation == Some(true)
+        );
+    }
+}
+
+#[test]
+fn reused_observations_follow_queue_progress_replacements_and_changes_of_viewer() {
+    let mut actor = Entity::new(9, "town_center".into(), 0, 0);
+    actor.garrisoned_ids = vec![3, 4];
+    actor.production_queue.push(ProductionQueueItemView {
+        id: "feudal".into(),
+        branch_id: Some("civil_court".into()),
+        kind: ProductionQueueItemViewKind::Age,
+        progress_ticks: 1,
+        total_ticks: 30,
+    });
+    let mut rows = Vec::new();
+    let mut compare = |e: &Entity, own: bool| {
+        let direct = VisibleEntityView::observe(e, own, own);
+        let row = VisibleEntityView::observe_at(&mut rows, 0, e, own, own);
+        assert_eq!(format!("{direct:?}"), format!("{row:?}"));
+    };
+    compare(&actor, true);
+    actor.production_queue[0].progress_ticks += 1;
+    compare(&actor, true);
+    actor.production_queue.push(ProductionQueueItemView {
+        id: "archer".into(),
+        branch_id: None,
+        kind: ProductionQueueItemViewKind::Unit,
+        progress_ticks: 0,
+        total_ticks: 21,
+    });
+    compare(&actor, true);
+    actor.production_queue.remove(0);
+    actor.garrisoned_ids.clear();
+    compare(&actor, true);
+    compare(&actor, false);
+    compare(&actor, true);
+    actor.production_queue.clear();
+    compare(&actor, true);
 }
 
 #[test]

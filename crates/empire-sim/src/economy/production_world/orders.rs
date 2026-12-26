@@ -25,22 +25,11 @@ fn own_building(world: &World, owner: i32, id: u32) -> Option<&Entity> {
     })
 }
 
-fn unique_unit(civilization: &serde_json::Value, id: &str) -> bool {
-    civilization["uniqueUnitId"].as_str() == Some(id)
-        || row_contains(civilization, "extraUniqueUnitIds", id)
-}
-
 pub(crate) fn unit_available(world: &World, owner: &Player, id: &str) -> bool {
     let own = civ(world, owner);
     !row_contains(own, "disabledEntityIds", id)
         && mechanics::influence::available(world, owner.player_id, id)
-        && (unique_unit(own, id)
-            || !world
-                .registry
-                .table("civilizations")
-                .into_iter()
-                .flatten()
-                .any(|other| unique_unit(other, id)))
+        && world.registry.exclusives.unit_allowed(own, id)
 }
 
 fn enqueue(
@@ -207,7 +196,7 @@ fn tech_conflict(world: &World, owner: &Player, tech: &serde_json::Value) -> boo
     owner.researched_tech_ids.iter().any(|id| conflicts(id))
         || world
             .entities
-            .iter()
+            .owned()
             .filter(|entity| entity.owner_id == owner.player_id && entity.action != Action::Dead)
             .any(|entity| {
                 entity
@@ -242,14 +231,7 @@ pub(in crate::economy) fn research(world: &mut World, owner: i32, building_id: u
         return;
     }
     let is_own_unique = row_contains(own, "uniqueTechIds", tech_id);
-    if !is_own_unique
-        && world
-            .registry
-            .table("civilizations")
-            .into_iter()
-            .flatten()
-            .any(|civ| row_contains(civ, "uniqueTechIds", tech_id))
-    {
+    if !is_own_unique && world.registry.exclusives.unique_tech(tech_id) {
         return;
     }
     let host = world.get_def_for_entity(building);
@@ -294,7 +276,7 @@ pub(in crate::economy) fn research(world: &mut World, owner: i32, building_id: u
 }
 
 fn has_pending_age(world: &World, owner: i32) -> bool {
-    world.entities.iter().any(|entity| {
+    world.entities.owned().any(|entity| {
         entity.owner_id == owner
             && entity.action != Action::Dead
             && entity.hp > 0

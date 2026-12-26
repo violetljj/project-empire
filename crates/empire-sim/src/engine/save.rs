@@ -136,7 +136,7 @@ enum SystemState {
     Rules,
     Presentation,
     Economy(Option<u64>),
-    Movement(SavedMovement),
+    Movement(Box<SavedMovement>),
     Combat(SavedCombat),
 }
 
@@ -159,7 +159,7 @@ impl SystemSave {
     }
 
     pub(crate) fn movement(state: SavedMovement) -> Self {
-        Self(SystemState::Movement(state))
+        Self(SystemState::Movement(Box::new(state)))
     }
 
     pub(crate) fn combat(state: SavedCombat) -> Self {
@@ -172,7 +172,7 @@ impl SystemSave {
             SystemState::Rules => engine.add_system(RulesSystem),
             SystemState::Presentation => {}
             SystemState::Economy(rally) => engine.add_system(EconomySystem::restore(rally)),
-            SystemState::Movement(state) => engine.add_system(MovementSystem::restore(state)),
+            SystemState::Movement(state) => engine.add_system(MovementSystem::restore(*state)),
             SystemState::Combat(state) => engine.add_system(CombatSystem::restore(state)),
         }
     }
@@ -375,7 +375,7 @@ impl WorldSave {
             regicide_kills: w.regicide_kills.clone(),
             recent_tributes: w.recent_tributes.clone(),
             entities: w.entities.clone(),
-            players: w.players.clone(),
+            players: w.players.save(),
             rng: w.rng.clone(),
             queued_facing: w.queued_facing,
             events: w.events.clone(),
@@ -422,7 +422,7 @@ impl WorldSave {
         if let Some((initial, saved)) = w.regiments.as_mut().zip(self.regiments) {
             initial.restore(saved);
         }
-        w.players = self.players;
+        w.players = super::IdRows::from_map(self.players);
         w.entities = EntityStore::default();
         // Discard variants created while bootstrapping map placements
         // before rebind assigns the first available saved slot.

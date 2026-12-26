@@ -1,6 +1,11 @@
+mod cache;
 mod deposits;
+#[cfg(test)]
+mod tests;
 use super::{Player, VisibleEntityView, World};
+use crate::math::milli_to_tile;
 use crate::rules::FogSnapshot;
+pub(crate) use cache::PlannerCache;
 pub(crate) use deposits::SurveyRow;
 use deposits::{Deposits, Resources};
 use empire_contracts::{generated::*, map::TerrainType};
@@ -80,7 +85,7 @@ pub struct PlayerView {
     pub defeated: bool,
     pub match_ended: bool,
     bridge_tiles: BTreeSet<usize>,
-    pub resolved_defs: std::sync::Arc<BTreeMap<String, EntityDef>>,
+    pub resolved_defs: std::sync::Arc<super::Catalogue>,
     pub build_power_milli: std::sync::Arc<BTreeMap<String, i32>>,
     pub policy_cooldown_ticks: i32,
     pub chosen_age_branches: BTreeMap<String, String>,
@@ -156,6 +161,17 @@ impl PlayerView {
         let tile = self.index(x, y)?;
         (self.fog[tile] != 0).then(|| self.geometry.0.elevation[tile])
     }
+    /// A live site check needs all three observations from the same tile.
+    /// Explored-only ground does not qualify for placing a new foundation.
+    pub(crate) fn visible_surface(&self, tile: usize) -> Option<(TerrainType, i32, bool)> {
+        (*self.fog.get(tile)? == 2).then(|| {
+            (
+                self.geometry.0.terrain[tile],
+                self.geometry.0.elevation[tile],
+                self.bridge_tiles.contains(&tile),
+            )
+        })
+    }
     pub fn crosses_known_ice(&self, from: &Vec2i, to: &Vec2i) -> bool {
         self.winter
             .as_ref()
@@ -199,8 +215,8 @@ impl World {
                         && (viewer == -1
                             || self.is_visible(
                                 viewer,
-                                entity.x.div_euclid(1000),
-                                entity.y.div_euclid(1000),
+                                milli_to_tile(entity.x),
+                                milli_to_tile(entity.y),
                             ))
                 })
             })
@@ -242,13 +258,33 @@ impl World {
         Some(self.build_player_view(id, player, &self.power_ratings(), resources))
     }
 
+    #[cfg(test)]
     pub(crate) fn player_view_with_ratings(
         &self,
         id: i32,
         ratings: &BTreeMap<i32, PlayerPowerBreakdown>,
     ) -> Option<PlayerView> {
+        self.planner_view(id, ratings, Vec::new())
+    }
+
+    #[cfg(test)]
+    fn planner_view(
+        &self,
+        id: i32,
+        ratings: &BTreeMap<i32, PlayerPowerBreakdown>,
+        rows: Vec<VisibleEntityView>,
+    ) -> Option<PlayerView> {
+        self.planner_view_cached(id, ratings, &mut PlannerCache::cold(rows))
+    }
+
+    pub(crate) fn planner_view_cached(
+        &self,
+        id: i32,
+        ratings: &BTreeMap<i32, PlayerPowerBreakdown>,
+        cache: &mut PlannerCache,
+    ) -> Option<PlayerView> {
         let player = self.players.get(&id)?;
-        Some(self.build_player_view(id, player, ratings, Resources::Planner))
+        Some(self.build_player_view(id, player, ratings, Resources::Planner(cache)))
     }
 
     fn build_player_view(
@@ -256,9 +292,25 @@ impl World {
         id: i32,
         p: &Player,
         ratings: &BTreeMap<i32, PlayerPowerBreakdown>,
-        resources: Resources,
+        resources: Resources<'_>,
     ) -> PlayerView {
         let fog = self.fog.snapshot(id);
+        let live = matches!(resources, Resources::Live);
+        let sacred_countdown = self
+            .victory_countdown
+            .as_ref()
+            .is_some_and(|c| c.kind == VictoryCountdownKind::SacredSites);
+        let (discovered_resources, deposits, mut cache) = match resources {
+            Resources::Planner(cache) => {
+                let (rows, index) = cache.begin(self, id, &fog, sacred_countdown);
+                (rows, Some(index), Some(cache))
+            }
+            _ => (Vec::new(), None, None),
+        };
+        let actors = cache
+            .as_mut()
+            .map_or_else(Default::default, |c| c.take_actors());
+        let bridge_tiles = self.nav.bridge_tiles().filter(|&i| fog[i] != 0).collect();
         let mut view = PlayerView {
             conquest: self.config.ruleset == Some(RulesetId::DesktopV1)
                 && self.config.victory_mode == Some(VictoryMode::Conquest),
@@ -279,13 +331,13 @@ impl World {
             resources: p.resources.clone(),
             population: p.population,
             population_cap: p.population_cap,
-            own_entities: Vec::new(),
-            visible_enemies: Vec::new(),
-            allied_entities: Vec::new(),
-            discovered_resources: Vec::new(),
-            deposits: matches!(resources, Resources::Planner).then(Deposits::default),
-            visible_objectives: Vec::new(),
-            neutral_entities: Vec::new(),
+            own_entities: actors.own,
+            visible_enemies: actors.enemies,
+            allied_entities: actors.allies,
+            discovered_resources,
+            deposits,
+            visible_objectives: actors.objectives,
+            neutral_entities: actors.neutrals,
             map_width: self.map.width,
             map_height: self.map.height,
             fog,
@@ -306,11 +358,7 @@ impl World {
                 .collect(),
             defeated: p.defeated,
             match_ended: self.game_over.is_some(),
-            bridge_tiles: self
-                .nav
-                .bridge_tiles()
-                .filter(|&i| self.fog.grid(id)[i] != 0)
-                .collect(),
+            bridge_tiles,
             resolved_defs: std::sync::Arc::clone(&p.resolved_defs),
             build_power_milli: std::sync::Arc::clone(&p.build_power_milli),
             policy_cooldown_ticks: p.policy_cooldown_ticks,
@@ -326,16 +374,8 @@ impl World {
             overlord_campaign: super::visibility::overlord_theatre(self, id),
             campaign_army_count: p.campaign_directive.as_ref().map(|_| {
                 self.entities
-                    .iter()
-                    .filter(|e| {
-                        e.owner_id == id
-                            && e.hp > 0
-                            && self
-                                .get_def_for_entity(e)
-                                .tags
-                                .iter()
-                                .any(|t| t == "military")
-                    })
+                    .owned()
+                    .filter(|e| e.owner_id == id && e.hp > 0 && self.actor_profile(e).military)
                     .count()
             }),
             own_passengers: BTreeSet::new(),
@@ -418,148 +458,252 @@ impl World {
                 power: ratings[&o.player_id].total,
             })
             .collect();
-        let mut surveyed_members = Vec::new();
+        // Visibility is rebuilt for this seat, never inferred from the
+        // regiment roster. Size by real slots, not IDs from a saved group.
+        let mut members = cache
+            .as_mut()
+            .map_or_else(Vec::new, |c| std::mem::take(&mut c.members));
+        members.clear();
+        let mut mark_member = |id: u32| {
+            if members.is_empty() {
+                members.resize((self.entities.next_id() as usize).div_ceil(64), 0_u64);
+            }
+            members[id as usize / 64] |= 1 << (id % 64);
+        };
+        let mut resource_count = 0;
+        let mut own_count = 0;
+        let mut enemies = 0;
+        let mut allies = 0;
+        let mut objectives = 0;
+        let mut neutrals = 0;
         let mut last_resource = None;
-        for e in self.entities.history() {
-            let d = self.get_def_for_entity(e);
-            let objective = e.owner_id == -1
-                && (d.is_trade_waystation.unwrap_or(false)
-                    || d.tags
-                        .iter()
-                        .any(|t| t == "sacred_site" || t == "neutral_market"));
-            if !objective && e.action == EntityActionState::Dead {
+        // Both lists are in entity-ID order. A single merge cursor also
+        // rejects a cached page if any new membership falls within its IDs.
+        let mut assigned = self
+            .regiments
+            .iter()
+            .flat_map(|r| &r.membership)
+            .map(|(&id, &group)| (id, group as i32))
+            .peekable();
+        let mut next_member = |first: u32| {
+            while assigned.peek().is_some_and(|&(id, _)| id < first) {
+                assigned.next();
+            }
+            assigned.peek().copied()
+        };
+        for (page, (revision, slots)) in self.entities.projection_pages().enumerate() {
+            if let Some(index) = &mut cache
+                && let Some(end) = index.replay(
+                    page,
+                    revision,
+                    resource_count,
+                    next_member((page * super::entity::ProjectionPages::WIDTH + 1) as u32)
+                        .map(|(id, _)| id),
+                    &mut view,
+                )
+            {
+                resource_count = end;
                 continue;
             }
-            if !objective && e.garrisoned_in_id.is_some() && e.mounted_on_wall_id.is_none() {
-                if e.owner_id == id && e.hp > 0 {
-                    view.own_passengers.insert(e.id);
-                }
-                continue;
-            }
-            let x = e.x.div_euclid(1000);
-            let y = e.y.div_euclid(1000);
-            let visible = view.is_visible(x, y);
-            let explored = view.is_explored(x, y);
-            let own = e.owner_id == id;
-            let mut deposit = false;
-            let dest = if own {
-                &mut view.own_entities
-            } else if e.owner_id == -1 {
-                let countdown_site = objective
-                    && d.tags.iter().any(|t| t == "sacred_site")
-                    && self
-                        .victory_countdown
-                        .as_ref()
-                        .is_some_and(|c| c.kind == VictoryCountdownKind::SacredSites);
-                if (!explored && !countdown_site)
-                    || (objective
-                        && visible
-                        && (e.action == EntityActionState::Dead || e.garrisoned_in_id.is_some()))
-                    || (d.wildlife_behavior.is_some() && !e.resource_felled && !visible)
-                {
+            let start = resource_count;
+            let mut candidates = 0;
+            let mut pure = cache.is_some() && !sacred_countdown;
+            let mut sectors = cache::Sectors::default();
+            for e in slots.iter().flatten() {
+                // EntityStore needn't mark ordinary unit movement. Even a hidden
+                // owned actor precludes reusing this page.
+                pure &= e.owner_id == -1;
+                // Only a neutral objective can still be reported after death.
+                if e.owner_id != -1 && e.action == EntityActionState::Dead {
                     continue;
                 }
-                if d.tags
-                    .iter()
-                    .any(|t| t == "sacred_site" || t == "neutral_market")
-                    || d.is_trade_waystation.unwrap_or(false)
-                {
-                    &mut view.visible_objectives
-                } else if d
-                    .wildlife_behavior
-                    .as_ref()
-                    .is_some_and(|w| w.temperament == WildlifeBehaviorDefTemperament::Aggressive)
-                    && visible
-                {
-                    &mut view.visible_enemies
-                } else if e.resource_remaining.unwrap_or(0) > 0
-                    || (visible && d.tags.iter().any(|t| t == "relic"))
-                {
-                    if matches!(resources, Resources::Live) && !visible {
-                        // Regiment projection used to run before the host removed these rows.
-                        if let Some(groups) = &self.regiments
-                            && groups.regiment_id(e.id).is_some()
-                        {
-                            surveyed_members.push(e.id);
-                        }
+                let own = e.owner_id == id;
+                // Own orders and bodies don't require sight. Only the
+                // waystation flags below need an actual observation even
+                // on an owned entity. Never substitute ownership for sight.
+                let fog = if own {
+                    0
+                } else {
+                    let x = milli_to_tile(e.x);
+                    let y = milli_to_tile(e.y);
+                    if pure {
+                        sectors.mark(x, y);
+                    }
+                    view.index(x, y).map_or(0, |i| view.fog[i])
+                };
+                // Outside a sacred countdown, unknown terrain cannot contribute
+                // neutral contacts. Reject it before walking definitions and tags.
+                if !own && fog == 0 && !sacred_countdown {
+                    continue;
+                }
+                candidates += 1;
+                if !own && fog != 2 && e.owner_id != -1 {
+                    continue;
+                }
+                let tags = self.actor_profile(e).tags;
+                let visible = fog == 2
+                    || (own
+                        && tags.waystation
+                        && view.is_visible(milli_to_tile(e.x), milli_to_tile(e.y)));
+                let objective = e.owner_id == -1 && tags.objective;
+                if !objective && e.action == EntityActionState::Dead {
+                    // Dead ordinary props contribute nothing at any sight
+                    // level. Their next mutation still invalidates the page.
+                    candidates -= 1;
+                    continue;
+                }
+                if !objective && e.garrisoned_in_id.is_some() && e.mounted_on_wall_id.is_none() {
+                    if e.owner_id == id && e.hp > 0 {
+                        view.own_passengers.insert(e.id);
+                    }
+                    continue;
+                }
+                let mut deposit = false;
+                let (dest, count) = if own {
+                    (&mut view.own_entities, &mut own_count)
+                } else if e.owner_id == -1 {
+                    let countdown_site = sacred_countdown && objective && tags.sacred;
+                    if (fog == 0 && !countdown_site)
+                        || (objective
+                            && visible
+                            && (e.action == EntityActionState::Dead
+                                || e.garrisoned_in_id.is_some()))
+                        || (tags.wildlife.is_some() && !e.resource_felled && !visible)
+                    {
                         continue;
                     }
-                    deposit = true;
-                    &mut view.discovered_resources
-                } else if visible {
-                    &mut view.neutral_entities
-                } else {
-                    continue;
-                }
-            } else if !visible || (e.stealthed && !crate::combat::is_entity_visible(self, id, e)) {
-                continue;
-            } else if self.mutually_allied(id, e.owner_id) {
-                &mut view.allied_entities
-            } else if p.stance(e.owner_id) == DiplomaticStance::Enemy
-                && !d.tags.iter().any(|t| t == "herdable")
-            {
-                &mut view.visible_enemies
-            } else {
-                &mut view.neutral_entities
-            };
-            // A visible street belongs to the building, not the observer's
-            // construction catalogue. Never refresh a fogged objective.
-            let open_passage = (own || visible)
-                && e.footprint_tiles_x
-                    .zip(e.footprint_tiles_y)
-                    .is_some_and(|size| super::plots::open(&d.footprint, size));
-            let mut item = VisibleEntityView::observe(e, own, open_passage);
-            if d.footprint.quarter_turn == Some(true) && item.footprint_tiles_x.is_none() {
-                item.footprint_tiles_x = d.footprint.tiles_x;
-                item.footprint_tiles_y = d.footprint.tiles_y;
-            }
-            item.regiment_id = self.regiments.as_ref().and_then(|r| r.regiment_id(e.id));
-            if d.tags.iter().any(|t| t == "trade") && (own || e.owner_id != -1) {
-                item.trade_cargo_resource = e.trade_cargo_resource.or(Some(ResourceType::Gold));
-            }
-            if d.tags.iter().any(|t| t == "sacred_site") {
-                item.sacred_capture_progress = Some(e.sacred_capture_progress);
-            }
-            if d.is_trade_waystation.unwrap_or(false) {
-                item.waystation_owner_id = visible.then_some(e.waystation_owner_id).flatten();
-                item.waystation_capture_progress = visible.then_some(e.waystation_capture_progress);
-            }
-            if !visible
-                && !own
-                && (d.is_trade_waystation.unwrap_or(false)
-                    || d.tags
-                        .iter()
-                        .any(|t| t == "sacred_site" || t == "neutral_market"))
-            {
-                item.hp = item.max_hp;
-                item.action = EntityActionState::Idle;
-                item.is_complete = true;
-                item.construction_work_done = item.construction_work_total;
-                item.resource_remaining = None;
-                item.garrison_count = 0;
-            }
-            if deposit && let Some(index) = &mut view.deposits {
-                let key = item.def_id.as_str();
-                let solid = match last_resource {
-                    Some((id, solid)) if id == key => solid,
-                    _ => {
-                        let solid = view.resolved_defs.get(key).is_some_and(Deposits::solid);
-                        last_resource = Some((e.def_id.as_str(), solid));
-                        solid
+                    if objective {
+                        (&mut view.visible_objectives, &mut objectives)
+                    } else if tags.wildlife == Some(WildlifeBehaviorDefTemperament::Aggressive)
+                        && visible
+                    {
+                        (&mut view.visible_enemies, &mut enemies)
+                    } else if e.resource_remaining.unwrap_or(0) > 0 || (visible && tags.relic) {
+                        if live && !visible {
+                            // Regiment projection used to run before the host removed these rows.
+                            if let Some(groups) = &self.regiments
+                                && groups.regiment_id(e.id).is_some()
+                            {
+                                mark_member(e.id);
+                            }
+                            continue;
+                        }
+                        deposit = true;
+                        if let Some(index) = &mut cache {
+                            index.preserve(page, resource_count, &mut view);
+                        }
+                        (&mut view.discovered_resources, &mut resource_count)
+                    } else if visible {
+                        (&mut view.neutral_entities, &mut neutrals)
+                    } else {
+                        continue;
                     }
+                } else if e.stealthed && !crate::combat::is_entity_visible(self, id, e) {
+                    continue;
+                } else if self.mutually_allied(id, e.owner_id) {
+                    (&mut view.allied_entities, &mut allies)
+                } else if p.stance(e.owner_id) == DiplomaticStance::Enemy && !tags.herdable {
+                    (&mut view.visible_enemies, &mut enemies)
+                } else {
+                    (&mut view.neutral_entities, &mut neutrals)
                 };
-                index.record(&item, solid);
+                // A visible street belongs to the building, not the observer's
+                // construction catalogue. Never refresh a fogged objective.
+                let open_passage = tags.arcade
+                    && (own || visible)
+                    && e.footprint_tiles_x
+                        .zip(e.footprint_tiles_y)
+                        .is_some_and(|size| {
+                            super::plots::open(&self.get_def_for_entity(e).footprint, size)
+                        });
+                let at = *count;
+                *count += 1;
+                let item = VisibleEntityView::observe_at(dest, at, e, own, open_passage);
+                if tags.quarter_turn && item.footprint_tiles_x.is_none() {
+                    let d = self.get_def_for_entity(e);
+                    item.footprint_tiles_x = d.footprint.tiles_x;
+                    item.footprint_tiles_y = d.footprint.tiles_y;
+                }
+                item.regiment_id = next_member(e.id)
+                    .filter(|&(member, _)| member == e.id)
+                    .map(|(_, group)| group);
+                if item.regiment_id.is_some() {
+                    mark_member(e.id);
+                }
+                if (own || e.owner_id != -1) && tags.trade {
+                    item.trade_cargo_resource = e.trade_cargo_resource.or(Some(ResourceType::Gold));
+                }
+                if !deposit && tags.sacred {
+                    item.sacred_capture_progress = Some(e.sacred_capture_progress);
+                }
+                if tags.waystation {
+                    item.waystation_owner_id = visible.then_some(e.waystation_owner_id).flatten();
+                    item.waystation_capture_progress =
+                        visible.then_some(e.waystation_capture_progress);
+                }
+                if !visible && !own && objective {
+                    item.hp = item.max_hp;
+                    item.action = EntityActionState::Idle;
+                    item.is_complete = true;
+                    item.construction_work_done = item.construction_work_total;
+                    item.resource_remaining = None;
+                    item.garrison_count = 0;
+                }
+                if deposit && let Some(index) = &mut view.deposits {
+                    let key = item.def_id.as_str();
+                    let solid = match last_resource {
+                        Some((id, solid)) if id == key => solid,
+                        _ => {
+                            let solid = view.resolved_defs.get(key).is_some_and(Deposits::solid);
+                            last_resource = Some((e.def_id.as_str(), solid));
+                            solid
+                        }
+                    };
+                    // Only ordinary centered deposits are invariant across sight
+                    // changes (explored <-> visible). A relic, animal, passage,
+                    // regiment or resolved footprint takes the regular path.
+                    let cell = index.record(at, item, solid);
+                    pure &= cell
+                        && e.definition_index == e.base_definition_index
+                        && e.resource_remaining.is_some_and(|n| n > 0)
+                        && e.footprint_tiles_x.is_none()
+                        && tags.wildlife.is_none()
+                        && item.regiment_id.is_none();
+                }
             }
-            dest.push(item);
+            if let Some(index) = &mut cache {
+                index.record(
+                    page,
+                    revision,
+                    start,
+                    resource_count,
+                    pure && candidates == resource_count - start,
+                    sectors,
+                );
+            }
         }
-        if let Some(regiments) = &self.regiments {
-            let members = view
-                .visible_entities()
-                .filter(|e| e.regiment_id.is_some())
-                .map(|e| e.id)
-                .chain(surveyed_members)
-                .collect();
-            (view.regiments, view.refill_holds) = regiments.views_for(self, id, &members);
+        view.own_entities.truncate(own_count);
+        view.visible_enemies.truncate(enemies);
+        view.allied_entities.truncate(allies);
+        view.visible_objectives.truncate(objectives);
+        view.neutral_entities.truncate(neutrals);
+        view.discovered_resources.truncate(resource_count);
+        if let Some(index) = &mut view.deposits {
+            index.finish(resource_count);
+        }
+        if !members.is_empty()
+            && let Some(regiments) = &self.regiments
+        {
+            let seen = |id: u32| {
+                members
+                    .get(id as usize / 64)
+                    .is_some_and(|bits| bits & (1 << (id % 64)) != 0)
+            };
+            (view.regiments, view.refill_holds) =
+                regiments.views_for(self, id, seen, actors.regiments);
+        }
+        if let Some(index) = cache {
+            index.members = members;
         }
         view
     }

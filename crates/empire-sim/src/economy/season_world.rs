@@ -295,7 +295,12 @@ pub fn seasonal_movement_pct(world: &World, entity: &Entity, influence: i32) -> 
     {
         return 0;
     }
-    for building in world.entities.iter() {
+    // A neutral mover may also shelter at a neutral building. Keep both
+    // owners, skipping only kinds that cannot provide winter cover.
+    for building in world
+        .entities
+        .roster(crate::engine::Roster::UnitsAndBuildings)
+    {
         if building.owner_id != entity.owner_id
             || !building.is_complete
             || building.action == EntityActionState::Dead

@@ -219,7 +219,10 @@ impl Workers {
             }
             match worker.action {
                 Action::Building => self.join_construction(world, id),
-                Action::Idle if worker.carry_amount == 0 => {
+                Action::Idle
+                    if worker.carry_amount == 0
+                        && worker.villager_role != Some(VillagerRole::Idle) =>
+                {
                     world
                         .entities
                         .get_mut(id)

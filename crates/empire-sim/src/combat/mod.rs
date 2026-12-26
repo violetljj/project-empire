@@ -29,6 +29,7 @@ pub(crate) use hit::{approach_angle, flanking_percent};
 pub use monk::order_monk;
 pub use relic::{drop_held_relics, step_relics};
 pub use siege::{hold_siege_position, ready_to_fire};
+pub(crate) use tactics::{can_hide, default_momentum};
 pub use tactics::{
     initialize_forest_concealment, is_entity_visible, stamp_tactics_tree, update_after_movement,
 };

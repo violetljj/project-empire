@@ -121,9 +121,11 @@ fn mark(
 impl Battles {
     pub fn before_combat(&mut self, w: &World) {
         self.cargo.clear();
-        for e in w.entities.iter().filter(|e| {
-            e.trade_gold_carried > 0 && w.get_def_for_entity(e).tags.iter().any(|t| t == "trade")
-        }) {
+        for e in w
+            .entities
+            .roster(super::Roster::Traders)
+            .filter(|e| e.trade_gold_carried > 0)
+        {
             let kind = e.trade_cargo_resource.unwrap_or(ResourceType::Gold);
             let value = if kind == ResourceType::Stone {
                 e.trade_gold_carried * 75 / 100

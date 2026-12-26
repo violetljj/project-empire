@@ -62,16 +62,20 @@ pub(super) fn advance(world: &mut World, id: u32) {
     let radius = i64::from(rule.rescue_radius_milli).pow(2);
     let mut guards = 0;
     let mut rescuers = 0;
-    for e in world.entities.iter().filter(|e| {
-        e.hp > 0
-            && e.garrisoned_in_id.is_none()
-            && (e.owner_id == captive.former || e.owner_id == captive.owner)
-            && distance(e, escort) <= radius
-            && {
-                let def = world.get_def_for_entity(e);
-                def.locomotion.is_some() && def.tags.iter().any(|tag| tag == "military")
-            }
-    }) {
+    for e in world
+        .entities
+        .roster(crate::engine::Roster::Mobile)
+        .filter(|e| {
+            e.hp > 0
+                && e.garrisoned_in_id.is_none()
+                && (e.owner_id == captive.former || e.owner_id == captive.owner)
+                && distance(e, escort) <= radius
+                && {
+                    let def = world.get_def_for_entity(e);
+                    def.locomotion.is_some() && def.tags.iter().any(|tag| tag == "military")
+                }
+        })
+    {
         if e.owner_id == captive.former {
             rescuers += 1;
         } else {
@@ -89,7 +93,7 @@ pub(super) fn advance(world: &mut World, id: u32) {
     }
     let altar = world
         .entities
-        .iter()
+        .owned()
         .filter(|e| {
             e.owner_id == captive.owner
                 && e.hp > 0

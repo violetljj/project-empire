@@ -70,9 +70,17 @@ fn contact(
     size: (i32, i32),
     travel: TravelProfile<'_>,
 ) -> bool {
-    if !in_building_strike_range(from, center, size, travel.radius + MILLI_TILE / 2) {
-        return false;
-    }
+    in_building_strike_range(from, center, size, travel.radius + MILLI_TILE / 2)
+        && clear_face(nav, from, center, size, travel)
+}
+
+fn clear_face(
+    nav: &NavGrid,
+    from: &Vec2i,
+    center: &Vec2i,
+    size: (i32, i32),
+    travel: TravelProfile<'_>,
+) -> bool {
     let (u, v) = (size.0 * MILLI_TILE / 2, size.1 * MILLI_TILE / 2);
     let (left, right) = (center.x - u, center.x + u);
     let (top, bottom) = (center.y - v, center.y + v);
@@ -108,27 +116,30 @@ fn field(def: &EntityDef) -> bool {
 pub(super) fn arrived(w: &World, actor: &Entity, target: &Entity) -> bool {
     let def = w.get_def_for_entity(target);
     let size = footprint(target, def);
-    let travel = profile(w, actor);
+    let radius = w.actor_profile(actor).radius;
     let (from, to) = (point(actor), point(target));
-    if def.footprint.shape == EntityDefFootprintShape::Grid {
-        // Walkable crops have their own working space. Standing in the
-        // lane between field and store must not count as working in both.
-        if field(def)
-            && ((from.x - to.x).abs() + travel.radius > size.0 * MILLI_TILE / 2
-                || (from.y - to.y).abs() + travel.radius > size.1 * MILLI_TILE / 2)
-        {
-            return false;
-        }
-        if let Some(sides) = frontage::wings(&from, &to, size, &def.footprint) {
-            return sides
-                .iter()
-                .any(|(at, size)| contact(&w.nav, &from, at, *size, travel));
-        }
-        contact(&w.nav, &from, &to, size, travel)
-    } else {
-        in_building_strike_range(&from, &to, size, travel.radius + MILLI_TILE / 2)
-            && can_interact(w, actor, target)
+    // Both stalls are inside the plot. A distant carrier needs neither an
+    // arcade layout nor the owning team's gate permissions.
+    if !in_building_strike_range(&from, &to, size, radius + MILLI_TILE / 2) {
+        return false;
     }
+    if def.footprint.shape != EntityDefFootprintShape::Grid {
+        return can_interact(w, actor, target);
+    }
+    // Standing in the lane between field and store cannot count as work in both.
+    if field(def)
+        && ((from.x - to.x).abs() + radius > size.0 * MILLI_TILE / 2
+            || (from.y - to.y).abs() + radius > size.1 * MILLI_TILE / 2)
+    {
+        return false;
+    }
+    let travel = profile(w, actor);
+    if let Some(sides) = frontage::wings(&from, &to, size, &def.footprint) {
+        return sides
+            .iter()
+            .any(|(at, size)| contact(&w.nav, &from, at, *size, travel));
+    }
+    clear_face(&w.nav, &from, &to, size, travel)
 }
 
 // Only inspect bodies when a route is first set or needs repair. Reserve the
@@ -143,8 +154,7 @@ fn occupants(w: &World, actor: &Entity, site: &WorkSite) -> Vec<DockOccupant> {
         {
             continue;
         }
-        let def = w.get_def_for_entity(other);
-        let radius = def.footprint.radius_milli.unwrap_or(300);
+        let radius = w.actor_profile(other).radius;
         let mut add = |position: Vec2i| {
             if in_building_strike_range(&position, &site.position, site.size, MILLI_TILE + radius) {
                 bodies.push(DockOccupant { position, radius });
@@ -168,7 +178,7 @@ pub(super) fn release_lane(w: &World, id: u32, workplace: u32) -> Vec<Vec2i> {
     if !arrived(w, worker, site) {
         return Vec::new();
     }
-    let radius = profile(w, worker).radius;
+    let radius = w.actor_profile(worker).radius;
     let waiting = w.entities.roster(Roster::Mobile).any(|other| {
         let Some(next) = other.waypoints.first() else {
             return false;
@@ -178,7 +188,7 @@ pub(super) fn release_lane(w: &World, id: u32, workplace: u32) -> Vec<Vec2i> {
         }
         let dx = i64::from(worker.x - other.x);
         let dy = i64::from(worker.y - other.y);
-        let reach = i64::from(2 * radius + profile(w, other).radius);
+        let reach = i64::from(2 * radius + w.actor_profile(other).radius);
         dx * dx + dy * dy <= reach * reach
             && dx * i64::from(next.x - other.x) + dy * i64::from(next.y - other.y) > 0
     });
@@ -260,7 +270,8 @@ pub(super) fn route(w: &World, actor: &Entity, target: &Entity, stalled: bool) -
         .is_some_and(|p| contact(&w.nav, p, &site.position, site.size, travel))
     {
         alternate
-    } else if !stalled && contact(&w.nav, end, &site.position, site.size, travel) {
+    } else if !stalled && occupied && contact(&w.nav, end, &site.position, site.size, travel) {
+        // An unoccupied end was already checked above.
         direct
     } else {
         // The caller may choose another store or wait without dropping cargo.

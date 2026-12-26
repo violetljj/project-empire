@@ -1,7 +1,9 @@
+mod quads;
+mod rows;
 mod topology;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use empire_contracts::generated::{EntityDefFootprintPlacementRule, RulesetId, Vec2i};
 use empire_contracts::map::MapDocument;
@@ -37,6 +39,8 @@ pub(crate) struct BoxBounds {
 }
 
 pub struct NavGrid {
+    // Revision counters are local to one grid, not a map identity.
+    pub(super) lineage: Arc<()>,
     pub width: i32,
     pub height: i32,
     pub revision: u32,
@@ -48,6 +52,8 @@ pub struct NavGrid {
     bridge_routes: bool,
     native: Vec<i32>,
     masks: Vec<i32>,
+    quads: Vec<u16>,
+    rows: rows::Rows,
     elevation: Vec<i32>,
     ice: Option<Vec<bool>>,
     bridges: Vec<u16>,
@@ -76,6 +82,7 @@ impl NavGrid {
         if self.chunks.len() != versions.len() {
             return false;
         }
+        self.lineage = Arc::new(());
         self.revision = revision;
         for (chunk, version) in self.chunks.iter_mut().zip(versions) {
             chunk.version = version;
@@ -99,6 +106,7 @@ impl NavGrid {
             .map(terrain_passability)
             .collect();
         let mut grid = Self {
+            lineage: Arc::new(()),
             width,
             height,
             revision: 0,
@@ -107,6 +115,8 @@ impl NavGrid {
             has_shallows: native.contains(&SHALLOW),
             bridge_routes: map.bridges.is_some(),
             masks: native.clone(),
+            quads: vec![0x8888; total],
+            rows: rows::Rows::new(width, height),
             native,
             elevation: map.elevation.clone(),
             ice: None,
@@ -131,6 +141,7 @@ impl NavGrid {
             for x in 0..width {
                 let chunk = grid.tile_chunk(x, y);
                 grid.chunks[chunk].domains |= grid.masks[grid.index(x, y)];
+                grid.refresh_quads(x, y);
             }
         }
         for bridge in map.bridges.iter().flatten() {
@@ -184,6 +195,7 @@ impl NavGrid {
         }
     }
 
+    #[inline]
     pub fn is_walkable(
         &self,
         x: i32,
@@ -197,6 +209,7 @@ impl NavGrid {
                 || self.walkable_index(self.index(x, y), mask & GROUND, team, excluded))
     }
 
+    #[inline]
     fn walkable_index(
         &self,
         tile: usize,
@@ -204,12 +217,14 @@ impl NavGrid {
         team: Option<i32>,
         excluded: Option<&BTreeSet<usize>>,
     ) -> bool {
-        if self.masks[tile] & mask == 0 || excluded.is_some_and(|tiles| tiles.contains(&tile)) {
+        let flags = self.quads[tile];
+        if flags & mask as u16 == 0 || excluded.is_some_and(|tiles| tiles.contains(&tile)) {
             return false;
         }
-        if self.obstacles[tile] == 0 {
-            return true;
-        }
+        flags & quads::OCCUPIED == 0 || self.can_pass_occupied(tile, team)
+    }
+
+    fn can_pass_occupied(&self, tile: usize, team: Option<i32>) -> bool {
         let Some(mut team) = team.filter(|_| self.gate_total[tile] != 0) else {
             return false;
         };
@@ -369,8 +384,16 @@ impl NavGrid {
             return true;
         }
         let walkable = |x, y| self.walkable_index(self.index(x, y), mask & GROUND, team, excluded);
+        if (x, y) == (ex, ey) {
+            return walkable(x, y);
+        }
         if !walkable(x, y) || !walkable(ex, ey) {
             return false;
+        }
+        // A shared face crosses exactly one railing. A diagonal still
+        // needs the continuous corner test (both adjoining tiles may matter).
+        if x.abs_diff(ex) + y.abs_diff(ey) == 1 {
+            return !self.is_step_blocked_by_railing(x, y, ex, ey);
         }
         let (dx, dy) = (
             i64::from(to.x) - i64::from(from.x),

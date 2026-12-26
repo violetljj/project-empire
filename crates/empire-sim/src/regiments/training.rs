@@ -340,7 +340,7 @@ impl Regiments {
         let radius = i128::from(self.rules.reinforce_radius_milli).pow(2);
         let mut camps: Vec<_> = w
             .entities
-            .iter()
+            .owned()
             .filter(|e| e.owner_id == owner && living(e) && e.is_complete)
             .filter(|e| refill_site(&self.rules, w.get_def_for_entity(e), &group.def_id))
             .map(|e| (dist_sq_big_int(at.x, at.y, e.x, e.y), e.id))

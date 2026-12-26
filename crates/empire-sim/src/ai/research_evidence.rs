@@ -157,7 +157,7 @@ impl<'a> Evidence<'a> {
             }
         }
         let options = scores.iter().filter(|(id, _)| {
-            !config.disabled.contains(**id) && frame.view.resolved_defs.contains_key(**id)
+            !config.disabled.contains(**id) && frame.view.resolved_defs.contains_key(id)
         });
         if let Some(peak) = options.clone().map(|(_, s)| *s).max() {
             let wave = options.filter(|(_, s)| **s > peak - 12);

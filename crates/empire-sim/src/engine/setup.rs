@@ -128,7 +128,7 @@ pub(super) fn assemble(
             .then(Default::default),
         config,
         entities: EntityStore::default(),
-        players: BTreeMap::new(),
+        players: super::IdRows::default(),
         base_defs,
         definition_ids,
         indexed_definitions,

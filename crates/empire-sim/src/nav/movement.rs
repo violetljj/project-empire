@@ -4,31 +4,39 @@ mod deployment;
 mod finish;
 mod jobs;
 mod linked_routes;
+mod motions;
 mod prepare;
 mod recovery;
 mod resting;
-mod spatial;
+mod stalled;
 mod state;
+mod traffic;
 mod unstick;
 
-use std::collections::{BTreeMap, BTreeSet};
+use stalled::Stalled;
+use std::collections::BTreeMap;
 
 use empire_contracts::generated::{EntityActionState as Action, SimCommand, Vec2i};
 
 use self::deployment::DeploymentPlanner;
 use self::finish::{apply, finish};
 use self::jobs::{Crews, work_target};
-use self::linked_routes::{RouteFollowers, refresh_targets};
+use self::linked_routes::RouteFollowers;
+use self::motions::Motions;
 use self::prepare::{AgentSetup, prepare_body};
 use self::recovery::{ParkedRadii, Recovery};
 use self::resting::ContactActivity;
-pub use self::spatial::MotionGrid;
+pub type MotionGrid = crate::math::FrameGrid<4_000>;
 use self::state::Motion;
+use self::traffic::FrameOrders;
 use crate::engine::{NavigationStage, Phase, TickStage, TickSystem, World};
 use crate::math::dist_milli;
+use crate::nav::crowd::MotionAnswer;
+use crate::nav::steering::{YieldFrame, step_with_progress, yield_from};
+use crate::nav::velocities::FrameVelocities;
 use crate::nav::{
-    AgentFrame, ChokeEntry, ContactSolver, MarchPlanner, ParallelOrca, ParkedPath, VelocityAnswer,
-    VelocityRequest, YieldBody, resting_push, terrain_velocity, toward, yield_to_traffic,
+    AgentFrame, ContactSolver, MarchPlanner, ParallelOrca, ParkedPath, VelocityRequest, YieldBody,
+    resting_push, terrain_velocity, toward,
 };
 
 const ZERO: Vec2i = Vec2i { x: 0, y: 0 };
@@ -36,28 +44,27 @@ const ZERO: Vec2i = Vec2i { x: 0, y: 0 };
 #[derive(Default)]
 pub struct MovementSystem {
     march: MarchPlanner,
-    memory: BTreeMap<u32, Motion>,
+    memory: Motions,
     deployment: DeploymentPlanner,
     parked: ParkedPath,
     parked_radii: ParkedRadii,
     spatial: MotionGrid,
     frame: AgentFrame,
-    docking_frame: AgentFrame,
     movers: Vec<AgentSetup>,
-    positions: Vec<Vec2i>,
+    frame_orders: FrameOrders,
     ids: Vec<u32>,
     crews: Crews,
-    velocities: BTreeMap<i32, Vec2i>,
+    followers: RouteFollowers,
+    velocities: FrameVelocities,
     solver: ParallelOrca,
-    docking_solver: ParallelOrca,
     contact: ContactSolver,
     contact_activity: ContactActivity,
-    unfiltered: Vec<VelocityRequest>,
-    docking: Vec<VelocityRequest>,
-    answers: Vec<VelocityAnswer>,
-    docking_answers: Vec<VelocityAnswer>,
+    requests: Vec<VelocityRequest>,
+    docking: Vec<bool>,
+    answers: Vec<MotionAnswer>,
     scratch: Vec<i32>,
-    stalled: BTreeSet<i32>,
+    stalled: Stalled,
+    relays: unstick::Relays,
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -69,9 +76,11 @@ pub(crate) struct SavedMovement {
 
 impl MovementSystem {
     pub(crate) fn restore(saved: SavedMovement) -> Self {
+        let memory = Motions::restore(saved.memory);
         Self {
             march: saved.march,
-            memory: saved.memory,
+            followers: RouteFollowers::restore(&memory),
+            memory,
             deployment: saved.deployment,
             ..Self::default()
         }
@@ -82,7 +91,7 @@ impl TickSystem for MovementSystem {
     fn save_state(&self) -> Option<crate::engine::SystemSave> {
         Some(crate::engine::SystemSave::movement(SavedMovement {
             march: self.march.save(),
-            memory: self.memory.clone(),
+            memory: self.memory.save(),
             deployment: self.deployment.clone(),
         }))
     }
@@ -112,13 +121,7 @@ impl TickSystem for MovementSystem {
 impl MovementSystem {
     fn collect(&mut self, world: &mut World, observe: &mut impl FnMut(NavigationStage)) {
         observe(NavigationStage::Spatial);
-        refresh_targets(world, &mut self.memory);
-        self.march.keep_orders(|id| {
-            world
-                .entities
-                .get(id)
-                .is_some_and(|e| e.action != Action::Dead && e.motion_hash.is_some())
-        });
+        self.followers.refresh_targets(world, &mut self.memory);
         self.deployment.update(world, &mut self.march);
         self.ids.clear();
         self.crews.clear();
@@ -131,27 +134,16 @@ impl MovementSystem {
             self.ids.push(e.id);
             self.spatial.record(e.id as i32, e.x, e.y);
             if let Some(target) = work_target(e).or(e.target_entity_id) {
-                self.crews.entry(target).or_default().push(e.id);
+                self.crews.add(target, e.id);
             }
         }
         self.spatial.finish();
+        self.crews.finish();
         observe(NavigationStage::Prepare);
         let mut forgotten = Vec::new();
-        let mut active_ids = self.ids.iter().copied().peekable();
-        self.memory.retain(|id, _| {
-            // The entity store and motion map both visit IDs in ascending order.
-            while active_ids.next_if(|active| active < id).is_some() {}
-            let active = active_ids.peek() == Some(id);
-            if !active {
-                forgotten.push(*id);
-            }
-            active
-        });
-        for &id in &self.ids {
-            let motion = self
-                .memory
-                .entry(id)
-                .or_insert_with(|| Motion::new(world.tick));
+        self.memory.align(&self.ids, world.tick, &mut forgotten);
+        let removed = forgotten.len();
+        for (id, motion) in self.memory.iter_mut() {
             if let Some(body) = prepare_body(
                 world,
                 &mut self.march,
@@ -160,12 +152,13 @@ impl MovementSystem {
                 &self.crews,
                 id,
             ) {
+                self.followers.record(id, motion);
                 self.movers.push(body);
             } else {
-                self.memory.remove(&id);
                 forgotten.push(id);
             }
         }
+        self.memory.discard(&forgotten[removed..]);
         for id in forgotten {
             if let Some(e) = world.entities.get_mut(id) {
                 e.previous_velocity = None;
@@ -179,38 +172,12 @@ impl MovementSystem {
         observe(NavigationStage::Traffic);
         self.stalled.clear();
         self.velocities.clear();
-        self.unfiltered.clear();
+        self.requests.clear();
         self.docking.clear();
-        self.positions.clear();
-        self.positions
-            .extend(self.movers.iter().map(|b| b.a.position()));
-        let approaches: Vec<_> = self
-            .movers
-            .iter()
-            .zip(&self.positions)
-            .filter(|(b, _)| b.a.moving)
-            .filter_map(|(b, pos)| {
-                let id = b.a.id as u32;
-                let e = world.entities.get(id)?;
-                if e.action != Action::Moving || e.waypoints.is_empty() {
-                    return None;
-                }
-                let state = self.memory.get(&id)?;
-                let o = self.march.orders.get(&id)?;
-                (!state.engaged && state.exit.is_none()).then_some(ChokeEntry {
-                    id,
-                    order: o.serial,
-                    group: o.group.id,
-                    shared: o.shared,
-                    route_epoch: e.waypoints_revision,
-                    position: pos,
-                    route: &e.waypoints,
-                    goal: &o.goal,
-                    profile: o.profile,
-                })
-            })
-            .collect();
-        let schedule = self.march.traffic.schedule(&world.nav, &approaches);
+        self.docking.resize(self.movers.len(), false);
+        let schedule =
+            self.frame_orders
+                .schedule(world, &mut self.march, &self.movers, &self.memory);
         for (id, trim) in schedule.trim {
             if let Some(e) = world.entities.get_mut(id) {
                 e.waypoints.drain(0..trim);
@@ -219,11 +186,8 @@ impl MovementSystem {
                 }
             }
         }
-        for body in &mut self.movers {
-            let id = body.a.id as u32;
-            let Some(m) = self.memory.get_mut(&id) else {
-                continue;
-            };
+        for (body, (id, m)) in self.movers.iter_mut().zip(self.memory.iter_mut()) {
+            debug_assert_eq!(body.a.id as u32, id);
             if schedule.held.contains(&id) {
                 body.a.moving = false;
                 m.since = world.tick;
@@ -244,9 +208,20 @@ impl MovementSystem {
                 self.stalled.insert(body.a.id);
             }
         }
-        self.contact_activity
+        let stable = self
+            .contact_activity
             .prepare(&world.nav, &self.frame, &self.movers);
-        self.frame.rebuild_ordered(self.movers.iter().map(|m| m.a));
+        // Route preparation doesn't move bodies. Reuse its grid whenever
+        // every sampled actor also participates in avoidance. A mod with
+        // zero-speed locomotion can still require two different rosters.
+        let shared = stable && self.movers.len() == self.ids.len();
+        let agents = self.movers.iter().map(|m| m.a);
+        if shared {
+            std::mem::swap(&mut self.frame.spatial, &mut self.spatial);
+            self.frame.refresh_ordered(agents);
+        } else {
+            self.frame.rebuild_ordered(agents);
+        }
         self.parked.keep(&self.frame);
         observe(NavigationStage::Steering);
         self.parked_radii.clear();
@@ -259,13 +234,10 @@ impl MovementSystem {
             march: &self.march,
         };
         let mut has_moving = false;
-        for body in &self.movers {
+        for (row, (body, (id, m))) in self.movers.iter().zip(self.memory.iter_mut()).enumerate() {
             let a = &body.a;
             let p = body.profile;
-            let id = a.id as u32;
-            let Some(m) = self.memory.get_mut(&id) else {
-                continue;
-            };
+            debug_assert_eq!(a.id as u32, id);
             m.velocity = ZERO;
             if !a.moving {
                 if a.speed <= 0 {
@@ -304,7 +276,7 @@ impl MovementSystem {
             {
                 m.since = world.tick;
                 m.escape = None;
-                self.unfiltered.push(VelocityRequest {
+                self.requests.push(VelocityRequest {
                     id: a.id,
                     preferred: toward(&pos, guide, a.speed),
                 });
@@ -316,53 +288,44 @@ impl MovementSystem {
             let Some(aim) = m.escape.as_ref().or_else(|| e.waypoints.first()) else {
                 continue;
             };
-            let distance = dist_milli(a.x, a.y, aim.x, aim.y);
-            if m.made_progress(distance, a.speed) {
+            let (distance, preferred) = step_with_progress(&pos, aim, a.speed);
+            let advanced = m.made_progress(distance, a.speed);
+            if advanced {
                 m.mark_progress(distance, world.tick);
-            } else if world.tick - m.since >= 12 * (1 + m.parked_failures.saturating_sub(2).min(3))
+            }
+            let preferred = if !advanced
+                && world.tick - m.since >= 12 * (1 + m.parked_failures.saturating_sub(2).min(3))
             {
                 recovery.recover(world, a, m, p, &mut self.scratch);
-            }
-            if let Some(e) = world.entities.get(id)
-                && let Some(head) = e.waypoints.first()
-            {
-                let aim = m.escape.as_ref().unwrap_or(head);
-                let request = VelocityRequest {
-                    id: a.id,
-                    preferred: toward(&pos, aim, a.speed),
+                // Only recovery can replace or remove the head in this pass.
+                let Some(head) = world.entities.get(id).and_then(|e| e.waypoints.first()) else {
+                    continue;
                 };
-                if m.docking && m.escape.is_none() {
-                    self.docking.push(request);
-                } else {
-                    self.unfiltered.push(request);
-                }
-            }
+                toward(&pos, m.escape.as_ref().unwrap_or(head), a.speed)
+            } else if e.waypoints.is_empty() {
+                continue;
+            } else {
+                preferred
+            };
+            self.docking[row] = m.docking && m.escape.is_none();
+            self.requests.push(VelocityRequest {
+                id: a.id,
+                preferred,
+            });
         }
         observe(NavigationStage::Avoidance);
-        self.solver
-            .solve(&self.frame, &self.unfiltered, &mut self.answers);
-        if !self.docking.is_empty() {
-            self.docking_frame
-                .rebuild(self.frame.agents().iter().copied().filter(|a| a.moving));
-            // TS keeps the full-frame query bounds while restricting the docking candidates.
-            self.docking_frame.max_radius = self.frame.max_radius;
-            self.docking_frame.max_speed = self.frame.max_speed;
-            self.docking_solver.solve(
-                &self.docking_frame,
-                &self.docking,
-                &mut self.docking_answers,
-            );
-        } else {
-            self.docking_answers.clear();
+        // Only the current prefix is solved or read, and every slot is reset
+        // during sampling even when the corresponding actor is now idle.
+        if self.answers.len() < self.requests.len() {
+            self.answers
+                .resize_with(self.requests.len(), MotionAnswer::default);
         }
-        let mover = |id: i32| self.frame.index(id).map(|index| &self.movers[index]);
-        for (req, answer) in self
-            .unfiltered
-            .iter()
-            .zip(&self.answers)
-            .chain(self.docking.iter().zip(&self.docking_answers))
-        {
-            if let Some(body) = mover(req.id) {
+        let answers = &mut self.answers[..self.requests.len()];
+        self.solver
+            .solve_motion(&self.frame, &self.requests, &self.docking, answers);
+        for (req, answer) in self.requests.iter().zip(answers) {
+            if let Some(row) = self.frame.index(req.id) {
+                let body = &self.movers[row];
                 let v = terrain_velocity(
                     &world.nav,
                     &body.a,
@@ -375,18 +338,31 @@ impl MovementSystem {
         }
         observe(NavigationStage::Contacts);
         if has_moving {
-            yield_to_traffic(
+            let idle = |e: &crate::engine::Entity| {
+                e.action == Action::Idle || prepare::stranded_march(world, &self.march, e)
+            };
+            let traffic = YieldFrame::new(&self.frame, |id| {
+                !self.velocities.contains_key(&id)
+                    && world
+                        .entities
+                        .get(id as u32)
+                        .is_some_and(|e| e.target_entity_id.is_none() && idle(e))
+            });
+            yield_from(
                 &world.nav,
-                &self.frame,
-                |id| {
-                    let e = world.entities.get(id as u32)?;
+                &traffic,
+                |id| world.entities.get(id as u32),
+                |&e| e.waypoints.first(),
+                |e| {
+                    let row = self.frame.index(e.id as i32)?;
+                    let order = self.frame_orders.group(row);
                     Some(YieldBody {
-                        profile: mover(id)?.profile,
+                        profile: self.movers[row].profile,
                         owner: e.owner_id,
                         trader: world.nav.street_traffic && e.action == Action::Trading,
                         needs_bend: world.nav.street_traffic
                             && matches!(e.action, Action::Trading | Action::Moving)
-                            && self.memory.get(&e.id).is_some_and(|m| {
+                            && self.memory.rows.get(row).is_some_and(|m| {
                                 if m.escape.is_some() {
                                     return false;
                                 }
@@ -400,16 +376,15 @@ impl MovementSystem {
                                     && e.target_entity_id.is_none()
                                     && e.guard_target_id.is_none()
                                     && e.waypoints.len() > 1
-                                    && self.march.orders.contains_key(&e.id)
+                                    && order.is_some()
                             }),
                         may_edge: world.nav.street_traffic
                             && unstick::can_edge_aside(&self.march, world, e),
-                        idle: e.action == Action::Idle
-                            || prepare::stranded_march(world, &self.march, e),
+                        idle: idle(e),
                         target_id: e.target_entity_id.map(|id| id as i32),
                         goal: e.waypoints.first(),
-                        group: self.march.orders.get(&e.id).map(|o| o.group.id),
-                        shared: self.march.orders.get(&e.id).is_some_and(|o| o.shared),
+                        group: order.map(|(id, _)| id),
+                        shared: order.is_some_and(|(_, shared)| shared),
                     })
                 },
                 &mut self.velocities,
@@ -420,29 +395,37 @@ impl MovementSystem {
             }
         }
         if !self.velocities.is_empty() {
+            // Every ORCA answer now includes the full contact neighborhood.
+            // Sidesteps and exits without an order still query it on demand.
+            let mut previous = self.requests.iter().zip(&self.answers).peekable();
             self.contact
-                .resolve(&self.frame, &mut self.velocities, |id| {
-                    self.unfiltered
-                        .binary_search_by_key(&id, |r| r.id)
-                        .ok()
-                        .map(|i| &self.answers[i].contacts)
+                .resolve_cached(&self.frame, &mut self.velocities, |id| {
+                    while previous.next_if(|(req, _)| req.id < id).is_some() {}
+                    previous
+                        .next_if(|(req, _)| req.id == id)
+                        .map(|(_, a)| &a.contacts)
                 });
         }
         observe(NavigationStage::Apply);
-        let followers = RouteFollowers::new(world, &self.memory);
-        for body in &self.movers {
+        let spatial = if shared {
+            &self.frame.spatial
+        } else {
+            &self.spatial
+        };
+        self.followers.sample(world, &self.memory);
+        for (row, body) in self.movers.iter().enumerate() {
             let id = body.a.id as u32;
             let velocity = self.velocities.get(&body.a.id).filter(|&v| *v != ZERO);
             if let Some(v) = velocity {
                 let riders = apply(world, &body.a, v);
-                followers.refresh_one(world, &mut self.memory, id);
+                self.followers.refresh_one(world, &mut self.memory, id);
                 for rider in riders {
-                    followers.refresh_one(world, &mut self.memory, rider);
+                    self.followers.refresh_one(world, &mut self.memory, rider);
                 }
             }
-            let Some(m) = self.memory.get_mut(&id) else {
-                continue;
-            };
+            // The follower pass may update a later (or earlier) row in place;
+            // never hold this borrow across it or change application order.
+            let m = &mut self.memory.rows[row];
             if body.a.moving
                 && let Some(v) = velocity
             {
@@ -453,11 +436,11 @@ impl MovementSystem {
                 }
             }
             if body.a.moving {
-                finish(world, &mut self.march, m, body, &self.spatial);
+                finish(world, &mut self.march, m, body, spatial);
             }
             if let Some(e) = world.entities.get_mut(id) {
                 e.previous_velocity = Some(m.velocity.clone());
-                let order = self.march.orders.get(&id);
+                let order = self.frame_orders.current(row, id, &self.march);
                 e.march_goal = order.map(|o| o.goal.clone());
                 let future = order.and_then(|o| o.after_passage.as_ref().map(|(_, o)| o.as_ref()));
                 m.write_hash(

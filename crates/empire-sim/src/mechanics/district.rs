@@ -104,7 +104,7 @@ pub(super) fn hud(world: &World, owner: i32) -> Option<Vec<DesktopHudDistrict>> 
     Some(
         world
             .entities
-            .iter()
+            .owned()
             .filter(|e| usable(e, owner, r))
             .map(|e| DesktopHudDistrict {
                 entity_id: e.id,

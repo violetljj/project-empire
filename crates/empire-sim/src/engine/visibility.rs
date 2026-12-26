@@ -131,7 +131,7 @@ impl World {
         if owner == e.owner_id {
             // The indexed definition follows the seat's resolved rules. Footprint spans
             // only override footprint, build cost, health and garrison capacity.
-            self.get_def_for_entity(e).vision_radius_tiles
+            self.actor_profile(e).sight
         } else {
             self.definition(owner, &e.def_id)
                 .map_or(0, |def| def.vision_radius_tiles)
@@ -155,41 +155,44 @@ impl World {
                     .collect(),
             })
             .collect();
-        let sources = self
-            .entities
-            .roster(crate::engine::Roster::Sight)
-            .filter_map(|e| {
-                if e.garrisoned_in_id.is_some() && e.mounted_on_wall_id.is_none() {
-                    return None;
-                }
-                let owner = e.waystation_owner_id.unwrap_or(e.owner_id);
-                let p = self.players.get(&owner)?;
-                if p.defeated {
-                    return None;
-                }
-                let radius = crate::mechanics::network::sight(self, e.id)
-                    .unwrap_or_else(|| self.sight_radius(owner, e));
-                if radius <= 0 {
-                    return None;
-                }
-                let x = e.x.div_euclid(1000);
-                let y = e.y.div_euclid(1000);
-                let z = self
-                    .map
-                    .elevation
-                    .get((y * self.map.width + x) as usize)
-                    .copied()
-                    .unwrap_or(e.z / 750)
-                    + i32::from(e.mounted_on_wall_id.is_some());
-                Some(crate::rules::SightSource {
-                    id: e.id,
-                    owner_id: owner,
-                    tile_x: x,
-                    tile_y: y,
-                    radius: radius + i32::from(z >= 2) + i32::from(z >= 3),
-                })
-            })
-            .collect::<Vec<_>>();
+        let mut sources = std::mem::take(&mut self.fog.sample);
+        sources.clear();
+        sources.extend(
+            self.entities
+                .roster(crate::engine::Roster::Sight)
+                .filter_map(|e| {
+                    if e.garrisoned_in_id.is_some() && e.mounted_on_wall_id.is_none() {
+                        return None;
+                    }
+                    let owner = e.waystation_owner_id.unwrap_or(e.owner_id);
+                    let p = self.players.get(&owner)?;
+                    if p.defeated {
+                        return None;
+                    }
+                    let radius = crate::mechanics::network::sight(self, e.id)
+                        .unwrap_or_else(|| self.sight_radius(owner, e));
+                    if radius <= 0 {
+                        return None;
+                    }
+                    let x = e.x.div_euclid(1000);
+                    let y = e.y.div_euclid(1000);
+                    let z = self
+                        .map
+                        .elevation
+                        .get((y * self.map.width + x) as usize)
+                        .copied()
+                        .unwrap_or(e.z / 750)
+                        + i32::from(e.mounted_on_wall_id.is_some());
+                    Some(crate::rules::SightSource {
+                        id: e.id,
+                        owner_id: owner,
+                        tile_x: x,
+                        tile_y: y,
+                        radius: radius + i32::from(z >= 2) + i32::from(z >= 3),
+                    })
+                }),
+        );
         self.fog.update(&seats, &sources);
+        self.fog.sample = sources;
     }
 }

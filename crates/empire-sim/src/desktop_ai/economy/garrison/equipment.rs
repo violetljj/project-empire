@@ -166,6 +166,28 @@ fn entry(
         .unwrap_or(1);
     let left = (shop.x - w * 500).div_euclid(1000);
     let top = (shop.y - h * 500).div_euclid(1000);
+    let deposits = sites.view.surveyed_cells();
+    // Refit entry checks whole building plots, including open passages.
+    // Resolve the live obstructions once, not again for every doorway.
+    let obstacles: Vec<_> = sites
+        .view
+        .survey_actors()
+        .filter(|actor| actor.hp > 0)
+        .filter_map(|actor| {
+            let d = sites.view.resolved_defs.get(&actor.def_id)?;
+            if d.kind == empire_contracts::generated::EntityKind::Unit
+                || !d.footprint.blocks_movement
+            {
+                return None;
+            }
+            let width = actor.footprint_tiles_x.or(d.footprint.tiles_x).unwrap_or(1);
+            let height = actor.footprint_tiles_y.or(d.footprint.tiles_y).unwrap_or(1);
+            let x = (actor.x - width * 500).div_euclid(1000);
+            let y = (actor.y - height * 500).div_euclid(1000);
+            (x <= left + w && y <= top + h && x + width > left - 1 && y + height > top - 1)
+                .then_some((x..x + width, y..y + height))
+        })
+        .collect();
     (top - 1..=top + h)
         .flat_map(|y| (left - 1..=left + w).map(move |x| (x, y)))
         .filter(|&(x, y)| ((left..left + w).contains(&x)) != ((top..top + h).contains(&y)))
@@ -175,24 +197,10 @@ fn entry(
                     t,
                     TerrainType::Rock | TerrainType::DeepWater | TerrainType::ShallowWater
                 )
-            }) && !sites.view.visible_entities().any(|e| {
-                if e.hp <= 0 {
-                    return false;
-                }
-                let Some(d) = sites.view.resolved_defs.get(&e.def_id) else {
-                    return false;
-                };
-                if d.kind == empire_contracts::generated::EntityKind::Unit
-                    || !d.footprint.blocks_movement
-                {
-                    return false;
-                }
-                let w = e.footprint_tiles_x.or(d.footprint.tiles_x).unwrap_or(1);
-                let h = e.footprint_tiles_y.or(d.footprint.tiles_y).unwrap_or(1);
-                let left = (e.x - w * 500).div_euclid(1000);
-                let top = (e.y - h * 500).div_euclid(1000);
-                (left..left + w).contains(&x) && (top..top + h).contains(&y)
-            })
+            }) && !deposits(x, y)
+                && !obstacles
+                    .iter()
+                    .any(|(xs, ys)| xs.contains(&x) && ys.contains(&y))
         })
         .map(|(x, y)| Vec2i {
             x: x * 1000 + 500,

@@ -60,7 +60,8 @@ impl Regiments {
         &self,
         w: &World,
         owner: i32,
-        visible: &BTreeSet<u32>,
+        visible: impl Fn(u32) -> bool,
+        mut troops: Vec<RegimentView>,
     ) -> (Vec<RegimentView>, BTreeSet<i32>) {
         use crate::mechanics::{chain, herd};
         let mut holds = BTreeSet::new();
@@ -81,40 +82,141 @@ impl Regiments {
             }
             true
         };
-        let troops = self
-            .groups
-            .values()
-            .filter_map(|group| {
-                let mut detached = false;
-                let seen: Vec<_> = group
-                    .living(w)
-                    .filter(|e| {
-                        detached |= e.garrisoned_in_id.is_some();
-                        visible.contains(&e.id)
-                    })
-                    .collect();
-                let first = seen.first()?;
-                if group.owner == owner
-                    && (detached
-                        || group.refit_pending(w.tick)
-                        || seen.len() < group.size as usize && !supplied(group))
-                {
-                    holds.insert(group.id as i32);
+        let mut seen = Vec::new();
+        let mut count = 0;
+        for group in self.groups.values() {
+            if !group.members.iter().copied().any(&visible) {
+                continue;
+            }
+            let mut detached = false;
+            seen.clear();
+            for e in group.living(w) {
+                detached |= e.garrisoned_in_id.is_some();
+                if visible(e.id) {
+                    seen.push(e);
                 }
-                Some(RegimentView {
-                    id: group.id as i32,
-                    def_id: group.def_id.clone(),
-                    archetype: group.archetype,
-                    size: group.size,
-                    formation: first.formation,
-                    stance: first.stance,
-                    state: state(group, w, seen.iter().copied()),
-                    center: center(seen.iter().copied())?,
-                    facing: first.facing_milli_deg,
-                    members: seen.iter().map(|e| e.id as i32).collect(),
-                })
-            })
-            .collect();
+            }
+            let Some(first) = seen.first() else { continue };
+            if group.owner == owner
+                && (detached
+                    || group.refit_pending(w.tick)
+                    || seen.len() < group.size as usize && !supplied(group))
+            {
+                holds.insert(group.id as i32);
+            }
+            // The visible row at this position may represent a different
+            // group than last time. Reuse buffers, never a previous sighting.
+            let (mut def_id, mut members) =
+                troops.get_mut(count).map_or_else(Default::default, |old| {
+                    (
+                        std::mem::take(&mut old.def_id),
+                        std::mem::take(&mut old.members),
+                    )
+                });
+            if def_id != group.def_id {
+                def_id.clone_from(&group.def_id);
+            }
+            members.clear();
+            members.extend(seen.iter().map(|e| e.id as i32));
+            let row = RegimentView {
+                id: group.id as i32,
+                def_id,
+                archetype: group.archetype,
+                size: group.size,
+                formation: first.formation,
+                stance: first.stance,
+                state: state(group, w, seen.iter().copied()),
+                center: center(seen.iter().copied()).expect("at least one observed member"),
+                facing: first.facing_milli_deg,
+                members,
+            };
+            if let Some(target) = troops.get_mut(count) {
+                *target = row;
+            } else {
+                troops.push(row);
+            }
+            count += 1;
+        }
+        troops.truncate(count);
         (troops, holds)
     }
+}
+
+#[test]
+fn recycled_groups_cross_word_boundaries_and_never_retain_a_detached_or_hidden_member() {
+    use crate::engine::PlannerCache;
+    use empire_contracts::map::MapEntityPlacement;
+
+    let (mut engine, camp) = super::tests::barracks_fixture_for(|_| {});
+    let w = engine.world_mut();
+    let padding = 63 - w.entities.next_id() % 64;
+    let mut spawn = |def: &str, tile_x| {
+        w.spawn_entity_at_tile(
+            &MapEntityPlacement {
+                def_id: def.into(),
+                owner_id: 0,
+                tile_x,
+                tile_y: 15,
+                facing_milli_deg: 0,
+                footprint_tiles_x: None,
+                footprint_tiles_y: None,
+            },
+            true,
+        )
+        .unwrap()
+    };
+    for _ in 0..padding {
+        spawn("villager", 2);
+    }
+    let [a, b, c, d, e] = [4, 5, 6, 14, 15].map(|x| spawn("spearman", x));
+    assert_eq!((a % 64, b % 64), (63, 0));
+    let mut regiments = w.regiments.take().unwrap();
+    regiments.register(w, 0, "spearman", vec![a, b, c]);
+    regiments.register(w, 0, "spearman", vec![d, e]);
+    w.regiments = Some(regiments);
+    let mut cache = PlannerCache::default();
+    let observe = |world: &World, scratch: &mut PlannerCache| {
+        world
+            .planner_view_cached(0, &world.power_ratings(), scratch)
+            .unwrap()
+    };
+    let mut full = observe(w, &mut cache);
+    assert_eq!(full.regiments.len(), 2);
+    assert_eq!(full.regiments[0].members, [a as i32, b as i32, c as i32]);
+    let buffer = full.regiments[0].members.as_ptr();
+    full.regiments[0].def_id = "stale".into();
+    cache.recycle(full);
+
+    w.entities.get_mut(a).unwrap().garrisoned_in_id = Some(camp);
+    w.entities.get_mut(b).unwrap().facing_milli_deg = 17_000;
+    w.entities.get_mut(c).unwrap().action = Action::Moving;
+    let partial = observe(w, &mut cache);
+    let group = &partial.regiments[0];
+    assert_eq!(group.members.as_ptr(), buffer);
+    assert_eq!(group.members, [b as i32, c as i32]);
+    assert_eq!(group.id, a as i32);
+    assert_eq!(group.def_id, "spearman");
+    assert_eq!(group.facing, 17_000);
+    assert_eq!(group.state, RegimentState::Moving);
+    assert_eq!(
+        group.center,
+        center([b, c].into_iter().map(|id| w.entities.get(id).unwrap())).unwrap()
+    );
+    assert!(partial.refill_holds.contains(&(a as i32)));
+    cache.recycle(partial);
+
+    for id in [b, c] {
+        w.entities.get_mut(id).unwrap().garrisoned_in_id = Some(camp);
+    }
+    w.entities.get_mut(d).unwrap().hp = 0;
+    let last = observe(w, &mut cache);
+    assert_eq!(last.regiments.len(), 1);
+    assert_eq!(last.regiments[0].id, d as i32);
+    assert_eq!(last.regiments[0].members, [e as i32]);
+    assert!(!last.refill_holds.contains(&(a as i32)));
+    cache.recycle(last);
+    w.entities.get_mut(d).unwrap().garrisoned_in_id = Some(camp);
+    w.entities.get_mut(e).unwrap().garrisoned_in_id = Some(camp);
+    let hidden = observe(w, &mut cache);
+    assert!(hidden.regiments.is_empty() && hidden.refill_holds.is_empty());
 }

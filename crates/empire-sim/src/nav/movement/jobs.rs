@@ -1,5 +1,3 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use empire_contracts::generated::{
     CombatStance, EntityActionState as Action, EntityDefFootprint, EntityDefFootprintShape,
     EntityKind, Vec2i,
@@ -109,7 +107,28 @@ pub(super) fn job_target<'a>(world: &'a World, e: &Entity) -> Option<&'a Entity>
     (sq(&from, &at) > i128::from(reach).pow(2)).then_some(target)
 }
 
-pub(super) type Crews = BTreeMap<u32, Vec<u32>>;
+pub(super) type Crews = super::linked_routes::TargetRoster;
+
+fn nearby_and_crew(nearby: Vec<i32>, crew: &[(u32, u32)]) -> Vec<u32> {
+    // Preserve the old sorted-set union even for wrapped u32 entity IDs.
+    let mut ids: Vec<_> = nearby.into_iter().map(|id| id as u32).collect();
+    ids.extend(crew.iter().map(|&(_, id)| id));
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+#[test]
+fn nearby_and_crew_matches_the_ordered_set_with_duplicates_and_wrapped_ids() {
+    let nearby = vec![i32::MIN, -1, 2, 4, 8, 10];
+    let crew = [(4, 2), (4, 5), (4, 8), (4, u32::MAX)];
+    let old: std::collections::BTreeSet<_> = nearby
+        .iter()
+        .map(|&id| id as u32)
+        .chain(crew.iter().map(|&(_, id)| id))
+        .collect();
+    assert!(nearby_and_crew(nearby, &crew).into_iter().eq(old));
+}
 
 pub(super) fn work_path(
     world: &World,
@@ -123,17 +142,15 @@ pub(super) fn work_path(
     let def = world.get_def_for_entity(target);
     let fp = &def.footprint;
     let size = (fp.tiles_x.unwrap_or(1), fp.tiles_y.unwrap_or(1));
-    let crew = crews.get(&target.id).map_or(&[][..], Vec::as_slice);
-    let mut ids: BTreeSet<_> = spatial
-        .query_radius(
+    let crew = crews.members(target.id);
+    let ids = nearby_and_crew(
+        spatial.query_radius(
             target.x,
             target.y,
             size.0.max(size.1) * 500 + p.radius + 2070,
-        )
-        .into_iter()
-        .map(|id| id as u32)
-        .collect();
-    ids.extend(crew.iter().copied());
+        ),
+        crew,
+    );
     let mut bodies = Vec::new();
     for id in ids {
         if id == e.id || id == target.id {
@@ -211,16 +228,11 @@ pub(super) fn siege_path(
             })
     };
     let melee_reach = reach(e, p.radius);
-    let crew = crews.get(&target.id).map_or(&[][..], Vec::as_slice);
+    let crew = crews.members(target.id);
     let mut bodies = Vec::new();
     if let Some(reach_value) = melee_reach {
         let query_radius = footprint.0.max(footprint.1) * 500 + reach_value + 2000;
-        let mut ids: BTreeSet<_> = spatial
-            .query_radius(target.x, target.y, query_radius)
-            .into_iter()
-            .map(|id| id as u32)
-            .collect();
-        ids.extend(crew.iter().copied());
+        let ids = nearby_and_crew(spatial.query_radius(target.x, target.y, query_radius), crew);
         for id in ids {
             if id == e.id {
                 continue;

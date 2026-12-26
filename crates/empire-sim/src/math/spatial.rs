@@ -5,8 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 pub struct SpatialHashGrid {
     cell_size: i32,
     buckets: BTreeMap<(u16, u16), BTreeSet<i32>>,
-    cells: BTreeMap<i32, ((u16, u16), u64)>,
-    generation: u64,
+    cells: BTreeMap<i32, (u16, u16)>,
 }
 impl Default for SpatialHashGrid {
     fn default() -> Self {
@@ -20,27 +19,11 @@ impl SpatialHashGrid {
             cell_size,
             buckets: BTreeMap::new(),
             cells: BTreeMap::new(),
-            generation: 0,
         }
     }
     pub fn clear(&mut self) {
         self.cells.clear();
         self.buckets.clear();
-    }
-
-    /// Refresh every member in the caller's order and reuse unchanged buckets.
-    pub(crate) fn begin_frame(&mut self) {
-        self.generation += 1;
-    }
-
-    pub(crate) fn end_frame(&mut self) {
-        self.cells.retain(|&id, &mut (key, seen)| {
-            if seen == self.generation {
-                return true;
-            }
-            Self::remove_from_bucket(&mut self.buckets, id, key);
-            false
-        });
     }
 
     pub fn insert_or_update(&mut self, id: i32, x: i32, y: i32) {
@@ -51,21 +34,20 @@ impl SpatialHashGrid {
         match self.cells.entry(id) {
             Entry::Occupied(mut entry) => {
                 let previous = entry.get_mut();
-                if previous.0 == key {
-                    previous.1 = self.generation;
+                if *previous == key {
                     return;
                 }
-                Self::remove_from_bucket(&mut self.buckets, id, previous.0);
-                *previous = (key, self.generation);
+                Self::remove_from_bucket(&mut self.buckets, id, *previous);
+                *previous = key;
             }
             Entry::Vacant(entry) => {
-                entry.insert((key, self.generation));
+                entry.insert(key);
             }
         }
         self.buckets.entry(key).or_default().insert(id);
     }
     pub fn remove(&mut self, id: i32) {
-        if let Some((key, _)) = self.cells.remove(&id) {
+        if let Some(key) = self.cells.remove(&id) {
             Self::remove_from_bucket(&mut self.buckets, id, key);
         }
     }

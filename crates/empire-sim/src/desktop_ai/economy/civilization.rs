@@ -46,11 +46,18 @@ pub(super) fn raiding(
     let may_raid_rival = !protect_home
         && (view.age != AgeId::Dark || view.regions.is_none())
         && view.treaty_remaining_ticks == 0;
+    let include_cells = plunder.rewards.iter().any(|reward| {
+        reward.trigger == PlunderMechanicRewardsTrigger::RaidResource
+            && reward
+                .target_def_ids
+                .iter()
+                .any(|id| view.can_be_surveyed_cell(id))
+    });
     let targets: Vec<_> = view
         .neutral_entities
         .iter()
         .chain(&view.visible_enemies)
-        .chain(&view.discovered_resources)
+        .chain(view.survey_resources(include_cells))
         .filter(|target| {
             target.hp > 0
                 && (target.owner_id < 0
@@ -175,7 +182,7 @@ pub(super) enum Relocation {
 // Unlike laying a foundation, unpacking requires *all* units except the
 // wagon to be clear, including stationary livestock in the destination.
 fn clear_for_wagon(sites: &Sites, wagon: u32, plot: Plot) -> bool {
-    !sites.view.visible_entities().any(|e| {
+    !sites.view.survey_actors().any(|e| {
         if e.hp <= 0 || e.id == wagon || e.garrisoned_in_id.is_some() {
             return false;
         }

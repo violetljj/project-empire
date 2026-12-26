@@ -1,9 +1,10 @@
 //! Local release at occupied doorways and between two moving friends.
 //! Replanning alone can return the same route through a one-body opening.
-use super::{Action, AgentFrame, AgentSetup, BTreeSet, MovementSystem, Vec2i, World};
+use super::{Action, AgentFrame, AgentSetup, MovementSystem, Stalled, Vec2i, World};
 use crate::nav::{LAND, NavGrid, OrcaAgent, clear_sweep};
 
 mod carriage;
+pub(super) use carriage::Relays;
 mod doorway;
 #[cfg(test)]
 mod tests;
@@ -23,7 +24,7 @@ pub(super) fn can_edge_aside(
     w: &World,
     e: &crate::engine::Entity,
 ) -> bool {
-    use empire_contracts::generated::{CombatStance, SIM_TPS};
+    use empire_contracts::generated::{CombatStance, ResidentState, SIM_TPS};
     e.action == Action::Idle
         && e.stance != CombatStance::StandGround
         && e.waypoints.is_empty()
@@ -41,9 +42,10 @@ pub(super) fn can_edge_aside(
             None => {
                 w.get_def_for_entity(e).gatherer.is_none()
                     || w.residents.as_ref().is_some_and(|city| {
-                        city.reserved_workplace(e.id).is_some()
-                            && city.entity_view(e.id).resident_state
-                                == Some(empire_contracts::generated::ResidentState::Working)
+                        matches!(
+                            city.resident_status(e.id),
+                            Some((ResidentState::Working, Some(_)))
+                        )
                     })
             }
             Some(o) => {
@@ -100,7 +102,8 @@ impl MovementSystem {
             };
             Some((body, e.waypoints.first()?, chasing))
         };
-        let mut paired = BTreeSet::new();
+        let mut paired = std::mem::take(&mut self.relays.paired);
+        paired.clear();
         for &id in &self.stalled {
             if !world.tick.wrapping_add(id as u32).is_multiple_of(6) || paired.contains(&id) {
                 continue;
@@ -109,7 +112,7 @@ impl MovementSystem {
                 continue;
             };
             let a = &give.a;
-            self.frame.spatial.query_radius_into(
+            self.frame.nearby::<0>(
                 a.x,
                 a.y,
                 a.radius + self.frame.max_radius + 24,
@@ -185,6 +188,7 @@ impl MovementSystem {
             paired.insert(a.id);
             paired.insert(b.id);
         }
+        self.relays.paired = paired;
     }
 }
 
@@ -199,9 +203,9 @@ fn free_step(
     let a = body.a;
     let from = a.position();
     let stride = a.speed.min(96) * 2 / 3;
-    frame
-        .spatial
-        .query_radius_into(a.x, a.y, a.radius + frame.max_radius + a.speed, scratch);
+    // A shifted neighbour can have moved back by at most 96 * 2/3 on
+    // either axis. Still clip the query at the original grid boundary.
+    frame.nearby::<64>(a.x, a.y, a.radius + frame.max_radius + a.speed, scratch);
     // A full sidestep can be impossible where the discs touch a convex
     // corner. Try a much smaller fan before concluding there is no room.
     for long in [stride, stride.min(14)] {

@@ -55,6 +55,14 @@ impl DeploymentPlanner {
     }
 
     pub fn update(&mut self, world: &mut World, march: &mut MarchPlanner) {
+        let live_groups = march.retain_orders(|id| {
+            world
+                .entities
+                .get(id)
+                .is_some_and(|e| e.action != Action::Dead && e.motion_hash.is_some())
+        });
+        self.groups
+            .retain(|id, _| live_groups.binary_search(id).is_ok());
         let mut batches: Vec<(u64, Vec<Member>)> = Vec::new();
         let mut indices = BTreeMap::new();
         let mut add = |group, member| {
@@ -64,12 +72,7 @@ impl DeploymentPlanner {
             });
             batches[index].1.push(member);
         };
-        let mut live_groups = BTreeSet::new();
         for (&id, order) in &march.orders {
-            live_groups.insert(order.group.id);
-            if let Some((_, future)) = &order.after_passage {
-                live_groups.insert(future.group.id);
-            }
             let Some(e) = world.entities.get(id) else {
                 continue;
             };
@@ -95,7 +98,6 @@ impl DeploymentPlanner {
                 );
             }
         }
-        self.groups.retain(|id, _| live_groups.contains(id));
         // A newly ordered column also alerts the one already approaching.
         // Do this before claiming berths; never turn back a unit in the door.
         let eligible =

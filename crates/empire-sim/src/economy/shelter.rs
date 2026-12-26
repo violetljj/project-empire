@@ -258,21 +258,14 @@ fn refresh_threats(world: &World, threats: &mut Vec<u32>) {
     threats.extend(
         world
             .entities
-            .roster(crate::engine::Roster::UnitsAndBuildings)
-            .filter_map(|entity| {
-                let def = world.get_def_for_entity(entity);
-                (def.kind == EntityKind::Unit
-                    && def.gatherer.is_none()
-                    && def
-                        .combat
-                        .as_ref()
-                        .is_some_and(|combat| !combat.weapons.is_empty())
-                    && world
-                        .residents
-                        .as_ref()
-                        .is_none_or(|city| city.is_threat(def)))
-                .then_some(entity.id)
-            }),
+            .roster(crate::engine::Roster::ArmedUnits)
+            .filter(|entity| {
+                world
+                    .residents
+                    .as_ref()
+                    .is_none_or(|city| city.is_threat(world.get_def_for_entity(entity)))
+            })
+            .map(|entity| entity.id),
     );
 }
 
@@ -315,9 +308,48 @@ fn find_refuges(
     watch
         .hits
         .retain(|_, tick| world.tick.saturating_sub(*tick) <= settings.scan);
+    // Most scans are peaceful. A recent hit can still send a worker inside
+    // when its attacker is gone, so test both inputs before the fast return.
+    // Visibility can change during dismissal. Take this seat's snapshot
+    // *after* that step and only use it for this read-only selection.
+    let enemies: Vec<_> = threats
+        .iter()
+        .filter_map(|&id| world.entities.get(id))
+        .filter(|enemy| visible_enemy(world, owner, enemy))
+        .map(point)
+        .collect();
+    if watch.hits.is_empty() && enemies.is_empty() {
+        return;
+    }
+    let range_sq = u128::from(settings.danger.unsigned_abs()).pow(2);
+    let villagers: Vec<_> = world
+        .entities
+        .roster(crate::engine::Roster::Gatherers)
+        .filter(|worker| {
+            if worker.owner_id != owner
+                || worker.garrisoned_in_id.is_some()
+                || worker.garrison_order.is_some()
+                || worker.action == Action::Dead
+            {
+                return false;
+            }
+            (watch.hits.contains_key(&worker.id)
+                || enemies
+                    .iter()
+                    .any(|enemy| distance_sq(&point(worker), enemy) <= range_sq))
+                && world.residents.as_ref().map_or_else(
+                    || has_tag(world.get_def_for_entity(worker), "villager"),
+                    |city| city.seeks_shelter(worker.id),
+                )
+        })
+        .map(|worker| worker.id)
+        .collect();
+    if villagers.is_empty() {
+        return;
+    }
     let mut spaces: BTreeMap<_, _> = world
         .entities
-        .iter()
+        .roster(crate::engine::Roster::Refuges)
         .filter_map(|host| {
             if !complete(host) || host.owner_id != owner || host.town_bell_active {
                 return None;
@@ -330,34 +362,21 @@ fn find_refuges(
                         .tags
                         .iter()
                         .any(|tag| matches!(tag.as_str(), "town_center" | "tower" | "outpost"))))
-            .then(|| (host.id, has_space(world, host, capacity)))
+            .then(|| (host.id, capacity - host.garrisoned_ids.len() as i32))
         })
         .collect();
     if spaces.is_empty() {
         return;
     }
-    let villagers: Vec<_> = world
-        .entities
-        .iter()
-        .filter(|worker| {
-            if worker.owner_id != owner
-                || worker.garrisoned_in_id.is_some()
-                || worker.garrison_order.is_some()
-                || worker.action == Action::Dead
-            {
-                return false;
-            }
-            let def = world.get_def_for_entity(worker);
-            def.gatherer.is_some()
-                && world.residents.as_ref().map_or_else(
-                    || has_tag(def, "villager"),
-                    |city| city.seeks_shelter(worker.id),
-                )
-                && (watch.hits.contains_key(&worker.id)
-                    || danger(world, threats, owner, &point(worker), settings.danger))
-        })
-        .map(|worker| worker.id)
-        .collect();
+    // Include every reservation (including a transferred worker), exactly
+    // as has_space does, but count all hosts in a single pass.
+    for worker in world.entities.roster(crate::engine::Roster::Actors) {
+        if let Some((id, _)) = worker.garrison_order
+            && let Some(free) = spaces.get_mut(&id)
+        {
+            *free -= 1;
+        }
+    }
     for id in villagers {
         let worker = world.entities.get(id).expect("villager exists");
         let def = world.get_def_for_entity(worker);

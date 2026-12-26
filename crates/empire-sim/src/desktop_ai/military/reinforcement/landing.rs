@@ -1,5 +1,8 @@
 //! A refill needs just one landing, not a formation plan. Only observed
 //! obstructions count here; the simulation still validates the purchase.
+#[cfg(test)]
+mod tests;
+
 use empire_contracts::generated::{EntityDef, EntityKind, Vec2i};
 
 use crate::{
@@ -53,9 +56,10 @@ pub(super) fn available(
     );
     let index = |x: i32, y: i32| ((y - top) * (right - left) + x - left) as usize;
     let mut walls = vec![false; ((right - left) * (bottom - top)) as usize];
+    let cells = view.surveyed_cells();
     let mut occupants = Vec::new();
     for actor in view
-        .visible_entities()
+        .survey_actors()
         .filter(|a| a.hp > 0 && a.garrisoned_in_id.is_none())
     {
         let Some(def) = view.resolved_defs.get(&actor.def_id) else {
@@ -92,6 +96,7 @@ pub(super) fn available(
         (left..right).contains(&x)
             && (top..bottom).contains(&y)
             && !walls[index(x, y)]
+            && !cells(x, y)
             && view.tile_terrain(x, y).is_some_and(|t| {
                 terrain_passability(t) & mask != 0
                     || (mask & LAND != 0

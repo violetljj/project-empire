@@ -1,7 +1,9 @@
 mod chunk;
+#[cfg(test)]
+mod tests;
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
+use std::collections::{BTreeMap, BinaryHeap, VecDeque};
 
 use empire_contracts::generated::Vec2i;
 
@@ -46,10 +48,35 @@ pub(super) struct HpaPathfinder {
 struct Search {
     visits: Vec<Visit>,
     frontier: Frontier,
-    watched: BTreeSet<usize>,
+    watched: Watched,
     epoch: u32,
     goal_x: i32,
     goal_y: i32,
+}
+
+// A search revisits the same chunk through many portals. The cache only
+// asks whether *any* of these chunks changed, never for a sorted traversal.
+#[derive(Default)]
+struct Watched {
+    marked: Vec<bool>,
+    ids: Vec<usize>,
+}
+
+impl Watched {
+    fn begin(&mut self, count: usize) {
+        for id in self.ids.drain(..) {
+            self.marked[id] = false;
+        }
+        self.marked.resize(count, false);
+    }
+
+    #[inline]
+    fn insert(&mut self, id: usize) {
+        if !self.marked[id] {
+            self.marked[id] = true;
+            self.ids.push(id);
+        }
+    }
 }
 
 impl HpaPathfinder {
@@ -62,7 +89,7 @@ impl HpaPathfinder {
             search: Search {
                 visits: vec![Visit::default(); tiles],
                 frontier: BinaryHeap::new(),
-                watched: BTreeSet::new(),
+                watched: Watched::default(),
                 epoch: 0,
                 goal_x: 0,
                 goal_y: 0,
@@ -111,7 +138,8 @@ impl HpaPathfinder {
             self.routes.remove(&key);
             self.route_order.retain(|&old| old != key);
         }
-        self.search.begin(&goal);
+        self.search
+            .begin(&goal, (grid.chunk_columns * grid.chunk_rows) as usize);
         let layer = self.layers.entry(domain).or_insert_with(|| {
             (0..grid.chunk_columns * grid.chunk_rows)
                 .map(|_| None)
@@ -140,7 +168,7 @@ impl HpaPathfinder {
                 Route {
                     points: path.clone(),
                     revision: grid.revision,
-                    chunks: self.search.watched.iter().copied().collect(),
+                    chunks: self.search.watched.ids.clone(),
                 },
             );
         }
@@ -190,7 +218,7 @@ impl HpaPathfinder {
 fn lookup<'a>(
     grid: &NavGrid,
     layer: &'a mut [Option<Chunk>],
-    watched: &mut BTreeSet<usize>,
+    watched: &mut Watched,
     tile: usize,
     (mask, team): LayerKey,
 ) -> &'a mut Chunk {
@@ -209,9 +237,9 @@ fn lookup<'a>(
 }
 
 impl Search {
-    fn begin(&mut self, goal: &Vec2i) {
+    fn begin(&mut self, goal: &Vec2i, chunks: usize) {
         self.frontier.clear();
-        self.watched.clear();
+        self.watched.begin(chunks);
         self.epoch = self.epoch.wrapping_add(1).max(1);
         if self.epoch == 1 {
             self.visits.fill(Visit::default());
@@ -248,7 +276,9 @@ impl Search {
         lookup(grid, layer, &mut self.watched, source, domain);
         let goal = lookup(grid, layer, &mut self.watched, target, domain);
         let (goal_id, goal_local) = (goal.id, goal.local(target, grid.width));
-        let goal_distances = goal.distances(goal_local, target);
+        // The goal field outlives mutable layer lookups; expansion fields
+        // below are borrowed only for the duration of one chunk visit.
+        let goal_distances = goal.distances(goal_local).copied();
         self.visit(source, 0, NO_PARENT, grid.width);
         let mut expansions = 0;
         while let Some((_, cost, Reverse(tile))) = self.frontier.pop() {
@@ -268,7 +298,7 @@ impl Search {
                 || from.is_some_and(|p| p.crossings.contains(&self.visits[tile].parent))
             {
                 let local = from.map_or_else(|| chunk.local(tile, grid.width), |p| p.local);
-                let distances = chunk.distances(local, tile);
+                let distances = chunk.distances(local);
                 if chunk.id == goal_id {
                     let distance = local_distance(goal_local, local, goal_distances.as_ref());
                     if distance >= 0 {
@@ -277,14 +307,14 @@ impl Search {
                 }
                 for p in &chunk.portals {
                     if p.tile != tile {
-                        let distance = local_distance(local, p.local, distances.as_ref());
+                        let distance = local_distance(local, p.local, distances);
                         if distance >= 0 {
                             self.visit(p.tile, cost + distance, tile, grid.width);
                         }
                     }
                 }
             }
-            if let Some(from) = chunk.portal(tile) {
+            if let Some(from) = from {
                 for &other in &from.crossings {
                     let wet = mask != shortcut
                         && (grid.is_unfrozen_shallows(tile) || grid.is_unfrozen_shallows(other));
@@ -329,7 +359,7 @@ impl Search {
                 && !chunk.clear
                 && !grid.can_travel(last, &end, shortcut, team, None)
             {
-                let Some(distances) = chunk.distances(chunk.local(tile, grid.width), tile) else {
+                let Some(distances) = chunk.distances(chunk.local(tile, grid.width)) else {
                     return Vec::new();
                 };
                 let mut local = chunk.local(previous, grid.width);

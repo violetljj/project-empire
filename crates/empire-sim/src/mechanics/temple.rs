@@ -224,7 +224,7 @@ pub(super) fn hud(world: &World, owner: i32) -> Option<Vec<DesktopHudTemple>> {
     Some(
         world
             .entities
-            .iter()
+            .owned()
             .filter(|b| {
                 b.owner_id == owner && b.hp > 0 && b.is_complete && b.def_id == rule.building_def_id
             })

@@ -2,11 +2,11 @@ use empire_contracts::generated::{EntityActionState as Action, Vec2i};
 
 use super::jobs::position;
 use super::prepare::AgentSetup;
-use super::recovery::reached_slot;
+use super::recovery::{reached_slot, within_milli};
 use super::state::Motion;
 use crate::combat::update_after_movement;
 use crate::engine::World;
-use crate::math::{atan2_milli_deg, dist_milli, milli_to_tile};
+use crate::math::{atan2_milli_deg, dist_sq_big_int, milli_to_tile};
 use crate::nav::{MarchPlanner, MotionGrid, OrcaAgent, clear_sweep};
 
 pub(super) fn apply(world: &mut World, a: &OrcaAgent, v: &Vec2i) -> Vec<u32> {
@@ -23,7 +23,9 @@ pub(super) fn apply(world: &mut World, a: &OrcaAgent, v: &Vec2i) -> Vec<u32> {
     }
     let (x, y, z) = (e.x, e.y, e.z);
     let riders = e.garrisoned_ids.clone();
-    update_after_movement(world, a.id as u32, old_tile);
+    if old_tile != index {
+        update_after_movement(world, a.id as u32, old_tile);
+    }
     for &id in &riders {
         if let Some(e) = world.entities.get_mut(id) {
             (e.x, e.y, e.z) = (x, y, z);
@@ -62,14 +64,14 @@ pub(super) fn finish(
     let speed = body.a.speed;
     if m.escape
         .as_ref()
-        .is_some_and(|p| dist_milli(pos.x, pos.y, p.x, p.y) <= i64::from(speed + 40))
+        .is_some_and(|p| within_milli(dist_sq_big_int(pos.x, pos.y, p.x, p.y), speed + 40))
     {
         m.escape = None;
     }
     let Some(head) = e.waypoints.first() else {
         return;
     };
-    let distance = dist_milli(pos.x, pos.y, head.x, head.y);
+    let squared = dist_sq_big_int(pos.x, pos.y, head.x, head.y);
     let reached = if let Some(next) = e.waypoints.get(1) {
         let threshold = if m.docking {
             18
@@ -87,10 +89,10 @@ pub(super) fn finish(
         } else {
             (2 * speed).max(p.radius)
         };
-        distance <= i64::from(threshold) && clear_sweep(&world.nav, &pos, next, p)
+        within_milli(squared, threshold) && clear_sweep(&world.nav, &pos, next, p)
     } else {
-        distance <= i64::from(speed.min(24))
-            || reached_slot(world, e, march, spatial, p, m, distance)
+        within_milli(squared, speed.min(24))
+            || reached_slot(world, e, march, spatial, p, m, squared)
     };
     if !reached {
         return;

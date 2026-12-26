@@ -7,7 +7,7 @@ use empire_contracts::generated::{DesktopDelegation, EntityKind, SimCommand};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    engine::{AiStage, EngineError, PlayerView, World},
+    engine::{AiStage, EngineError, PlannerCache, PlayerView, World},
     regiments::{Regiments, config::RegimentRules},
 };
 
@@ -33,6 +33,10 @@ pub(super) mod river_campaign;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct Seat {
+    #[serde(skip)]
+    projection: PlannerCache,
+    #[serde(skip)]
+    menu: economy::MenuCache,
     economy: economy::Controller,
     military: military::Controller,
     diplomacy: diplomacy::Controller,
@@ -111,6 +115,8 @@ impl Coordinator {
                 (
                     player.player_id,
                     Seat {
+                        projection: PlannerCache::default(),
+                        menu: economy::MenuCache::default(),
                         persona,
                         economy: economy::Controller::default(),
                         military: military::Controller::new(profile.military)
@@ -218,31 +224,40 @@ impl Coordinator {
                         || r.mechanics.landing_buff.is_some()
                         || diplomatic_beat && r.mechanics.subvert.is_some()
                 });
-            if let Some(observe) = observe {
-                observe(owner, AiStage::View, true);
-            }
+            let mark = |stage, entering| {
+                if let Some(observe) = observe {
+                    observe(owner, stage, entering);
+                }
+            };
+            mark(AiStage::View, true);
+            mark(AiStage::Ratings, true);
             let ratings = ratings.get_or_init(|| world.power_ratings());
-            let view = world
-                .player_view_with_ratings(owner, ratings)
-                .map(|mut view| {
-                    if ready.economy || river_military {
-                        view.desktop_city = economy::observe(world, &view);
-                    }
-                    if ready.military
-                        && profile.muster_due(
-                            view.tick,
-                            owner,
-                            world.delegation.view(owner, configured_ai).economy,
-                        )
-                    {
-                        view.desktop_recruits = recruitment::observe(world, &view);
-                    }
-                    view
-                });
-            if let Some(observe) = observe {
-                observe(owner, AiStage::View, false);
+            mark(AiStage::Ratings, false);
+            mark(AiStage::Projection, true);
+            let mut projection = std::mem::take(&mut seat.projection);
+            let mut menu = std::mem::take(&mut seat.menu);
+            let mut view = world.planner_view_cached(owner, ratings, &mut projection);
+            mark(AiStage::Projection, false);
+            if let Some(view) = &mut view {
+                if ready.economy || river_military {
+                    mark(AiStage::Economy, true);
+                    view.desktop_city = menu.observe(world, view);
+                    mark(AiStage::Economy, false);
+                }
+                if ready.military
+                    && profile.muster_due(
+                        view.tick,
+                        owner,
+                        world.delegation.view(owner, configured_ai).economy,
+                    )
+                {
+                    mark(AiStage::Recruitment, true);
+                    view.desktop_recruits = recruitment::observe(world, view);
+                    mark(AiStage::Recruitment, false);
+                }
             }
-            view.map_or_else(Vec::new, |view| {
+            mark(AiStage::View, false);
+            view.map_or_else(Vec::new, |mut view| {
                 if let Some(observe) = observe {
                     observe(owner, AiStage::Planning, true);
                 }
@@ -328,10 +343,17 @@ impl Coordinator {
                         let budget = std::mem::take(&mut seat.budget);
                         *seat = previous;
                         seat.budget = budget;
-                        return Vec::new();
+                        commands.clear();
+                    } else {
+                        seat.budget.record(view.tick, commands.len() as u32);
                     }
-                    seat.budget.record(view.tick, commands.len() as u32);
                 }
+                if let Some(city) = view.desktop_city.take() {
+                    menu.recycle(city);
+                }
+                seat.menu = menu;
+                projection.recycle(view);
+                seat.projection = projection;
                 commands
             })
         };
@@ -380,7 +402,7 @@ impl Coordinator {
 fn has_military_recovery(world: &World, owner: i32) -> bool {
     world
         .entities
-        .iter()
+        .owned()
         .filter(|actor| actor.owner_id == owner && actor.hp > 0)
         .any(|actor| {
             let def = world.get_def_for_entity(actor);

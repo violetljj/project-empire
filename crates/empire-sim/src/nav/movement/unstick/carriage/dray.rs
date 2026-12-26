@@ -16,8 +16,10 @@ pub(super) fn pinned(w: &World, e: &Entity) -> bool {
         && e.command_queue.is_empty()
         && e.attack_move_target.is_none()
         && w.residents.as_ref().is_some_and(|city| {
-            city.reserved_workplace(e.id).is_some()
-                && city.entity_view(e.id).resident_state == Some(ResidentState::Hauling)
+            matches!(
+                city.resident_status(e.id),
+                Some((ResidentState::Hauling, Some(_)))
+            )
         })
 }
 

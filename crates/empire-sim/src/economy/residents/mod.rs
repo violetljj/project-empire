@@ -23,7 +23,7 @@ use empire_contracts::generated::{
 
 use crate::{
     content::ContentRegistry,
-    engine::{EngineError, Entity, World},
+    engine::{ByEntity, EngineError, Entity, World},
 };
 
 use super::{city::reject, gathering::has_tag};
@@ -111,15 +111,18 @@ struct Workplace {
     assigned: i32,
     output: WorkplaceOutput,
     stop_reason: Option<WorkplaceStopReason>,
+    // Frame-local counts; consumed before any observer or save.
+    #[serde(skip)]
+    attendance: assignment::Attendance,
 }
 
 pub struct Residents {
     rules: ResidentRules,
     housing_tags: std::sync::Arc<HousingTags>,
     extraction: std::sync::Arc<BTreeMap<String, veins::Extraction>>,
-    people: BTreeMap<u32, Resident>,
-    homes: BTreeMap<u32, House>,
-    jobs: BTreeMap<u32, Workplace>,
+    people: ByEntity<Resident>,
+    homes: ByEntity<House>,
+    jobs: ByEntity<Workplace>,
     next_draft: i32,
     topology: Option<u64>,
     birth_pacing: BTreeMap<i32, birth_pacing::BirthPacing>,
@@ -144,9 +147,9 @@ pub(crate) struct SavedResidents {
 impl Residents {
     pub(crate) fn save(&self) -> SavedResidents {
         SavedResidents {
-            people: self.people.clone(),
-            homes: self.homes.clone(),
-            jobs: self.jobs.clone(),
+            people: self.people.save(),
+            homes: self.homes.save(),
+            jobs: self.jobs.save(),
             next_draft: self.next_draft,
             topology: self.topology,
             birth_pacing: self.birth_pacing.clone(),
@@ -156,9 +159,9 @@ impl Residents {
     }
 
     pub(crate) fn restore(&mut self, saved: SavedResidents) {
-        self.people = saved.people;
-        self.homes = saved.homes;
-        self.jobs = saved.jobs;
+        self.people = ByEntity::from_map(saved.people);
+        self.homes = ByEntity::from_map(saved.homes);
+        self.jobs = ByEntity::from_map(saved.jobs);
         self.next_draft = saved.next_draft;
         self.topology = saved.topology;
         self.birth_pacing = saved.birth_pacing;
@@ -187,9 +190,9 @@ impl Residents {
                 center: rules.town_center_tag.clone(),
             }),
             rules,
-            people: BTreeMap::new(),
-            homes: BTreeMap::new(),
-            jobs: BTreeMap::new(),
+            people: ByEntity::default(),
+            homes: ByEntity::default(),
+            jobs: ByEntity::default(),
             next_draft: 1,
             topology: None,
             birth_pacing: BTreeMap::new(),
@@ -258,12 +261,6 @@ impl Residents {
     }
 
     fn advance(&mut self, world: &mut World) -> bool {
-        self.people.retain(|&id, person| {
-            world
-                .entities
-                .get(id)
-                .is_some_and(|e| alive(e) && e.owner_id == person.owner)
-        });
         let scan = world.tick.is_multiple_of(self.rules.settlement_scan_ticks);
         let topology_changed = self.topology != Some(world.building_topology_version);
         let mut population_changed = topology_changed;
@@ -276,8 +273,17 @@ impl Residents {
             self.send_repair_crews(world);
             self.walk_idle_residents(world);
         }
-        for (&id, person) in &mut self.people {
-            let actor = world.entities.get(id).expect("living resident");
+        // discover already prunes before assigning posts. Between scans, do
+        // that work in the same ascending-ID pass as delivery and attendance.
+        let mut shift = logistics::Shift::new(&self.rules);
+        self.people.retain(|&id, person| {
+            let Some(actor) = world
+                .entities
+                .get(id)
+                .filter(|e| alive(e) && e.owner_id == person.owner)
+            else {
+                return false;
+            };
             if person
                 .auto_foundation
                 .is_some_and(|site| !foundations::building(actor, site))
@@ -286,6 +292,9 @@ impl Residents {
             }
             person.blocked = false;
             person.working_elsewhere = false;
+            let post = person
+                .job
+                .and_then(|site| self.jobs.get_mut(&site).map(|job| (site, job)));
             if person.draft.is_some() {
                 person.state = ResidentState::Drafted;
             } else if sheltering(actor) {
@@ -302,25 +311,25 @@ impl Residents {
                 // route when the worker was already walking to a dock.
                 person.state = ResidentState::Working;
                 person.working_elsewhere = true;
-            } else if let Some((site_id, job)) = person
-                .job
-                .and_then(|site| self.jobs.get(&site).map(|job| (site, job)))
-            {
-                let recipe = &self.rules.workplaces[&job.def_id];
+            } else if let Some((site_id, job)) = post.as_ref() {
                 (person.state, person.blocked) =
                     person
                         .delivery
-                        .step(world, id, site_id, recipe, &self.rules);
+                        .step(world, id, *site_id, &job.def_id, &mut shift);
             } else {
                 person.state = ResidentState::Idle;
             }
-        }
+            if let Some((_, job)) = post {
+                job.attendance.record(person);
+            }
+            true
+        });
         // Decide after assignment and player orders, not from yesterday's
         // workplace or the previous tick's stale Working status.
         if scan && (world.tick / self.rules.settlement_scan_ticks).is_multiple_of(20) {
             self.settle_workers(world);
         }
-        self.refresh_outputs();
+        self.publish_outputs();
         population_changed
     }
 }
@@ -376,24 +385,32 @@ pub(super) fn after_shelter(world: &mut World) {
             pacing.reset_calm();
         }
     }
+    let mut attendance_changed = false;
     city.people.retain(|&id, person| {
         let Some(actor) = world
             .entities
             .get(id)
             .filter(|actor| alive(actor) && actor.owner_id == person.owner)
         else {
+            attendance_changed |= person.job.is_some();
             return false;
         };
         if person.draft.is_none() && sheltering(actor) {
+            attendance_changed |= person.state != ResidentState::Sheltered
+                || person.blocked
+                || person.working_elsewhere;
             person.state = ResidentState::Sheltered;
             person.blocked = false;
             person.working_elsewhere = false;
         } else if person.state == ResidentState::Sheltered {
+            attendance_changed = true;
             person.state = ResidentState::Idle;
         }
         true
     });
-    city.refresh_outputs();
+    if attendance_changed {
+        city.refresh_outputs();
+    }
 }
 
 pub(super) fn command(world: &mut World, command: &SimCommand) -> bool {

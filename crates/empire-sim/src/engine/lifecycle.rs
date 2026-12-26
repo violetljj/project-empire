@@ -83,7 +83,9 @@ impl World {
                 .stamp_obstacle(tile.0, tile.1, width, height, 1, None);
         }
         self.entities.rosters.remove(id);
-        self.entities.rosters.add(id, owner, target);
+        self.entities
+            .rosters
+            .add(id, owner, target, replacement.captured());
         *self.entities.get_mut(id).expect("camp was alive") = replacement;
         self.building_topology_version += 1;
         self.recompute_populations();

@@ -1,24 +1,44 @@
 use empire_contracts::generated::{
-    EntityActionState as Action, EntityKind, ResidentState, Vec2i, WorkplaceOutput,
-    WorkplaceStopReason,
+    EntityActionState as Action, ResidentState, Vec2i, WorkplaceOutput, WorkplaceStopReason,
 };
 
 use crate::{
-    economy::{
-        TileRect,
-        gathering::{carry_role, distance_sq},
-        world_helpers::{building_rect, point},
-    },
-    engine::{Entity, Roster, World},
+    economy::{TileRect, gathering::carry_role, world_helpers::building_rect},
+    engine::{Entity, World},
     math::StateHasher,
     rules::credit_harvest,
 };
 
-use super::config::{ResidentRules, WorkplaceRule};
+use super::config::ResidentRules;
 
 #[cfg(test)]
 mod dock_tests;
 mod docks;
+mod stores;
+
+/// Shared only during one ordered pass over workers. Nothing crosses a tick or a save.
+pub(super) struct Shift<'a> {
+    rules: &'a ResidentRules,
+    first_batch: u32,
+    stores: Option<Vec<u32>>,
+    options: Vec<(u128, u32)>,
+}
+
+impl<'a> Shift<'a> {
+    pub(super) fn new(rules: &'a ResidentRules) -> Self {
+        Self {
+            rules,
+            first_batch: rules
+                .workplaces
+                .values()
+                .map(|r| r.batch_ticks)
+                .min()
+                .unwrap_or_default(),
+            stores: None,
+            options: Vec::new(),
+        }
+    }
+}
 
 /// The load itself is on the entity so movement, presentation and death use the same cargo.
 #[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
@@ -97,8 +117,8 @@ impl Delivery {
         world: &mut World,
         id: u32,
         workplace: u32,
-        recipe: &WorkplaceRule,
-        rules: &ResidentRules,
+        recipe_id: &str,
+        shift: &mut Shift<'_>,
     ) -> (ResidentState, bool) {
         let hauling = world
             .entities
@@ -114,7 +134,7 @@ impl Delivery {
         }
 
         let (goal, approach) = if hauling {
-            self.approach_storage(world, id, workplace, rules)
+            self.approach_storage(world, id, workplace, shift)
         } else {
             (workplace, self.approach(world, id, workplace))
         };
@@ -122,12 +142,18 @@ impl Delivery {
             Approach::Blocked => {
                 self.interrupt(world, id);
                 self.nav_revision = world.nav.revision;
-                self.retry_at = world.tick.saturating_add(rules.retry_route_ticks);
+                self.retry_at = world.tick.saturating_add(shift.rules.retry_route_ticks);
                 (state, true)
             }
             Approach::Walking => (state, false),
             Approach::Arrived if hauling => {
-                unload(world, id, workplace, goal, rules.adjacent_bonus_permille);
+                unload(
+                    world,
+                    id,
+                    workplace,
+                    goal,
+                    shift.rules.adjacent_bonus_permille,
+                );
                 self.destination = None;
                 let path = docks::release_lane(world, id, workplace);
                 if !path.is_empty() {
@@ -145,6 +171,12 @@ impl Delivery {
                     return (state, false);
                 }
                 self.work_ticks += 1;
+                // No recipe can finish earlier, even after a reassignment
+                // or a content change. Only look up the exact batch when due.
+                if self.work_ticks < shift.first_batch {
+                    return (state, false);
+                }
+                let recipe = &shift.rules.workplaces[recipe_id];
                 if self.work_ticks < recipe.batch_ticks {
                     return (state, false);
                 }
@@ -165,7 +197,7 @@ impl Delivery {
         world: &mut World,
         id: u32,
         workplace: u32,
-        rules: &ResidentRules,
+        shift: &mut Shift<'_>,
     ) -> (u32, Approach) {
         let worker = world.entities.get(id).expect("assigned resident");
         let owner = worker.owner_id;
@@ -174,7 +206,7 @@ impl Delivery {
                 && world
                     .entities
                     .get(target)
-                    .is_some_and(|e| accepts(world, e, owner, rules))
+                    .is_some_and(|e| shift.accepts(world, e, owner))
         });
         if let Some(target) = previous {
             let approach = self.approach(world, id, target);
@@ -182,17 +214,7 @@ impl Delivery {
                 return (target, approach);
             }
         }
-        let source = point(world.entities.get(id).expect("assigned resident"));
-        let mut options: Vec<_> = world
-            .entities
-            .roster(Roster::UnitsAndBuildings)
-            .filter(|e| {
-                e.id != workplace && Some(e.id) != previous && accepts(world, e, owner, rules)
-            })
-            .map(|e| (distance_sq(&source, &point(e)), e.id))
-            .collect();
-        options.sort_unstable();
-        for (_, target) in options {
+        for &(_, target) in shift.options(world, id, workplace, previous) {
             let approach = self.approach(world, id, target);
             if !matches!(approach, Approach::Blocked) {
                 return (target, approach);
@@ -260,14 +282,6 @@ impl Delivery {
         worker.replace_waypoints(route);
         worker.action = Action::Moving;
     }
-}
-
-fn accepts(world: &World, depot: &Entity, owner: i32, rules: &ResidentRules) -> bool {
-    if depot.owner_id != owner || !depot.is_complete || depot.action == Action::Dead {
-        return false;
-    }
-    let def = world.get_def_for_entity(depot);
-    def.kind == EntityKind::Building && def.tags.iter().any(|tag| rules.storage_tags.contains(tag))
 }
 
 pub(super) fn neighboring(a: TileRect, b: TileRect) -> bool {
@@ -399,7 +413,7 @@ mod tests {
         actor.carry_amount = farm_rule.batch_amount;
         let mut delivery = Delivery::default();
         assert_eq!(
-            delivery.step(world, worker, farm, farm_rule, &rules),
+            delivery.step(world, worker, farm, "farm", &mut Shift::new(&rules)),
             (ResidentState::Hauling, true)
         );
         assert_eq!(world.players[&0].resources.food, start);
@@ -411,7 +425,7 @@ mod tests {
         world.nav.stamp_bridge(11, 8, 1, 3, 1);
         for _ in 0..300 {
             let world = engine.world_mut();
-            delivery.step(world, worker, farm, farm_rule, &rules);
+            delivery.step(world, worker, farm, "farm", &mut Shift::new(&rules));
             if world.entities.get(worker).unwrap().carry_amount == 0 {
                 break;
             }
@@ -424,7 +438,7 @@ mod tests {
             world.players[&0].resources.food,
             start + farm_rule.batch_amount
         );
-        delivery.step(world, worker, farm, farm_rule, &rules);
+        delivery.step(world, worker, farm, "farm", &mut Shift::new(&rules));
         assert_eq!(
             world.players[&0].resources.food,
             start + farm_rule.batch_amount

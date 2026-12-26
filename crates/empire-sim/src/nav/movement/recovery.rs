@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use super::Stalled;
 
 use empire_contracts::generated::{
     EntityActionState as Action, EntityDefFootprintShape, SIM_TPS, Vec2i,
@@ -7,7 +7,7 @@ use empire_contracts::generated::{
 use super::jobs::{Crews, position, siege_path, work_path, work_target};
 use super::state::Motion;
 use crate::engine::{Entity, World};
-use crate::math::dist_milli;
+use crate::math::{dist_milli, dist_sq_big_int};
 use crate::nav::{
     AgentFrame, MarchPlanner, NavGrid, OrcaAgent, ParkedPath, ParkedQuery, TravelProfile,
     clear_shortcut, clear_sweep, find_clearance_path, toward,
@@ -28,7 +28,7 @@ pub(super) type ParkedRadii = Vec<((Option<i32>, bool), i32)>;
 
 pub(super) struct Recovery<'a> {
     pub frame: &'a AgentFrame,
-    pub stalled: &'a BTreeSet<i32>,
+    pub stalled: &'a Stalled,
     pub crews: &'a Crews,
     pub parked: &'a mut ParkedPath,
     pub radii: &'a mut ParkedRadii,
@@ -106,9 +106,9 @@ impl Recovery<'_> {
             Vec::new()
         };
         if replacement.is_empty()
-            && dist_milli(from.x, from.y, end.x, end.y) <= 4200
             && state.attempts % 3 == 2
             && let Some(target) = state.job_id.and_then(|id| world.entities.get(id))
+            && dist_sq_big_int(from.x, from.y, end.x, end.y) < 4201_i128.pow(2)
         {
             // Only repairs at a covered market register a movement job.
             if work_target(e) == Some(target.id) || e.action == Action::Repairing {
@@ -196,7 +196,7 @@ impl Recovery<'_> {
         // may belong to the very same blocked alley (#82128).
         let mut along = None;
         for (i, q) in unit.waypoints.iter().enumerate().skip(1) {
-            if dist_milli(a.x, a.y, q.x, q.y) > 18_000 {
+            if !within_milli(dist_sq_big_int(a.x, a.y, q.x, q.y), 18_000) {
                 break;
             }
             along = Some((i, q));
@@ -207,7 +207,7 @@ impl Recovery<'_> {
             && unit
                 .waypoints
                 .last()
-                .is_some_and(|q| dist_milli(a.x, a.y, q.x, q.y) <= 6_000)
+                .is_some_and(|q| within_milli(dist_sq_big_int(a.x, a.y, q.x, q.y), 6_000))
         {
             faces = crate::engine::trade_faces(w, unit);
             faces.retain(|q| Some(q) != unit.waypoints.last());
@@ -298,24 +298,30 @@ impl Recovery<'_> {
             if !clear_sweep(nav, &from, &point, p) {
                 continue;
             }
-            let space = neighbors
-                .iter()
-                .filter_map(|&id| self.frame.get(id))
-                .filter(|b| b.id != a.id && b.layer == a.layer)
-                .map(|b| dist_milli(point.x, point.y, b.x, b.y) - i64::from(a.radius + b.radius))
-                .fold(i64::from(2 * reach), i64::min);
             let next_side = lateral.signum();
-            let rank = space
-                + i64::from(
-                    forward / 3
-                        + if state.side == Some(next_side) {
-                            p.radius
-                        } else {
-                            0
-                        },
-                );
-            if space >= 0 && rank > score {
-                (best, score, side) = (Some(point), rank, next_side);
+            let bias = i64::from(
+                forward / 3
+                    + if state.side == Some(next_side) {
+                        p.radius
+                    } else {
+                        0
+                    },
+            );
+            // The first turn wins ties. Later turns need strictly more.
+            let required = if best.is_none() {
+                0
+            } else {
+                (score - bias + 1).max(0)
+            };
+            if let Some(space) = contact::turn_space(
+                self.frame,
+                neighbors,
+                a,
+                &point,
+                i64::from(2 * reach),
+                required,
+            ) {
+                (best, score, side) = (Some(point), space + bias, next_side);
             }
         }
         if best.is_some() {
@@ -325,6 +331,11 @@ impl Recovery<'_> {
     }
 }
 
+// floor(sqrt(d²)) <= r includes the annulus up to (but not including) r + 1.
+pub(super) fn within_milli(squared: i128, limit: i32) -> bool {
+    limit >= 0 && squared < (i128::from(limit) + 1).pow(2)
+}
+
 pub(super) fn reached_slot(
     world: &World,
     e: &Entity,
@@ -332,33 +343,33 @@ pub(super) fn reached_slot(
     spatial: &crate::nav::MotionGrid,
     p: TravelProfile<'_>,
     state: &Motion,
-    distance: i64,
+    squared: i128,
 ) -> bool {
-    let Some(order) = march.orders.get(&e.id) else {
+    if e.action != Action::Moving || state.engaged || e.target_entity_id.is_some() {
         return false;
-    };
+    }
     let blocked_rank = state.attempts >= 2;
     let reach = if blocked_rank {
         4 * p.radius + 480
     } else {
         2 * p.radius + 160
     };
-    if e.action != Action::Moving
-        || state.engaged
-        || order.group.size < 2
-        || e.target_entity_id.is_some()
-        || distance > i64::from(reach.max(2500))
-        || !blocked_rank && world.tick - state.since < 6
-    {
+    if !within_milli(squared, reach.max(2500)) {
         return false;
     }
-    if distance <= i64::from((p.radius / 2).min(160)) {
+    let Some(order) = march.orders.get(&e.id).filter(|o| o.group.size >= 2) else {
+        return false;
+    };
+    if !blocked_rank && world.tick - state.since < 6 {
+        return false;
+    }
+    if within_milli(squared, (p.radius / 2).min(160)) {
         return true;
     }
     if world.nav.street_traffic
         && blocked_rank
         && !state.docking
-        && contact::at_occupied_slot(world, e, order, spatial, p, distance)
+        && contact::at_occupied_slot(world, e, order, spatial, p, squared)
     {
         return true;
     }
@@ -372,11 +383,11 @@ pub(super) fn reached_slot(
     // rank has already settled, let a packed rear rank face out in place.
     // Still require contact, a clear final segment and the very same deck.
     // Never truncate a passage, an attack-move or a route off the bridge.
-    let rear = distance > i64::from(reach);
+    let rear = !within_milli(squared, reach);
     if rear
         && !(world.nav.street_traffic
             && blocked_rank
-            && distance <= 2500
+            && within_milli(squared, 2500)
             && world.tick.saturating_sub(state.last_travel) >= 3 * SIM_TPS
             && order.group.arrival_facing_milli_deg.is_some()
             && !order.group.attack_move

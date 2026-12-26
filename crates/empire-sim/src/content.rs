@@ -5,8 +5,10 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+mod desktop;
 #[path = "mechanics/desktop_ids.rs"]
 mod desktop_ids;
+mod exclusives;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -81,7 +83,9 @@ pub struct ContentRegistry {
     entity_indices: BTreeMap<String, usize>,
     row_ids: BTreeMap<String, BTreeMap<String, usize>>,
     tech_hooks: BTreeMap<String, Vec<(usize, usize)>>,
+    pub(crate) exclusives: exclusives::Exclusives,
     pub(crate) desktop: crate::mechanics::DesktopCache,
+    pub(crate) desktop_source: Option<std::sync::Arc<Value>>,
     desktop_ids: desktop_ids::ReadAliases,
 }
 impl ContentRegistry {
@@ -113,7 +117,9 @@ impl ContentRegistry {
         }
         let mut aliases = self.desktop_ids.clone();
         aliases.apply(&mut data, pack)?;
-        Self::from_wire(data, aliases)
+        let mut layered = Self::from_wire(data, aliases)?;
+        layered.desktop_source.clone_from(&self.desktop_source);
+        Ok(layered)
     }
 
     pub(crate) fn retain_saved_ids<'a>(&mut self, ids: impl Iterator<Item = &'a str>) {
@@ -159,6 +165,10 @@ impl ContentRegistry {
         }
         Ok(Self {
             desktop: Default::default(),
+            desktop_source: None,
+            exclusives: exclusives::Exclusives::new(
+                data.tables.get("civilizations").map_or(&[], Vec::as_slice),
+            ),
             row_ids,
             tech_hooks,
             data,

@@ -134,3 +134,63 @@ fn sites_arms(view: &PlayerView) -> i32 {
         .unwrap()
         .arms
 }
+
+#[test]
+fn known_obstructions_close_refit_doors_in_the_same_order_as_direct_probes() {
+    use crate::desktop_ai::economy::{arsenal::footprint, observe, signature_tests::place_for};
+    use empire_contracts::generated::EntityKind;
+
+    let mut engine = opening();
+    let rules = crate::mechanics::civilization_mechanics(engine.world(), 0).unwrap();
+    let rule = rules.refit.unwrap();
+    let armory = place(&mut engine, &rule.armory_def_id, 16, 15);
+    let recruit = place(&mut engine, &rule.recipes[0].from_def_id, 10, 10);
+    place(&mut engine, "house", 14, 15);
+    let mut closed = 0;
+    loop {
+        engine.world_mut().update_fog();
+        let w = engine.world();
+        let view = w.player_view_with_ratings(0, &w.power_ratings()).unwrap();
+        let city = observe(w, &view).unwrap();
+        let sites = Sites::observe(&view, &city);
+        let unit = view.observed_actor(recruit).unwrap();
+        let shop = view.observed_actor(armory).unwrap();
+        let def = &view.resolved_defs[&shop.def_id];
+        let plot = footprint(shop, def);
+        let right = plot.x + plot.width;
+        let bottom = plot.y + plot.height;
+        // Grass map with full sight. Check every reported plot at every door,
+        // including the house and trees on previously chosen approaches.
+        let expected = (plot.x..right)
+            .flat_map(|x| [(x, plot.y - 1), (x, bottom)])
+            .chain((plot.y..bottom).flat_map(|y| [(plot.x - 1, y), (right, y)]))
+            .filter(|&(x, y)| {
+                !view.visible_entities().any(|actor| {
+                    let d = &view.resolved_defs[&actor.def_id];
+                    let p = footprint(actor, d);
+                    actor.hp > 0
+                        && d.kind != EntityKind::Unit
+                        && d.footprint.blocks_movement
+                        && (p.x..p.x + p.width).contains(&x)
+                        && (p.y..p.y + p.height).contains(&y)
+                })
+            })
+            .map(|(x, y)| Vec2i {
+                x: x * 1000 + 500,
+                y: y * 1000 + 500,
+            })
+            .min_by_key(|p| {
+                (
+                    i64::from(p.x - unit.x).pow(2) + i64::from(p.y - unit.y).pow(2),
+                    p.y,
+                    p.x,
+                )
+            });
+        assert_eq!(entry(&sites, unit, shop, def), expected);
+        let Some(next) = expected else { break };
+        closed += 1;
+        assert!(closed <= 2 * (plot.width + plot.height));
+        place_for(&mut engine, "oak_tree", -1, next.x / 1000, next.y / 1000);
+    }
+    assert!(closed > 1);
+}

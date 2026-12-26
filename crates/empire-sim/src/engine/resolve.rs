@@ -204,7 +204,7 @@ impl World {
                         x,
                         y,
                     ) {
-                        self.indexed_definitions[index as usize] = v;
+                        self.indexed_definitions.replace(index as usize, v);
                     }
                 }
             }
@@ -233,25 +233,18 @@ impl World {
                 e.max_hp = cap;
             }
         }
-        if let Some(&index) = self.player_definition_offsets.get(&pid) {
-            let start = index as usize;
-            for (slot, def) in self.indexed_definitions[start..start + defs.len()]
-                .iter_mut()
-                .zip(defs.values())
-            {
-                slot.clone_from(def);
-            }
-        } else {
-            self.player_definition_offsets
-                .insert(pid, self.indexed_definitions.len() as u32);
-            self.indexed_definitions.extend(defs.values().cloned());
-        }
+        let start = *self
+            .player_definition_offsets
+            .entry(pid)
+            .or_insert(self.indexed_definitions.len() as u32);
+        self.indexed_definitions
+            .refresh(start as usize, defs.values());
         self.players.get_mut(&pid).expect("seat").build_power_milli =
             std::sync::Arc::new(build_power);
         self.players
             .get_mut(&pid)
             .expect("seat was checked")
-            .resolved_defs = std::sync::Arc::new(defs);
+            .resolved_defs = std::sync::Arc::new(defs.into());
         self.building_topology_version += 1;
         Ok(())
     }

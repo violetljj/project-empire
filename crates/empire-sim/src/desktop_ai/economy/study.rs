@@ -102,14 +102,7 @@ pub(super) fn offers(world: &World, view: &PlayerView, rules: &CivMechanics) -> 
             continue;
         }
         let unique = ids(civ, "uniqueTechIds", id);
-        if !unique
-            && world
-                .registry
-                .table("civilizations")
-                .into_iter()
-                .flatten()
-                .any(|c| ids(c, "uniqueTechIds", id))
-        {
+        if !unique && world.registry.exclusives.unique_tech(id) {
             continue;
         }
         let Some((host, _, _)) = hosts.iter().find(|(_, def, p)| {

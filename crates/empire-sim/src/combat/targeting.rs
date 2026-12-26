@@ -234,34 +234,17 @@ impl Attack<'_> {
         intent: Option<&super::frame::CandidateIntent>,
     ) -> Option<u32> {
         let (query, aggro, radius) = self.acquisition(world, ward);
-        let found;
-        let candidates =
-            if frame.geometry_revision == 0 && intent.is_some_and(|intent| intent.query == query) {
-                &intent.expect("matching intent").candidates
-            } else {
-                found = frame.nearby_enemies(world, query);
-                &found
-            };
         let attacker = self.attacker;
         let origin = ward.unwrap_or(attacker);
         let grid = self.def.footprint.shape == EntityDefFootprintShape::Grid;
         let mut nearest: Option<&Entity> = None;
         let mut best_sq = i64::from(radius).pow(2);
-        let wildlife = if ward.is_none() {
-            frame.wildlife_threats.as_slice()
-        } else {
-            &[]
-        };
-        for (wild, id) in candidates
-            .iter()
-            .map(|id| (false, id))
-            .chain(wildlife.iter().map(|id| (true, id)))
-        {
-            let Some(candidate) = world.entities.get(*id) else {
-                continue;
+        let mut consider = |id: u32, wild: bool| {
+            let Some(candidate) = world.entities.get(id) else {
+                return;
             };
             if ward.is_some() && world.get_def_for_entity(candidate).locomotion.is_none() {
-                continue;
+                return;
             }
             let distance = if grid {
                 distance_from_structure(attacker, footprint(attacker, self.def), candidate, (0, 0))
@@ -278,7 +261,7 @@ impl Attack<'_> {
                         }
                     }))
             {
-                continue;
+                return;
             }
             if distance > i64::from(aggro).pow(2)
                 && distance
@@ -287,11 +270,31 @@ impl Attack<'_> {
                     )
                     .pow(2)
             {
-                continue;
+                return;
             }
             if self.can_target(world, frame, candidate, false) {
                 nearest = Some(candidate);
                 best_sq = distance;
+            }
+        };
+        if let Some(intent) =
+            intent.filter(|intent| frame.geometry_revision == 0 && intent.query == query)
+        {
+            for &id in &intent.candidates {
+                consider(id, false);
+            }
+        } else if (grid && ward.is_some())
+            || !frame.visit_duel(world, query, |id| consider(id as u32, false))
+        {
+            // A structure escorting a ward measures from the structure, not
+            // the ward. Keep the original group search for that case.
+            for &id in frame.nearby_enemies(world, query).iter() {
+                consider(id, false);
+            }
+        }
+        if ward.is_none() {
+            for &id in &frame.wildlife_threats {
+                consider(id, true);
             }
         }
         nearest.map(|target| target.id)

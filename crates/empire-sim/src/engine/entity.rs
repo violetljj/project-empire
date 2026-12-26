@@ -25,32 +25,62 @@ pub enum OrderKind {
 }
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+// A simulation frame reads eligibility and position for many more actors
+// than it updates. Keep that working set in the leading cache line instead
+// of pulling in every production queue and order. Desktop saves use named
+// fields; the authority hash is defined independently of memory layout.
+#[repr(C, align(64))]
 // The desktop checkpoint is a named map. An absent optional key and an
 // explicit nil both read as None, including in older builds. Preserve all
 // Some values (including 0) and the trade fields inspected by replay tools.
 pub struct Entity {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub momentum: Option<(i32, i32, i32)>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub march_goal: Option<Vec2i>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub motion_hash: Option<super::MotionHash>,
+    pub action: EntityActionState,
+    pub is_complete: bool,
+    pub frozen_locked: bool,
+    pub stealthed: bool,
+    pub stance: CombatStance,
+    pub formation: FormationType,
+    pub bracing: bool,
+    pub charge_ready: bool,
+    // Keep the Vec niche used by Option<Entity> alongside the position:
+    // even read-only roster walks check whether the slot is occupied.
+    pub waypoints: Vec<Vec2i>,
     pub id: u32,
-    pub def_id: String,
-    pub(super) base_definition_index: u32,
-    pub(super) definition_index: u32,
     pub owner_id: i32,
     pub x: i32,
     pub y: i32,
-    pub z: i32,
-    pub facing_milli_deg: i32,
+    pub(super) definition_index: u32,
     pub hp: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub garrisoned_in_id: Option<u32>,
     pub max_hp: i32,
+    pub z: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_entity_id: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gather_target_id: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub march_goal: Option<Vec2i>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attack_move_target: Option<Vec2i>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_velocity: Option<Vec2i>,
+    pub facing_milli_deg: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guard_target_id: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub explicit_attack_target_id: Option<u32>,
+    pub attack_cooldown_ticks: i32,
+    pub(super) base_definition_index: u32,
+    pub def_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub momentum: Option<(i32, i32, i32)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub motion_hash: Option<super::MotionHash>,
     pub carry_amount: i32,
     pub gather_accum_milli: i32,
     pub construction_work_done: i32,
     pub construction_work_total: i32,
-    pub attack_cooldown_ticks: i32,
     pub trade_gold_carried: i32,
     pub kill_count: i32,
     pub veteran_rank: i32,
@@ -65,13 +95,7 @@ pub struct Entity {
     pub turret_upgrade_ticks: i32,
     pub turret_upgrade_total_ticks: i32,
     pub turret_cooldown_ticks: i32,
-    pub action: EntityActionState,
-    pub stance: CombatStance,
-    pub formation: FormationType,
     pub waypoints_revision: u64,
-    pub waypoints: Vec<Vec2i>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub attack_move_target: Option<Vec2i>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wildlife_home: Option<Vec2i>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -81,21 +105,9 @@ pub struct Entity {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attack_ground_target: Option<Vec2i>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub previous_velocity: Option<Vec2i>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub target_entity_id: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub explicit_attack_target_id: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub guard_target_id: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub gather_target_id: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub drop_off_target_id: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub carrying_relic_id: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub garrisoned_in_id: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mounted_on_wall_id: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -141,17 +153,12 @@ pub struct Entity {
     pub last_combat_tick: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disengaging_until: Option<i32>,
-    pub is_complete: bool,
     pub resource_felled: bool,
     pub wildlife_enraged: bool,
     pub wildlife_returning: bool,
     pub gate_locked: bool,
     pub gate_open: bool,
     pub town_bell_active: bool,
-    pub frozen_locked: bool,
-    pub bracing: bool,
-    pub charge_ready: bool,
-    pub stealthed: bool,
     pub ambush_ready: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub landmark_age_target: Option<AgeId>,
@@ -321,27 +328,70 @@ impl Entity {
 pub struct EntityStore {
     #[serde(skip)]
     pub(super) rosters: super::roster::Rosters,
+    #[serde(skip)]
+    pub(super) projection: ProjectionPages,
     slots: Vec<Option<Entity>>,
     len: usize,
 }
+
+/// Only all-neutral blocks are eligible for reuse. A neutral mutable borrow
+/// invalidates its block *before* the caller can change any entity field.
+/// Nothing is tracked on reads, and a clone/restore starts a new lineage.
+#[derive(Default)]
+pub(super) struct ProjectionPages {
+    pub(super) lineage: std::sync::Arc<()>,
+    revisions: Vec<u32>,
+}
+
+impl Clone for ProjectionPages {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl ProjectionPages {
+    pub(super) const WIDTH: usize = 32;
+
+    #[inline]
+    fn touch(&mut self, index: usize) {
+        let page = index / Self::WIDTH;
+        if page >= self.revisions.len() {
+            self.revisions.resize(page + 1, 0);
+        }
+        // Saturated pages always take the uncached path.
+        self.revisions[page] = self.revisions[page].saturating_add(1);
+    }
+}
+
 impl EntityStore {
+    #[inline]
     pub fn get(&self, id: u32) -> Option<&Entity> {
         self.slots.get(id.checked_sub(1)? as usize)?.as_ref()
     }
+    #[inline]
     pub fn get_mut(&mut self, id: u32) -> Option<&mut Entity> {
-        self.slots.get_mut(id.checked_sub(1)? as usize)?.as_mut()
+        let index = id.checked_sub(1)? as usize;
+        let entity = self.slots.get_mut(index)?.as_mut()?;
+        if entity.owner_id == -1 {
+            self.projection.touch(index);
+        }
+        Some(entity)
     }
     pub fn next_id(&self) -> u32 {
         u32::try_from(self.slots.len() + 1).expect("entity ID space exhausted")
     }
     pub(super) fn insert(&mut self, entity: Entity, def: &EntityDef) {
         assert_eq!(entity.id, self.next_id());
-        self.rosters.add(entity.id, entity.owner_id, def);
+        self.rosters
+            .add(entity.id, entity.owner_id, def, entity.captured());
+        self.projection.touch(self.slots.len());
         self.slots.push(Some(entity));
         self.len += 1;
     }
     pub fn remove(&mut self, id: u32) -> Option<Entity> {
-        let old = self.slots.get_mut(id.checked_sub(1)? as usize)?.take()?;
+        let index = id.checked_sub(1)? as usize;
+        let old = self.slots.get_mut(index)?.take()?;
+        self.projection.touch(index);
         self.rosters.remove(id);
         if old.action != EntityActionState::Dead {
             self.len -= 1;
@@ -353,6 +403,7 @@ impl EntityStore {
             .filter(|e| e.action != EntityActionState::Dead)
     }
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Entity> {
+        self.projection.lineage = std::sync::Arc::new(());
         self.slots
             .iter_mut()
             .flatten()
@@ -360,15 +411,25 @@ impl EntityStore {
     }
     pub(crate) fn for_each_unit_or_building(&mut self, mut visit: impl FnMut(&mut Entity)) {
         for &id in self.rosters.ids(super::Roster::UnitsAndBuildings) {
-            visit(
-                self.slots[id as usize - 1]
-                    .as_mut()
-                    .expect("live entity slot"),
-            );
+            let index = id as usize - 1;
+            let entity = self.slots[index].as_mut().expect("live entity slot");
+            if entity.owner_id == -1 {
+                self.projection.touch(index);
+            }
+            visit(entity);
         }
     }
     pub fn history(&self) -> impl Iterator<Item = &Entity> {
         self.slots.iter().flatten()
+    }
+    pub(super) fn projection_pages(&self) -> impl Iterator<Item = (u32, &[Option<Entity>])> {
+        self.slots
+            .chunks(ProjectionPages::WIDTH)
+            .enumerate()
+            .map(|(page, slots)| {
+                let revision = self.projection.revisions.get(page).copied().unwrap_or(0);
+                (revision, slots)
+            })
     }
     pub(super) fn mark_dead(&mut self, id: u32) -> Option<Entity> {
         let e = self.get_mut(id)?;

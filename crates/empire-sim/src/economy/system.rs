@@ -1,6 +1,6 @@
 use empire_contracts::generated::SimCommand;
 
-use crate::engine::{Phase, TickSystem, World};
+use crate::engine::{EconomyStage, Phase, TickStage, TickSystem, World};
 
 use super::{
     AuraEffect, AuraFrame, InfluenceFrame,
@@ -26,6 +26,23 @@ pub struct EconomySystem {
 }
 
 impl EconomySystem {
+    fn economy(&mut self, world: &mut World, mut mark: impl FnMut(EconomyStage)) {
+        mark(EconomyStage::Workers);
+        self.workers
+            .step(world, &self.auras, &self.influence.bonuses);
+        mark(EconomyStage::Residents);
+        super::residents::step(world);
+        mark(EconomyStage::Mechanics);
+        crate::mechanics::step(world, &mut self.herd_threats);
+    }
+
+    fn shelter(&mut self, world: &mut World, mut mark: impl FnMut(EconomyStage)) {
+        mark(EconomyStage::Shelter);
+        shelter::step(world, &mut self.workers, &mut self.shelter_threats);
+        mark(EconomyStage::Attendance);
+        super::residents::after_shelter(world);
+    }
+
     pub(crate) fn restore(rally_topology: Option<u64>) -> Self {
         Self {
             rally_topology,
@@ -35,6 +52,20 @@ impl EconomySystem {
 }
 
 impl TickSystem for EconomySystem {
+    fn run_profiled(
+        &mut self,
+        phase: Phase,
+        world: &mut World,
+        observe: &mut dyn FnMut(TickStage),
+    ) {
+        let mark = |s| observe(TickStage::Economy(s));
+        match phase {
+            Phase::Economy => self.economy(world, mark),
+            Phase::AutoShelter => self.shelter(world, mark),
+            _ => self.run(phase, world),
+        }
+    }
+
     fn save_state(&self) -> Option<crate::engine::SystemSave> {
         Some(crate::engine::SystemSave::economy(self.rally_topology))
     }
@@ -45,14 +76,11 @@ impl TickSystem for EconomySystem {
             Phase::BuildingAuras => self.auras.step(world),
             Phase::Influence => {
                 self.influence.refresh(world, &self.auras);
-                world.influence_bonuses.clone_from(&self.influence.bonuses);
+                if world.influence_bonuses != self.influence.bonuses {
+                    world.influence_bonuses.clone_from(&self.influence.bonuses);
+                }
             }
-            Phase::Economy => {
-                self.workers
-                    .step(world, &self.auras, &self.influence.bonuses);
-                super::residents::step(world);
-                crate::mechanics::step(world, &mut self.herd_threats);
-            }
+            Phase::Economy => self.economy(world, |_| {}),
             Phase::TradeAndGates => step_trade_and_gates(world, &self.influence.bonuses),
             Phase::Production => {
                 let topology = world.building_topology_version;
@@ -64,16 +92,13 @@ impl TickSystem for EconomySystem {
                 if self.auras.has_attack_bonus() {
                     world
                         .unit_attack_bonuses
-                        .extend(world.entities.iter().filter_map(|entity| {
+                        .extend(world.entities.owned().filter_map(|entity| {
                             let bonus = self.auras.bonus(entity, AuraEffect::Attack);
                             (bonus != 0).then_some((entity.id, bonus))
                         }));
                 }
             }
-            Phase::AutoShelter => {
-                shelter::step(world, &mut self.workers, &mut self.shelter_threats);
-                super::residents::after_shelter(world);
-            }
+            Phase::AutoShelter => self.shelter(world, |_| {}),
             _ => {}
         }
     }

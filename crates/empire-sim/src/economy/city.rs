@@ -62,17 +62,10 @@ pub(super) fn cancel_orders(entity: &mut Entity) {
 fn building_available(world: &World, owner: i32, def_id: &str) -> bool {
     let civilization = civ(world, &world.players[&owner]);
     !row_contains(civilization, "disabledEntityIds", def_id)
-        && (!world
+        && world
             .registry
-            .table("civilizations")
-            .into_iter()
-            .flatten()
-            .any(|other| {
-                other["uniqueBuildingId"].as_str() == Some(def_id)
-                    || row_contains(other, "extraUniqueBuildingIds", def_id)
-            })
-            || civilization["uniqueBuildingId"].as_str() == Some(def_id)
-            || row_contains(civilization, "extraUniqueBuildingIds", def_id))
+            .exclusives
+            .building_allowed(civilization, def_id)
 }
 
 fn occupied_protection(center: &Vec2i, half: (i32, i32), point: &Vec2i) -> bool {

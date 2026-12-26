@@ -80,6 +80,19 @@ fn board_index(view: &PlayerView, x: i32, y: i32) -> Option<usize> {
         .then_some((y * view.map_width + x) as usize)
 }
 
+/// Preserve the original row-major square walk, including its first-fit ties.
+/// Only the top and bottom row have more than two positions on a ring.
+fn perimeter(ring: i32) -> impl Iterator<Item = (i32, i32)> {
+    (-ring..=ring).flat_map(move |dy| {
+        let step = if dy.abs() == ring {
+            1
+        } else {
+            2 * ring as usize
+        };
+        (-ring..=ring).step_by(step).map(move |dx| (dx, dy))
+    })
+}
+
 pub(super) struct Sites<'a> {
     pub view: &'a PlayerView,
     pub city: &'a CityView,
@@ -321,30 +334,25 @@ impl Sites<'_> {
 
     fn land_site(&self, def: &EntityDef, plot: Plot) -> bool {
         let geometry = self.geometry();
-        // Residents approach the center of passable foundations, including farms.
-        if !def.footprint.blocks_movement && plot.center_is_blocked(&geometry.parked) {
-            return false;
-        }
         let (mut lowest, mut highest) = (i32::MAX, i32::MIN);
         plot.footprint().all(|(x, y)| {
-            if board_index(self.view, x, y).is_none_or(|index| geometry.occupied[index]) {
+            let Some(index) = board_index(self.view, x, y) else {
+                return false;
+            };
+            if geometry.occupied[index] {
                 return false;
             }
-            let Some(elevation) = self.view.tile_elevation(x, y) else {
+            let Some((terrain, elevation, bridge)) = self.view.visible_surface(index) else {
                 return false;
             };
             lowest = lowest.min(elevation);
             highest = highest.max(elevation);
             highest - lowest <= 1
-                && self.view.is_visible(x, y)
-                && !self.view.is_bridge_tile(x, y)
-                && self.view.tile_terrain(x, y).is_some_and(|terrain| {
-                    !matches!(
-                        terrain,
-                        TerrainType::DeepWater | TerrainType::ShallowWater | TerrainType::Rock
-                    )
-                })
+                && !bridge
+                && !matches!(terrain, TerrainType::DeepWater | TerrainType::ShallowWater | TerrainType::Rock)
         })
+        // Only a legal plot needs the extra scan for a parked defender.
+        && (def.footprint.blocks_movement || !plot.center_is_blocked(&geometry.parked))
     }
 
     fn access_penalty(&self, def: &EntityDef, plot: Plot) -> u8 {
@@ -396,24 +404,19 @@ impl Sites<'_> {
         let mut fallback = None;
         let scan = scan(self.view, def, origin, None);
         for ring in rings {
-            for dy in -ring..=ring {
-                for dx in -ring..=ring {
-                    if dx.abs().max(dy.abs()) != ring {
-                        continue;
+            for (dx, dy) in perimeter(ring) {
+                let plot = scan(dx, dy);
+                if self.fits(def, plot) && accept(plot) {
+                    let penalty = if protect_access {
+                        self.access_penalty(def, plot)
+                    } else {
+                        0
+                    };
+                    if penalty == 0 {
+                        return Some(plot);
                     }
-                    let plot = scan(dx, dy);
-                    if self.fits(def, plot) && accept(plot) {
-                        let penalty = if protect_access {
-                            self.access_penalty(def, plot)
-                        } else {
-                            0
-                        };
-                        if penalty == 0 {
-                            return Some(plot);
-                        }
-                        if fallback.is_none_or(|(best, _)| penalty < best) {
-                            fallback = Some((penalty, plot));
-                        }
+                    if fallback.is_none_or(|(best, _)| penalty < best) {
+                        fallback = Some((penalty, plot));
                     }
                 }
             }
