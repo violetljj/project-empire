@@ -182,8 +182,13 @@ impl Pipelines {
     pub fn ready(&mut self, cache: &PipelineCache, depth: Id, colour: Id) -> bool {
         let bake = *self.bake.entry(depth).or_insert_with(|| {
             let mut d = cache.get_render_pipeline_descriptor(depth).clone();
-            let f = d.fragment.as_mut().expect("leaf normal prepass");
+            let f = d.fragment.as_mut().expect("leaf depth prepass");
             f.shader = BAKE;
+            // On a depth-only camera the normal belongs to the private
+            // leaf surface, not to a new screen-sized prepass attachment.
+            if !f.shader_defs.contains(&"NORMAL_PREPASS_OR_DEFERRED_PREPASS".into()) {
+                f.shader_defs.push("NORMAL_PREPASS_OR_DEFERRED_PREPASS".into());
+            }
             f.targets = FORMATS.map(|format| Some(format.into())).into();
             d.label = Some("grove_bake".into());
             cache.queue_render_pipeline(d)
@@ -223,6 +228,9 @@ fn fullscreen(cache: &PipelineCache, id: Id, lighting: Option<Handle<Shader>>) -
     } else {
         d.layout = vec![layout()];
         f.shader = COVER;
+        if f.targets.iter().all(Option::is_none) {
+            f.shader_defs.push("EMPIRE_Z_ONLY".into());
+        }
         d.label = Some("grove_cover".into());
     }
     cache.queue_render_pipeline(d)

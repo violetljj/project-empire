@@ -20,6 +20,7 @@ use bevy::{
 };
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 mod draw;
+mod pins;
 mod ground;
 pub(crate) mod receipt;
 pub(crate) use ground::track_ground;
@@ -104,9 +105,23 @@ fn extract(
     mut images: Extract<MessageReader<AssetEvent<Image>>>,
     mut meshes: Extract<MessageReader<AssetEvent<Mesh>>>,
     mut edits: Extract<MessageReader<AssetEvent<FoggedMaterial>>>,
-    mut forest: ResMut<Forest>,
-    mut next: Local<Vec<Leaf>>,
+    (mut forest, mut next): (ResMut<Forest>, Local<Vec<Leaf>>),
+    mut changes: Extract<pins::Changes>,
 ) {
+    // An unrelated material may just have become a new leaf material.
+    let material_events = !edits.is_empty();
+    // Moving cloth, debris and the live fog image also send asset events.
+    // Check the previous revision's dependencies once per event instead
+    // of walking the forest for each one. New dependencies necessarily
+    // change either a leaf tuple or one of its materials.
+    let mut changed = modified(&mut edits, |id| forest.materials.contains(&id));
+    changed |= modified(&mut meshes, |id| forest.meshes.contains(&id));
+    changed |= modified(&mut images, |id| forest.images.contains(&id));
+    changed |= changes.gap();
+    let moved = changes.moved(&forest, &materials);
+    if !changed && !material_events && !moved && forest.revision != 0 {
+        return;
+    }
     next.clear();
     let mut compatible = true;
     let mut shared = None;
@@ -137,13 +152,6 @@ fn extract(
         compatible &= *shared.get_or_insert(key) == key;
         next.push(Leaf(entity, *transform, mesh.id(), material.id()));
     }
-    // Moving cloth, debris and the live fog image also send asset events.
-    // Check the previous revision's dependencies once per event instead
-    // of walking the forest for each one. New dependencies necessarily
-    // change either a leaf tuple or one of its materials.
-    let mut changed = modified(&mut edits, |id| forest.materials.contains(&id));
-    changed |= modified(&mut meshes, |id| forest.meshes.contains(&id));
-    changed |= modified(&mut images, |id| forest.images.contains(&id));
     if changed || forest.leaves != *next {
         forest.static_ids.clear();
         forest.materials.clear();
@@ -227,7 +235,7 @@ impl Grove {
     }
 }
 
-// Only direct, single-view normal+depth cameras are eligible. If a material
+// Only direct, single-view depth cameras are eligible. If a material
 // pipeline is still compiling, first use the ordinary draws for the whole
 // frame. Never mix an old surface with a newly loaded bin.
 type Cameras<'w, 's> = Query<

@@ -69,9 +69,9 @@ pub(super) const LEAF_DEPTH: Handle<Shader> = bevy::asset::uuid_handle!("0c31321
 
 /// Only an opaque, unanimated crown with the identical depth + alpha test
 /// in both passes qualifies. A shadow view, an aperture, a skinned mesh or
-/// a camera with no normal/depth prepass must use the stock pipeline.
+/// a camera with no depth prepass must use the stock pipeline.
 fn reuse_coverage(key: MeshPipelineKey, layout: &MeshVertexBufferLayoutRef) -> bool {
-    key.contains(MeshPipelineKey::NORMAL_PREPASS | MeshPipelineKey::DEPTH_PREPASS)
+    key.contains(MeshPipelineKey::DEPTH_PREPASS)
         && !key.intersects(
             MeshPipelineKey::UNCLIPPED_DEPTH_ORTHO | MeshPipelineKey::MOTION_VECTOR_PREPASS
                 | MeshPipelineKey::DEFERRED_PREPASS | MeshPipelineKey::VISIBILITY_RANGE_DITHER
@@ -109,6 +109,24 @@ impl<const SITE: bool> MaterialExtension for FogExtension<SITE> {
             }
             if reuse_coverage(key.mesh_key, layout) {
                 descriptor.vertex.shader = LEAF_DEPTH;
+                if prepass && !key.mesh_key.contains(MeshPipelineKey::NORMAL_PREPASS) {
+                    // The camera only needs depth. Give the canopy's private
+                    // bake its normal input, not a full-screen normal target.
+                    let attributes = [
+                        Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+                        Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
+                        Mesh::ATTRIBUTE_NORMAL.at_shader_location(3),
+                        Mesh::ATTRIBUTE_COLOR.at_shader_location(7),
+                    ];
+                    descriptor.vertex.buffers = vec![layout.0.get_layout(&attributes)?];
+                    descriptor.vertex.shader_defs.push("NORMAL_PREPASS_OR_DEFERRED_PREPASS".into());
+                    descriptor.vertex.shader_defs.push("VERTEX_NORMALS".into());
+                    if layout.0.get_attribute_compression().contains(
+                        bevy::mesh::MeshAttributeCompressionFlags::COMPRESS_NORMAL,
+                    ) {
+                        descriptor.vertex.shader_defs.push("VERTEX_NORMALS_COMPRESSED".into());
+                    }
+                }
                 // The prepass has resolved all layers of cutout foliage. Reject
                 // holes as well as hidden layers *before* the PBR fragment stage.
                 // Keep the shader alpha cutoff for coplanar fragments.
