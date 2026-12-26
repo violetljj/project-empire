@@ -51,7 +51,7 @@ impl RoadCost {
         self.carts_lost += 1;
         let mut screened = false;
         let mut hostile = false;
-        for actor in world.entities.iter().filter(|e| {
+        for actor in world.entities.owned().filter(|e| {
             e.owner_id >= 0
                 && e.hp > 0
                 && e.garrisoned_in_id.is_none()
@@ -96,7 +96,7 @@ impl Ledger {
         let mut fighting = false;
         for unit in world
             .entities
-            .iter()
+            .owned()
             .filter(|e| (0..=1).contains(&e.owner_id) && e.hp > 0 && e.garrisoned_in_id.is_none())
         {
             if unit.action == EntityActionState::Trading && unit.trade_leg.is_some() {

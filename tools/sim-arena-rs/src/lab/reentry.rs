@@ -61,6 +61,7 @@ pub(super) fn check(
     ticks: u32,
     image: Option<&std::path::Path>,
     trace_interval: Option<u32>,
+    stamp: &TrialStamp,
 ) -> Result<Value, String> {
     let mut live = decode(registry, bytes)?;
     let mut probe = Probe {
@@ -107,7 +108,7 @@ pub(super) fn check(
     // Never rewrite the input image. An optional branch is captured only
     // after agreement of the live and mid-save command streams and hashes.
     if let Some(path) = image {
-        snapshot(&resumed, path)?;
+        snapshot(&resumed, path, stamp)?;
     }
     let world = resumed.world();
     let rules = world.hegemony_targets();

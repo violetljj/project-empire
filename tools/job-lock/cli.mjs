@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 import { CAPACITY, inheritedLease, isRunning, JobQueue, processExists, requireLease } from './queue.mjs';
 import { grant, describe, request, SIM_BUDGET, THREAD_BUDGET } from './resources.mjs';
 
-const USAGE = 'Usage: node tools/job-lock/cli.mjs run --name <label> [--exclusive | --resource compile|sim|gpu|light [--threads N] [--min-threads N (lease-aware sim only)] [--output path]] [--dir <path>] -- <program> [args...]';
+const USAGE = 'Usage: node tools/job-lock/cli.mjs run --name <label> [--exclusive | --resource compile|sim|gpu|light [--threads N] [--min-threads N (lease-aware sim) | --background (fixed sim, up to 6)] [--output path]] [--dir <path>] -- <program> [args...]';
 
 function parse(argv) {
   const separator = argv.indexOf('--');
@@ -18,7 +18,7 @@ function parse(argv) {
     options: {
       name: { type: 'string' }, exclusive: { type: 'boolean' }, dir: { type: 'string' },
       resource: { type: 'string' }, threads: { type: 'string' }, output: { type: 'string', multiple: true },
-      'min-threads': { type: 'string' },
+      'min-threads': { type: 'string' }, background: { type: 'boolean' },
     },
   });
   if (!values.name?.trim() || /[\r\n]/.test(values.name)) throw new Error(USAGE);
@@ -186,7 +186,9 @@ async function run(options) {
         if (admission !== current) current.threads = admission.threads;
         worker = startWorker();
         current.guardianPid = worker.child.pid;
-        Object.assign(lease, describe(current));
+        // Native and Python children read their lease directly. Capture
+        // admission time here; requireLease can refine it after launch.
+        Object.assign(lease, describe(current), { waitMs: Math.max(0, Date.now() - current.since) });
         await save();
         send(worker, stopping ? { action: 'stop' } : { action: 'prepare', launch, lease });
         const supervisorPid = await worker.supervised;

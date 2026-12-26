@@ -80,7 +80,7 @@ impl Evidence {
         // leaving a ten-tile radius around the original town center.
         if self.first_hunter_away_sample.is_none()
             && let Some(origin) = home
-            && world.entities.iter().any(|e| {
+            && world.entities.owned().any(|e| {
                 e.owner_id == owner
                     && e.hp > 0
                     && e.garrisoned_in_id.is_none()

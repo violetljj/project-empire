@@ -1,5 +1,11 @@
 #![forbid(unsafe_code)]
 
+// Keep the arena's many independent simulations off a shared process heap.
+// The allocator is local to this offline CLI, not the client or the simulation API.
+#[cfg(windows)]
+#[global_allocator]
+static ARENA_HEAP: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod checkpoint;
 mod cli;
 mod endgame;
@@ -7,6 +13,7 @@ mod game;
 mod lab;
 mod profile;
 mod report;
+mod trial;
 
 use std::process::ExitCode;
 

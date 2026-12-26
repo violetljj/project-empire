@@ -3,6 +3,8 @@ mod assault;
 mod fourth_pair;
 mod losses;
 mod map_document;
+mod observe;
+use observe::{observe, water_anchor_defs};
 
 use crate::cli::Job;
 use crate::report::{GameResult, Outcome, ReplayCheck, Sample, SeatResult};
@@ -21,10 +23,25 @@ use empire_sim::{
         skeleton::{generate, generate_desktop},
     },
 };
-use std::{path::Path, sync::Arc};
+use std::{
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 pub fn registry() -> Result<Arc<ContentRegistry>, String> {
+    registry_for_trial(None)
+}
+
+pub fn registry_for_trial(
+    trial: Option<&serde_json::Value>,
+) -> Result<Arc<ContentRegistry>, String> {
     let bytes = include_bytes!("../../../crates/empire-client/src/host/registry.generated.json");
+    if let Some(pack) = trial {
+        return ContentRegistry::from_json_with_desktop_pack(bytes, pack.clone())
+            .map(Arc::new)
+            .map_err(|e| format!("invalid --trial-pack: {e}"));
+    }
     ContentRegistry::from_json(bytes)
         .map(Arc::new)
         .map_err(|e| e.to_string())
@@ -52,7 +69,7 @@ pub(super) fn skeleton(id: &str) -> Result<MapSkeletonDef, String> {
         .ok_or_else(|| format!("unknown desktop map skeleton: {id}"))
 }
 
-fn match_map(
+pub(crate) fn match_map(
     job: &Job,
     registry: &ContentRegistry,
     fixed_map: Option<&MapDocument>,
@@ -145,127 +162,6 @@ pub(crate) fn match_config(
     })
 }
 
-fn water_anchor_defs(world: &World, owner: i32) -> Vec<String> {
-    let Some(influence) = empire_sim::mechanics::civilization_mechanics(world, owner)
-        .and_then(|rules| rules.influence)
-        .filter(|rule| {
-            rule.terrain_anchors
-                .as_ref()
-                .is_some_and(|anchors| !anchors.is_empty())
-        })
-    else {
-        return Vec::new();
-    };
-    influence
-        .anchors
-        .into_iter()
-        .map(|anchor| anchor.building_def_id)
-        .collect()
-}
-
-fn observe(
-    world: &World,
-    seats: &mut [SeatResult; 2],
-    water_anchors: &[Vec<String>; 2],
-    sample: bool,
-) {
-    for (id, result) in seats.iter_mut().enumerate() {
-        let seat = &world.players[&(id as i32)];
-        let age = match seat.age {
-            AgeId::Dark => "dark",
-            AgeId::Feudal => "feudal",
-            AgeId::Castle => "castle",
-            AgeId::Imperial => "imperial",
-        };
-        if !result.age_ticks.contains_key(age) {
-            result.age_ticks.insert(age.to_owned(), world.tick);
-        }
-        if sample {
-            if let Some(hud) = empire_sim::mechanics::hud(world, id as i32)
-                && (hud.wards.is_some()
-                    || hud.networks.is_some()
-                    || hud.mercenary.is_some()
-                    || hud.fame.is_some()
-                    || hud.capture_totals.is_some()
-                    || hud.temples.is_some()
-                    || hud.landing_count.is_some()
-                    || hud.subvert.is_some()
-                    || hud.chain.is_some()
-                    || !water_anchors[id].is_empty())
-            {
-                let usage = result.mechanics.get_or_insert_with(Default::default);
-                fourth_pair::observe(world, id as i32, &hud, usage);
-                if let Some(fame) = &hud.fame {
-                    usage.fame_earned = fame.earned;
-                    usage.raids = fame.raid_count;
-                    usage.hero_deeds = fame.hero_deeds;
-                }
-                if let Some(total) = &hud.capture_totals {
-                    usage.captured = total.captured;
-                    usage.delivered = total.delivered;
-                    usage.rescued = total.rescued;
-                    usage.redeemed = total.redeemed;
-                    usage.laborers = total.laborers;
-                }
-                if let Some(count) = hud.landing_count {
-                    usage.successful_landings = count;
-                }
-                if let Some(rank) = hud.veterans.iter().flatten().map(|v| v.rank).max() {
-                    usage.peak_veteran_rank = usage.peak_veteran_rank.max(rank);
-                }
-                if let Some(level) = hud.temples.iter().flatten().map(|t| t.level).max() {
-                    usage.peak_temple_level = usage.peak_temple_level.max(level);
-                }
-                if !water_anchors[id].is_empty() {
-                    let count = world
-                        .entities
-                        .iter()
-                        .filter(|e| {
-                            e.owner_id == id as i32
-                                && e.hp > 0
-                                && e.is_complete
-                                && water_anchors[id].contains(&e.def_id)
-                        })
-                        .count();
-                    usage.peak_completed_water_anchors =
-                        usage.peak_completed_water_anchors.max(count);
-                }
-                let complete = hud
-                    .wards
-                    .iter()
-                    .flatten()
-                    .flat_map(|ward| &ward.combinations)
-                    .filter(|combo| combo.required_tags.len() == combo.matched_tags.len())
-                    .count();
-                usage.peak_ward_combinations = usage.peak_ward_combinations.max(complete);
-                if let Some(tax) = hud
-                    .officials
-                    .iter()
-                    .flatten()
-                    .map(|o| o.tax_collected)
-                    .max()
-                {
-                    usage.peak_official_tax_collected = usage.peak_official_tax_collected.max(tax);
-                }
-                if let Some(nodes) = hud
-                    .networks
-                    .iter()
-                    .flatten()
-                    .map(|net| net.entity_ids.len())
-                    .max()
-                {
-                    usage.peak_connected_nodes = usage.peak_connected_nodes.max(nodes);
-                }
-            }
-            result.samples.push(Sample {
-                tick: world.tick,
-                population: seat.population,
-                resources: seat.resources.clone(),
-            });
-        }
-    }
-}
-
 fn outcome(world: &World) -> Result<Outcome, String> {
     if let Some(SimEvent::GameOver {
         winner_team,
@@ -331,27 +227,26 @@ pub(crate) fn verify_replay(
 pub fn run(
     job: &Job,
     registry: Arc<ContentRegistry>,
-    verify: bool,
     fixed_map: Option<&MapDocument>,
     profile: Option<&Path>,
-) -> Result<GameResult, String> {
+) -> Result<(GameResult, Duration), String> {
     empire_sim::batch::single_threaded(|| {
         let mut timer = profile.map(crate::profile::Profile::new);
-        let result = play(job, registry, verify, fixed_map, timer.as_mut())?;
+        let (result, replay_time) = play(job, registry, fixed_map, timer.as_mut())?;
         if let Some(timer) = timer {
             timer.finish(&result)?;
         }
-        Ok(result)
+        Ok((result, replay_time))
     })
 }
 
 fn play(
     job: &Job,
     registry: Arc<ContentRegistry>,
-    verify: bool,
     fixed_map: Option<&MapDocument>,
     mut profile: Option<&mut crate::profile::Profile<'_>>,
-) -> Result<GameResult, String> {
+) -> Result<(GameResult, Duration), String> {
+    let verify = job.verify;
     let config = match_config(job, &registry, fixed_map)?;
     let mut commands = Vec::new();
     let mut checksums = Vec::new();
@@ -378,9 +273,11 @@ fn play(
         && !engine.world().all_players_defeated
     {
         if let Some(timer) = profile.as_deref_mut() {
-            timer.step(&mut engine);
-        } else {
+            timer.step(&mut engine, verify);
+        } else if verify {
             engine.step(&[]);
+        } else {
+            engine.step_for_outcome();
         }
         if verify || endgame.is_some() || assault.is_some() {
             let orders = engine.take_replay_commands();
@@ -431,9 +328,15 @@ fn play(
     if let Some(timer) = profile {
         timer.end_live();
     }
+    let start = Instant::now();
     let replay_check = recording
         .map(|(config, tape)| verify_replay(registry, config, &tape, ticks, state_hash))
         .transpose()?;
+    let replay_time = if verify {
+        start.elapsed()
+    } else {
+        Duration::ZERO
+    };
     for observation in losses {
         match observation {
             losses::Observation::Death(loss) => {
@@ -448,16 +351,19 @@ fn play(
             }
         }
     }
-    Ok(GameResult {
-        index: job.index,
-        seed: i64::from(job.seed),
-        map: job.map.clone(),
-        ticks,
-        state_hash,
-        replay_check,
-        final_scores,
-        endgame,
-        seats,
-        outcome,
-    })
+    Ok((
+        GameResult {
+            index: job.index,
+            seed: i64::from(job.seed),
+            map: job.map.clone(),
+            ticks,
+            state_hash,
+            replay_check,
+            final_scores,
+            endgame,
+            seats,
+            outcome,
+        },
+        replay_time,
+    ))
 }

@@ -9,6 +9,8 @@ export function queueJob(
     threads?: number;
     /** For a sim child which reads and honors its actual thread lease. */
     minThreads?: number;
+    /** A long sim leaving two slots for small foreground jobs. */
+    background?: boolean;
     outputs?: string[];
   },
 ): Promise<number>;

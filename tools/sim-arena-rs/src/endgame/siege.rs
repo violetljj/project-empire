@@ -59,7 +59,7 @@ impl Site {
 }
 
 fn screen(world: &World, owner: i32) -> impl Iterator<Item = &Entity> {
-    world.entities.iter().filter(move |a| {
+    world.entities.owned().filter(move |a| {
         a.owner_id == owner && a.hp > 0 && a.garrisoned_in_id.is_none() && {
             let d = world.get_def_for_entity(a);
             super::military(d) && !d.tags.iter().any(|t| t == "siege" || t == "naval")

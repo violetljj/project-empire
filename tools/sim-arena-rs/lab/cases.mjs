@@ -84,7 +84,9 @@ export async function experiments(root, opts, run) {
   const config = opts.config ? resolve(opts.config) : opts.mode === 'ford' ? join(folder, 'convoy.json') : null;
   const registry = opts.registry ? resolve(opts.registry)
     : opts.mode === 'ford' ? join(config ? resolve(config, '..') : folder, 'convoy.registry.json') : desktopRegistry(root);
-  const content = inputHash(registry);
+  const embedded = !opts.registry && opts.mode !== 'ford' && opts.embeddedRegistry;
+  const base = embedded || inputHash(registry);
+  const content = opts.trialPack ? sha(JSON.stringify([base, opts.trialPack])) : base;
   const setup = config && inputHash(config);
   let rows;
   if (opts.mode === 'ford') {
@@ -102,10 +104,11 @@ export async function experiments(root, opts, run) {
     if (keep.size) throw Error('不存在的试验：' + [...keep].join(', '));
   }
   return rows.map(({ id, title, tape, duel }) => {
-    const input = { config, registry, tape, duel, ticks: opts.ticks, interval: opts.interval,
+    const input = { config, ...(opts.trialPack ? { trialPack: opts.trialPack } : embedded ? {} : { registry }),
+      tape, duel, ticks: opts.ticks, interval: opts.interval,
       verify: opts.verify, trace: opts.trace };
     const fingerprint = sha(JSON.stringify({ duel, setup, content, tape, ticks: opts.ticks }));
-    const bundled = !opts.registry && !opts.config && !opts.tape;
+    const bundled = !opts.registry && !opts.trialPack && !opts.config && !opts.tape;
     return { id, title, fingerprint, input, bundled };
   });
 }

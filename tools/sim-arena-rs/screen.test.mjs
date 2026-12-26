@@ -88,12 +88,16 @@ test('reuse accepts native unordered journals, including gzip members, but not s
   for (const gzip of [true, false]) {
     const rows = Array.from({ length: 8 }, (_, i) => row(i));
     const pack = data => gzip ? gzipSync(data) : Buffer.from(data);
-    const journal = Buffer.concat([header, ...rows.toReversed()].map(r => pack(JSON.stringify(r) + '\n')));
+    const makeJournal = h => Buffer.concat([h, ...rows.toReversed()].map(r => pack(JSON.stringify(r) + '\n')));
+    let journal = makeJournal(header);
     const file = 'games.json' + (gzip ? '.gz' : '');
     const read = path => path === file ? pack(JSON.stringify(rows))
       : path === 'timing.json' ? JSON.stringify({ journalDigest: digest(journal) }) : journal;
     assert.equal(readBatch(file, entry, 1000, config, read).games.length, 8);
     assert.throws(() => readBatch(file, { arenaHash: 'other' }, 1000, config, read), /版本/);
+    journal = makeJournal({ ...header, settings: { ...header.settings, trialPack: { id: 'desktop' } } });
+    assert.throws(() => readBatch(file, entry, 1000, config, read), /版本/);
+    journal = makeJournal(header);
     rows[3].stateHash++;
     assert.throws(() => readBatch(file, entry, 1000, config, read), /流水和 games/);
   }

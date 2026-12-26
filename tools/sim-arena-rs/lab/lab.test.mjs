@@ -1,9 +1,43 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { options, reportHTML, validateSnapshot } from './run.mjs';
-import { duels, fixOrders, inputHash, sampleRate, sha, validateBase } from './cases.mjs';
+import { duels, experiments, fixOrders, inputHash, sampleRate, sha, validateBase } from './cases.mjs';
 import { summarize, compare, series } from './audit.mjs';
 import { pool } from './native.mjs';
+
+test('pinned trials bind the same complete pack to both legs and the tape identity', async () => {
+  const args = ['duel', '--map', 'blackwood_pass', '--trial-pack', 'a.json', '--prepared', 'pin'];
+  const opts = { ...options(args), embeddedRegistry: 'bundled' };
+  assert.equal(opts.prepared, 'pin');
+  for (const conflict of [['--registry', 'b'], ['--at', '1:00']]) {
+    assert.throws(() => options([...args, ...conflict]), /trial-pack/);
+  }
+  const pack = { id: 'desktop', version: 'one' };
+  const jobs = await experiments('.', { ...opts, trialPack: pack });
+  assert.equal(jobs.length, 2);
+  for (const row of jobs) {
+    assert.equal(row.input.trialPack, pack);
+    assert.equal(row.input.registry, undefined);
+    assert.equal(row.bundled, false);
+  }
+  const revised = await experiments('.', { ...opts, trialPack: { ...pack, version: 'two' } });
+  assert.notEqual(jobs[0].fingerprint, revised[0].fingerprint);
+  const changedBase = await experiments('.', { ...opts, embeddedRegistry: 'next', trialPack: pack });
+  assert.notEqual(jobs[0].fingerprint, changedBase[0].fingerprint);
+});
+
+test('prepared lab duels never reopen a possibly changed workspace registry', async () => {
+  for (const flags of [['--at', '120'], ['--at', '0', '--shot', 'test.png']]) {
+    assert.throws(() => options(['duel', '--prepared', 'pin', ...flags]), /prepared.*--at/);
+  }
+  const opts = options(['duel', '--map', 'blackwood_pass', '--prepared', 'pin']);
+  const jobs = await experiments('no-such-checkout', { ...opts, embeddedRegistry: 'fixed' });
+  assert.equal(jobs.length, 2);
+  for (const row of jobs) {
+    assert.equal(row.input.registry, undefined);
+    assert.equal(row.input.trialPack, undefined);
+  }
+});
 
 test('only two-seat duel recordings use the bilateral endgame ledger', () => {
   assert.equal(options(['duel','--endgame']).endgame, true);

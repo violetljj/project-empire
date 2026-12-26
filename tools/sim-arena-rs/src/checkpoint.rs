@@ -1,4 +1,4 @@
-//! Exclusively owned JSONL journal. A newline commits a record; a torn final
+//! Single-writer JSONL journal. A newline commits a record; a torn final
 //! record is retried. A complete but invalid record is an error.
 use crate::cli::{Job, Settings};
 use crate::report::{self, GameResult, Outcome, Tally};
@@ -71,6 +71,7 @@ fn read_row<R: BufRead>(input: &mut R, compact: bool, line: &mut Vec<u8>) -> std
 pub struct Span(u64, u64);
 
 pub struct Checkpoint {
+    pub(crate) invalidation: Option<crate::trial::Invalidation>,
     compact: bool,
     tally: Tally,
     position: u64,
@@ -79,8 +80,27 @@ pub struct Checkpoint {
     header_end: u64,
 }
 
+enum Access {
+    New,
+    Resume,
+    Completed,
+}
+
 impl Checkpoint {
     pub fn open(out: &Path, requested: bool, resume: bool) -> Result<Self, String> {
+        let mode = if resume { Access::Resume } else { Access::New };
+        let mut checkpoint = Self::open_journal(out, requested, mode)?;
+        if resume {
+            // Check under the exclusive journal lock, before interpreting
+            // saved trial settings or truncating an uncommitted tail.
+            checkpoint.verify_receipt(out, false)?;
+        }
+        Ok(checkpoint)
+    }
+
+    fn open_journal(out: &Path, requested: bool, mode: Access) -> Result<Self, String> {
+        let resume = !matches!(mode, Access::New);
+        let read_only = matches!(mode, Access::Completed);
         let plain = out.join("checkpoint.jsonl");
         let compressed = out.join("checkpoint.jsonl.gz");
         let compact = requested || resume && compressed.try_exists().map_err(|e| e.to_string())?;
@@ -103,10 +123,17 @@ impl Checkpoint {
             .create(!resume)
             .truncate(false)
             .read(true)
-            .write(true)
+            .write(!read_only)
             .open(path)
             .map_err(|e| format!("cannot open checkpoint {}: {e}", path.display()))?;
-        file.try_lock().map_err(|e| {
+        // Multiple trial runners may copy the same frozen journal. Keep
+        // the shared lock while checking its receipt and importing rows.
+        let lock = if read_only {
+            file.try_lock_shared()
+        } else {
+            file.try_lock()
+        };
+        lock.map_err(|e| {
             format!(
                 "cannot lock {}; another arena may be running: {e}",
                 path.display()
@@ -135,6 +162,7 @@ impl Checkpoint {
             None
         };
         Ok(Self {
+            invalidation: None,
             file,
             header,
             header_end,
@@ -226,9 +254,7 @@ impl Checkpoint {
                 }
                 // Older results may lack a replay receipt. Repeat a sampled
                 // fixture until a complete verified row supersedes its legacy row.
-                if (settings.fixture.is_none() && !index.is_multiple_of(1000))
-                    || result.replay_check.is_some()
-                {
+                if !job.verify || result.replay_check.is_some() {
                     self.tally.add(&result)?;
                     results[index] = Some(Span(committed, end));
                 }

@@ -9,6 +9,7 @@ export function queueJob(name, command, options = {}) {
       ...(options.resource === undefined ? [] : ['--resource', options.resource]),
       ...(options.threads === undefined ? [] : ['--threads', String(options.threads)]),
       ...(options.minThreads === undefined ? [] : ['--min-threads', String(options.minThreads)]),
+      ...(options.background ? ['--background'] : []),
       ...(options.outputs ?? []).flatMap(path => ['--output', path]),
       '--', ...command], {
       cwd: options.cwd, env: options.env, stdio: 'inherit', windowsHide: true,

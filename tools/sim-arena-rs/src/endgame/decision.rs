@@ -180,7 +180,7 @@ impl Ledger {
         });
         for e in world
             .entities
-            .iter()
+            .owned()
             .filter(|e| e.hp > 0 && e.owner_id >= 0)
         {
             self.producers.observe(world, e.owner_id, e.id, &e.def_id);

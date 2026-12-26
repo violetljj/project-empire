@@ -159,7 +159,7 @@ impl Ledger {
         }
         fleet.field_losses += 1;
         let mut contact = false;
-        for body in world.entities.iter().filter(|e| {
+        for body in world.entities.owned().filter(|e| {
             e.owner_id >= 0 && e.hp > 0 && e.id != *entity_id && e.garrisoned_in_id.is_none()
         }) {
             let dist = (i64::from(body.x) - i64::from(*x)).pow(2)

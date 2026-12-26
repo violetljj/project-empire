@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { Transform } from 'node:stream';
 import { parseArgs, isDeepStrictEqual } from 'node:util';
 import { createGunzip } from 'node:zlib';
+import { JournalDigest } from './journal-digest.mjs';
 
 // Completion order is arbitrary. Keep only fixed-size fingerprints from A;
 // recover a single pair of complete rows after we know which one to inspect.
@@ -26,8 +28,14 @@ async function scan(dir, onGame) {
   const compact = existsSync(zipped);
   if (compact && existsSync(plain)) fail(dir + ': ambiguous journals');
   const source = createReadStream(compact ? zipped : plain);
-  const stream = compact ? source.pipe(createGunzip()) : source;
-  if (compact) source.on('error', error => stream.destroy(error));
+  const receipt = new JournalDigest();
+  const raw = new Transform({ transform(bytes, _, next) {
+    receipt.update(bytes);
+    next(null, bytes);
+  } });
+  const stream = compact ? raw.pipe(createGunzip()) : raw;
+  source.on('error', error => stream.destroy(error));
+  source.pipe(raw);
   let header, expected, ticks = 0;
   const seen = new Set();
   try {
@@ -55,13 +63,18 @@ async function scan(dir, onGame) {
           || (replayCheck && (replayCheck.liveFinalStateHash !== stateHash || replayCheck.replayFinalStateHash !== stateHash))) {
         fail(dir + ': invalid or duplicate fixture ' + index);
       }
-      if ((index % 1000 === 0 || header.settings.fixture != null) && !replayCheck) fail(dir + ': missing replay receipt ' + index);
+      const { verifyAll, fixture, cycleMaps, matches } = header.settings;
+      if ((index % 1000 === 0 || fixture != null || verifyAll
+          || (cycleMaps?.length && index % (expected / matches) === 0)) && !replayCheck) {
+        fail(dir + ': missing replay receipt ' + index);
+      }
       seen.add(index);
       ticks += row.ticks;
       onGame(row);
     }
   } finally {
     stream.destroy();
+    raw.destroy();
     source.destroy();
   }
   if (!header || summary.schemaVersion !== 1 || summary.ticksPerSecond !== 20
@@ -69,7 +82,7 @@ async function scan(dir, onGame) {
       || seen.size !== summary.totals?.games || ticks !== summary.totals.totalTicks) {
     fail(dir + ': missing games or stale summary');
   }
-  return header;
+  return { ...header, journalDigest: receipt.hex() };
 }
 
 function fingerprint(row) {
@@ -96,13 +109,15 @@ function firstSample(a, b) {
 }
 
 // Return data, not a shell command: custom registry and map paths come from disk.
-function replayArgs(s, index) {
+function replayArgs(s, index, dir) {
   const args = ['--matches', s.matches, '--seed', s.seed, '--max-ticks', s.maxTicks, '--fixture', index];
   if (s.desktop) args.push('--desktop');
   if (s.endgame) args.push('--endgame');
   if (s.roundRobin) args.push('--round-robin');
   if (s.mixedLadder) args.push('--mixed-ladder');
+  else if (s.cycleMaps?.length) args.push('--cycle-maps', s.cycleMaps.join(','));
   else args.push('--map', s.map);
+  if (s.trialPack) args.push('--trial-pack', dir);
   if (s.ladder) args.push('--ladder', s.ladder.join(','));
   else args.push('--difficulty', s.difficulty);
   if (!s.desktop && !s.ladder) args.push('--size', s.size);
@@ -112,12 +127,13 @@ function replayArgs(s, index) {
   return args.map(String);
 }
 
-function measurement(dir, games, ticks) {
+function measurement(dir, games, ticks, digest) {
   const ext = existsSync(join(dir, 'checkpoint.jsonl.gz')) ? '.gz' : '';
   const files = ['checkpoint.jsonl' + ext, 'games.json' + ext, 'summary.json', 'timing.json'].map(name => join(dir, name));
   const bytes = files.every(file => existsSync(file)) ? files.reduce((sum, file) => sum + statSync(file).size, 0) : null;
   const time = existsSync(files[3]) ? JSON.parse(readFileSync(files[3], 'utf8')) : null;
-  const fresh = time?.resumedGames === 0 && time.completedThisRun === games && time.ticksThisRun === ticks
+  const fresh = time?.journalDigest === digest && time.resumedGames === 0 && (time.reusedGames ?? 0) === 0
+    && time.completedThisRun === games && time.ticksThisRun === ticks
     && Number.isFinite(time.elapsedSeconds) && time.elapsedSeconds > 0 && Number.isInteger(time.workers) && time.workers > 0;
   return { bytes, workers: fresh ? time.workers : null, batchSeconds: fresh ? time.elapsedSeconds : null };
 }
@@ -150,19 +166,22 @@ async function compare(before, after) {
   const rules = ({ settings: s, map_file_hash }) => [!!s.desktop, !!s.endgame, s.maxTicks, s.difficulty, s.size, map_file_hash];
   if (prior.size || !isDeepStrictEqual(rules(a), rules(b))) fail('Incompatible schedule, map, rules, difficulty or horizon');
   const report = { games, resultChanges, hashChanges, outcomeChanges, durationChanges, receiptChanges,
+    trialPackChanged: !isDeepStrictEqual(a.settings.trialPack, b.settings.trialPack),
     executableChanged: a.executable_hash !== b.executable_hash, customRegistryChanged: a.registry_hash !== b.registry_hash };
-  const left = measurement(before, games, baselineTicks), right = measurement(after, games, ticks);
+  const left = measurement(before, games, baselineTicks, a.journalDigest);
+  const right = measurement(after, games, ticks, b.journalDigest);
   report.batch = { before: left, after: right,
-    speedup: !resultChanges && !receiptChanges && left.workers && left.workers === right.workers
+    speedup: !resultChanges && !receiptChanges && !report.trialPackChanged
+      && !report.customRegistryChanged && left.workers && left.workers === right.workers
       ? left.batchSeconds / right.batchSeconds : null };
   if (focus) {
     let baseline;
-    await scan(before, game => { if (game.index === focus.index) baseline = game; });
-    if (!baseline) fail('Baseline changed during comparison');
+    const second = await scan(before, game => { if (game.index === focus.index) baseline = game; });
+    if (!baseline || second.journalDigest !== a.journalDigest) fail('Baseline changed during comparison');
     report.first = { index: focus.index, map: focus.map, seed: focus.seed, seats: focus.seats.map(s => s.civ),
       hash: [baseline.stateHash, focus.stateHash], outcome: [baseline.outcome, focus.outcome],
       ticks: [baseline.ticks, focus.ticks], firstDifferentSharedSample: firstSample(baseline, focus),
-      replayArgs: replayArgs(b.settings, focus.index) };
+      replayArgs: replayArgs(b.settings, focus.index, after) };
   }
   return report;
 }

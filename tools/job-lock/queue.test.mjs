@@ -18,7 +18,10 @@ import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 const [directory, name, gate, mode] = process.argv.slice(1);
 if (mode === 'exclusive') {
-  await (await import(${JSON.stringify(queueModule)})).requireExclusiveLease();
+  const queue = await import(${JSON.stringify(queueModule)});
+  const { waitMs } = queue.inheritedLease();
+  if (!Number.isSafeInteger(waitMs) || waitMs < 0) throw Error('missing admission time');
+  await queue.requireExclusiveLease();
 }
 if (mode === 'sim') {
   const { requireLease } = await import(${JSON.stringify(queueModule)});
@@ -137,6 +140,38 @@ test('elastic sim takes the largest admissible fixed grant, never skips a barrie
     assert.throws(() => request({ resource: 'sim', threads: 8, minThreads }), /min-threads/);
   }
   assert.throws(() => request({ resource: 'compile', minThreads: 2 }), /min-threads/);
+});
+
+test('background seasons keep the last two sim slots open through a queue of seasons', () => {
+  const season = output => request({ resource: 'sim', threads: 6, background: true, output: [output] });
+  const current = season('tmp/season-0');
+  const ahead = [season('tmp/season-1'), season('tmp/season-2')];
+  const sim = (threads, minThreads, output) => request({ resource: 'sim', threads, minThreads, output });
+  const quick = sim(8, 2);
+  const build = request({ resource: 'compile' });
+  const spare = grant(quick, [current, build], ahead);
+  assert.equal(spare.threads, 2);
+  assert.equal(grant(ahead[0], [spare, build], []), ahead[0]);
+  assert.equal(grant(quick, [current, spare], ahead), null);
+  assert.equal(grant(quick, [current], [...ahead, sim(8)]), null);
+  assert.equal(grant(quick, [current], [sim(6), ...ahead]), null);
+  assert.equal(grant(quick, [current], [...ahead, { slots: 2 }]), null);
+  assert.equal(grant(sim(8, 2, ['tmp/season-1/sub']), [current], ahead), null);
+  assert.equal(grant(sim(3), [current], ahead), null);
+  assert.equal(grant(quick, [current, build, request({ resource: 'gpu' })], ahead), null);
+  const combined = [request({ resource: 'sim', threads: 4, background: true }), build, request({ resource: 'gpu' })];
+  const pair = request({ resource: 'sim', threads: 2, background: true });
+  assert.equal(grant(combined[0], [combined[0]], []), null);
+  assert.equal(grant(pair, [combined[0]], []), pair);
+  assert.equal(grant(pair, [combined[0], pair], []), null);
+  assert.equal(grant(quick, [combined[0], pair], [pair]).threads, 2);
+  assert.equal(grant(quick, combined, []).threads, 2);
+  assert.equal(grant(quick, combined, [request({ resource: 'sim', threads: 4, background: true })]).threads, 2);
+  assert.equal(grant(quick, combined, ahead), null); // preserve a larger waiting season
+  for (const options of [{ resource: 'compile' }, { resource: 'sim', threads: 7 },
+    { resource: 'sim', threads: 6, minThreads: 2 }, { exclusive: true }]) {
+    assert.throws(() => request({ ...options, background: true }), /background/);
+  }
 });
 
 test('legacy barriers, thread accounting and output claims', () => {

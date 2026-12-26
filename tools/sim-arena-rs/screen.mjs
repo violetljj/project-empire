@@ -2,6 +2,7 @@
 // mirrors; the next seed switches both map and GM seat for each civilization.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { digest } from './journal-digest.mjs';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -66,11 +67,7 @@ export function options(args) {
 
 // Same byte identity as checkpoint::input_digest. The native receipt alone
 // is not enough: an old directory must also belong to the named executable.
-export function digest(bytes) {
-  let hash = 0xcbf29ce484222325n;
-  for (const b of bytes) hash = BigInt.asUintN(64, (hash ^ BigInt(b)) * 0x100000001b3n);
-  return hash.toString(16).padStart(16, '0');
-}
+export { digest };
 
 export function fixtures(rows, civs, seed, rounds, maxTicks) {
   check(Array.isArray(civs) && civs.length === width && new Set(civs).size === width
@@ -105,7 +102,7 @@ export function readBatch(file, entry, seed, config, read = readFileSync) {
   const lines = decode(journal).trimEnd().split('\n');
   const header = JSON.parse(lines.shift()), s = header.settings;
   check(header.version === 1 && header.executable_hash === entry.arenaHash
-    && !header.map_file_hash && !header.registry_hash && s.desktop && s.mixedLadder
+    && !header.map_file_hash && !header.registry_hash && !s.trialPack && s.desktop && s.mixedLadder
     && isDeepStrictEqual(s.ladder, ladder) && !s.roundRobin && !s.endgame && !s.registry
     && s.fixture == null && s.maxTicks === config.maxTicks && s.seed === seed
     && Number.isSafeInteger(s.matches) && s.matches > 0, dir + ': 版本、赛制、种子或时长不符');

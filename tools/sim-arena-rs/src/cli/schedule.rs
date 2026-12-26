@@ -62,6 +62,10 @@ pub(super) fn fixtures(config: &Settings, civs: &[String]) -> Result<Vec<Job>, S
                 difficulties.swap(0, 1);
             }
             jobs.push(Job {
+                verify: config.verify_all
+                    || config.fixture.is_some()
+                    || current.is_multiple_of(1000)
+                    || (!config.cycle_maps.is_empty() && current.is_multiple_of(cycle_size)),
                 index: current,
                 desktop: config.desktop,
                 endgame: config.endgame,
@@ -105,11 +109,16 @@ pub(super) fn fixtures(config: &Settings, civs: &[String]) -> Result<Vec<Job>, S
         }
         let rounds = circle.len() - 1;
         for cycle in selected(config.matches, civs.len() * (civs.len() - 1)) {
+            let map = if config.cycle_maps.is_empty() {
+                &config.map
+            } else {
+                &config.cycle_maps[cycle % config.cycle_maps.len()]
+            };
             for round in 0..rounds {
                 for i in 0..circle.len() / 2 {
                     if let (Some(a), Some(b)) = (circle[i], circle[rounds - i]) {
-                        add(cycle * rounds + round, a, b, false, &config.map)?;
-                        add(cycle * rounds + round, b, a, false, &config.map)?;
+                        add(cycle * rounds + round, a, b, false, map)?;
+                        add(cycle * rounds + round, b, a, false, map)?;
                     }
                 }
                 circle[1..].rotate_right(1);
@@ -148,11 +157,59 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rotating_circuits_match_separate_runs_including_each_sampled_replay() {
+        use super::super::{parse, settings};
+        let roster = (0..8).map(|i| format!("civ-{i}")).collect::<Vec<_>>();
+        let opts = |args: &str| {
+            settings(
+                &parse(args.split_whitespace().map(String::from)).unwrap(),
+                None,
+            )
+        };
+        let batch = opts(
+            "--desktop --round-robin --cycle-maps blackwood_pass,twin_river_crossings --matches 6",
+        )
+        .unwrap();
+        let jobs = fixtures(&batch, &roster).unwrap();
+        assert_eq!(jobs.len(), 336);
+        for (i, chunk) in jobs.as_chunks::<56>().0.iter().enumerate() {
+            let map = if i % 2 == 0 {
+                "blackwood_pass"
+            } else {
+                "twin_river_crossings"
+            };
+            let single = opts(&format!(
+                "--desktop --round-robin --map {map} --seed {}",
+                1000 + 679 * i
+            ))
+            .unwrap();
+            for (job, one) in chunk.iter().zip(fixtures(&single, &roster).unwrap()) {
+                assert_eq!(job.index, one.index + i * 56);
+                assert_eq!(
+                    (&job.civ_a, &job.civ_b, job.seed, &job.map, job.verify),
+                    (&one.civ_a, &one.civ_b, one.seed, &one.map, one.verify)
+                );
+            }
+        }
+        let every = opts("--desktop --matches 6 --verify-all").unwrap();
+        assert!(fixtures(&every, &roster).unwrap().iter().all(|j| j.verify));
+        for args in [
+            "--round-robin --cycle-maps a,b",
+            "--desktop --cycle-maps a,b",
+            "--desktop --round-robin --cycle-maps a,",
+            "--desktop --round-robin --cycle-maps a,b --map a",
+        ] {
+            assert!(opts(args).is_err(), "{args}");
+        }
+    }
+
+    #[test]
     fn selection_preserves_the_original_fixture_identity_even_in_later_cycles() {
         let civs: Vec<_> = (0..5).map(|i| format!("civ-{i}")).collect();
         for args in [
             "",
             "--round-robin",
+            "--desktop --round-robin --cycle-maps a,b",
             "--desktop --mixed-ladder --ladder casual,standard",
             "--civB civ-2",
         ] {

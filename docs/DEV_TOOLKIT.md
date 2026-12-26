@@ -376,7 +376,36 @@ pnpm sim:lab --fixed before --against before --strict       # 不跑第二套 AI
 
 **先分清你在量什么。** 默认 600 tick 仅 30 秒；下方 180 tick 的 A/B 示例只验证工具和输出，不判断胜负平衡。真正测难度时，按[赛程生成器](../tools/sim-arena-rs/src/cli/schedule.rs)把同文明镜像与八国换边分开。记录提交、内容、起始种子、局长、席位与重放抽样，使用未占用的输出目录。
 
-[原生竞技场](../tools/sim-arena-rs/src/cli.rs)正常多局新赛程只重放编号 0、1000、2000……的对局。要核对指定局，保留赛程参数，另加 `--fixture <从零开始的编号>` 并换新输出目录。只重放指令不等于复跑 AI。
+[原生竞技场](../tools/sim-arena-rs/src/cli.rs)一般抽查编号 0、1000、2000……，`--cycle-maps` 另查每轮首局，`--verify-all` 逐局核对。要核对指定局，保留赛程参数，另加 `--fixture <从零开始的编号>` 并换新输出目录。只重放指令不等于复跑 AI。
+
+**频繁调参先固定程序。** 用新的空目录构建一次，之后只排模拟队列。固定版按清单核对 exe 摘要，不会自动吸收后来的源码或内容修改；换引擎时换目录。只试内容用完整桌面包，不要传局部补丁。下例在 PowerShell 执行：
+
+```powershell
+pnpm sim:arena:rs --prepare tmp/tune/bin
+$arena = @('--prepared', 'tmp/tune/bin', '--desktop', '--workers', '8')
+# 13 组 × 3 距离 × 换边。每场用正式攻移、战斗与指令重放；不跑经济与战略决策，不计入联赛胜率。
+node tools/sim-arena-rs/run.mjs @arena --min-workers 2 --encounters tools/sim-arena-rs/encounters.json --out tmp/tune/contact
+# 56 局自主 AI 开局，各 600 刻；测开局，不按比分猜整局胜者。
+node tools/sim-arena-rs/run.mjs @arena --round-robin --matches 1 --max-ticks 600 --out tmp/tune/open
+# 6 轮 × 56 局同池；每 8 局种子加 97，下一轮首种加 679。地图按轮轮换。
+node tools/sim-arena-rs/run.mjs @arena --round-robin --cycle-maps blackwood_pass,twin_river_crossings --matches 6 --seed 1000 --max-ticks 216000 --endgame --out tmp/tune/base
+# 在副本里改数，再用原赛程和新目录重跑。这里不改文件可验证全部复用。
+Copy-Item -LiteralPath packages/data/src/packs/desktop/content.json -Destination tmp/tune/trial.json
+node tools/sim-arena-rs/run.mjs @arena --reuse-from tmp/tune/base --trial-pack tmp/tune/trial.json --out tmp/tune/test
+pnpm sim:diff tmp/tune/base tmp/tune/test
+pnpm sim:lab duel --prepared tmp/tune/bin --trial-pack tmp/tune/trial.json --verify --repeat --no-html --out tmp/tune/duel
+```
+
+**要反复打到终局**，Windows x64 可把上面的第一条改成 `pnpm sim:arena:rs --prepare tmp/tune/bin --pgo`。需要当前 Rust 工具链的 `llvm-tools-preview`。先编译带计数的程序，在黑林和双河用独立种子各打 8 局，再按实际走得最多的代码路径为本机 CPU 优化重编。训练不参与联赛，不改变对局输入。首次准备比较慢；训练、编译、排队分开记在 `build.json`，后续只用 `--prepared`。不要把本机优化版拷到另一型 CPU。
+
+**PGO 不要按改参次数重编。** 一次性训练路径会改变每个依赖的 Cargo 指纹。这两次编译不自动启用共享 sccache；各自在归还编译名额前，锁住目标平台的 release 目录，核对本次参数与指纹，整批检查通过才回收匹配的私有编译单元。日志 `generate retired` / `use retired` 是实际数量，显示 0 时先核对 Cargo 目录布局。训练结束另收回计数文件和插桩版，保留指定目录里的程序和清单。反复改文明时只换 `--trial-pack`。
+
+**边调边跑**：长赛把 `--workers 8` 换成 `--background`，默认占 6 路；所有后台赛合计也不超过 6 路，给不指定并发的 `--encounters` 留 2 路模拟名额。若同时编译（8 路）和跑实机（2 路），后台总计控制在 4 路（如 `--background --workers 4`），否则整机 16 路用满，短测仍须排队。输出目录要分开。不能越过独占任务或抢已分配的资源；不要在固定并发测速中使用。
+
+- 演武台试调镜像只用原程序和同一份 `--trial-pack` 续打；常规镜像的格式不变。实机暂停取景 `--at` 使用工作区和已编客户端，不传 `--prepared` 或 `--trial-pack`。对冲报告的 `trialPackDigest` 标记试调内容；未试调为 `null`。
+- `--min-workers 2 --workers 8` 允许排到时按空位一次分配 2–8 路，运行中不再伸缩。短战 `--encounters` 未指定并发时默认如此；普通联赛和显式指定 `--workers` 仍默认固定，测速两边用相同固定值。后端 `--min-threads` 仅供能按实际租约限流的模拟工具使用，不给固定并发的进程套这个参数。
+- `--reuse-from` 只接受已完成、流水摘要一致、相同程序和赛程的桌面批次。仅改开局资源、开局单位、文明修饰器或本席机制、禁用项、牲畜费用时，重算该文明在任一席位的局。全局兵种、科技、专属清单及无法证明局部的变化均重算全批。正式复验用新目录，不带复用。竞技场可把已完成的试调目录传给 `--trial-pack`，按流水内保存的包复现，不依赖被改过的文件。
+- `timing.json` 的 `runner.queueMs`、`runner.buildMs` 是排队和构建；`wallSeconds` 为进程内准备、对战与汇总，`elapsedSeconds` 只计对战批次（含抽查）。`liveWorkerSeconds` 与 `replayWorkerSeconds` 是各线程用时之和，不是墙钟。`completedThisRun`、`ticksThisRun` 只算本轮新局，`reusedGames` 已含在 `resumedGames` 中；重放量另看 `replaysThisRun` 和 `replayTicksThisRun`。诊断 `--profile` 内的 `aiSpans` 划分视野投影和决策，不能再加到总时长中。
 
 ```powershell
 # 相邻一组：3 轮 × 8 文明，黑林/双河交错，90 分钟上限。另两组换参数与输出目录。
@@ -397,13 +426,17 @@ pnpm sim:arena:rs --out tmp/league-b --resume
 ```
 
 - `sim:diff` 按原场次编号配对，不依赖并行完成顺序。赛程、种子、双方文明与难度、地图和时限须可比。分别报整条记录、终局哈希、胜负、时长和回放凭据变化。出现差异时给出编号最小的一局、首次可见人口/库存差异的**共同采样点**（不是精确分叉 tick），以及复打参数。加 `--json` 取结构化报告。输入不可比或损坏返回 2；加 `--assert-identical` 时不一致返回 1。只在同路数、全新批次、结果及凭据完全相同才显示批次速度比，不把续跑当加速。
-- `--fixture` 从 0 编号，保留原轮数、座次、地图和种子序列；即使原先不在抽查点，也强制用新世界实跑命令录像核验。正常批次仍核验第 0、1000、2000… 场。默认至多 8 路；有新结果时定期报进度和剩余时间估计。
+- `--fixture` 从 0 编号，保留原轮数、座次、地图和种子序列；即使原先不在抽查点，也强制用新世界实跑命令录像核验。默认至多 8 路；有新结果时定期报进度和剩余时间估计。
 - 默认明文兼容旧工具；`--compact` 将流水和有序结果写为 `checkpoint.jsonl.gz`、`games.json.gz`，摘要与计时仍是 JSON。每条流水为独立 gzip 成员；续跑自动识别格式、校验原程序和输入身份。中断的尾记录会补跑，完整但 CRC 错误的记录会报错，不自动丢弃。汇总只保留计数和每局文件位置，不常驻全部战报。
 - `sim:bench` 用两份已构建的 Windows 竞技场 exe 做交错 A/B（CPython ≥3.11）。在各版本构建后，先将 `E:\rtx\target\release\empire-sim-arena.exe` 分别复制到下方两个位置。它独占队列、禁止续跑，每轮校验程序摘要、路数、完整局数、解压后战报和汇总 SHA-256，相同才给速度比。程序启动和写盘算在内；CPU 时间、峰值工作集只计竞技场进程，文件大小指四份结果的逻辑字节。每轮结果与 `bench.json` 留在指定新目录，失败也不覆盖。用 `--compact-after` 可单独测新版开启压缩的代价。
 
 ```powershell
 pnpm sim:bench --before tmp/perf/base.exe --after tmp/perf/new.exe --rounds 5 --workers 2 --out tmp/perf/ab -- --desktop --matches 2 --max-ticks 3600
+# 全终局验收示例：同规则、同内容、56 局全部从头打完。两轮顺序为旧新、新旧。
+pnpm sim:bench --before tmp/perf/base.exe --after tmp/tune/bin/empire-sim-arena.exe --rounds 2 --workers 8 --require-finished --min-speedup 5 --max-seconds 31.5551 --out tmp/perf/endgame -- --desktop --endgame --round-robin --matches 1 --max-ticks 216000 --seed 1000
 ```
+
+`--require-finished` 拒绝任何超时；`--min-speedup 5` 要求两侧耗时中位数之比 ≥5（耗时至少降 80%），`--max-seconds` 另限新版中位秒数。示例中的绝对值取自同机原版 157.78 秒，换机器要重新定标。门槛不满足会返回非零并保留计时报告。不能拿改过兵种、地图或 AI 的版本与原版做逐字节测速。
 
 #### 批量调数值与算法回归
 

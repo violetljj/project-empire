@@ -3,6 +3,8 @@
 mod observe;
 mod reentry;
 mod signals;
+mod trial_image;
+use trial_image::TrialStamp;
 
 use crate::{cli::Job, game};
 use empire_contracts::generated::{RulesetId, SIM_TPS, TickCommandBundle};
@@ -36,6 +38,7 @@ impl Duel {
             .each_ref()
             .map(|s| s.split('+').collect::<Vec<_>>());
         let job = |i: usize| Job {
+            verify: false,
             desktop: true,
             endgame: true,
             index: 0,
@@ -88,6 +91,7 @@ struct Request {
     personas: Vec<empire_sim::desktop_ai::Persona>,
     config: Option<PathBuf>,
     registry: Option<PathBuf>,
+    trial_pack: Option<Value>,
     ticks: u32,
     interval: u32,
     #[serde(default)]
@@ -158,20 +162,34 @@ pub(crate) fn run() -> Result<(), String> {
     serde_json::to_writer(io::stdout().lock(), &report).map_err(|e| e.to_string())
 }
 
-fn snapshot(engine: &Engine, path: &std::path::Path) -> Result<(), String> {
+fn snapshot(engine: &Engine, path: &std::path::Path, stamp: &TrialStamp) -> Result<(), String> {
     let save = engine.capture_save().map_err(|e| e.to_string())?;
     let file = fs::File::create_new(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut writer = BufWriter::new(file);
+    stamp.write(&mut writer)?;
     save.serialize(&mut rmp_serde::Serializer::new(&mut writer).with_struct_map())
         .map_err(|e| e.to_string())?;
     writer.flush().map_err(|e| e.to_string())
 }
 
-fn play(request: Request) -> Result<Value, String> {
-    let registry = if let Some(path) = &request.registry {
+fn play(mut request: Request) -> Result<Value, String> {
+    if let Some(Value::String(path)) = &request.trial_pack {
+        request.trial_pack = Some(crate::trial::read(path.as_ref())?);
+    }
+    let registry = if let Some(pack) = &request.trial_pack {
+        if request.registry.is_some() {
+            return Err("trialPack and registry are mutually exclusive".into());
+        }
+        game::registry_for_trial(Some(pack))?
+    } else if let Some(path) = &request.registry {
         Arc::new(ContentRegistry::from_json(&read(path)?).map_err(|e| e.to_string())?)
     } else {
         game::registry()?
+    };
+    let stamp = if request.image.is_some() || request.resume.is_some() {
+        TrialStamp::new(request.trial_pack.as_ref())?
+    } else {
+        TrialStamp::default()
     };
     if let Some(path) = &request.resume {
         if request.duel.is_some()
@@ -188,10 +206,11 @@ fn play(request: Request) -> Result<Value, String> {
         }
         return reentry::check(
             &registry,
-            &read(path)?,
+            stamp.payload(&read(path)?)?,
             request.ticks,
             request.image.as_deref(),
             request.trace.then_some(request.interval),
+            &stamp,
         );
     }
     let config = request.config(&registry)?;
@@ -247,7 +266,7 @@ fn play(request: Request) -> Result<Value, String> {
         }
         let inputs = batch.map_or(&[][..], |b| b.commands.as_slice());
         if let Some(sample) = &mut measurements {
-            sample.step(&mut engine, inputs);
+            sample.step(&mut engine, Some(inputs));
         } else {
             engine.step(inputs);
         }
@@ -267,13 +286,13 @@ fn play(request: Request) -> Result<Value, String> {
     log.finish(engine.world());
     let ticks = engine.world().tick;
     let profile = measurements.map(|raw| {
-        let (ns, stages, windows) = raw.report(ticks);
-        json!({"engineNs":ns,"observationNs":monitor_ns,"stages":stages,"windows":windows})
+        let (ns, stages, windows, ai) = raw.report(ticks);
+        json!({"engineNs":ns,"observationNs":monitor_ns,"stages":stages,"windows":windows,"aiSpans":ai})
     });
     let hash = engine.state_hash();
     let replay = engine.export_replay().map_err(|e| e.to_string())?;
     if let Some(path) = request.image {
-        snapshot(&engine, &path)?;
+        snapshot(&engine, &path, &stamp)?;
     }
     let result = engine.world().game_over.clone();
     let endgame = ledger.map(|ledger| ledger.finish(engine.world()));

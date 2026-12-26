@@ -207,7 +207,7 @@ impl Ledger {
             let player = &world.players[&owner];
             let collapsed = !player.defeated
                 && player.war_weariness >= 90
-                && !world.entities.iter().any(|actor| {
+                && !world.entities.owned().any(|actor| {
                     if actor.owner_id != owner || actor.hp <= 0 {
                         return false;
                     }
@@ -261,7 +261,7 @@ impl Ledger {
                 .tile_region_indices
                 .get((y * world.map.width + x) as usize)
         };
-        for cart in world.entities.iter().filter(|cart| {
+        for cart in world.entities.owned().filter(|cart| {
             cart.hp > 0
                 && cart.garrisoned_in_id.is_none()
                 && cart.action == EntityActionState::Trading

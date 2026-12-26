@@ -225,7 +225,7 @@ impl Travel {
             ),
             ..Default::default()
         };
-        for e in world.entities.iter().filter(|e| {
+        for e in world.entities.owned().filter(|e| {
             e.id != cart.id
                 && e.hp > 0
                 && e.garrisoned_in_id.is_none()

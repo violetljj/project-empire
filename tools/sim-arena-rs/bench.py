@@ -39,7 +39,20 @@ def digest(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def run(exe, args, directory):
+def completed_batch(info, totals, directory, require_finished):
+    if (not totals["games"] or info["resumedGames"] or info.get("reusedGames", 0)
+            or info["completedThisRun"] != totals["games"]
+            or info["ticksThisRun"] != totals["totalTicks"]):
+        raise ValueError(f"Not a fresh complete run in {directory}")
+    result = {"workers": info["workers"], "games": totals["games"], "ticks": totals["totalTicks"]}
+    if require_finished:
+        if totals["timeouts"] or totals["decisiveGames"] + totals["draws"] != totals["games"]:
+            raise ValueError(f"Expected natural endings, got {totals['timeouts']} timeouts in {directory}")
+        result.update(decisive=totals["decisiveGames"], draws=totals["draws"], timeouts=0)
+    return result
+
+
+def run(exe, args, directory, require_finished=False):
     start = time.perf_counter()
     with subprocess.Popen([exe, *args, "--out", directory]) as process:
         if process.wait():
@@ -50,14 +63,11 @@ def run(exe, args, directory):
     info = json.loads(timing.read_bytes())
     summary = directory / "summary.json"
     totals = json.loads(summary.read_bytes())["totals"]
-    if (not totals["games"] or info["resumedGames"] or info["completedThisRun"] != totals["games"]
-            or info["ticksThisRun"] != totals["totalTicks"]):
-        raise ValueError(f"Not a fresh complete run in {directory}")
+    identity = completed_batch(info, totals, directory, require_finished)
     ext = ".gz" if "--compact" in args else ""
     games = directory / ("games.json" + ext)
     journal = directory / ("checkpoint.jsonl" + ext)
-    identity = {"gamesSha256": digest(games), "summarySha256": digest(summary),
-                "workers": info["workers"], "games": totals["games"], "ticks": totals["totalTicks"]}
+    identity.update(gamesSha256=digest(games), summarySha256=digest(summary))
     metrics = {"wallMs": wall, "cpuMs": cpu, "peakWorkingSetBytes": peak,
                "reportBytes": sum(f.stat().st_size for f in (timing, games, journal, summary))}
     return identity, metrics
@@ -75,6 +85,10 @@ def budgets(table, speedup, options):
     if options.min_speedup is not None:
         checks["wallSpeedup"] = {"min": options.min_speedup, "actual": speedup,
                                  "pass": speedup >= options.min_speedup}
+    if options.max_seconds is not None:
+        seconds = table["wallMs"]["after"] / 1000
+        checks["wallSeconds"] = {"max": options.max_seconds, "actual": seconds,
+                                 "pass": seconds <= options.max_seconds}
     for key, limit in [("cpuMs", options.max_cpu), ("peakWorkingSetBytes", options.max_memory),
                        ("reportBytes", options.max_bytes)]:
         if limit is None:
@@ -87,6 +101,13 @@ def budgets(table, speedup, options):
     return checks
 
 
+def exclusive_lease():
+    lease = json.loads(os.environ.get("EMPIRE_JOB_LOCK_LEASE", "null"))
+    if not isinstance(lease, dict) or lease.get("exclusive") is not True:
+        raise ValueError("use pnpm sim:bench for an exclusive job queue lease")
+    return lease
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--before", required=True, type=Path)
@@ -96,6 +117,8 @@ def main():
     parser.add_argument("--workers", type=int, choices=range(1, 9), default=2)
     parser.add_argument("--compact-after", action="store_true")
     parser.add_argument("--min-speedup", type=positive, help="Minimum wall speedup, e.g. 1.2")
+    parser.add_argument("--max-seconds", type=positive, help="Maximum median after wall time, including launch and output")
+    parser.add_argument("--require-finished", action="store_true", help="Reject any run containing a timeout")
     parser.add_argument("--max-cpu", type=positive, help="Maximum CPU time relative to baseline (0.5 = half)")
     parser.add_argument("--max-memory", type=positive, help="Maximum peak working set relative to baseline")
     parser.add_argument("--max-bytes", type=positive, help="Maximum report bytes relative to baseline")
@@ -103,14 +126,17 @@ def main():
     options = parser.parse_args()
     if sys.platform != "win32" or sys.implementation.name != "cpython" or sys.version_info < (3, 11):
         parser.error("requires CPython 3.11+ on Windows")
-    if not os.getenv("EMPIRE_JOB_LOCK_LEASE"):
-        parser.error("use pnpm sim:bench to run in the shared job queue")
+    try:
+        lease = exclusive_lease()
+    except ValueError as error:
+        parser.error(str(error))
     if options.rounds < 1:
         parser.error("--rounds must be positive")
     args = options.arena
     if args[:1] == ["--"]:
         args = args[1:]
-    reserved = {"--out", "--workers", "--resume", "--extend-from", "--profile", "--compare", "--help", "-h"}
+    reserved = {"--out", "--workers", "--resume", "--extend-from", "--reuse-from", "--encounters",
+                "--profile", "--compare", "--help", "-h"}
     if any(arg.partition("=")[0] in reserved for arg in args):
         parser.error("pass --workers and --out to the benchmark; only fresh, unprofiled games can be measured")
     args = ["--workers", str(options.workers), *args]
@@ -130,7 +156,7 @@ def main():
             directory = options.out / f"{side}-{n + 1}"
             if digest(exe) != builds[side]["sha256"]:
                 raise RuntimeError(f"Executable changed: {exe}")
-            identity, metrics = run(exe, flags, directory)
+            identity, metrics = run(exe, flags, directory, options.require_finished)
             if reference is None:
                 reference = identity
             elif reference != identity:
@@ -146,6 +172,7 @@ def main():
     speedup = table["wallMs"]["before"] / table["wallMs"]["after"]
     checks = budgets(table, speedup, options)
     report = {"paired": reference, "builds": builds, "samples": samples, "budgets": checks,
+              "queueMs": lease.get("waitMs"), "requireFinished": options.require_finished,
               "medians": table, "wallSpeedup": speedup}
     (options.out / "bench.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf8")
     print(f"Wall speedup: {speedup:.2f}x. Matched games + summaries: {options.out / 'bench.json'}")

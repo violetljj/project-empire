@@ -1,0 +1,18 @@
+{
+  "gaps": [2, 4, 8],
+  "cases": [
+    {"age":"feudal","sides":[{"civ":"steppe_khanate","unit":"scout_cavalry","count":6},{"civ":"frostwolf_jarldom","unit":"spearman","count":8}]},
+    {"age":"castle","sides":[{"civ":"aegis_kingdom","unit":"knight","count":4},{"civ":"frostwolf_jarldom","unit":"spearman","count":8}]},
+    {"age":"feudal","sides":[{"civ":"aegis_kingdom","unit":"archer","count":8},{"civ":"frostwolf_jarldom","unit":"spearman","count":8}]},
+    {"age":"feudal","sides":[{"civ":"steppe_khanate","unit":"nomad_horse_archer","count":6},{"civ":"frostwolf_jarldom","unit":"spearman","count":8}]},
+    {"age":"castle","sides":[{"civ":"steppe_khanate","unit":"nomad_horse_archer","count":6},{"civ":"aegis_kingdom","unit":"knight","count":4}]},
+    {"age":"feudal","sides":[{"civ":"steppe_khanate","unit":"nomad_horse_archer","count":6},{"civ":"aegis_kingdom","unit":"scout_cavalry","count":6}]},
+    {"age":"castle","sides":[{"civ":"steppe_khanate","unit":"steppe_mangudai","count":4},{"civ":"frostwolf_jarldom","unit":"spearman","count":8}]},
+    {"age":"castle","sides":[{"civ":"steppe_khanate","unit":"steppe_mangudai","count":4},{"civ":"aegis_kingdom","unit":"knight","count":4}]},
+    {"age":"castle","sides":[{"civ":"aurelian_empire","unit":"cataphract","count":3},{"civ":"solaris_dominion","unit":"eagle_scout","count":5}]},
+    {"age":"castle","sides":[{"civ":"aurelian_empire","unit":"cataphract","count":3},{"civ":"xuanyao_dynasty","unit":"archer","count":8}]},
+    {"age":"castle","sides":[{"civ":"aurelian_empire","unit":"cataphract","count":3},{"civ":"frostwolf_jarldom","unit":"spearman","count":8}]},
+    {"age":"castle","sides":[{"civ":"aurelian_empire","unit":"cataphract","count":3},{"civ":"aegis_kingdom","unit":"knight","count":4}]},
+    {"age":"castle","sides":[{"civ":"aurelian_empire","unit":"cataphract","count":3},{"civ":"frostwolf_jarldom","unit":"militia","count":6}]}
+  ]
+}

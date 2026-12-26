@@ -6,6 +6,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { join, resolve } from 'node:path';
 import { inspect, queueInspection, pool, runCase } from './native.mjs';
 import { simulation } from '../../job-lock/native.mjs';
+import { prepared } from '../prepared.mjs';
 import { queueJob } from '../../job-lock/run.mjs';
 import { duels, experiments, fixOrders, sampleRate, sha, validateBase } from './cases.mjs';
 import { summarize, time, compare, series, reason } from './audit.mjs';
@@ -14,6 +15,7 @@ import { withFord } from './ford.mjs';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const help = [
   '演武台 · 桌面版原生规则 / 单局单线程 / 最多八局并行',
+  '离线批测可选 --prepared 竞技场固定版目录（跳过构建）；--trial-pack 文件.json 用完整桌面包试调。实机 --at 不使用这些选项。',
   'pnpm sim:lab                                         黑林、双河各换边 1 次，跑开局 5 分钟',
   'pnpm sim:lab ford --verify                            风磨渡七种打法 + 逐局指令回放',
   'pnpm sim:lab duel --map blackwood_pass --seeds 3 --save old',
@@ -42,7 +44,7 @@ const help = [
 
 const flags = ['help','profile','verify','repeat','trace','endgame','strict','no-html','check'];
 const values = ['ticks','interval','workers','case','out','against','save','seed','seeds','map',
-  'civs','levels','fixed','opening','at','shot','zoom','focus','view','config','registry','tape','snapshot'];
+  'civs','levels','fixed','opening','at','shot','zoom','focus','view','config','registry','tape','snapshot','prepared','trial-pack'];
 const positive = (s, low, high, name) => {
   if (!/^\d+$/.test(s) || +s < low || +s > high) throw Error(name + ' 需要 ' + low + '..' + high + ' 范围内的整数');
   return +s;
@@ -55,6 +57,13 @@ export function options(args) {
   const { values: opts, positionals } = parseArgs({ args, allowPositionals: true, options: parser });
   opts.mode = positionals[0] ?? 'quick';
   if (opts.help) return opts;
+  if (opts.prepared === '' || opts['trial-pack'] === '') throw Error('固定版和试调包需要有效路径');
+  if (opts['trial-pack'] && (opts.registry || opts.mode === 'ford' || opts.at != null)) {
+    throw Error('--trial-pack 使用桌面基础注册表；不能与自定义注册表、渡口剧本或客户端取景混用');
+  }
+  if (opts.prepared && opts.at != null) {
+    throw Error('--prepared 只固定离线竞技场，不包含对应客户端。实机 --at 取景请去掉 --prepared，使用当前工作区。');
+  }
   if (opts.snapshot != null) {
     if (!opts.snapshot.endsWith('.empire-lab') || opts.at != null || opts.fixed != null)
       throw Error('--snapshot 需要单局或续打的 .empire-lab 新路径，不能与 --at、--fixed 合用');
@@ -63,7 +72,7 @@ export function options(args) {
   }
   if (opts.mode === 'resume') {
     if (positionals.length !== 1 || !opts.config?.endsWith('.empire-lab') ||
-        Object.keys(opts).some(k=>!['mode','ticks','config','registry','snapshot','trace','out','interval'].includes(k))) {
+        Object.keys(opts).some(k=>!['mode','ticks','config','registry','snapshot','trace','out','interval','prepared','trial-pack'].includes(k))) {
       throw Error('resume 需要 --config 对局.empire-lab，可选 --ticks、--registry、--snapshot 和 --trace；不读取玩家存档槽');
     }
     opts.ticks=positive(opts.ticks ?? 600,2,2_000_000,'--ticks');
@@ -155,9 +164,21 @@ async function main(opts, tools) {
   const start = performance.now();
   if (opts.snapshot && existsSync(opts.snapshot)) throw Error('镜像已存在，不会覆盖：'+opts.snapshot);
   const { queueMs } = tools;
+  if (opts.prepared) console.log('固定竞技场 ' + tools.engine.slice(0, 12));
+  // Earlier pins lack a registry digest. Keep them usable without treating
+  // an edited checkout as their embedded base, or equating unrelated builds.
+  if (opts.prepared || opts['trial-pack']) {
+    opts.embeddedRegistry = tools.registrySha256 ?? 'engine:' + tools.engine;
+  }
+  if (opts['trial-pack']) {
+    // A concurrent edit must not split a mirrored pair or its autonomous repeat.
+    opts.trialPack = JSON.parse(readFileSync(opts['trial-pack'], 'utf8').replace(/^\uFEFF/, ''));
+    if (opts.trialPack?.id !== 'desktop') throw Error('--trial-pack 需要完整的桌面包');
+  }
   if (opts.mode === 'resume') {
     const input={resume:resolve(opts.config), ticks:opts.ticks, interval:opts.interval ?? 0, trace:!!opts.trace, image:opts.snapshot};
     if (opts.registry) input.registry=resolve(opts.registry);
+    if (opts.trialPack) input.trialPack = opts.trialPack;
     if (!existsSync(input.resume)) throw Error('找不到实验存档：'+input.resume);
     const result=await runCase(tools.binary,input);
     if (opts.trace) {
@@ -235,6 +256,7 @@ async function main(opts, tools) {
   const timing = { queueMs, buildMs:tools.buildMs, simMs, workers };
   const report = {
     schema:1, mode:opts.mode, fixed:!!fixed, engine:tools.engine, timing, verified:!!opts.verify, repeated:!!opts.repeat,
+    trialPackSha256: opts.trialPack && sha(JSON.stringify(opts.trialPack)),
     rows:rows.map(r => r.summary),
   };
   report.series = series(report.rows);
@@ -285,9 +307,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       }
       const games = ['custom', 'resume'].includes(opts.mode) ? 1 : opts.case ? opts.case.split(',').length
         : opts.mode === 'ford' ? opts.workers : duels(opts).length;
-      const code = await simulation('sim-lab', 'arena', {
+      const code = await simulation('sim-lab', opts.prepared ? null : 'arena', {
         threads: Math.min(opts.workers ?? 1, games), outputs: [opts.out, opts.snapshot].filter(Boolean),
-      }, built => main(opts, built));
+      }, built => main(opts, opts.prepared ? { ...built, ...prepared(root, opts.prepared) } : built));
       if (code) process.exitCode = code;
     });
   } catch (e) {

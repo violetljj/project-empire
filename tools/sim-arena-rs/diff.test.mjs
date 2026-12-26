@@ -1,10 +1,21 @@
 import { strict as assert } from 'node:assert';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
+import { JournalDigest, digest } from './journal-digest.mjs';
+
+test('streamed binary receipts agree with the u64 journal loop, including partial chunks', () => {
+  const bytes = Buffer.concat([Buffer.from('弓骑\n'), Buffer.from(Array.from({length: 65537}, (_, i) => i & 255))]);
+  let reference = 0xcbf29ce484222325n;
+  for (const byte of bytes) reference = BigInt.asUintN(64, (reference ^ BigInt(byte)) * 0x100000001b3n);
+  assert.equal(digest(bytes), reference.toString(16).padStart(16, '0'));
+  const stream = new JournalDigest();
+  for (let i = 0; i < bytes.length; i += 997) stream.update(bytes.subarray(i, i + 997));
+  assert.equal(stream.hex(), digest(bytes));
+});
 
 test('pair by fixture across out-of-order gzip members; reject stale, torn and mismatched inputs', () => {
   const root = mkdtempSync(join(tmpdir(), 'empire-diff-'));
@@ -36,11 +47,15 @@ test('pair by fixture across out-of-order gzip members; reject stale, torn and m
     save(x, y);
     assert.equal(compare(0).games, 2);
     const timing = { resumedGames: 0, completedThisRun: 2, ticksThisRun: 20, elapsedSeconds: 2, workers: 1 };
-    writeFileSync(join(a, 'timing.json'), JSON.stringify(timing));
-    writeFileSync(join(b, 'timing.json'), JSON.stringify({ ...timing, elapsedSeconds: 1 }));
+    const left = { ...timing, journalDigest: digest(readFileSync(join(a, 'checkpoint.jsonl'))) };
+    const right = { ...timing, elapsedSeconds: 1, journalDigest: digest(readFileSync(join(b, 'checkpoint.jsonl.gz'))) };
+    writeFileSync(join(a, 'timing.json'), JSON.stringify(left));
+    writeFileSync(join(b, 'timing.json'), JSON.stringify(right));
     assert.equal(compare(0).batch.speedup, 2);
-    writeFileSync(join(b, 'timing.json'), JSON.stringify({ ...timing, resumedGames: 1 }));
-    assert.equal(compare(0).batch.speedup, null);
+    for (const stale of [left, timing, { ...right, resumedGames: 1 }, { ...right, reusedGames: 1 }]) {
+      writeFileSync(join(b, 'timing.json'), JSON.stringify(stale));
+      assert.equal(compare(0).batch.speedup, null);
+    }
     y.seats[1].samples[1].population++;
     save(x, y);
     const diff = compare(1);
@@ -49,6 +64,16 @@ test('pair by fixture across out-of-order gzip members; reject stale, torn and m
       '--fixture', '1', '--map', 'plain', '--difficulty', 'standard', '--size', '64']);
     assert.equal(diff.first.firstDifferentSharedSample.tick, 10);
     assert.equal(diff.hashChanges, 0);
+    header.settings.verifyAll = true;
+    save(x, y); compare(2);
+    delete header.settings.verifyAll;
+    header.settings.trialPack = { id: 'desktop' };
+    save(x, y);
+    const trial = compare(1);
+    assert.equal(trial.trialPackChanged, true);
+    assert.ok(trial.first.replayArgs.includes('--trial-pack'));
+    assert.ok(trial.first.replayArgs.includes(b));
+    delete header.settings.trialPack;
     save(x); compare(2);
     save(x, { ...y, seed: 999 }); compare(2);
     save(x, x); compare(2);

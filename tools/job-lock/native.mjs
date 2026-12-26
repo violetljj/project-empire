@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { cargoEnvironment } from '../build-cache/env.mjs';
@@ -40,19 +40,43 @@ function run(program, args, env) {
 
 // Only the compile worker touches the shared target, including Cargo's
 // worktree invalidation and the final copy. An old exclusive lease is safe too.
-async function prepare(kind, directory) {
+async function prepare(kind, directory, pgo) {
   const lease = await requireLease(inheritedLease()?.exclusive);
   if (!lease.exclusive && lease.resource !== 'compile') throw Error('Native builds need a compile or exclusive lease');
   const start = performance.now();
   const profile = profiles[kind];
-  const env = cargoEnvironment(root);
+  // A unique profile path cannot yield reusable cache entries. Don't opt
+  // these two builds into the shared compiler cache. Respect explicit wrappers.
+  const privateFlags = pgo && process.env.RUSTC_WRAPPER === undefined &&
+    process.env.CARGO_BUILD_RUSTC_WRAPPER === undefined;
+  const env = cargoEnvironment(root, privateFlags ? { ...process.env, RUSTC_WRAPPER: '' } : process.env);
   const registrySha256 = kind === 'arena' ? registryDigest() : undefined;
   const args = ['build', ...profile.args, '--jobs', '8'];
+  if (pgo) {
+    args.push('--target', pgo.target);
+    env.CARGO_PROFILE_RELEASE_LTO = 'thin';
+    env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '16';
+    env.CARGO_ENCODED_RUSTFLAGS = ['-Ctarget-cpu=native', '-Cprofile-' + pgo.step + '=' + pgo.path].join('\x1f');
+    if (pgo.trainingEngine && registrySha256 !== pgo.trainingEngine.registrySha256) {
+      throw Error('Arena registry changed since profile collection');
+    }
+  }
   console.log(`[${kind}] cargo ${args.join(' ')}`);
-  run(process.execPath, ['tools/build-cache/cargo.mjs', ...args], env);
+  try {
+    run(process.execPath, ['tools/build-cache/cargo.mjs', ...args], env);
+  } finally {
+    // Cargo publishes the arena at a stable path before returning. Private
+    // profile flags also created a unique dependency graph in the shared
+    // target. Drop those hashed names while holding the compile lease.
+    if (pgo) run('pwsh.exe', ['-NoProfile', '-NonInteractive', '-File',
+      'tools/sim-arena-rs/clear-training.ps1', '-Path', dirname(pgo.path), '-Stage', pgo.step], env);
+  }
   if (kind === 'arena' && registrySha256 !== registryDigest()) throw Error('Arena registry changed during build');
   const target = env.CARGO_TARGET_DIR;
-  const source = join(target, profile.binary);
+  const source = join(target, pgo?.target ?? '', profile.binary);
+  if (pgo && digest(join(root, 'packages/data/src/packs/desktop/content.json')) !== pgo.pack) {
+    throw Error('Arena content changed during PGO build');
+  }
   const binary = join(directory, basename(source));
   if (kind === 'desktop') {
     // Use the same PE import walker as desktop-probe; PATH into target/debug
@@ -71,7 +95,18 @@ async function prepare(kind, directory) {
   const buildMs = Math.round(performance.now() - start);
   writeFileSync(join(directory, 'build.json'), JSON.stringify({
     kind, target, source, binary, engine, registrySha256, buildMs, queueMs: lease.waitMs ?? 0,
+    ...(pgo && { pgo: {
+      mode: pgo.step, trainingEngine: pgo.trainingEngine?.engine, content: pgo.pack,
+      profile: pgo.step === 'use' ? digest(pgo.path) : undefined,
+      trainingGames: pgo.trainingEngine?.trainingGames, ticks: pgo.trainingEngine?.ticks,
+      workers: pgo.trainingEngine?.workers, generateMs: pgo.trainingEngine?.generateMs,
+      trainingMs: pgo.trainingEngine?.trainingMs, queueMs: pgo.trainingEngine?.queueMs,
+    } }),
   }), { flag: 'wx' });
+}
+
+export function buildTunedArena(directory, options) {
+  return prepare('arena', directory, options);
 }
 
 export async function withPrepared(kind, use) {
