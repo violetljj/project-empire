@@ -9,6 +9,16 @@ def sample(t, mean=10, p95=20):
 
 
 class ArtReview(unittest.TestCase):
+    def test_restoring_window_does_not_extend_startup(self):
+        from field_trial import startup
+        log = """2026-01-02T00:00:00.000Z INFO EMPIRE_STARTUP phase=platform_probe_install
+2026-01-02T00:00:01.331Z INFO EMPIRE_STARTUP phase=first_present width=1280 height=720
+2026-01-02T00:00:01.412Z INFO EMPIRE_STARTUP phase=ready
+2026-01-02T00:00:51.066Z INFO EMPIRE_STARTUP phase=first_present width=1920 height=1080
+"""
+        self.assertEqual(startup(log), dict(platform_probe_install=0, first_present=1331, ready=1412))
+        self.assertEqual(startup(""), {})
+
     def test_reference_does_not_reject_an_overrun(self):
         a = [sample(1), sample(4)]
         at = compare(a, [sample(2, 10.2, 20.6), sample(3, 10.2, 20.6)])

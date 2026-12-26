@@ -190,7 +190,11 @@ def audio_segments(folder,log):
 def startup(log):
     stamps = [(phase, datetime.fromisoformat(stamp)) for stamp, phase in
               re.findall(r"(\d{4}-\d{2}-\d{2}T\S+Z).*?EMPIRE_STARTUP phase=(\w+)", log)]
-    phases = {phase: round((at - stamps[0][1]).total_seconds()*1000, 1) for phase, at in stamps}
+    # Bevy announces a new first_present on every swapchain resize,
+    # including minimize/restore. A later surface is not another boot.
+    phases = {}
+    for phase, at in stamps:
+        phases.setdefault(phase, round((at - stamps[0][1]).total_seconds()*1000, 1))
     # Handoff is a paused-host measurement, not the ready probe or a visible-frame promise.
     handoff = re.search(r"Battlefield handoff after ([0-9.]+)s", log)
     if handoff:
