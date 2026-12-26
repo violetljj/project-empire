@@ -1017,6 +1017,8 @@ pub enum ProjectileRenderStateKind {
     Cannonball,
     #[serde(rename = "fire_stream")]
     FireStream,
+    #[serde(rename = "axe")]
+    Axe,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -570,7 +570,7 @@ export type PlayerHudState = z.infer<typeof PlayerHudStateSchema>;
 export const ProjectileRenderStateSchema = z.object({
   id: z.number().int(),
   ownerId: z.number().int(),
-  kind: z.enum(['arrow', 'bolt', 'boulder', 'spear', 'cannonball', 'fire_stream']),
+  kind: z.enum(['arrow', 'bolt', 'boulder', 'spear', 'cannonball', 'fire_stream', 'axe']),
   x: z.number().int(),
   y: z.number().int(),
   z: z.number().int(),

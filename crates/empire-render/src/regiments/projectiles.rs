@@ -72,6 +72,7 @@ pub(super) fn draw(
         };
         let length = match shot.kind {
             Kind::Spear => 0.87,
+            Kind::Axe => 0.52,
             Kind::Arrow => 0.73,
             Kind::Bolt => 0.56,
             Kind::Boulder | Kind::Cannonball => 0.42,
@@ -90,7 +91,8 @@ pub(super) fn draw(
                 .map_or(0., |deck| (deck + 0.38 - head.y.min(tail.y)).max(0.));
         let (tail, head) = (tail + lift, head + lift);
         let hostile = Relation::of(view, shot.owner_id) == Relation::Hostile;
-        paint(gizmos, shot.kind, tail, head, hostile);
+        let phase = ((view.tick % 8) as f32 + alpha) * std::f32::consts::FRAC_PI_4;
+        paint(gizmos, shot.kind, tail, head, hostile, phase);
         drawn += 1;
         if drawn == MAX_VISIBLE {
             break;
@@ -98,7 +100,20 @@ pub(super) fn draw(
     }
 }
 
-fn paint(gizmos: &mut Gizmos<RegimentGizmos>, kind: Kind, tail: Vec3, head: Vec3, hostile: bool) {
+// Turn in the vertical plane of the observed segment. Both corners of the
+// flared bit stay inside the horizontal interval already checked for fog.
+fn axe(tail: Vec3, head: Vec3, phase: f32) -> [Vec3; 4] {
+    let mid = tail.midpoint(head);
+    let flat = (head - tail) * Vec3::new(1., 0., 1.);
+    let rise = Vec3::Y * head.distance(tail);
+    let (s, c) = phase.sin_cos();
+    let haft = flat * s + rise * c;
+    let bit = flat * c - rise * s;
+    [mid - haft * 0.48, mid + haft * 0.29, mid + haft * 0.45 + bit * 0.18,
+     mid + haft * 0.12 + bit * 0.22]
+}
+
+fn paint(gizmos: &mut Gizmos<RegimentGizmos>, kind: Kind, tail: Vec3, head: Vec3, hostile: bool, phase: f32) {
     let timber = Color::srgba(0.21, 0.14, 0.09, 0.88);
     let (feather, point) = if hostile {
         (
@@ -112,6 +127,13 @@ fn paint(gizmos: &mut Gizmos<RegimentGizmos>, kind: Kind, tail: Vec3, head: Vec3
         )
     };
     match kind {
+        Kind::Axe => {
+            let [butt, eye, toe, heel] = axe(tail, head, phase);
+            gizmos.line_gradient(butt, eye, timber, feather);
+            gizmos.line_gradient(eye, toe, timber, point);
+            gizmos.line_gradient(eye, heel, timber, point);
+            gizmos.line_gradient(toe, heel, point, WARM_EDGE);
+        }
         Kind::FireStream => {
             gizmos.line_gradient(
                 tail,
@@ -138,6 +160,17 @@ fn paint(gizmos: &mut Gizmos<RegimentGizmos>, kind: Kind, tail: Vec3, head: Vec3
             } else {
                 gizmos.line_gradient(shoulder, head, timber, point);
             }
+        }
+    }
+}
+
+#[test]
+fn turning_bit_never_extends_into_unobserved_tiles() {
+    let a = Vec3::new(1.99, 0.3, 3.99);
+    let b = Vec3::new(1.51, 0.7, 3.8);
+    for step in 0..64 {
+        for p in axe(a, b, step as f32 * std::f32::consts::TAU / 64.) {
+            assert!((b.x..=a.x).contains(&p.x) && (b.z..=a.z).contains(&p.z));
         }
     }
 }

@@ -38,6 +38,7 @@ fn kind(name: &str) -> Option<Kind> {
         "arrow" => Kind::Arrow,
         "bolt" => Kind::Bolt,
         "spear" => Kind::Spear,
+        "axe" => Kind::Axe,
         "boulder" => Kind::Boulder,
         "cannonball" => Kind::Cannonball,
         "fire_stream" => Kind::FireStream,

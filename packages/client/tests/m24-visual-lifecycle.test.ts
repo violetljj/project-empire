@@ -44,6 +44,34 @@ it('outfits foot and mounted firearms with a flask and cartridges and keeps guns
   expect(unitFamily(registry.getEntity('cannon_galleon'))).not.toBe('gunpowder');
 });
 
+it('rotates a thrown axe on the observed segment and hides both handle and bit in fog', () => {
+  const scene = new THREE.Scene(), fog = new THREE.DataTexture(), naval = new NavalCombatFx(scene, fog);
+  const masked = new Set<THREE.Material>();
+  let visible = true;
+  const shots = new ProjectileVisuals(scene, naval, m => masked.add(m), () => visible, vi.fn());
+  const flight = (tick: number, x: number) => shots.sync({ ...snapshot, tick, projectiles: [{
+    id: 7, ownerId: 1, kind: 'axe', x, y: 500, z: 400, vx: 280, vy: 0, vz: 0,
+  }] });
+  try {
+    flight(10, 300);
+    const axe = scene.children.at(-1) as THREE.Mesh;
+    expect(axe.name).toBe('axe');
+    expect(axe.children).toHaveLength(1);
+    axe.traverse(o => { if (o instanceof THREE.Mesh) expect(masked.has(o.material)).toBe(true); });
+    flight(11, 580);
+    shots.advance(.025);
+    expect(axe.position.x).toBeCloseTo(.44);
+    const spin = axe.quaternion.clone();
+    shots.advance(.025);
+    expect(axe.quaternion.angleTo(spin)).toBeCloseTo(Math.PI / 8);
+    visible = false;
+    flight(12, 860);
+    expect(axe.parent).toBeNull();
+  } finally {
+    shots.dispose(); naval.dispose(); fog.dispose();
+  }
+});
+
 it('gives the boulder drawn from a projectile snapshot the shared vision mask', () => {
   const scene = new THREE.Scene(), fog = new THREE.DataTexture(), naval = new NavalCombatFx(scene, fog);
   const masked = new Set<THREE.Material>();

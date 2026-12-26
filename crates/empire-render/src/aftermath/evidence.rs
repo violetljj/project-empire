@@ -73,6 +73,7 @@ fn terminal(shot: &Shot, unit: &EntityView) -> Option<(Find, Vec2)> {
     let kind = match shot.kind {
         Kind::Cannonball | Kind::FireStream => Find::Shot,
         Kind::Boulder => Find::Rock,
+        Kind::Axe => Find::Shaft,
         Kind::Arrow | Kind::Bolt | Kind::Spear => Find::Arrow,
     };
     Some((kind, direction))

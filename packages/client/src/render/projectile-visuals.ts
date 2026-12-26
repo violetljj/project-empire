@@ -49,6 +49,19 @@ function makeDart(kind: 'arrow' | 'spear'): THREE.Mesh {
   return mesh;
 }
 
+// Desktop snapshots also carry thrown axes. Keep their silhouette when
+// looking at one in the browser without adding rules to the frozen sim.
+function makeAxe(): THREE.Mesh {
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(.019, .023, .41, 7),
+    new THREE.MeshStandardMaterial({ color: 0x814628 }));
+  const edge = new THREE.Mesh(new THREE.CylinderGeometry(.11, .049, .18, 6)
+    .scale(1, 1, .23).rotateZ(-Math.PI / 2).translate(.036, .13, 0),
+    new THREE.MeshStandardMaterial({ color: 0xdfdedd, metalness: .56, roughness: .4 }));
+  handle.name = 'axe';
+  handle.add(edge);
+  return handle;
+}
+
 /** Owns the models and interpolation tracks for shots between authoritative snapshots. */
 export class ProjectileVisuals {
   private readonly up = new THREE.Vector3(0, 1, 0);
@@ -57,13 +70,14 @@ export class ProjectileVisuals {
   private lastImpactTick = -1;
   private readonly arrow = makeDart('arrow');
   private readonly spear = makeDart('spear');
+  private readonly axe = makeAxe();
   private readonly boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(0.18),
     new THREE.MeshStandardMaterial({ color: 0x6b7280 }));
   private readonly cannonball = new THREE.Mesh(new THREE.IcosahedronGeometry(.19, 1),
     new THREE.MeshStandardMaterial({ color: 0x291f1c, roughness: .46, metalness: .64, emissive: 0x3a0e06 }));
   private readonly bolt = new THREE.Mesh(new THREE.CylinderGeometry(.035, .046, .92, 7),
     new THREE.MeshStandardMaterial({ color: 0x644233 }));
-  private readonly templates = [this.arrow, this.spear, this.boulder, this.bolt, this.cannonball];
+  private readonly templates = [this.arrow, this.spear, this.axe, this.boulder, this.bolt, this.cannonball];
   private readonly projectiles = new Map<number, {
     mesh: THREE.Mesh; tick: number; end: THREE.Vector3; velocity: THREE.Vector3; trail: number;
     kind: RenderSnapshot['projectiles'][number]['kind'] | 'matchlock'; source?: THREE.Vector3;
@@ -169,6 +183,11 @@ export class ProjectileVisuals {
       const distance = p.distanceTo(shot.end);
       if (distance < .001) continue;
       p.lerp(shot.end, Math.min(1, dt * SIM_TPS * shot.velocity.length() / distance));
+      if (shot.kind === 'axe') {
+        const { x, z } = shot.velocity;
+        const tick = shot.tick - p.distanceTo(shot.end) / Math.max(.001, shot.velocity.length());
+        shot.mesh.rotation.set(0, Math.atan2(-z, x), -tick * Math.PI / 4, 'YXZ');
+      }
       shot.mesh.visible = this.isVisible(p.x, p.z);
       if (shot.source && shot.mesh.visible) {
         shot.mesh.scale.y = Math.max(.15, Math.min(3.8, p.distanceTo(shot.source)));

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 db0eb851a9901139fc0ce9be5b0c0c90b5fc760f92be9dd3b6acf6b35939c66b",
+  "$comment": "Source SHA-256 d03039adb213c704f13904727a2ce146dac549e999e6e867a22ba195a5c38b51",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -10075,7 +10075,8 @@
             "boulder",
             "spear",
             "cannonball",
-            "fire_stream"
+            "fire_stream",
+            "axe"
           ]
         },
         "x": {

@@ -229,7 +229,8 @@ it('prepares first-contact effects and the exact projectile programs without add
   try {
     vfx.prepareBattlePrograms(templates => {
       const [debris, smoke, step, guard, ...shots] = templates.children;
-      expect(shots).toHaveLength(5);
+      expect(shots).toHaveLength(6);
+      expect(shots.find(mesh => mesh.name === 'axe')?.children).toHaveLength(1);
       expect(debris).toBeInstanceOf(InstancedMesh);
       expect((debris as InstancedMesh).instanceColor).not.toBeNull();
       lit = (debris as InstancedMesh).material as MeshStandardMaterial;
