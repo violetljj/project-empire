@@ -83,3 +83,40 @@ for (const file of [...sample, 'models/v2/v2_sacred_site.glb', 'texture-formats.
 await fsp.writeFile(join(kit, basic), 'modified source');
 await assert.rejects(legacyReader()(basic), /Corrupt desktop input/);
 console.log('PASS desktop models: empty target, missing browser, standalone kit, sidecars, warm reuse & forced validation.');
+
+const { CheckoutPng, checkoutImages, pngSource } = await import('./src/checkout-png.ts');
+const assets = join(scratch, 'crates/empire-client/assets');
+const vat = 'vat/v2_unit/positions.png', terrain = 'materials/grass/normal.png';
+const input = pngSource(scratch, vat);
+assert.equal(input, join(scratch, 'packages/assets-gen/blender/v2/authoring/desktop', vat));
+assert.equal(pngSource(scratch, terrain), join(scratch, 'packages/assets-gen/materials/shared/grass/normal.png'));
+assert.equal(pngSource(scratch, 'materials/../orm.png'), undefined);
+for (const key of [vat, terrain]) {
+  const file = pngSource(scratch, key);
+  await fsp.mkdir(dirname(file), { recursive: true });
+  await fsp.writeFile(file, 'original');
+}
+delete process.env.EMPIRE_DESKTOP_ASSET_ROOT;
+delete process.env.EMPIRE_DESKTOP_COPY_PNG;
+assert.equal((await new CheckoutPng(target, scratch).read(vat, input)).virtual, false);
+for (const key of [vat, terrain]) {
+  const batch = new CheckoutPng(assets, scratch);
+  assert.equal((await batch.read(key, pngSource(scratch, key))).virtual, true);
+  await batch.commit();
+  assert(!fs.existsSync(join(assets, key)));
+}
+assert.deepEqual(checkoutImages(assets, scratch), new Set([vat, terrain]));
+await fsp.writeFile(input, 'different bytes');
+assert.deepEqual(checkoutImages(assets, scratch), new Set([terrain]));
+const changed = new CheckoutPng(assets, scratch);
+await changed.read(vat, input);
+await assert.rejects(changed.commit(true), /Stale desktop VAT/);
+assert.deepEqual(checkoutImages(assets, scratch), new Set([terrain]));
+await changed.commit();
+assert.deepEqual(checkoutImages(assets, scratch), new Set([vat, terrain]));
+await fsp.mkdir(dirname(join(assets, vat)), { recursive: true });
+await fsp.writeFile(join(assets, vat), 'override');
+assert.equal((await new CheckoutPng(assets, scratch).read(vat, input)).virtual, false);
+process.env.EMPIRE_DESKTOP_COPY_PNG = '1';
+assert.equal((await new CheckoutPng(assets, scratch).read(terrain, pngSource(scratch, terrain))).virtual, false);
+console.log('PASS checkout references: incremental merge, stale input, overrides, custom and copy roots.');

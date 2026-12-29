@@ -32,6 +32,17 @@ def link_assets():
         for name in files:
             if name != 'texture-formats.json' and not (dest / name).exists():
                 os.link(Path(root) / name, dest / name)
+    # This private build cannot resolve checkout references. Copy verified
+    # originals, never hard-link an editable master to the staging directory.
+    sys.path.insert(0, str(ROOT / 'tools/desktop-package'))
+    from checkout_png import CheckoutPng
+    checkout = CheckoutPng(ROOT)
+    for name in checkout.index[0]:
+        if source := checkout.fallback(name):
+            output = DEST / name
+            output.parent.mkdir(parents=True, exist_ok=True)
+            if not output.exists():
+                shutil.copyfile(source, output)
     shutil.copyfile(BASE / 'texture-formats.json', DEST / 'texture-formats.json')
 
 

@@ -1,5 +1,6 @@
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { checkoutImages } from '../../desktop-assets/src/checkout-png.js';
 import type { AgeBranchDef, CivilizationDef, CivMechanics, EntityDef } from '../../../packages/contracts/src/index.js';
 import type { DesktopSeatRules } from './desktop-rules.js';
 
@@ -149,6 +150,7 @@ function inventory(root: string) {
   const models = new Set([...entries('models/v2').map(file => 'models/v2/' + file),
     ...entries('models/nature').map(file => 'models/nature/' + file)]);
   const vatIds = new Set(entries('vat', 'isDirectory'));
+  const checkout = checkoutImages(root);
   const contents = new Map<string, Set<string>>();
   return {
     model: (path: string) => models.has(path),
@@ -156,7 +158,7 @@ function inventory(root: string) {
       if (!vatIds.has(id)) return false;
       let files = contents.get(id);
       if (!files) { files = new Set(entries('vat/' + id)); contents.set(id, files); }
-      return files.has(file);
+      return files.has(file) || checkout.has('vat/' + id + '/' + file);
     },
   };
 }

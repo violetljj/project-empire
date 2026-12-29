@@ -51,11 +51,13 @@ fn main() {
         pool.max_threads = limit;
         pool.percent = 0.5;
     }
-    App::new()
-        .add_plugins(
+    let mut app = App::new();
+    let assets = platform::asset_plugin();
+    empire_render::checkout_png::register(&mut app, &assets.file_path);
+    app.add_plugins(
             DefaultPlugins
                 .set(pools)
-                .set(platform::asset_plugin())
+                .set(assets)
                 .set(platform::renderer())
                 .disable::<bevy::audio::AudioPlugin>()
                 .set(WindowPlugin {

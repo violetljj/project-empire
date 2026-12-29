@@ -57,6 +57,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .canonicalize()?;
     let sample_wddm = env::args().any(|arg| arg == "--sample-wddm");
     let mut app = App::new();
+    empire_render::checkout_png::register(&mut app, &asset_dir.to_string_lossy());
     app.add_plugins(
         DefaultPlugins
             .build()

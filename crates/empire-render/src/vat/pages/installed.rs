@@ -45,9 +45,9 @@ pub(super) fn cached(root: &Path, key: &str) -> Option<String> {
             serde_json::from_slice(&bytes).ok()
         })
         .as_ref()?;
-    let base = root.join("vat").join(key);
+    let base = Path::new("vat").join(key);
     lookup(index, key, |layer| {
-        let item = fs::metadata(base.join(layer)).ok()?;
+        let item = crate::checkout_png::metadata(root, &base.join(layer))?;
         let dt = item.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
         Some([item.len(), dt.as_nanos().try_into().ok()?])
     })

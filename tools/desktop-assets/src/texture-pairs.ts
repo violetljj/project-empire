@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { CheckoutPng } from './checkout-png.js';
 import { join } from 'node:path';
 import { type ColorSpace, type EncodeInput, type TextureShape, assertKtx, encodeBc7Batch, textureShape } from './bc7.js';
 import { optionalRead, publish, sha } from './files.js';
@@ -41,7 +42,7 @@ const ENCODER_VERSION = 1;
 const BATCH_SIZE = 18;
 const READ_CONCURRENCY = 4;
 
-async function cachedPair(target: string, receiptBytes: Buffer, pngHash: string, sourcePng: Buffer, source: TextureSource) {
+async function cachedPair(target: string, receiptBytes: Buffer, pngHash: string, sourcePng: Buffer, source: TextureSource, physical: boolean) {
   let receipt: TextureReceipt;
   try {
     receipt = JSON.parse(receiptBytes.toString('utf8')) as TextureReceipt;
@@ -53,26 +54,29 @@ async function cachedPair(target: string, receiptBytes: Buffer, pngHash: string,
     || receipt.pair.alphaCutoff !== source.alphaCutoff) return;
   const [ktx, png] = await Promise.all([
     optionalRead(join(target, receipt.pair.ktx2)),
-    typeof source.input === 'string' || source.external ? optionalRead(join(target, receipt.pair.png)) : sourcePng,
+    physical ? optionalRead(join(target, receipt.pair.png)) : sourcePng,
   ]);
   if (!ktx || !png || !png.equals(sourcePng) || sha(ktx) !== receipt.ktxHash) return;
   assertKtx(ktx, receipt.pair, source.colorSpace);
   return receipt.pair;
 }
 
-async function inspectSource(target: string, cacheDir: string, source: TextureSource, force: boolean) {
+async function inspectSource(target: string, cacheDir: string, source: TextureSource, force: boolean, checkout: CheckoutPng) {
   const cachePath = join(cacheDir, source.png + '.json');
-  const [png, receipt] = await Promise.all([
-    typeof source.input === 'string' ? readFile(source.input) : source.input,
+  const [{ png, virtual, hash }, receipt] = await Promise.all([
+    typeof source.input === 'string' ? checkout.read(source.png, source.input)
+      : { png: source.input, virtual: false, hash: undefined },
     force ? undefined : optionalRead(cachePath),
   ]);
-  const pngHash = sha(png);
-  const cached = receipt && await cachedPair(target, receipt, pngHash, png, source);
-  return { source, png, pngHash, cachePath, cached };
+  const pngHash = hash ?? sha(png);
+  const external = !virtual && (typeof source.input === 'string' || !!source.external);
+  const cached = receipt && await cachedPair(target, receipt, pngHash, png, source, external);
+  return { source, png, pngHash, cachePath, cached, external };
 }
 
 export async function syncTexturePairs(target: string, sources: TextureSource[], force = false) {
   const pairs = new Map<string, TexturePair>();
+  const checkout = new CheckoutPng(target);
   let converted = 0;
   const cacheDir = join(target, '.desktop-cache', 'textures');
   await mkdir(cacheDir, { recursive: true });
@@ -84,9 +88,9 @@ export async function syncTexturePairs(target: string, sources: TextureSource[],
       const batchScratch = join(scratch, String(offset));
       for (let first = 0; first < batch.length; first += READ_CONCURRENCY) {
         const inspected = await Promise.all(batch.slice(first, first + READ_CONCURRENCY)
-          .map(source => inspectSource(target, cacheDir, source, force)));
+          .map(source => inspectSource(target, cacheDir, source, force, checkout)));
         // Only reads overlap. Preserve input order for encoder names, receipts and publication.
-        for (const { source, png, pngHash, cachePath, cached } of inspected) {
+        for (const { source, png, pngHash, cachePath, cached, external } of inspected) {
           const { png: pngPath, colorSpace, alphaCutoff } = source;
           if (cached) {
             pairs.set(pngPath, cached);
@@ -98,7 +102,7 @@ export async function syncTexturePairs(target: string, sources: TextureSource[],
           const name = String(pending.length);
           const path = join(batchScratch, name + '.png');
           await writeFile(path, png);
-          pending.push({ input: path, png, external: typeof source.input === 'string' || !!source.external,
+          pending.push({ input: path, png, external,
             pngHash, pair, cachePath, name, colorSpace, alphaCutoff, shape });
         }
       }
@@ -118,5 +122,6 @@ export async function syncTexturePairs(target: string, sources: TextureSource[],
   } finally {
     await rm(scratch, { recursive: true });
   }
+  await checkout.commit();
   return { pairs, converted, cached: pairs.size - converted };
 }

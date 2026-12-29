@@ -5,7 +5,6 @@ from pathlib import Path
 import posixpath
 import re
 import shutil
-import stat
 import struct
 import subprocess
 import sys
@@ -13,9 +12,11 @@ from tempfile import mkdtemp, NamedTemporaryFile
 from urllib.parse import unquote
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
+from checkout_png import ASSETS, CheckoutPng, reject_link
+
 # WebView2's three virtual hosts are defined in empire-hud/src/webview/native.rs.
 TREES = {
-    "assets": "crates/empire-client/assets",
+    "assets": ASSETS.rstrip("/"),
     "hud": "crates/empire-hud/src/webview/web",
     "ui/fonts": "packages/assets-gen/interface/fonts",
 }
@@ -77,12 +78,6 @@ def raise_error(error):
     raise error
 
 
-def reject_link(path):
-    info = path.lstat()
-    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-        raise ValueError(f"Not packaging a linked or redirected source: {path}")
-
-
 def build_notices(*checkouts):
     """Prefer the executable's checkout; older checkouts can predate this local patch."""
     from sources import ALLOCATOR_NOTICE
@@ -118,7 +113,7 @@ def unit_variants(unit, catalog, bakes):
 
 def runtime_model_paths(root, mappings):
     """Mirror the normal actor, state, and terrain lookups on the full inventory, before filtering."""
-    assets = root / "crates/empire-client/assets"
+    assets = root / ASSETS
     frozen = json_data(root / "crates/empire-client/src/host/registry.generated.json")
     pack = json_data(root / "packages/data/src/packs/desktop/content.json")
     defs = {d["id"]: d for d in frozen["entities"] + pack["entities"]}
@@ -372,9 +367,16 @@ def inputs(root, *, release_bc=False, hud_snapshot=None):
         freeze_hud(inventory, hud_snapshot)
     files = {}
     selected = {}
+    checkout = CheckoutPng(root)
 
     def require(name):
         path = inventory.get(name)
+        # Preserve runtime names and let real files win. Only resolve missing
+        # PNGs selected by the loader; never enumerate the index into a build.
+        if path is None and name.startswith("assets/") and name.endswith(".png"):
+            path = checkout.fallback(name[7:])
+            if path is not None:
+                inventory[name] = path
         info = path.stat() if path else None
         if not info or not info.st_size:
             raise ValueError(f"Desktop runtime is incomplete: {name}. Build/populate this checkout's assets before compiling.")

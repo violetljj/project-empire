@@ -22,16 +22,13 @@ import re
 import stat
 import subprocess
 
+from checkout_png import ASSETS, AUTHOR, GEN, RESYNC, TERRAIN, CheckoutPng, source_name
 
-GEN = "packages/assets-gen/"
-AUTHOR = GEN + "blender/v2/authoring/"
-ASSETS = "crates/empire-client/assets/"
 CONVERT = "tools/desktop-assets/src/"
 PACKAGE = "tools/desktop-package/"
 MAPPING = ASSETS + "texture-formats.json"
 PINNED = CONVERT + "legacy-inputs.json"
 WARD = AUTHOR + "ward/assets/"
-TERRAIN = GEN + "materials/"
 EVENTS = ASSETS + "audio/manifest.json"
 CUES = ASSETS + "audio/music/cues.json"
 NOTES = ASSETS + "audio/music/STANDARDS.txt"
@@ -104,6 +101,7 @@ def _entry(source, record, status):
 class _Index:
     def __init__(self, root, files):
         self.root, self.files = root, files
+        self.checkout = CheckoutPng(root)
         self.checked = {}
         self.pinned = _json(root / PINNED)
         self.ward = {row.get("url") for row in _json(root / (WARD + "manifest.json")).get("models", [])}
@@ -183,7 +181,11 @@ class _Index:
         if re.fullmatch(r"(positions|normals)\.(evat|[a-f0-9]{64}\.evp)", layer):
             layer = layer.split(".")[0] + ".png"
             file = f"vat/{model}/{layer}"
-            steps.extend([ASSETS + file, PACKAGE + "motion.py"])
+            # A verified checkout PNG is the authoring input itself, not a
+            # second, missing runtime copy. Keep the old evidence otherwise.
+            if self.checkout.fallback(file) is None:
+                steps.append(ASSETS + file)
+            steps.append(PACKAGE + "motion.py")
         original = AUTHOR + "desktop/" + model + ".glb"
         record = AUTHOR + "desktop/vat/" + model + "/vat.json"
         if model not in self.vat:
@@ -300,6 +302,11 @@ class _Index:
             return _entry(name, None, "unmapped")
         file = name[7:]
         master = ASSETS + file
+        # Unpacked PNGs can be read again in a later process after the build.
+        # Do not certify a changed source or a since-removed checkout mapping.
+        if file.endswith(".png") and (source := source_name(file)):
+            if path.absolute() == (self.root / source).absolute() and self.checkout.fallback(file) is None:
+                raise ValueError(f"Checkout PNG selection changed: {file}. {RESYNC}")
         if file.startswith("audio/"):
             return self.audio(file[6:], path)
         if file.startswith("ui/cursors/"):
@@ -307,6 +314,9 @@ class _Index:
             return self.link(master, CURSORS, "runtime_only", item == "cursors.json" or item in self.cursors)
         if match := re.fullmatch(r"materials/([\w-]+)/([\w-]+)\.(?:png|ktx2)", file):
             return self.material(*match.groups())
+        if match := re.fullmatch(r"materials/trims/([a-z0-9_]+)/([a-z_]+)\.(?:png|ktx2)", file):
+            folder = TERRAIN + "trims/" + match[1] + "/"
+            return self.link([folder + match[2] + ".png", CONVERT + "materials.ts"], folder + "layout.json")
         if re.fullmatch(r"vat/[\w-]+/[\w.-]+", file):
             return self.animation(file)
         if file.startswith(("models/", "patina/assets/")) and file.endswith((".glb", ".png")):

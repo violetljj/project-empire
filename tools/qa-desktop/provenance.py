@@ -14,6 +14,10 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools/desktop-package"))
+from checkout_png import CheckoutPng
+sys.path.pop(0)
+
 INPUTS = ("Cargo.toml", "Cargo.lock", ".cargo/config.toml", "packages/contracts/src/skeleton.ts",
           "packages/data/src/packs/base/map-skeletons.ts", "packages/data/src/packs/desktop/content.json",
           "packages/data/src/packs/desktop/hearthford/chapters.json",
@@ -143,6 +147,13 @@ def assets(root, asset_root):
             if key in manifests or label == "hud":
                 digest.update(bytes.fromhex(sha(Path(entry.path))))
             count += 1
+    # A sparse worktree may use the primary checkout's runtime. Never infer
+    # authoring inputs for a custom deployment or include other cache files.
+    if asset_root.name == "empire-client" and asset_root.parent.name == "crates":
+        for key, stat, content in CheckoutPng(asset_root.parent.parent).fingerprints():
+            digest.update(f"{key}\0{stat.st_size}\0{stat.st_mtime_ns}\0".encode("utf8"))
+            digest.update(content)
+            count += 1
     return {"assetsSha256": digest.hexdigest(), "assetFiles": count}
 
 
@@ -150,7 +161,8 @@ def capture(asset_root, binary, root=ROOT):
     start = time.monotonic()
     notes = ["Checkout inputs, not a build attestation. Timestamps are hints only.",
              "Dirty status covers selected source paths. HUD and interface paths assume this checkout.",
-             "Runtime: paths, sizes, mtimes + manifest and HUD content; excludes .desktop-cache. Not a full asset hash."]
+             "Runtime: paths, sizes, mtimes + manifest and HUD content; only the checkout PNG index is included "
+             "from .desktop-cache. Not a full asset hash."]
     result = {"commit": None, "dirty": None, "sourceSha256": None, "assetsSha256": None,
               "assetRoot": str(asset_root), "notes": notes, "freshness": "unknown"}
     try:
@@ -169,7 +181,7 @@ def capture(asset_root, binary, root=ROOT):
         notes.append("Source or executable inaccessible: " + str(exc))
     try:
         result.update(assets(root, asset_root))
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         result["freshness"] = "unknown"
         notes.append("Runtime inputs inaccessible: " + str(exc))
     result["elapsedMs"] = round((time.monotonic() - start) * 1000)

@@ -10,6 +10,7 @@ use bevy::render::{
 };
 
 mod actors;
+pub mod checkout_png;
 mod architecture;
 mod life;
 mod street_life;

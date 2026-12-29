@@ -1,5 +1,6 @@
 import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { checkoutImages } from '../../desktop-assets/src/checkout-png.js';
 import { AssetManifestSchema, type AssetManifest } from '../../../packages/contracts/src/assets.js';
 import {
   authoredDesktopModel, authoredDesktopSource, desktopAdditionalModels, desktopAnimalModels, desktopAuthoring,
@@ -60,7 +61,8 @@ export function inventory(repo: string) {
   const web = browserCoverage(new Set(under(browser)), main, vertical);
   const mapping = paths.has(desktop + '/texture-formats.json')
     ? JSON.parse(readFileSync(join(repo, desktop, 'texture-formats.json'), 'utf8')) : undefined;
-  const native = desktopCoverage(under(authoring), under(desktop), web.expected, mapping);
+  const local = new Set([...under(desktop), ...checkoutImages(join(repo, desktop), repo)]);
+  const native = desktopCoverage(under(authoring), [...local], web.expected, mapping);
   return {
     buckets: [...buckets.values()].sort((a, b) => a.rel.localeCompare(b.rel)),
     browser: web.report, desktop: native, models: web.models,
