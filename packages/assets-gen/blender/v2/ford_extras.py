@@ -85,7 +85,11 @@ def croft(k,cover='reed'):
     for i in range(3):
         k.box((.39+.107*i,-.773,.641),(.03,.038,.348),'oak')
     k.box((0,-.723,.991),(1.998,.097,.083),'oak')
-    roof(k,0,0,1.736,1.201,.972,.717,cover,sections=4,courses=4)
+    if cover=='reed':
+        from ford_thatch import canopy
+        canopy(k)
+    else:
+        roof(k,0,0,1.736,1.201,.972,.717,cover,sections=4,courses=4)
     k.box((.639,.289,1.571),(.245,.281,1.029),'stone')
     k.box((.639,.289,2.059),(.293,.316,.097),'clay')
     k.box((.639,.289,2.111),(.182,.176,.016),'shade')

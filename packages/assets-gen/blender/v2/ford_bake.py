@@ -86,6 +86,9 @@ def glb(name,v,f,k):
     if isinstance(k,ford_guild.House):
         import ford_verge
         v,f,colours = ford_verge.finish(k,v,f,colours)
+    if hasattr(k,'liveries'):
+        from ford_livery import settle
+        f = settle(k, v, f, colours)
     assert np.max(v[:,6:8])<=1 and np.min(v[:,6:8])>=0
     # The lighter, its cover and the two lines can move as one, separate
     # from the jetty. Both primitives use the original shared atlas.

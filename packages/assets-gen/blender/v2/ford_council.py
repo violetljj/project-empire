@@ -3,14 +3,15 @@
 The stair and weigh doors are on the closed plot, never on the public road.
 All six variants use the houses' atlas and the same ground and flue centres.
 """
-from math import sin, cos, pi
+from math import sin
 from random import Random
 
 from aegis_dyers_craft import arc_door, window
-from ford_homes_parts import chimney, jetty, pots
-from ford_river_kit import awning, cask, sheaf
-from ford_spur_wood import banner, bell, roof, bow
-from ford_elm_grove import spray
+from ford_homes_parts import chimney, jetty
+from ford_river_kit import awning
+from ford_spur_wood import roof, bow
+from ford_livery import banner, bell, shield_rim
+from ford_botany import card
 
 NAMES = ('hamlet', 'league', 'elm', 'spur', 'elm-royal', 'spur-royal')
 HEARTH = (2.846, 3.206, 3.856, 4.041)
@@ -53,6 +54,9 @@ def nave(k, age, military):
         x = s*(width*.5+.018)
         window(k,x,.866,eave-.577,.551,.644,True if s==1 else 'left',True)
         window(k,x,.875,eave+.241,.239,.341,True if s==1 else 'left')
+        if not age and s == -1:
+            from ford_almonry import lights
+            lights(k, x, .866, eave-.577)
     # The flue is deliberately off the centreline, clear of every ridge.
     chimney(k,-1.178,1.236,HEARTH[age],.261,False)
     clerestory(k,age,h,military)
@@ -103,16 +107,8 @@ def seal(k,x,y,z,r,small,military):
     # Local X/Z is the outside of the bell loft, looking in from the stair.
     def face(path,depth,key):
         k.panel([(x+r*a,y-depth,z+r*b) for a,b in path],key)
-    def rim(t):
-        return [(x+r*t*cos(i*pi/6),y,z+r*t*sin(i*pi/6)) for i in range(12)]
-    k.extrude(rim(1.),(0,-.076,0),'cut')
     base='oxblood' if military or small else 'indigo'
-    for i in range(12):
-        a,b=i*pi/6,(i+1)*pi/6
-        def p(t,radius,d):
-            return x+r*radius*cos(t),y-d,z+r*radius*sin(t)
-        k.panel([p(a,1.,.076),p(b,1.,.076),p(b,.848,.118),p(a,.848,.118)],'gold')
-    k.panel([(a,y-.107,b) for a,_,b in rim(.905)],base)
+    shield_rim(k,x,y,z,r,base)
     if military:
         face([(-.56,.38),(-.30,-.32),(0,-.664),(.30,-.32),(.56,.38),(0,.578)],.12,'fossil')
         face([(-.29,.276),(0,-.413),(.29,.276),(0,.392)],.13,'oxblood')
@@ -170,7 +166,12 @@ def lantern(k,x,y,z,w,royal,military,small=False):
     k.box((x,y,crown-.064),(w,.171,.169),'cut')
     bell(k,x,y,crown-(1.057 if not small else .848),1.216 if not small else .947)
     if small:
-        k.beam((x+.183,y,crown-.068),(x+.272,y-.234,z+.069),.017,.017,'reed')
+        # Lead the pull out over the lip, then down beside the post.
+        lever=(x+.451,y-.221,crown-.119)
+        grip=(x+.449,y-.249,z+.486)
+        k.beam((x+.17,y,crown-.068),lever,.044,.049,'oak')
+        k.beam(lever,grip,.016,.016,'reed')
+        k.beam(grip,(x+.449,y-.249,z+.399),.037,.037,'cut')
     # The pinched hip and swept verge echo the prow and transverse ribs
     # of the barges below. The crown's tips are bright, never a gold roof.
     height=.806 if small else 1.143 if royal else .995
@@ -218,6 +219,52 @@ def lantern(k,x,y,z,w,royal,military,small=False):
     seal(k,x,fy-.042,crown+.307,radius,small,military)
 
 
+def tally(k,x,y,z):
+    """The public weigh-house: a pair of gilt pans above the grain sacks."""
+    def plate(w,h,c,d):
+        return [(x + a, y - d, z + b) for a,b in [
+            (-w,-h+c), (-w+c,-h), (w-c,-h), (w,-h+c),
+            (w,h-c), (w-c,h), (-w+c,h), (-w,h-c)]]
+    k.extrude(plate(.367,.126,.039,-.042),(0.,-.084,0.),'oak')
+    k.panel(plate(.344,.109,.031,.044),'gold')
+    k.panel(plate(.326,.093,.03,.047),'tar')
+
+    def inlay(points, d=.052):
+        k.panel([(x+a,y-d,z+b) for a,b in points], 'gold')
+
+    inlay([(-.053,-.074),(.053,-.074),(.012,-.027),(0.,.087),(-.012,-.027)])
+    inlay([(-.193,.033),(0.,.051),(.193,.033),(.193,.053),(0.,.077),(-.193,.053)],.055)
+    for hand in (-1,1):
+        u=hand*.187
+        for s in (-1,1):
+            a=u+s*.067
+            inlay([(a-.007,-.034),(a+.007,-.034),(u+.008,.046),(u-.008,.046)])
+        inlay([(u-.082,-.021),(u-.045,-.064),(u,-.076),
+               (u+.045,-.064),(u+.082,-.021)],.055)
+
+
+def window_box(k, age):
+    """A low herb bed and loose lavender spikes, not a squared-off hedge."""
+    k.box((1.183,-1.411,.144),(1.083,.178,.165),'sill')
+    k.box((1.183,-1.396,.25),(1.073,.193,.083),'oak')
+    k.box((1.183,-1.396,.289),(1.044,.153,.021),'tar')
+    rng=Random(613)
+    # Low herbs trail over the front plank; the mint grows in clumps
+    # behind them. Leave breaks between the higher flowers.
+    for i in range(9):
+        t=i/8
+        x=.704+t*.953
+        card(k,(x,-1.488,.168+rng.uniform(-.029,.052)),rng.uniform(.16,.24),
+             rng.uniform(.19,.276),rng.uniform(-.51,.4),4,rng.uniform(-.074,.054),.86)
+        if not age and i not in (2,6):
+            card(k,(x,-1.361,.277),.259,rng.uniform(.159,.253),
+                 rng.uniform(-1.21,1.15),7,rng.uniform(-.094,.085),.88)
+    for x,h,lean,species in [(.796,.235,-.082,6),(.963,.179,.041,5),
+                              (1.273,.284,.067,6),(1.448,.213,-.028,6),
+                              (1.555,.161,.073,5)]:
+        card(k,(x,-1.431,.268),.208,h,rng.uniform(-.695,.843),species,lean,.937)
+
+
 def early(k, age):
     cx=-.553
     base=.248+age*.178
@@ -238,7 +285,7 @@ def early(k, age):
     lantern(k,cx,-.692,z,1.528,False,False,True)
     for s in (-1,1):
         banner(k,cx+s*.621,-1.382,z+1.335,.243,.636 if not age else .934)
-    # Two sacks and the tally board, then a public weighing shed.
+    # The barley measure and tally board become a public weighing shed.
     if age:
         awning(k,1.163,-.718,.069,1.311,1.248,'madder')
         k.box((1.168,-1.071,.45),(1.13,.494,.078),'cut')
@@ -248,17 +295,12 @@ def early(k, age):
             k.box((.79+i*.155,-1.108,.572),(.137,.28,.176),'reed' if i%2 else 'linen')
         banner(k,.757,-1.383,1.172,.261,.354)
     else:
-        cask(k,1.239,-.43,.077,1.099)
-        sheaf(k,.874,-.727,.07,1.21)
-        sheaf(k,1.212,-.903,.071,1.182,'reed')
+        from ford_almonry import drain, weighing
+        drain(k)
+        weighing(k)
         k.box((1.38,-.062,.393),(.094,.093,.69),'oak')
-        k.box((1.38,-.084,.765),(.734,.083,.251),'cut')
-    k.box((1.183,-1.411,.144),(1.083,.178,.165),'sill')
-    pots(k,1.183,-1.43,.252,1.067,6)
-    if not age:
-        garden=Random(613)
-        for i in range(7):
-            spray(k,garden,(1.564-i*.147,-1.261,.313),.131,.22,'leaf','turf')
+        tally(k,1.38,-.084,.765)
+    window_box(k,age)
 
 
 def build(k, name):

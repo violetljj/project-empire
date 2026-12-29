@@ -5,8 +5,8 @@ from random import Random
 from ford_council import lantern, stair
 from ford_homes_parts import pots
 from ford_elm_grove import elm, spray
-from ford_spur_wood import banner, roof
-from ford_river_kit import cask
+from ford_spur_wood import roof
+from ford_livery import banner, cask, flying, lance
 
 LEVEL=1.353
 
@@ -168,23 +168,8 @@ def roof_garden(k,z):
 def standard(k,x,y,z):
     """Split cavalry colours bent out from a ferruled mast. One existing team slot."""
     tip=z+1.303
-    k.beam((x,y,z-.083),(x,y,tip),.067,.067,'tar')
-    for h in (z+.21,tip-.757,tip-.127):
-        k.box((x,y,h),(.111,.116,.061),'gold')
-    for sign in (-1,1):
-        k.beam((x+sign*.117,y,tip-.067),(x,y,tip+.074),.041,.041,'gold')
-    def point(t,u):
-        l=t-.249*max(0.,1.-2.*abs(u-.5))*max(0.,(t-.672)/.328)
-        return (x-1.515*l, y+.308*l+.115*sin(6.28*t+.76*u)*t,
-                tip-.142-.568*u-.192*l+.081*l*sin(8.*t+u))
-    steps=[0.,.161,.334,.506,.672,1.]
-    ribs=[0.,.105,.5,.895,1.]
-    for a,b in zip(steps,steps[1:]):
-        for u,v in zip(ribs,ribs[1:]):
-            cloth=[point(a,u),point(b,u),point(b,v),point(a,v)]
-            dye='team' if u>0. and v<1. else 'gold'
-            k.panel(cloth,dye)
-            k.panel(cloth[::-1],dye)
+    lance(k,x,y,z,tip)
+    flying(k,x,y,tip)
 
 
 def raised(k, royal, military):

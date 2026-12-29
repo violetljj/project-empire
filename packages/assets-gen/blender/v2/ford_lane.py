@@ -115,9 +115,6 @@ def crofter(k,wool):
     if wool:
         k.mats[:]=[{'plaster':'lime','cut':'oxblood'}.get(m,m) for m in k.mats]
         pots(k,.484,-.816,.428,.44,7)
-        for i in range(4):
-            u=-.902+i*.291
-            k.beam((u,.202,1.679),(u+.067,-.894,1.066),.032,.046,'oak')
     else:
         k.mats[:]=['honey' if m=='plaster' else m for m in k.mats]
         k.box((.46,-.894,.369),(.732,.403,.054),'cut')

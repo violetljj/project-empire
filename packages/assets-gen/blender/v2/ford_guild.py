@@ -205,7 +205,7 @@ def valance(k,x,w,y,z,keys):
 
 
 def croft_details(k,wool):
-    """Clay vessels drying above the bench; a straw comb tied across the thatch."""
+    """Clay vessels drying above the bench; a hanging in the lee of the thatch."""
     if not wool:
         # Hollow-necked thrown jars, with a contrasting glazed lip.
         for x,r,key in [(.213,.092,'jade'),(.439,.111,'clay'),(.692,.083,'oxblood')]:
@@ -214,9 +214,5 @@ def croft_details(k,wool):
         for z,depth in [(1.84,.041),(1.934,.086)]:
             k.box((.639,.289,z),(.289,.313,depth),'oxblood')
     else:
-        for i in range(8):
-            x = -.98+i*.274
-            h = 1.814+.084*abs(x)**2
-            for s in (-1,1):
-                k.beam((x-.137,-.328*s,h-.227),(x+.137,-.328*s,h-.227),.043,.047,'cut')
-                k.beam((x,-.34*s,h-.234),(x,.073*s,h+.073),.054,.045,'oxblood')
+        from ford_thatch import fittings
+        fittings(k)
