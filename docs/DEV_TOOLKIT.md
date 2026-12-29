@@ -43,6 +43,7 @@ node tools/job-lock/cli.mjs run --name ts-build --resource light --threads 6 --o
 
 ### 发行验收
 
+- **推送 main 与 CNB 发版是同一批交付。** 验收后按[成对发布步骤](../tools/desktop-package/updates/README.md#下一次发版)使用 `pnpm desktop:launcher ship`。命令负责暂存公开版本、推送精确提交、切换正式频道和匿名复核，不代替构建、验收或签名。仅文档或发布工具改动也走该入口，复核现有正式版。裸 Git 命令不会触发发布。
 - `pnpm verify:release --plan` 看计划；去掉 `--plan` 跑 `verify:full --with-build`、桌面构建、全矩阵、交互实测、新便携包和仓外启动检查。工序失败即停止，报告在 `tmp/release-check/<id>/report.json`，新 ZIP 在 `dist/desktop/<id>/` 下。单独 `pnpm desktop:package --out-dir <新目录>` 可避免覆盖同版本产物。
 - `pnpm verify:release --check` 只读源码部署清单；加 `--zip <包>` 或 `--dir <目录>` 只查已有包结构，不解压、不启动。`--smoke --zip <包>` 或 `--smoke --dir <目录>` 只对自有可信包执行仓外运行验收：需一份临时展开空间，可能短暂激活真实窗口。核对独立资源、WebView2、HUD 热区、冻结 tick 与哈希，保留启动日志和截图。
 - 带版本清单的新包还要跑一轮**只读安装目录下的真实游戏**。发起 F5、继续、F8、认输，分别撤去 HUD 与音效清单核验提示，恢复后重启并再次读档。打包中继的离线检查、受限路径与游戏进程均不借用源码树的资产或 SDK 搜索路径。明细在同一报告目录的 `launch.json`。独立应用数据目录不是另一台电脑，也不是切换 Windows 账户。

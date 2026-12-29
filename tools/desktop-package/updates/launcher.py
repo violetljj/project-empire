@@ -1,4 +1,4 @@
-"""Entry point under the project job lock. No network write unless 'push' or '--push'."""
+"""Under the project job lock. Only ship, push and release --push can write remotely."""
 import argparse
 import os
 from pathlib import Path
@@ -27,7 +27,15 @@ def main():
     push = cmds.add_parser("push", help="Upload a prepared release and verify anonymous access")
     push.add_argument("--input", type=Path, required=True, help="Release folder")
     push.add_argument("--repo", default=DEFAULT_REPO)
-    for command in (push, release):
+    ship = cmds.add_parser("ship", help="Pair a reviewed main push with the production CNB channel",
+                           allow_abbrev=False)
+    ship.set_defaults(repo=DEFAULT_REPO)
+    ship.add_argument("--input", type=Path, required=True, help="Prepared signed release folder")
+    ship.add_argument("--base", required=True, help="Full origin/main SHA before this batch")
+    ship.add_argument("--commit", required=True, help="Full reviewed main SHA to deliver")
+    ship.add_argument("--unchanged", action="store_true",
+                      help="Docs/publishing tools only: verify the existing public release, no new update")
+    for command in (push, release, ship):
         command.add_argument("--cnb-checkout", type=Path,
                              help="Local clone of the CNB distribution repository with a Git credential helper")
     test = cmds.add_parser("test")
@@ -49,6 +57,7 @@ def main():
         sys.path.insert(0, str(BASE / "tests"))
         from acceptance import verify
         subprocess.run([sys.executable, "-B", BASE / "publisher/test_publisher.py"], check=True)
+        subprocess.run([sys.executable, "-B", BASE / "publisher/test_ship.py"], check=True)
         verify(args.live, args.review, DEFAULT_REPO, pub)
         return
 
@@ -73,6 +82,11 @@ def main():
 
     if args.repo == "local" or (args.input / "source.txt").read_text("utf8") != args.repo:
         raise ValueError("Use the same CNB repository as the player launcher.")
+    if args.action == "ship":
+        sys.path.insert(0, str(BASE / "publisher"))
+        from ship import deliver
+        deliver(args, pub.read_bytes())
+        return
     auth = ["--cnb-checkout", args.cnb_checkout] if args.cnb_checkout else []
     subprocess.run([*publisher, "push", "--repo", args.repo, "--input", args.input / "channel",
                     "--public", pub, *auth], check=True)
@@ -81,5 +95,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
         sys.exit(f"Launcher: {exc}")

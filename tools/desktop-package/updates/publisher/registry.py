@@ -26,7 +26,7 @@ def blob_id(layer):
     return value
 
 
-def read_signed(raw, public, read_blob):
+def signed_catalog(raw, public, read_blob):
     manifest = decode(raw)
     first = manifest["layers"][0]
     name = blob_id(first)
@@ -40,7 +40,11 @@ def read_signed(raw, public, read_blob):
     # the signed layout, not simply be an unsigned extra layer of a local manifest.
     if raw != manifest_for(envelope, catalog):
         raise ValueError("Manifest differs from the signed package list")
-    return catalog["serial"]
+    return catalog
+
+
+def read_signed(raw, public, read_blob):
+    return signed_catalog(raw, public, read_blob)["serial"]
 
 
 def checked_layout(folder, public):
@@ -144,7 +148,7 @@ class Registry:
             raise RuntimeError(f"CNB did not return the published {tag} manifest")
 
 
-def publish(registry, reader, serial, manifest, files, public):
+def publish(registry, reader, serial, manifest, files, public, *, before_stable=None):
     tag = f"v{serial}"
 
     def check_stable():
@@ -172,6 +176,8 @@ def publish(registry, reader, serial, manifest, files, public):
     # Do not promote a build that our anonymous, no-invite players cannot fetch.
     if reader.manifest(tag) != manifest or read_signed(manifest, public, reader.envelope) != serial:
         raise RuntimeError("Anonymous version check failed, check public visibility before promoting stable")
+    if before_stable is not None:
+        before_stable()
     if not check_stable():
         registry.tag("stable", manifest)
     if reader.manifest("stable") != manifest:

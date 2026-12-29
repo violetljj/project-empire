@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import time
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED, ZIP_STORED
 
@@ -154,6 +155,20 @@ def manifest_for(envelope, catalog):
                    "config": descriptor(CONFIG, digest(b"{}"), 2), "layers": layers})
 
 
+def promote_layout(work, out):
+    # A Windows scanner can briefly hold the completed staging directory.
+    # Retry only the rename; never overwrite a conflicting release or resign.
+    for attempt in range(6):
+        try:
+            os.rename(work, out)
+            return
+        except PermissionError as exc:
+            if (attempt == 5 or getattr(exc, "winerror", None) not in (5, 32, 33)
+                    or os.path.lexists(out)):
+                raise
+            time.sleep(.1 * 2**attempt)
+
+
 def pack(key, archive, out, serial, version, notes):
     check_header(serial, version, notes)
     private = load_private(key)
@@ -184,5 +199,5 @@ def pack(key, archive, out, serial, version, notes):
                             **{"org.opencontainers.image.ref.name": "stable"})
         (work / "index.json").write_bytes(encode({"schemaVersion": 2, "manifests": [stable]}))
         (work / "stable.json").write_bytes(manifest)
-        os.rename(work, out)  # On Windows an existing destination is never replaced.
+        promote_layout(work, out)
     print(f"Ready: {out} | {len(members)} files / {sum(p['bytes'] for p in packs):,} ZIP bytes")

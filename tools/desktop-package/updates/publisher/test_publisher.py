@@ -10,7 +10,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 from cryptography.exceptions import InvalidSignature
 from requests import Response
 
-from catalog import EXE, VERSION, INVENTORY, PART, digest, pack
+from catalog import EXE, VERSION, INVENTORY, PART, digest, pack, promote_layout
 from registry import BASE, Registry, push
 from signing import ROOT, decode, encode, init, verify
 
@@ -74,7 +74,7 @@ class OfflineCNB:
         return self.reply(201)
 
 
-class PublishTests(unittest.TestCase):
+class PublisherFixture(unittest.TestCase):
     def setUp(self):
         self.enterContext(redirect_stdout(StringIO()))  # Simulated pushes must not look like live logs.
         base = ROOT / "tmp/cnb-updates/_scratch/publisher"
@@ -88,11 +88,11 @@ class PublishTests(unittest.TestCase):
         self.files = {EXE: b"a", "hud/index.html": b"b", "assets/manifest.json": b"{}",
                       "relay/node.exe": b"stub", "检查安装.cmd": b"example", "hud/empty": b""}
 
-    def build(self, serial=1, extra=None, swap=None, dest="layout"):
+    def build(self, serial=1, extra=None, swap=None, dest="layout", metadata=None):
         archive, out = self.folder / "模拟 发行包.zip", self.folder / dest
         rows = {k: {"bytes": len(v), "sha256": digest(v)} for k, v in self.files.items()}
         inventory = encode({"schema": 1, "items": rows})
-        version = encode({"schema": 1, "files": len(rows), "executableSha256": rows[EXE]["sha256"],
+        version = encode({**(metadata or {}), "schema": 1, "files": len(rows), "executableSha256": rows[EXE]["sha256"],
                           "payloadSha256": digest(inventory)})
         with ZipFile(archive, "w") as z:
             for k, v in {**self.files, **(swap or {})}.items():
@@ -108,6 +108,20 @@ class PublishTests(unittest.TestCase):
         layers = decode((out / "stable.json").read_bytes())["layers"]
         path = out / "blobs/sha256" / layers[0]["digest"].split(":")[1]
         return verify(self.public, path.read_bytes())
+
+
+class PublishTests(PublisherFixture):
+    def test_temporary_windows_lock_does_not_overwrite_a_competing_release(self):
+        lock = PermissionError("busy")
+        lock.winerror = 5
+        out = self.folder / "candidate"
+        with patch("catalog.time.sleep"), patch("catalog.os.rename", side_effect=[lock, None]) as rename:
+            promote_layout(self.folder / "work", out)
+            self.assertEqual(rename.call_count, 2)
+        out.mkdir()
+        with patch("catalog.os.rename", side_effect=lock) as rename, self.assertRaises(PermissionError):
+            promote_layout(self.folder / "work", out)
+        self.assertEqual(rename.call_count, 1)
 
     def test_round_trip_and_idempotent_retry(self):
         self.files["assets/test"] = bytes(PART + 1)

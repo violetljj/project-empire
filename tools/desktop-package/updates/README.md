@@ -6,19 +6,29 @@
 
 ## 下一次发版
 
+**一次 main 推送对应一次 CNB 交付。** 本地提交不发布，可以先累积本批内容。统一从源码仓执行 `ship`，不要分开执行裸 Git 推送与独立的 `push` 或 `release --push`。这是项目发布入口，不是托管平台上的推送钩子。
+
 本机已在 F:\ProjectEmpire-Releases\trial-001\windows 配置独立的 CNB 发行仓库克隆和官方 CLI 凭据助手；仅用于发布身份。别把游戏源码仓的 origin 改成 CNB。登录过期时在发行克隆中用 CNB CLI 登录 cnb.cool。换机器时可改用仅在发布进程有效的 CNB_TOKEN（有制品库写权限），或交互式隐藏输入，不要将令牌写入命令、脚本或版本库。
 
 ~~~powershell
-# 在源码仓运行。用真实已验收 ZIP 路径、新目录、单调递增序号和本次说明替换以下示例。
+# 在源码仓运行。先固定、复核这批提交；记录两端完整 SHA，重试时不要重新取值。
+git fetch origin main
+$base = git rev-parse origin/main
+$commit = git rev-parse HEAD
+git log --oneline "$base..$commit"
+git diff --stat $base $commit
+# 用目标提交的已验收 ZIP、新目录、单调递增序号和本次说明替换以下示例。
 $zip = 'F:\ProjectEmpire-Releases\trial-003\win64\ProjectEmpire-0.1.2-win64.zip'
 $out = 'F:\ProjectEmpire-Releases\trial-003\release'
 $cnb = 'F:\ProjectEmpire-Releases\trial-001\windows'
 pnpm desktop:launcher release --zip $zip --out $out --serial 3 --version 0.1.2 --notes "本次更新内容"
 # 到这里仍是离线操作。复核 source.txt、发行包与说明后，执行下面这行才会公开。
-pnpm desktop:launcher push --input $out --cnb-checkout $cnb
+pnpm desktop:launcher ship --base $base --commit $commit --input $out --cnb-checkout $cnb
 ~~~
 
-- 上次已发布的序号不可重用。version 供人阅读，serial 决定新旧。发布失败可对**原目录**重试 push；相同哈希不重复上传。需要撤回有问题的版本时，用更大的序号重新发布已验收的旧内容，勿回拨 stable。不要并行发布到同一个频道。
+- **仅文档或发布工具**（根 README、AGENTS、docs/ 或 updates/ 下非启动器客户端文件）：不制作新包，改用 `pnpm desktop:launcher ship --base $base --commit $commit --input $currentRelease --unchanged`。其中 `$currentRelease` 是与当前 CNB 正式版完全一致的本地签名目录。推送前后均要匿名复核，不改玩家版本号。包含游戏改动时不可用此选项。
+- **验收及重试**：常规发布先上传并匿名验签 v序号，再推指定提交，最后切换 stable 并复读两端。出现 `Paired delivery verified` 才算完成，记录提交、版本标签和清单摘要。两端并非原子事务；若已推 Git 但 stable 未切换，使用**原命令、原 SHA 与原签名目录**重试，不重新打包。远端已有其他提交或新版本时先核对差异，不强推或覆盖。
+- 上次已发布的序号不可重用。version 供人阅读，serial 决定新旧。相同哈希不重复上传。需要撤回有问题的版本时，用更大的序号发布经验证的修复提交，勿回拨 stable。不要并行发布到同一个频道。
 - 使用默认频道 oci.cnb.cool/project-empire-2026/windows/desktop。先上传变化的数据块并提交 v序号 标签，匿名取回清单验签后才切换 stable，再匿名核对。公开仓库的内容不限朋友访问。每次 release 都能生成启动器，但相同频道、协议和发布密钥下，更新游戏不必重发 EXE；只有启动器本身升级时才需替换公开发行页附件。
 - 首次 build / release 在 %LOCALAPPDATA%\ProjectEmpirePublisher 生成 P-256 发布密钥（signing.dpapi，仅本机当前用户可解密）和验签公钥（publisher.pub）。**保留原用户配置和密钥**，不要删除或改名，不要上传私钥。只复制 DPAPI 文件到另一账户不能恢复签名能力。丢失密钥后不能让旧启动器信任新密钥。
 - 首装与更新先下载、验签和解包到独立版本目录，校验通过才切换 current.json。未变包复用本地文件；断点粒度 8 MiB。磁盘需容纳新版本与下载缓存，更新还保留一个旧版本。切换前备份 %APPDATA%\ProjectEmpire\saves 到安装根下 backups；回退不覆盖存档，暂停自动安装刚退回的更新，后续更高序号可继续更新。修复需要联网。本机版本可用但联网失败时可离线启动。
