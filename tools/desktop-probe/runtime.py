@@ -150,19 +150,19 @@ def close_game(data, win32):
         kernel.CloseHandle(handle)
 
 
-def launch(args, win32, *, lobby=None):
-    primary = primary_checkout()
-    exe = Path(os.environ.get("EMPIRE_PROBE_EXE", primary / "target/debug/empire-client.exe")).resolve()
-    if not exe.is_file():
-        raise FileNotFoundError(f"Build empire-client first: {exe}")
+def launch_environment(args):
     env = dict(os.environ)
     env.update(EMPIRE_WEBVIEW2_HUD="1", RUST_LOG="info,wgpu=warn,naga=warn,empire_client::hud=debug",
                NO_COLOR="1")
+    debug = None
     for item in args.env:
         key, sep, value = item.partition("=")
         if not sep or not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", key):
             raise ValueError(f"Expected --env K=V, got {item!r}")
-        env[key] = value
+        if key.upper() == "WGPU_DEBUG":
+            debug = value
+        else:
+            env[key] = value
     if args.size:
         env["EMPIRE_PROBE_SIZE"] = "%dx%d" % args.size
     if args.scale:
@@ -178,6 +178,18 @@ def launch(args, win32, *, lobby=None):
         # An explicit QA request, never inherited from the developer shell.
         if adapter := getattr(args, "adapter", None):
             env["WGPU_ADAPTER_NAME"] = adapter
+    # Apply after SDK isolation. Explicit --env wins, but a clean run never
+    # inherits SDK overrides from the shell.
+    env["WGPU_DEBUG"] = debug if debug is not None else env.get("WGPU_DEBUG", "0")
+    return env
+
+
+def launch(args, win32, *, lobby=None):
+    primary = primary_checkout()
+    exe = Path(os.environ.get("EMPIRE_PROBE_EXE", primary / "target/debug/empire-client.exe")).resolve()
+    if not exe.is_file():
+        raise FileNotFoundError(f"Build empire-client first: {exe}")
+    env = launch_environment(args)
     env["BEVY_ASSET_ROOT"] = str(asset_root(primary, env))
     run = RUNS / uuid4().hex
     run.mkdir(parents=True)

@@ -69,6 +69,8 @@ node tools/job-lock/cli.mjs run --name mixer-recheck --resource light -- python 
 
 ### 区分管线编译与战局重帧
 
+自动化探针、画面审查和性能测试默认给游戏子进程设置 `WGPU_DEBUG=0`，减少调试源码和行号变化引起的 Vulkan 重复编译。不同镜头、材质和管线仍可能产生缓存。不关闭验证，不改普通游戏启动或驱动设置。切换设置后的首次运行可能重新预热；对照测试保持同一设置。需要排查着色器时，普通入口可显式传入 `WGPU_DEBUG=1`，例如 `python -B tools/desktop-probe launch --env WGPU_DEBUG=1`。指定后端的隔离性能测试和便携版验收不继承外部 SDK 设置。
+
 仅显式 `WGPU_BACKEND=dx12`（或 `d3d12`）且可用并发不少于 16 时，客户端将异步池的比例与上限调至 50%、8。默认选择、多后端候选、Vulkan 和较小并发仍由 Bevy 分配。选择发生在获取显卡之前；没有改变适配器、图形后端或回退顺序。异步池还承接资产任务，不是独立的着色器线程。
 
 - `EMPIRE_PIPELINE_PROBE=1`：读取 `EMPIRE_PIPELINES` 的真实异步线程数、剩余管线和地表状态。显式对照可设 `EMPIRE_BACKGROUND_THREADS=4` 与 `8`；有效范围 1–16，受可用并发和 Bevy 池分配约束。不要以编译已结束或一次 present 代替可操作首帧。

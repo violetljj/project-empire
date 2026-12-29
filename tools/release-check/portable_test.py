@@ -74,13 +74,14 @@ class PortableTest(unittest.TestCase):
         with patch.dict(os.environ, APPDATA="user", EMPIRE_SAVE_FILE="user", NODE_OPTIONS="--require=local",
                         BEVY_ASSET_ROOT="checkout", WEBVIEW2_USER_DATA_FOLDER="user",
                         CARGO_MANIFEST_DIR="checkout", SYSTEMROOT="system",
-                        VULKAN_SDK="sdk", VK_ADD_LAYER_PATH="layer", WGPU_BACKEND="gl"):
+                        VULKAN_SDK="sdk", VK_ADD_LAYER_PATH="layer", WGPU_BACKEND="gl", WGPU_DEBUG="1"):
             env = portable.environment(profile)
         for name in ("APPDATA", "LOCALAPPDATA", "TEMP", "EMPIRE_WEBVIEW2_DATA_DIR", "USERPROFILE"):
             self.assertTrue(Path(env[name]).is_relative_to(profile))
         for key in ("BEVY_ASSET_ROOT", "CARGO_MANIFEST_DIR", "EMPIRE_SAVE_FILE", "WEBVIEW2_USER_DATA_FOLDER",
                     "NODE_OPTIONS", "WGPU_BACKEND", "VK_ADD_LAYER_PATH", "VULKAN_SDK"):
             self.assertNotIn(key, env)
+        self.assertEqual(env["WGPU_DEBUG"], "0")
         self.assertEqual((env["EMPIRE_PORTABLE_SMOKE"], env["EMPIRE_WINDOW_BACKGROUND"]), ("1","1"))
 
     def test_release_signals_not_debug_ready(self):

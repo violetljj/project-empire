@@ -6,6 +6,7 @@ import { closeSync, existsSync, openSync, readFileSync, mkdirSync, writeFileSync
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { applyProbeDefaults } from '../../desktop-review/gpu-env.mjs';
 import { compileRecipe } from './recipe.mjs';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
@@ -97,14 +98,15 @@ async function play(map, preview) {
     'EMPIRE_LAB_ZOOM',
   ])
     delete env[key];
-  if (preview)
+  if (preview) {
+    applyProbeDefaults(env);
     Object.assign(env, {
       EMPIRE_WEBVIEW2_HUD: '0',
       EMPIRE_AI: 'off',
       EMPIRE_LAB_FOCUS: `${map.width / 2},${map.width / 2}`,
       EMPIRE_LAB_ZOOM: '40',
     });
-  else env.EMPIRE_WEBVIEW2_HUD = '1';
+  } else env.EMPIRE_WEBVIEW2_HUD = '1';
   await new Promise((resolve, reject) => {
     const log =
       env.EMPIRE_MATCH_PROBE === '1' ? openSync(join(work, `client-${process.pid}.log`), 'w') : null;

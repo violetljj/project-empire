@@ -1,6 +1,40 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { mkdtemp, mkdir, rmdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { prepareClient } from './client.mjs';
+import { applyProbeDefaults } from './gpu-env.mjs';
 import { BLACKWOOD_PATH, BLACKWOOD_VIEWS, cameraPath, fixedViews, frameReport, gpuFromLog, pngViewport } from './protocol.mjs';
+
+test('probe GPU defaults preserve explicit debug and validation choices', () => {
+  const env = { WGPU_BACKEND: 'vulkan', WGPU_VALIDATION: '1' };
+  applyProbeDefaults(env);
+  assert.deepEqual(env, { WGPU_BACKEND: 'vulkan', WGPU_VALIDATION: '1', WGPU_DEBUG: '0' });
+  for (const key of ['WGPU_DEBUG', 'wgpu_debug']) {
+    const explicit = { [key]: '1' };
+    applyProbeDefaults(explicit);
+    assert.deepEqual(explicit, { [key]: '1' });
+  }
+});
+
+test('review launches default to no shader debug data without changing the shell', async t => {
+  const repo = await mkdtemp(join(tmpdir(), 'empire-review-'));
+  const assets = join(repo, 'assets');
+  await mkdir(assets);
+  t.after(async () => { await rmdir(assets); await rmdir(repo); });
+  const original = process.env.WGPU_DEBUG;
+  t.after(() => {
+    if (original === undefined) delete process.env.WGPU_DEBUG;
+    else process.env.WGPU_DEBUG = original;
+  });
+  const options = { repo, assets, executable: process.execPath, backend: 'vulkan' };
+  delete process.env.WGPU_DEBUG;
+  assert.equal((await prepareClient(options)).env.WGPU_DEBUG, '0');
+  assert.equal(process.env.WGPU_DEBUG, undefined);
+  process.env.WGPU_DEBUG = '1';
+  assert.equal((await prepareClient(options)).env.WGPU_DEBUG, '1');
+});
 
 test('fixed captures keep their exact focus and reject ambiguous file names', () => {
   assert.deepEqual(fixedViews(BLACKWOOD_VIEWS), BLACKWOOD_VIEWS);

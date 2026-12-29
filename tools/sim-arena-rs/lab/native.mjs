@@ -2,6 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
+import { applyProbeDefaults } from '../../desktop-review/gpu-env.mjs';
 
 const windows = process.platform === 'win32';
 const executable = name => windows ? name + '.exe' : name;
@@ -109,10 +110,13 @@ async function launch(root,opts,image,{debug,client,registry,id,result}) {
   if (opts.view != null) env.EMPIRE_LAB_PLAYER = String(opts.view);
   if (opts.focus) env.EMPIRE_LAB_FOCUS = opts.focus;
   if (opts.zoom) env.EMPIRE_LAB_ZOOM = opts.zoom;
-  if (shot) Object.assign(env, {
-    EMPIRE_LAB_SHOT: shot, EMPIRE_LAB_SECONDS: '5', EMPIRE_PROBE_FPS: '1', EMPIRE_WINDOW_BACKGROUND: '1',
-    EMPIRE_MATCH_PROBE: '1', EMPIRE_AUDIO: '0',
-  });
+  if (shot) {
+    applyProbeDefaults(env);
+    Object.assign(env, {
+      EMPIRE_LAB_SHOT: shot, EMPIRE_LAB_SECONDS: '5', EMPIRE_PROBE_FPS: '1', EMPIRE_WINDOW_BACKGROUND: '1',
+      EMPIRE_MATCH_PROBE: '1', EMPIRE_AUDIO: '0',
+    });
+  }
   console.log(id + ' · tick ' + result.ticks + ' · ' + result.hash +
     (shot ? ' · 后台取景' : opts.fixed ? ' · 固定带已暂停，后续无自动指令' :
       ' · 已请求暂停进入，按 P 可继续；不自动执行后续外部指令'));

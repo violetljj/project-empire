@@ -179,6 +179,7 @@ def outputs():
 def smoke():
     """Exercise the actual shortcuts offscreen, not a second copy of the player's configuration."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("EMPIRE_")}
+    env.setdefault("WGPU_DEBUG", "0")
     env.update(EMPIRE_WINDOW_BACKGROUND="1", EMPIRE_AUDIO="0", EMPIRE_MATCH_PROBE="1",
                EMPIRE_LAB_SECONDS="9", NO_COLOR="1",
                RUST_LOG="warn,empire_client=info,empire_host=info,empire_render=info")

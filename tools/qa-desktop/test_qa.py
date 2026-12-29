@@ -20,7 +20,7 @@ from selection import OUT, selection
 sys.path.insert(0, str(case.PROBE))
 from evidence import diagnose
 from frames import Frame, difference
-from runtime import stage
+from runtime import launch_environment, stage
 
 PROBE_CLI = runpy.run_path(str(case.PROBE / "__main__.py"))
 QA_CLI = runpy.run_path(str(case.HERE / "__main__.py"))
@@ -38,6 +38,24 @@ def sandbox():
 
 @unittest.skipUnless(sys.platform == "win32", "Win32 probe")
 class CaptureCommands(unittest.TestCase):
+    def test_gpu_debug_is_a_child_default_even_after_sdk_isolation(self):
+        args = SimpleNamespace(env=[], size=None, scale=None, backend="vulkan")
+        with patch.dict(os.environ, {"SYSTEMROOT": "system"}, clear=True):
+            self.assertEqual(launch_environment(args)["WGPU_DEBUG"], "0")
+            self.assertNotIn("WGPU_DEBUG", os.environ)
+            os.environ.update(WGPU_DEBUG="1", VK_LAYER_PATH="sdk")
+            self.assertEqual(launch_environment(args)["WGPU_DEBUG"], "1")
+            args.clean_sdk = True
+            clean = launch_environment(args)
+            self.assertEqual((clean["WGPU_DEBUG"], clean["WGPU_BACKEND"]), ("0", "vulkan"))
+            self.assertNotIn("VK_LAYER_PATH", clean)
+            args.env = ["WGPU_DEBUG=1"]
+            self.assertEqual(launch_environment(args)["WGPU_DEBUG"], "1")
+            args.env = ["wgpu_debug=0"]
+            args.clean_sdk = False
+            self.assertEqual(launch_environment(args)["WGPU_DEBUG"], "0")
+            self.assertEqual(os.environ["WGPU_DEBUG"], "1")
+
     def test_capture_worker_binds_one_run_and_closes_after_reply(self):
         run = "1a" * 16
         commands = [["launch"], ["--run", "b1" * 16, "close"], ["shot", "A"], ["stable", "--frames", "6"],

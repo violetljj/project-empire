@@ -40,6 +40,7 @@ def proof(layout, work, output):
                EMPIRE_LAB_FOCUS='43,45', EMPIRE_LAB_ZOOM='16.5', EMPIRE_SHOT_REQUEST=str(request),
                EMPIRE_LAB_SECONDS='30', EMPIRE_LAB_SHOT=str(work/'timeout.png'),
                NO_COLOR='1', RUST_LOG='warn,empire_client=info,empire_client::render::battlefield=debug')
+    env.setdefault('WGPU_DEBUG', '0')
     env.pop('EMPIRE_FORD', None)
     lib = Path('E:/codex-tools/tools/rust/rustup/toolchains/stable-x86_64-pc-windows-msvc/lib/rustlib/x86_64-pc-windows-msvc/lib')
     env['PATH'] = os.pathsep.join((str(ROOT/'target/debug/deps'),str(lib),env['PATH']))

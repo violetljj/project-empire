@@ -167,6 +167,7 @@ function Invoke-HudRun([string] $Gpu, [bool] $Overlay, [int] $Round) {
     $envs = $game.StartInfo.EnvironmentVariables
     $envs['PATH'] = "$RustLib;$($envs['PATH'])"
     $envs['WGPU_BACKEND'] = $Gpu
+    if (-not $envs.ContainsKey('WGPU_DEBUG')) { $envs['WGPU_DEBUG'] = '0' }
     $envs['EMPIRE_WEBVIEW2_HUD'] = [string][int]$Overlay
     $envs['EMPIRE_WEBVIEW2_PAGE'] = 'prototype'
     $envs['EMPIRE_WEBVIEW2_REPORT'] = $report

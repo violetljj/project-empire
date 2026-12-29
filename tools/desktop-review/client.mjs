@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
+import { applyProbeDefaults } from './gpu-env.mjs';
 import { configureCompiler } from '../../crates/empire-client/src/host/dx12.mjs';
 
 const exec = promisify(execFile);
@@ -45,6 +46,7 @@ export async function prepareClient({ executable, assets, libraryDir, backend, r
       NO_COLOR: '1',
     },
   };
+  applyProbeDefaults(client.env);
   configureCompiler(client.env, exeDir, cwd);
   return client;
 }

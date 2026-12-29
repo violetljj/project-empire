@@ -117,7 +117,7 @@ def environment(profile):
                EMPIRE_MAP_SKELETON="twin_river_crossings", EMPIRE_MAP_SEED="1388",
                EMPIRE_FREEZE_AT="20", EMPIRE_AI="off", EMPIRE_AUDIO="0", NO_COLOR="1",
                EMPIRE_WINDOW_BACKGROUND="1", EMPIRE_PROBE_SIZE="1280x720",
-               EMPIRE_PORTABLE_SMOKE="1", EMPIRE_NO_DIALOG="1",
+               EMPIRE_PORTABLE_SMOKE="1", EMPIRE_NO_DIALOG="1", WGPU_DEBUG="0",
                RUST_LOG="info,wgpu=warn,naga=warn,bevy_asset::io::file=debug,empire_client::hud=debug")
     return env
 

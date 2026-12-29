@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import { delimiter, dirname, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
+import { applyProbeDefaults } from '../../desktop-review/gpu-env.mjs';
 
 const exec = promisify(execFile);
 const executable = resolve(process.argv[2] ?? 'target/debug/examples/ktx2-probe.exe');
@@ -18,6 +19,7 @@ const probeEnv = {
   RUST_LOG: 'warn',
   [pathKey]: [profile, resolve(profile, 'deps'), targetLibDir.trim(), process.env[pathKey] ?? ''].join(delimiter),
 };
+applyProbeDefaults(probeEnv);
 
 async function gpuMemory(pid) {
   const script = [
