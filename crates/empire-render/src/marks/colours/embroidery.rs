@@ -123,6 +123,63 @@ fn raising(u: f32, v: f32, entrant: usize, control: Option<usize>) -> Dye {
     control.map(livery).unwrap_or([156, 92, 32])
 }
 
+// This is a broken watch, not a change of owner. Preserve the towers,
+// arrow loops and wicket; cut the break *through* the running stonework.
+// A pair of barbs and gilt points still reads on a distant fork.
+fn breach(p: Vec2, u: f32, v: f32, seat: usize, pale: bool) -> Dye {
+    if u > 0.681 {
+        let tip = v.min(1. - v);
+        let border = u - 0.714 - 0.14 * tip;
+        if border.abs() < 0.012 {
+            return INK;
+        }
+        if border > 0. {
+            let knot = (u - 0.832).abs() * 1.27 + (tip - 0.178).abs();
+            if knot < 0.021 || (0.052..0.071).contains(&knot) {
+                return INK;
+            }
+            let bright = (0.023..0.052).contains(&knot) || border < 0.029;
+            return if bright {
+                CREAM
+            } else {
+                shade(GOLD, 0.98 + 0.13 * (v * 18.).sin())
+            };
+        }
+    }
+    if !tower(p) {
+        return keep(p, seat, pale);
+    }
+    let rift = (p.x
+        + p.y * 0.43
+        + if p.y < -0.018 {
+            -0.037
+        } else if p.y < 0.118 {
+            0.012
+        } else {
+            -0.024
+        })
+    .abs();
+    let shade_thread = if pale { GOLD } else { INK };
+    if rift < 0.035 {
+        return shade_thread;
+    }
+    if rift < 0.048 {
+        return if pale { INK } else { CREAM };
+    }
+    let stitch = keep(p, seat, pale);
+    if stitch == livery(seat) {
+        return stitch;
+    }
+    if stitch == GOLD {
+        return if pale { GOLD } else { [130, 68, 21] };
+    }
+    if pale {
+        return shade(INK, if p.x.abs() > 0.194 { 1.46 } else { 0.98 });
+    }
+    let tint = 0.52 + 0.52 * stitch[0] as f32 / 255.;
+    shade(GOLD, tint)
+}
+
 fn stitch(silk: Silk, u: f32, v: f32) -> Dye {
     let p = Vec2::new((u - 0.377) * 1.39, v - 0.50);
     let hem = v.min(1. - v).min(u * 1.4).min((1. - u) * 1.4);
@@ -183,13 +240,7 @@ fn stitch(silk: Silk, u: f32, v: f32) -> Dye {
             if let Silk::BrokenWatch(_) = silk {
                 // Amber, broken gate in the same livery: the watch has
                 // failed, control of the crossing has not changed hands.
-                if u > 0.704 {
-                    return GOLD;
-                }
-                if tower(p) {
-                    let split = (p.x + p.y * 0.41).abs() < 0.047;
-                    return if pale != split { INK } else { GOLD };
-                }
+                return breach(p, u, v, i, pale);
             }
             if u > 0.67 && u < 0.879 {
                 // A little fretwork on the two flying tips. The broken
@@ -209,10 +260,16 @@ fn stitch(silk: Silk, u: f32, v: f32) -> Dye {
 }
 
 pub(super) fn weave(silk: Silk) -> Image {
+    loom(|u, v| stitch(silk, u, v))
+}
+
+// Shared finish for strategic marks and physical company colours. Keep
+// subsample coverage and the fine twill in the same linear-light mip chain.
+pub(crate) fn loom(stitch: impl Fn(f32, f32) -> Dye) -> Image {
     const W: usize = 288;
     const H: usize = 192;
     let at = |col: usize, row: usize, dx: f32, dy: f32| {
-        stitch(silk, (col as f32 + dx) / W as f32, (row as f32 + dy) / H as f32)
+        stitch((col as f32 + dx) / W as f32, (row as f32 + dy) / H as f32)
     };
     let field: Vec<_> = (0..W * H).map(|i| at(i % W, i / W, 0.5, 0.5)).collect();
     let mut atlas = Vec::with_capacity(W * H * 4);

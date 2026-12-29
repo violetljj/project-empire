@@ -98,8 +98,16 @@ pub(super) fn dress(k: &mut Kit, pose: &Pose, c: &Cloth, role: Role) {
     // Uneven knife pleats loosen below the belt. The right-hand apron
     // corner hangs lower; all its seams reuse the skirt's own sections.
     let belt = b.section::<16>(0.037, 0.084, 0.062);
-    let hem = if skirt { -0.248 } else { -0.069 };
-    let flare = if skirt { 0.14 } else { 0.098 };
+    // Cloth pools outwards over bent knees rather than sinking through the
+    // paving when the shutters fall. The waist still follows the torso.
+    let crouch = ((0.31 - b.root.y) / 0.124).clamp(0., 1.);
+    let hem = if skirt {
+        (0.048 - b.root.y).max(-0.248)
+    } else {
+        -0.069
+    };
+    let flare = if skirt { 0.14 + 0.035 * crouch } else { 0.098 };
+    let stride = pose.feet[0].z - pose.feet[1].z;
     let mut bottom = lower.section::<16>(hem, flare, flare * 0.83);
     let mut border = bottom;
     let mut pleat = bottom;
@@ -107,7 +115,12 @@ pub(super) fn dress(k: &mut Kit, pose: &Pose, c: &Cloth, role: Role) {
         let (s, t) = (i as f32 * 2.34).sin_cos();
         let p = *point - lower.root;
         let drape = Vec3::new(p.x, 0., p.z);
-        *point += drape * (0.107 * s) + Vec3::Y * (0.01 * t + p.x * 0.08);
+        let bias = Vec3::new(
+            -0.35 * b.root.x,
+            0.01 * t + p.x * 0.08,
+            0.028 * crouch - 0.47 * p.x * stride,
+        );
+        *point += drape * (0.107 * s) + bias;
         border[i] = *point + Vec3::Y * 0.016;
         pleat[i] = belt[i].lerp(border[i], 0.43) + drape * (0.12 + 0.054 * s);
     }
@@ -194,6 +207,24 @@ pub(super) fn dress(k: &mut Kit, pose: &Pose, c: &Cloth, role: Role) {
     );
     if apron {
         let dye = if skirt { shade(IVORY, 0.86) } else { HIDE };
+        if skirt {
+            let knot = b.at(-0.018, 0.051, -0.069);
+            k.boxed(knot.to_array(), [0.043, 0.023, 0.03], dye);
+            for side in [-1., 1.] {
+                k.linen(3, 5, |i, j| {
+                    let u = i as f32 / 3. - 0.5;
+                    let v = j as f32 / 5.;
+                    let fold = (v * 9. + 1.7 * side).sin();
+                    let fall = (0.157 + side * 0.022) * (1. - 0.28 * crouch);
+                    let tied = Vec3::new(
+                        0.024 * u + side * v * 0.058,
+                        -v * (fall + side * u * 0.019),
+                        -v * (0.056 + 0.016 * fold),
+                    );
+                    (knot + tied, Vec3::from(dye) * (0.82 + 0.17 * fold))
+                });
+            }
+        }
         for s in [-1., 1.] {
             quad(
                 k,

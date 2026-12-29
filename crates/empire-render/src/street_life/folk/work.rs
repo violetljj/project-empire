@@ -21,6 +21,31 @@ pub(super) fn pose(k: &mut Kit, role: Role, phase: f32, variant: u32) -> Pose {
             Vec3::new(0.077, 0.038, -0.042),
         ],
     };
+    if phase >= 4. {
+        // The same apron and head-dress duck out of sight as the counter
+        // closes. The soles stay down; don't shrink the person into the floor.
+        let full = phase >= 5.;
+        let duck = ease(phase.fract() / 0.84);
+        pose.body.root += Vec3::new(-0.026 * duck, -0.174 * duck, -0.059 * duck);
+        pose.body.q = Quat::from_rotation_x(0.11 + 0.9 * duck);
+        pose.head = Quat::from_rotation_x(0.35 + 0.76 * duck);
+        pose.hands = [-1., 1.].map(|sign| {
+            pose.body.at(
+                sign * (0.107 - 0.035 * duck),
+                0.122 + 0.166 * duck,
+                0.138 - 0.07 * duck,
+            )
+        });
+        if role == Role::Carrier {
+            let basket = Frame {
+                root: Vec3::new(-0.024 * duck, 0.401 - 0.283 * duck, 0.189 + 0.054 * duck),
+                q: Quat::IDENTITY,
+            };
+            pose.hands = [-1., 1.].map(|side| basket.at(0.115 * side, 0., 0.));
+            wicker(k, basket, variant, if full { 1. } else { 0. });
+        }
+        return pose;
+    }
     match role {
         Role::Smith => forge(k, &mut pose, phase),
         Role::Sweeper => sweep(k, &mut pose, wave),
@@ -85,16 +110,22 @@ fn forge(k: &mut Kit, pose: &mut Pose, t: f32) {
 }
 
 fn sell(k: &mut Kit, pose: &mut Pose, t: f32) {
+    // Hand off across the front rail. A passing wagon can attract a wave,
+    // but only a shopper actually standing at this counter gets this gesture.
+    let serving = t >= 1.;
+    let t = t.fract();
     let reach = ease((t - 0.07) / 0.28) - ease((t - 0.54) / 0.25);
     let wave = ease((t - 0.44) / 0.21) - ease((t - 0.8) / 0.18);
-    let turn = (TAU * t).sin();
-    pose.body.root += Vec3::new(-0.032 * reach, -0.019 * reach, 0.018 * reach);
-    pose.body.q = Quat::from_rotation_y(turn * 0.22) * Quat::from_rotation_x(0.1 + 0.28 * reach);
+    let give = if serving { reach } else { 0. };
+    let turn = (TAU * t).sin() * (1. - 0.83 * give);
+    pose.body.root += Vec3::new(-0.032 * reach, -0.019 * reach, 0.018 * reach + 0.054 * give);
+    pose.body.q = Quat::from_rotation_y(turn * 0.22)
+        * Quat::from_rotation_x(0.1 + 0.28 * reach + 0.14 * give);
     pose.head = Quat::from_rotation_y(-0.37 * turn) * Quat::from_rotation_x(0.13 * turn);
     let fruit = Vec3::new(
         -0.086 + 0.031 * reach,
         0.406 + 0.066 * reach + 0.033 * turn,
-        0.152 + 0.166 * reach,
+        0.152 + 0.166 * reach + 0.081 * give,
     );
     let greeting = Vec3::new(
         0.153 + wave * (0.046 + 0.059 * (3. * TAU * t).sin()),
@@ -102,7 +133,16 @@ fn sell(k: &mut Kit, pose: &mut Pose, t: f32) {
         0.139,
     );
     pose.hands = [fruit, greeting];
-    let apple = fruit + Vec3::new(0., 0.04, 0.007);
+    if serving && t >= 0.54 {
+        return;
+    }
+    let pass = if serving { ease((t - 0.32) / 0.22) } else { 0. };
+    let apple = fruit
+        + Vec3::new(
+            0.,
+            0.04 + 0.082 * (pass * TAU * 0.5).sin(),
+            0.007 + 0.157 * pass,
+        );
     k.drum(
         (apple - 0.021 * Vec3::Y).to_array(),
         0.016,
@@ -165,7 +205,7 @@ fn sweep(k: &mut Kit, pose: &mut Pose, a: f32) {
 
 // The planted foot travels backwards exactly 0.28 tiles for half a
 // cycle. Only the recovery foot lifts, with its knee leading the swing.
-fn step(t: f32, side: f32) -> Vec3 {
+pub(super) fn step(t: f32, side: f32) -> Vec3 {
     let (z, h) = if t < 0.5 {
         (0.14 - 0.56 * t, 0.)
     } else {
@@ -179,10 +219,16 @@ fn step(t: f32, side: f32) -> Vec3 {
 }
 
 fn carry(k: &mut Kit, pose: &mut Pose, t: f32, variant: u32) {
+    let receiving = t >= 3.;
+    let t = if receiving { t - 2. } else { t };
     let walk = !(1.0..2.0).contains(&t);
     let crouch = ease((t - 1.) / 0.4) - ease((t - 1.62) / 0.38);
     let tip = ease((t - 1.28) / 0.22) - ease((t - 1.56) / 0.16);
-    let filled = 1. - ease((t - 1.35) / 0.19);
+    let filled = if receiving {
+        ease((t - 1.41) / 0.235)
+    } else {
+        1. - ease((t - 1.35) / 0.19)
+    };
     let gait = if walk { TAU * t.fract() } else { 0. };
     let sway = gait.sin();
     let steps = if walk { t.fract() } else { 0. };
@@ -196,11 +242,20 @@ fn carry(k: &mut Kit, pose: &mut Pose, t: f32, variant: u32) {
         Quat::from_rotation_y(-0.1 * gait.sin()) * Quat::from_rotation_x(0.074 + 0.65 * crouch);
     pose.head =
         Quat::from_rotation_y(0.12 * sway) * Quat::from_rotation_x(0.095 * filled + 0.21 * crouch);
-    let basket = Frame {
+    let mut basket = Frame {
         root: pose.body.root
             + Vec3::new(0.009 * sway, 0.078 - 0.035 * crouch, 0.189 + 0.101 * crouch),
         q: Quat::from_rotation_z(0.044 * sway) * Quat::from_rotation_x(tip * 1.73),
     };
+    if receiving {
+        // The basket stays upright against the counter. The knees remain
+        // under the hips while the shoulders and hands go forward.
+        pose.body.root += Vec3::new(0., 0.108 * crouch, 0.138 * crouch);
+        pose.body.q = Quat::from_rotation_x(0.074 + 0.285 * crouch);
+        basket.root =
+            pose.body.root + Vec3::new(0., 0.078 + 0.055 * crouch, 0.189 + 0.083 * crouch);
+        basket.q = Quat::from_rotation_x(0.046 * crouch);
+    }
     pose.hands = [-1., 1.].map(|side| basket.at(0.115 * side, 0., 0.));
     wicker(k, basket, variant, filled);
 }

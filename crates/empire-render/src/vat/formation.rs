@@ -15,7 +15,7 @@ mod focus;
 mod guard;
 mod indices;
 mod pack;
-pub(super) use pack::group_faces;
+pub(super) use pack::{gathered, group_faces};
 pub(super) use guard::pack_mask;
 
 /// Authored LOD1-3 indices refer to the original vertex order. Only after

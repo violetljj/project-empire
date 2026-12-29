@@ -75,26 +75,35 @@ pub(super) fn build(site: Footing, map: &MapDocument) -> (Mesh, Mesh) {
         }
     }
 
-    // Slack felt sags between the broken spars; a tear divides the hem.
+    // A snapped mast tents one fold; strips of the dyed border still hang
+    // from it. Leave soil between the torn wings, not a flat square rug.
     if site.fabric == Fabric::Canvas && site.progress > 0.24 {
+        let root = point(Vec2::new(-0.83, 0.41)) + Vec3::Y * 0.032;
+        let pin = point(Vec2::new(0.31, -0.13)) + Vec3::Y * (0.16 * bulk);
+        shape.beam(root, pin, 0.068 * size, CHAR * 1.46);
+        let tip = point(Vec2::new(0.75, -0.48)) + Vec3::Y * 0.034;
+        shape.beam(pin - Vec3::Y * (0.061 * bulk), tip, 0.062 * size, CHAR * 2.01);
         let mut row = [Vec3::ZERO; 6];
         for i in 0usize..=14 {
             let x = -0.8 + i as f32 * 0.105;
             let next: [Vec3; 6] = std::array::from_fn(|j| {
-                let end = j == 5 || j == 0;
-                let rip = if i == 5 && j == 5 { 0.3 } else { 0. };
-                let z = j as f32 * 0.26 - 0.65 + 0.18 * x - rip;
-                let pleat = if i.is_multiple_of(3) { 0.069 } else { 0. };
-                let sag = (0.206 * x.abs() + pleat) * if end { 0.38 } else { 1. };
-                point(Vec2::new(x, z + grain.range(-0.1, 0.1))) + Vec3::Y * (0.04 + bulk * sag)
+                let t = j as f32 * 0.4 - 1.;
+                let hem = 0.67 - 0.46 * x * x + grain.range(-0.11, 0.09);
+                let z = t * hem + 0.14 * x;
+                let fold = (1. - (z + x * 0.47).abs() * 3.65).max(0.);
+                let ridge = fold * (0.2 + 0.08 * x) * (1. - t * t);
+                let pleat = if i.is_multiple_of(3) { 0.071 } else { 0. };
+                let sag = (ridge + pleat).min(0.236) * grain.range(0.74, 1.);
+                point(Vec2::new(x + 0.23 * t * x + grain.range(-0.043, 0.043), z)) + Vec3::Y * (0.036 + bulk * sag)
             });
             if i != 0 {
                 for j in 0..5 {
-                    if (i == 5 && j > 2) || (i == 10 && j == 1) {
+                    if (i == 5 && j > 1) || (i == 6 && j > 2) || (i == 10 && j <= 1) {
                         continue;
                     }
                     let dye = if j == 4 { Vec3::new(0.19, 0.048, 0.019) } else { Vec3::new(0.29, 0.198, 0.119) };
-                    let felt = dye * grain.range(0.65, 1.1);
+                    let charred = if (5..=9).contains(&i) && (1..=3).contains(&j) { 0.33 } else { 1. };
+                    let felt = dye * grain.range(0.58, 1.03) * charred;
                     shape.face([row[j], row[j + 1], next[j]], felt);
                     shape.face([next[j], row[j + 1], next[j + 1]], felt);
                 }

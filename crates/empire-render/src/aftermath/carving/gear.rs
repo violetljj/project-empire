@@ -60,81 +60,84 @@ pub(super) fn pike(k: &mut Kit, dye: Rgb, mounted: bool) {
         );
     }
     if mounted {
-        k.face(
-            &[
-                [0.295, 0.068, 0.017],
-                [0.359, 0.063, -0.012],
-                [0.332, 0.055, 0.171],
-                [0.194, 0.021, 0.235],
-            ],
-            dye,
-        );
-        k.face(
-            &[
-                [0.332, 0.055, 0.171],
-                [0.401, 0.01, 0.295],
-                [0.257, 0.016, 0.243],
-                [0.194, 0.021, 0.235],
-            ],
-            dye.map(|v| v * 0.69),
-        );
-        for x in [-0.31, -0.16] {
-            k.dome([x, 0.007, -0.22], 0.076, 0.043, 6, EARTH);
+        // A leather loop cut short, held by two bindings. A long flat
+        // pennon here read as another company flag on a fallen knight.
+        for x in [0.247, 0.332] {
+            let z = (0.244 - x) * 0.355 + 0.039;
+            k.beam(
+                [x, 0.046, z],
+                [x + 0.012, 0.046, z - 0.004],
+                0.068,
+                0.067,
+                GOLD,
+            );
+        }
+        let knot = [
+            [0.284, 0.064, 0.031],
+            [0.282, 0.061, 0.083],
+            [0.309, 0.038, 0.109],
+            [0.294, 0.017, 0.143],
+            [0.253, 0.013, 0.164],
+            [0.238, 0.016, 0.183],
+        ];
+        for seg in knot.windows(2) {
+            k.beam(seg[0], seg[1], 0.028, 0.014, dye);
         }
     }
 }
 
 pub(super) fn shield(k: &mut Kit, dye: Rgb) {
-    scuff(k, [-0.024, 0.], 0.345, 0.89, DARK);
-    // Convex painted timber roundel missing a bite through two planks.
-    // Twin brass bands and the forged boss remain legible at town zoom.
-    let p = |i: usize, r: f32, h: f32| {
-        let t = TAU * i as f32 / 22. + 0.62;
-        [
-            r * t.cos() - 0.05,
-            h + (t.sin() * 0.13 + t.cos() * 0.096) * r,
-            r * t.sin(),
-        ]
+    scuff(k, [-0.044, -0.017], 0.283, 0.86, DARK);
+    // One continuous rim, including the raw ends of the two split
+    // planks. The boss nestles among the fibres, not upright on a plinth.
+    const N: usize = 32;
+    let edge = |i: usize| match i % N {
+        0 => 0.144,
+        1 => 0.207,
+        2 => 0.153,
+        3 => 0.197,
+        31 => 0.178,
+        _ => 0.268,
     };
-    for i in 0..22 {
-        let radius = match i {
-            0 | 1 => 0.142,
-            2 => 0.205,
-            21 => 0.181,
-            _ => 0.268,
-        };
-        let rim = if radius > 0.26 { GOLD } else { SPLIT };
-        let segment = |k: &mut Kit, r1, h1, r2, h2, ink| {
+    let point = |i: usize, band: usize| {
+        let t = TAU * (i % N) as f32 / N as f32 + 0.49;
+        let r = edge(i);
+        let (radius, h) = [
+            (0.072, 0.091),
+            (0.117, 0.082),
+            (r - 0.029, 0.049),
+            (r - 0.023, 0.054),
+            (r - 0.006, 0.054),
+            (r, 0.046),
+            (r, 0.023),
+        ][band];
+        let lift = (0.061 * t.sin() + 0.049 * t.cos()) * radius;
+        [radius * t.cos() - 0.05, h + lift, radius * t.sin()]
+    };
+    for i in 0..N {
+        let wet = 0.83 + 0.1 * (i as f32 * 0.93).sin();
+        let broken = edge(i) < 0.26 || edge(i + 1) < 0.26;
+        let band = if broken { SPLIT } else { GOLD };
+        let face = dye.map(|v| v * wet);
+        let lip = if broken { WOOD } else { IRON };
+        for (j, tone) in [DARK, face, lip, band, lip, WOOD].into_iter().enumerate() {
             k.face(
                 &[
-                    p(i, r1, h1),
-                    p(i + 1, r1, h1),
-                    p(i + 1, r2, h2),
-                    p(i, r2, h2),
+                    point(i, j),
+                    point(i + 1, j),
+                    point(i + 1, j + 1),
+                    point(i, j + 1),
                 ],
-                ink,
-            )
-        };
-        segment(
-            k,
-            0.074,
-            0.132,
-            radius - 0.022,
-            0.086,
-            if matches!(i, 3 | 4 | 14 | 15) {
-                EDGE
-            } else {
-                dye.map(|v| v * (0.78 + 0.1 * (i % 4) as f32))
-            },
-        );
-        segment(k, radius - 0.022, 0.086, radius, 0.088, rim);
-        segment(k, radius, 0.088, radius, 0.044, WOOD);
-        if i % 3 == 0 && radius > 0.26 {
-            k.dome(p(i, 0.241, 0.09), 0.012, 0.01, 5, EDGE);
+                tone,
+            );
+        }
+        if i % 4 == 0 && !broken {
+            k.dome(point(i, 3), 0.008, 0.006, 6, EDGE);
         }
     }
-    k.drum([-0.05, 0.108, 0.], 0.103, 0.094, 0.03, 12, IRON);
-    k.dome([-0.05, 0.135, 0.], 0.076, 0.06, 12, STEEL);
+    k.drum([-0.05, 0.072, 0.], 0.098, 0.096, 0.022, 16, IRON);
+    k.drum([-0.05, 0.094, 0.], 0.087, 0.084, 0.006, 16, GOLD);
+    k.dome([-0.05, 0.1, 0.], 0.074, 0.034, 16, STEEL);
     for i in 0..3 {
         let z = i as f32 * 0.066;
         k.beam(
@@ -143,88 +146,6 @@ pub(super) fn shield(k: &mut Kit, dye: Rgb) {
             0.045 - i as f32 * 0.009,
             0.024,
             if i == 0 { dye } else { SPLIT },
-        );
-    }
-}
-
-pub(super) fn colours(k: &mut Kit, dye: Rgb) {
-    scuff(k, [-0.04, 0.05], 0.487, 0.54, DARK);
-    k.beam(
-        [-0.78, 0.03, -0.167],
-        [0.72, 0.14, -0.14],
-        0.052,
-        0.052,
-        WOOD,
-    );
-    k.beam(
-        [-0.79, 0.04, -0.174],
-        [-0.85, 0.053, -0.183],
-        0.014,
-        0.017,
-        SPLIT,
-    );
-    k.beam(
-        [0.598, 0.131, -0.14],
-        [0.754, 0.14, -0.14],
-        0.077,
-        0.077,
-        GOLD,
-    );
-    k.face(
-        &[
-            [0.68, 0.175, -0.14],
-            [0.763, 0.251, -0.138],
-            [0.864, 0.136, -0.161],
-            [0.752, 0.061, -0.142],
-        ],
-        GOLD,
-    );
-    // A folded hem under the pole, then a diagonal gather fanning into
-    // three torn tongues. Narrow raised piping, never a floating map icon.
-    let offsets = [
-        0.089, 0.022, 0.071, 0.11, 0.046, 0.078, 0.015, 0.02, 0.068, 0.037, 0.054,
-    ];
-    let hem = [
-        0.105, 0.23, 0.25, 0.223, 0.092, 0.205, 0.292, 0.207, 0.085, 0.24, 0.185,
-    ];
-    let fold = |i: usize, j: usize| {
-        let v = [0., 0.085, 0.44, 0.553, 0.75, 1.][j];
-        let h = (0.082 + i as f32 * 0.006) * (1. - v)
-            + offsets[i] * v
-            + 0.034 * (v * std::f32::consts::PI + i as f32 * 0.83).sin();
-        [
-            -0.25 + 0.082 * i as f32 - 0.17 * v,
-            h.max(0.017),
-            -0.137 + (hem[i] + 0.137) * v * 1.35,
-        ]
-    };
-    for i in 0..10 {
-        for j in 0..5 {
-            let tone = if j == 0 || i == 9 {
-                GOLD
-            } else if j == 2 || i == 5 {
-                EDGE
-            } else {
-                dye
-            };
-            k.face(
-                &[
-                    fold(i, j),
-                    fold(i, j + 1),
-                    fold(i + 1, j + 1),
-                    fold(i + 1, j),
-                ],
-                tone.map(|v| v * (0.73 + 0.07 * (i % 4) as f32)),
-            );
-        }
-    }
-    for x in [-0.23, 0.14, 0.54] {
-        k.beam(
-            [x, 0.093 + 0.07 * x, -0.157],
-            [x + 0.036, 0.098 + 0.07 * x, -0.152],
-            0.078,
-            0.072,
-            EDGE,
         );
     }
 }

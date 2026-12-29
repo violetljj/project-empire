@@ -18,19 +18,26 @@ use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, Shade
 use bevy::shader::{ShaderRef, load_shader_library};
 
 mod live;
+mod battery;
+pub(crate) use battery::{Battery, Hull};
+mod canvas;
 mod carving;
 mod clock;
 mod sockets;
 mod contour;
 mod grasp;
 pub(crate) mod formation;
+mod freight;
+pub(crate) use freight::RunningGear;
 mod packed;
+mod oxen;
 pub(crate) mod pages;
 pub use packed::{PackedBake, PackedLayout};
 mod playback;
 mod response;
 mod saddle;
 mod score;
+pub(crate) use score::Nock;
 mod sculpt;
 mod reveal;
 pub(crate) use reveal::MatchSilhouettes;
@@ -88,6 +95,8 @@ pub struct VatParams {
     pub canter_lag: f32,
     /// Direct bakes address one column shared by the complete pose and normal.
     pub paired: u32,
+    /// Wind on a ship or caravan. Negative keeps the fabric finish at rest.
+    pub wind: f32,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -208,6 +217,8 @@ pub struct VatBake {
     pub params: VatParams,
     pub clip_names: Vec<String>,
     pub(crate) back: Option<sockets::Back>,
+    pub(crate) battery: Option<battery::Battery>,
+    pub(crate) hull: Option<Box<battery::Hull>>,
     // Presentation only. The visual family is shared across all cultural skins.
     strike: u32,
     guide: Option<&'static score::Guide>,
@@ -267,11 +278,14 @@ impl VatBake {
                 guard_atlas: 0,
                 canter_lag: saddle::canter_lag(v["assetId"].as_str().unwrap_or_default()),
                 paired: 0,
+                wind: 0.,
             },
             civil_step: matches!(v["assetId"].as_str(),
                 Some("v2_ward_official_east_asia" | "v2_hospitaller_standard_east_asia")),
             strike: clock::strike_style(v["assetId"].as_str().unwrap_or_default()),
             back: sockets::Back::read(&v, &clip_names, &clips)?,
+            battery: None,
+            hull: None,
             clip_names,
             primitives,
             bounds: (min, max),
@@ -294,8 +308,12 @@ impl Plugin for VatPlugin {
     fn build(&self, app: &mut App) {
         load_shader_library!(app, "vat/body.wesl");
         load_shader_library!(app, "vat/joints.wesl");
+        load_shader_library!(app, "vat/pennon.wesl");
+        load_shader_library!(app, "vat/canvas.wesl");
+        load_shader_library!(app, "vat/oxen.wesl");
         load_shader_library!(app, "vat/pose.wesl");
         load_shader_library!(app, "vat/carvel.wesl");
+        load_shader_library!(app, "vat/sailcloth.wesl");
         embedded_asset!(app, "vat.wesl");
         embedded_asset!(app, "vat_prepass.wesl");
         embedded_asset!(app, "rim.wesl");
@@ -467,6 +485,7 @@ pub struct VatUnitKind {
     /// Visual scale about the feet, shared by every pose, carried load and shadow.
     pub figure_scale: f32,
     fit: Option<live::Fit>,
+    running_gear: Vec<RunningGear>,
     pub parts: Vec<(Handle<Mesh>, VatSurface)>,
     pub team: Vec<Handle<VatMaterial>>,
 }
@@ -549,7 +568,11 @@ pub fn build_unit_kind(
     } else { None };
     let courser = saddle_speed.is_some();
     let direct_worker = gltf.skins.is_empty() && gltf.named_nodes.contains_key("FieldWorker");
-    if (gltf.skins.is_empty() && direct_guard) || direct_worker {
+    // Civic villagers have a back socket but no named GuardLOD1 mesh.
+    let waterline = gltf.named_nodes.contains_key("Waterline rig") && gltf.named_nodes.contains_key("Hull");
+    let convoy = gltf.named_nodes.contains_key("MerchantSign")
+        || (gltf.named_nodes.contains_key("Cart") && gltf.named_nodes.contains_key("ForeLHoof"));
+    if waterline || convoy || (gltf.skins.is_empty() && (direct_guard || direct_worker || bake.back.is_some())) {
         // Direct bakes still need the action codes and loop clocks;
         // zero waist keeps the procedural skeleton disabled.
         bake.configure_motion(if courser { 0.62 } else { 0. });
@@ -572,6 +595,16 @@ pub fn build_unit_kind(
             else if gltf.named_nodes.contains_key("Official") { 7 }
             else if bake.find("brace").is_some() { 1 } else { 2 };
         bake.params.guard_atlas = params.guard_atlas;
+        // Only the field pike has the two-handed catch. The HeraldPike
+        // shares its clips and atlas but carries the colours upright.
+        if gltf.named_nodes.contains_key("Spear")
+            && bake.find("brace").is_some()
+            && let Some(index) = bake.find("attack")
+            && !bake.clip_timing(index).1
+        {
+            params.thrust = index;
+            bake.params.thrust = index;
+        }
     }
     // Directly baked guard LODs have no skeleton. Drive their walk by
     // distance on the CPU, but keep the GPU gait sentinel so it samples
@@ -588,12 +621,13 @@ pub fn build_unit_kind(
             style.travel = 2.04 * duration;
         }
     }
-    if gltf.named_nodes.contains_key("Waterline rig") && gltf.named_nodes.contains_key("Hull") {
+    if waterline {
         let half = (bake.bounds.1.z - bake.bounds.0.z) * 0.5;
         // On the six rigs the midships deck lies at 0.12–0.25 tiles
         // for animated half-lengths of 0.65–1.35 tiles.
         params.hull = Vec2::new(half, half * 0.185);
     }
+    if waterline || convoy { params.wind = 1.; }
     for (slot, colour) in params.teams.iter_mut().zip(team_colours) {
         *slot = colour.to_linear().to_vec4();
     }
@@ -632,6 +666,22 @@ pub fn build_unit_kind(
         let id = primitive.material.as_ref().map(|h| h.id());
         let team_mask = atlas.is_some() && id == atlas && source.attribute(Mesh::ATTRIBUTE_COLOR).is_some();
         let Some(mut vat) = vat_mesh(source, offset, team_mask) else { return Err(Box::new(bake)) };
+        if plain_bake && bake.primitives.len() == 1
+            && let Some(skin) = gltf.skins.first().and_then(|h| skins.get(h))
+        {
+            if waterline {
+                canvas::rig(gltf, skin, source, &mut vat);
+                bake.battery = battery::Battery::measure(gltf, skin, source);
+                bake.hull = battery::Hull::measure(gltf, skin, source).map(Box::new);
+            } else if convoy {
+                if gltf.named_nodes.contains_key("WheelL") && bake.find("walk") == Some(1)
+                    && bake.clip_timing(1).0 > 3.
+                {
+                    oxen::fit(gltf, skin, source, &mut vat);
+                }
+                freight::fabric::stitch(source, &mut vat);
+            }
+        }
         if let Some(fit) = fit {
             fit.skin(&mut vat);
             // Only validated single-primitive saddle masks may omit the
@@ -702,7 +752,7 @@ pub fn build_unit_kind(
         base: StandardMaterial { base_color: colour, perceptual_roughness: 0.75, ..default() },
         extension: extension.clone(),
     })).collect();
-    Ok(VatUnitKind { bake, style, saddle_speed, figure_scale, fit, parts, team })
+    Ok(VatUnitKind { bake, style, saddle_speed, figure_scale, fit, running_gear: Vec::new(), parts, team })
 }
 
 /// Review scenes already supply a different start time per figure.
@@ -721,7 +771,7 @@ pub fn spawn_actor(commands: &mut Commands, kind: &VatUnitKind, mut transform: T
     commands.spawn((transform, Visibility::default())).with_children(|unit| {
         // `EMPIRE_LAB_VAT_PARTS=team` draws only the small team-colour part: a stand-in for a low-poly unit.
         let team_only = std::env::var("EMPIRE_LAB_VAT_PARTS").is_ok_and(|v| v == "team");
-        for (mesh, surface) in &kind.parts {
+        for (i, (mesh, surface)) in kind.parts.iter().enumerate() {
             if team_only && !matches!(surface, VatSurface::Team) {
                 continue;
             }
@@ -731,6 +781,9 @@ pub fn spawn_actor(commands: &mut Commands, kind: &VatUnitKind, mut transform: T
                 VatSurface::Homespun(variants) => &variants[outfit],
             }.clone();
             let mut part = unit.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material), tag.clone(), PoseClock::issued(tag.clone(), id, &kind.bake), aabb));
+            if let Some(&gear) = kind.running_gear.get(i) {
+                part.insert(gear);
+            }
             if let Some(fit) = kind.fit {
                 part.insert(live::Subject::new(fit, kind));
             }

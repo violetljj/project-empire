@@ -5,7 +5,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues as Values};
 use bevy::prelude::*;
 
-use super::{Effects, Fabric, Footing, MAX_BREAKS};
+use super::{Effects, Fabric, Footing, MAX_BREAKS, Strike};
 use crate::fog_material::{FogExtension, FoggedMaterial, SiteMaterial};
 
 #[derive(Default)]
@@ -122,6 +122,7 @@ pub(super) struct Fragment {
     rest: Transform,
     pivot: Vec3,
     direction: Vec3,
+    impulse: Vec3,
     roll: f32,
     delay: f32,
     roof: bool,
@@ -129,7 +130,7 @@ pub(super) struct Fragment {
 }
 
 impl Fragment {
-    fn new(site: Footing, rest: Transform, pivot: Vec3, sector: usize) -> Self {
+    fn new(site: Footing, rest: Transform, pivot: Vec3, sector: usize, blow: Option<Strike>) -> Self {
         let bits = (site.id ^ (sector as u32).wrapping_mul(7907)).wrapping_mul(2654435761);
         let scatter = (bits >> 16) as f32 / 65535.;
         let roof = sector >= BAYS;
@@ -141,14 +142,24 @@ impl Fragment {
         // The burned side loses its support first. The intact opposite
         // cornice hangs briefly before following it into the breach.
         let side = (site.hotspot() - site.center).with_y(0.).normalize_or_zero();
-        let lag = 0.078 * (1. - side.dot(direction)) + 0.075 * scatter;
+        let front = side.dot(direction);
+        let lag = (if site.scar.is_some() { 0.107 } else { 0.078 }) * (1. - front) + 0.075 * scatter;
         let delay = if roof { 0.012 + lag } else { 0.225 + lag * 0.86 };
-        let roll = 0.65 + scatter * 0.55;
+        let roll = 0.65 + scatter * 0.55 + if site.scar.is_some() && roof { front * 0.18 } else { 0. };
+        // Only the final observed impact can kick a joint inwards. A
+        // remembered scorch mark alone determines support, not velocity.
+        let impulse = blow.map_or(Vec3::ZERO, |hit| {
+            let axis = hit.outward.extend(0.).xzy();
+            let weight = if site.fabric == Fabric::Stone { 0.084 } else { 0.127 };
+            let take = axis.dot(radial).max(0.) * hit.gain * weight;
+            -axis * take * if roof { 0.55 } else { 1. }
+        });
         Self {
             site,
             rest,
             pivot,
             direction,
+            impulse,
             roll,
             delay,
             roof,
@@ -179,7 +190,9 @@ impl Fragment {
             };
         }
         let t = (age - self.delay).max(0.);
-        if t == 0. {
+        let shock = (age / 0.18).clamp(0., 1.);
+        let yield_in = self.impulse * (6.75 * shock * (1. - shock).powi(2));
+        if t == 0. && yield_in == Vec3::ZERO {
             return self.rest;
         }
         let canvas = self.site.fabric == Fabric::Canvas;
@@ -215,7 +228,7 @@ impl Fragment {
         } else {
             0.36
         };
-        let shift = self.direction * (sweep * self.site.radius().min(1.8) * travel * u.min(1.))
+        let shift = yield_in + self.direction * (sweep * self.site.radius().min(1.8) * travel * u.min(1.))
             - Vec3::Y * (drop + sink * (h + self.site.half.max_element()));
         let mut next = self.rest;
         next.rotation = tilt * next.rotation;
@@ -243,9 +256,12 @@ pub(super) fn break_apart(
 ) {
     for (i, &(root, site)) in effects.breaking.iter().enumerate() {
         commands.entity(root).despawn();
-        if i >= MAX_BREAKS || !effects.sources.iter().any(|s| s.site.id == site.id && s.age.is_some()) {
+        if i >= MAX_BREAKS {
             continue;
         }
+        let Some(loss) = effects.sources.iter().find(|s| s.site.id == site.id && s.age.is_some()) else {
+            continue;
+        };
         // Include the separate joinery, turning sails and builder's staging.
         for part in hierarchy.iter_descendants(root) {
             let Ok((mesh, at, surface, unfinished, visible)) = parts.get(part) else {
@@ -281,7 +297,7 @@ pub(super) fn break_apart(
                     Mesh3d(handle),
                     MeshMaterial3d(paint.clone()),
                     rest,
-                    Fragment::new(site, rest, pivot, sector),
+                    Fragment::new(site, rest, pivot, sector, loss.strike),
                 ));
             };
             if let Some(parts) = pieces {
@@ -350,16 +366,37 @@ mod tests {
     fn the_roof_gives_before_the_wall_and_time_is_seekable() {
         let lot = cottage();
         let rest = Transform::from_translation(lot.center);
-        let roof = Fragment::new(lot, rest, lot.hotspot(), BAYS);
-        let wall = Fragment::new(lot, rest, lot.hotspot(), 0);
+        let roof = Fragment::new(lot, rest, lot.hotspot(), BAYS, None);
+        let wall = Fragment::new(lot, rest, lot.hotspot(), 0, None);
         let age = (roof.delay + wall.delay) * 0.5;
         assert!(roof.delay < wall.delay);
         assert_eq!(wall.pose(age), rest);
         assert!(roof.pose(age).rotation != rest.rotation);
         assert_eq!(roof.pose(0.55), roof.pose(0.55));
         assert!(wall.pose(1.3).translation.y < rest.translation.y);
-        let slab = Fragment::new(lot, rest, lot.center, PLINTH);
+        let slab = Fragment::new(lot, rest, lot.center, PLINTH, None);
         assert_eq!(slab.pose(0.57).rotation, rest.rotation);
         assert!(slab.pose(0.57).translation.y < rest.translation.y);
+    }
+
+    #[test]
+    fn only_the_contacted_joint_kicks_then_the_far_corner_follows() {
+        let site = Footing {
+            scar: Some(Vec2::X),
+            ..cottage()
+        };
+        let rest = Transform::from_translation(site.center);
+        let at = site.center + Vec3::X + Vec3::Y * 0.45;
+        let hit = Some(Strike {
+            at,
+            outward: Vec2::X,
+            gain: 1.,
+        });
+        let near = Fragment::new(site, rest, at, 2, hit);
+        let back = Fragment::new(site, rest, at - Vec3::X * 2., 0, hit);
+        assert_eq!(near.pose(0.), rest);
+        assert!(near.pose(0.06).translation.x < rest.translation.x - 0.09);
+        assert_eq!(back.pose(0.06), rest);
+        assert!(near.delay + 0.09 < back.delay);
     }
 }

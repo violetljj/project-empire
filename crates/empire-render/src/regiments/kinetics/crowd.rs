@@ -112,7 +112,7 @@ impl Crowd {
         let delta = give * weight;
         Vec3::new(
             drive.x + delta.x,
-            drive.y + 0.070 * delta.length(),
+            drive.y,
             drive.z + delta.y.max((-0.17 - drive.z).min(0.)),
         )
     }
@@ -164,6 +164,7 @@ mod tests {
                 let d = c.resolve().next().expect("one visible strike").drive;
                 assert!(d.x * side < -0.03 && d.x.abs() <= 0.16);
                 assert!(d.z < pose().drive.z && d.z > 0.);
+                assert_eq!(d.y, 0.);
                 c.clear();
                 assert!(c.resolve().next().is_none());
             }

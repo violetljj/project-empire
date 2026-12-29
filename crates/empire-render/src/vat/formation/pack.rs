@@ -35,7 +35,7 @@ pub(super) fn referenced(mesh: &mut Mesh) {
 /// Build a tier directly from the prepared VAT streams. The source has no
 /// skin, morph targets or compressed positions (see vat_mesh). Do not
 /// clone all near vertices and faces just to throw most of them away.
-pub(super) fn gathered(mesh: &Mesh, indices: &Indices) -> Option<Mesh> {
+pub(in crate::vat) fn gathered(mesh: &Mesh, indices: &Indices) -> Option<Mesh> {
     remapped(mesh, indices, true)
 }
 

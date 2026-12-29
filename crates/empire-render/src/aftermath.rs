@@ -11,14 +11,23 @@ use crate::battlefield::settlement::Plot;
 use crate::fog::FogImage;
 use crate::fog_material::{FogExtension, FogParams, FoggedMaterial};
 use crate::regiments::{BattleReports, Cues};
+use custody::{Carrier, Custody, Presence};
 
 mod carving;
+mod custody;
 mod evidence;
+mod finish;
 mod footing;
 
 pub(crate) fn install(app: &mut App) {
-    // The last bearer must be read BEFORE the regiment picks a successor.
-    app.add_systems(Update, remember.before(crate::feedback::sink_corpses));
+    // Observe the actual dressed root after actor sync, before it is
+    // sunk or a successor receives the company's colours.
+    app.add_systems(
+        Update,
+        remember
+            .after(crate::feedback::raise_buildings)
+            .before(crate::feedback::sink_corpses),
+    );
 }
 
 const LIMIT: usize = 96;
@@ -83,23 +92,24 @@ struct DropSite {
     seed: u32,
     owner: i32,
     tick: u32,
+    carrier: Option<Carrier>,
 }
 
 impl DropSite {
+    fn breeze(self, now: f32, reduced: bool) -> u8 {
+        if self.kind != Find::Colours || reduced {
+            return 0;
+        }
+        (self.seed.wrapping_add((now * 7.5) as u32) % u32::from(carving::BREEZE)) as u8
+    }
+
     fn scale(self) -> f32 {
         0.87 + (self.seed.wrapping_mul(0x85eb_ca6b) >> 24) as f32 * (0.13 / 255.)
     }
 
     fn alpha(self, tick: u32) -> u8 {
         let age = tick.saturating_sub(self.tick);
-        let delay = match self.kind {
-            Find::Wreck | Find::Gun | Find::Cart => 30,
-            Find::Colours => 12,
-            _ if self.kind.weight() == 2 => 17,
-            _ => 0,
-        };
-        let duration = if delay == 0 { 3 } else { 9 };
-        let opening = age.saturating_sub(delay).min(duration) * u32::from(FULL) / duration;
+        let opening = age.min(3) * u32::from(FULL) / 3;
         let ending = self.kind.life().saturating_sub(age) * u32::from(FULL) / (4 * SIM_TPS);
         opening.min(ending) as u8
     }
@@ -114,6 +124,8 @@ impl DropSite {
 
 struct Relic {
     site: DropSite,
+    custody: Custody,
+    breeze: u8,
     pose: Transform,
     entity: Option<Entity>,
     alpha: u8,
@@ -132,8 +144,9 @@ struct Field {
     last: Option<(i32, bool, u32)>,
     relics: Vec<Relic>,
     candidates: Vec<DropSite>,
-    models: BTreeMap<(Find, usize), Handle<Mesh>>,
-    surfaces: BTreeMap<u8, Handle<FoggedMaterial>>,
+    carriers: Vec<(u32, Carrier)>,
+    models: BTreeMap<(Find, usize, u8), Handle<Mesh>>,
+    workshop: finish::Workshop,
 }
 
 fn place(relics: &[Relic], new: DropSite, limit: usize) -> Option<usize> {
@@ -169,7 +182,9 @@ impl Field {
         for old in self.relics.drain(..) {
             old.remove(commands);
         }
-        self.surfaces.clear();
+        self.workshop.clear();
+        self.candidates.clear();
+        self.carriers.clear();
         self.last = None;
     }
 
@@ -179,6 +194,7 @@ impl Field {
         map: &MapDocument,
         limit: usize,
         seen: impl Fn(i32, i32) -> bool,
+        now: f32,
     ) {
         self.candidates.sort_unstable_by_key(|s| (3 - s.kind.weight(), s.seed));
         let mut budget = 16;
@@ -195,6 +211,8 @@ impl Field {
             let Some(pose) = footing::seat(map, site) else { continue };
             let relic = Relic {
                 site,
+                custody: Custody::start(site, now),
+                breeze: 0,
                 pose,
                 entity: None,
                 alpha: 0,
@@ -215,67 +233,58 @@ impl Field {
         assets: &AssetServer,
         field: &BattlefieldMap,
         fog: &FogImage,
-        tick: u32,
+        (tick, now, reduced): (u32, f32, bool),
     ) {
-        let map = &field.document;
         for relic in &mut self.relics {
-            let alpha = relic.site.alpha(tick);
-            if alpha == relic.alpha {
+            let site = relic.site;
+            let alpha = site.alpha(tick).min(relic.custody.opacity(now));
+            let breeze = site.breeze(now, reduced);
+            let breeze_changed = breeze != relic.breeze;
+            if alpha == relic.alpha && (alpha == 0 || !breeze_changed) {
                 continue;
             }
+            let fade = relic.alpha != alpha;
             relic.alpha = alpha;
+            relic.breeze = breeze;
             if alpha == 0 {
                 relic.remove(commands);
                 relic.entity = None;
                 continue;
             }
-            let material = self.surfaces.entry(alpha).or_insert_with(|| {
-                assets.add(FoggedMaterial {
-                    base: StandardMaterial {
-                        base_color: Color::linear_rgba(1., 1., 1., f32::from(alpha) / f32::from(FULL)),
-                        alpha_mode: if alpha == FULL {
-                            AlphaMode::Opaque
-                        } else {
-                            AlphaMode::Blend
-                        },
-                        double_sided: true,
-                        cull_mode: None,
-                        perceptual_roughness: 0.91,
-                        reflectance: 0.23,
-                        ..default()
-                    },
-                    extension: FogExtension {
-                        params: FogParams {
-                            map: Vec4::new(map.width as f32, map.height as f32, -1., 0.),
-                            cut: Vec4::ZERO,
-                        },
-                        fog: fog.0.clone(),
-                    },
-                })
+            let seat = site
+                .kind
+                .dyed()
+                .then(|| field.seats.iter().find(|s| s.player_id == site.owner))
+                .flatten();
+            let team = seat.map_or(0, |s| s.color_index.max(0) as usize % crate::lab::TEAM_COLOURS.len());
+            let silk = (site.kind == Find::Colours).then(|| {
+                let steppe = seat.is_some_and(|s| s.architecture_style.as_deref() == Some("steppe_nomad"));
+                finish::Silk::of(site, team, steppe)
             });
-            let skin = MeshMaterial3d(material.clone());
-            if let Some(id) = relic.entity {
-                commands.entity(id).insert(skin);
-            } else {
-                let site = relic.site;
-                let team = if site.kind.dyed() {
-                    field
-                        .seats
-                        .iter()
-                        .find(|s| s.player_id == site.owner)
-                        .map_or(0, |s| s.color_index.max(0) as usize % crate::lab::TEAM_COLOURS.len())
-                } else {
-                    0
-                };
-                debug!(target: "empire_client::render::aftermath",
-                    "remnant {:?} at {:.2},{:.2} tick={tick}", site.kind, site.at.x, site.at.y);
+            // All seats share the same twelve subtle hem poses. No mesh
+            // rebuild on animation and no extra draw for silk or sockets.
+            let dye = if silk.is_some() { 0 } else { team };
+            let mut make_mesh = || {
                 let mesh = self
                     .models
-                    .entry((site.kind, team))
-                    .or_insert_with(|| assets.add(carving::sculpt(site.kind, team)));
+                    .entry((site.kind, dye, breeze))
+                    .or_insert_with(|| assets.add(carving::sculpt(site.kind, dye, breeze)));
+                Mesh3d(mesh.clone())
+            };
+            let mut make_skin = || self.workshop.material(assets, &field.document, fog, silk, alpha);
+            if let Some(id) = relic.entity {
+                if breeze_changed {
+                    commands.entity(id).insert(make_mesh());
+                }
+                if fade {
+                    commands.entity(id).insert(make_skin());
+                }
+            } else {
+                debug!(target: "empire_client::render::aftermath",
+                    "remnant {:?} at {:.2},{:.2} tick={tick}", site.kind, site.at.x, site.at.y);
                 relic.entity = Some(
                     commands
-                        .spawn((Mesh3d(mesh.clone()), skin, relic.pose, NotShadowCaster))
+                        .spawn((make_mesh(), make_skin(), relic.pose, NotShadowCaster))
                         .id(),
                 );
             }
@@ -291,7 +300,7 @@ fn remember(
     field: Option<Res<BattlefieldMap>>,
     (fog, reduced): (Option<Res<FogImage>>, Res<crate::ReducedEffects>),
     reports: Res<BattleReports>,
-    (cues, foundations): (Res<Cues>, FreshPlots),
+    (cues, foundations, mut presence): (Res<Cues>, FreshPlots, Presence),
     mut marks: Local<Field>,
 ) {
     let (Some(field), Some(fog), Some(sample)) = (field, fog, reports.sample.as_ref()) else {
@@ -337,8 +346,13 @@ fn remember(
         }
     }
     let mut count = 0;
-    marks.relics.retain(|r| {
-        if tick.saturating_sub(r.site.tick) < r.site.kind.life() && count < limit && r.site.clear(&seen) {
+    presence.begin();
+    marks.relics.retain_mut(|r| {
+        if tick.saturating_sub(r.site.tick) < r.site.kind.life()
+            && count < limit
+            && r.site.clear(&seen)
+            && r.custody.advance(r.site, r.alpha, &mut presence)
+        {
             count += 1;
             true
         } else {
@@ -347,11 +361,20 @@ fn remember(
         }
     });
     if tick != then {
-        evidence::field(&mut marks.candidates, view, &sample.previous, &cues, &reports.batches);
+        let Field {
+            candidates, carriers, ..
+        } = &mut *marks;
+        if view.entities.iter().any(|e| e.death_tick.is_some()) {
+            presence.carriers(carriers);
+        } else {
+            carriers.clear();
+        }
+        evidence::field(candidates, view, &sample.previous, &cues, &reports.batches, carriers);
     }
     evidence::charge(&mut marks.candidates, view, &reports.batches);
-    marks.arrange(&mut commands, &field.document, limit, seen);
-    marks.display(&mut commands, &assets, &field, &fog, tick);
+    let now = presence.clock();
+    marks.arrange(&mut commands, &field.document, limit, seen, now);
+    marks.display(&mut commands, &assets, &field, &fog, (tick, now, reduced.0));
 }
 
 #[cfg(test)]

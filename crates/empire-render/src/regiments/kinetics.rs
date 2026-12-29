@@ -5,7 +5,9 @@
 mod clearance;
 mod crowd;
 mod duel;
+mod ranks;
 mod spacing;
+mod weight;
 
 use super::{ActorMark, BattlefieldMap, HostRuntime, RegimentArchetype, RegimentState};
 use crate::actors::Actor;
@@ -44,48 +46,16 @@ fn rise(t: f32, a: f32, b: f32) -> f32 {
     x * x * (3. - 2. * x)
 }
 
-// Local +Z faces forward. X is the weight crossing from one shoulder
-// to the other; Y is how far the knees give, never a vertical translation.
-fn strike(t: f32, mounted: bool, ranged: bool) -> Vec3 {
-    let wind = rise(t, 0., 0.38) - rise(t, 0.405, 0.565);
-    let hit = rise(t, 0.42, 0.565) - rise(t, 0.65, 0.97);
-    if ranged {
-        // Keep the line of aim through release. The bow arm opens *after* it.
-        let loose = rise(t, 0.56, 0.64) - rise(t, 0.64, 0.9);
-        return Vec3::new(-0.02 * loose, 0.014 * wind, 0.025 * wind - 0.044 * loose);
-    }
-    // The planted hand holds until key 18; then the weight rolls through
-    // the knees before the trailing shoulder takes it back. No displacement
-    // at the authored contact or the ends of the clip.
-    let brake = rise(t, 0.665, 0.727) - rise(t, 0.727, 0.85);
-    let recover = rise(t, 0.735, 0.852) - rise(t, 0.852, 0.99);
-    let heft = if mounted { 0.75 } else { 1. };
-    Vec3::new(
-        0.052 * wind - 0.044 * hit - 0.024 * brake + 0.021 * recover,
-        0.029 * wind + 0.042 * hit + 0.023 * brake,
-        0.174 * hit - 0.094 * wind - 0.046 * recover,
-    ) * heft
-}
-
-// A small personal shoulder set on the draw and recovery, not a random
-// delay. At release every weapon still reaches the same authored mark.
-fn accent(id: u32, t: f32, mounted: bool, ranged: bool) -> Vec3 {
-    let drive = strike(t, mounted, ranged);
-    let set = ((id.wrapping_mul(0x9e37_79b9) >> 16) as f32 / 32768.) - 1.;
-    let wind = rise(t, 0., 0.33) - rise(t, 0.39, 0.54);
-    let settle = rise(t, 0.66, 0.79) - rise(t, 0.79, 0.97);
-    let spread = set * (wind - 0.61 * settle);
-    drive + Vec3::new(0.026, 0.009, -0.018) * spread
-}
-
-// Keep a long point on the opponent's near shoulder; giving it the same
-// lunge as a short blade sends it through the next rank. The latter adds
-// a half-step in pose.wesl. This envelope shares the authored contact key.
+// Only the old, fitted infantry rig needs contact correction. Its extra
+// half-step is in pose.wesl. A short cut closes at the front of the
+// defender, a pike stays on the near shoulder. No reverse drive, no
+// compression. The rider, missile troops and direct bakes already contain
+// the full action; don't add a second impact to the body of the horse.
 fn reach(t: f32, cut: bool, thrust: bool) -> Vec3 {
     let shift = if cut {
-        Vec3::new(0.064, -0.006, 0.151)
+        Vec3::new(0.020, 0., 0.312)
     } else if thrust {
-        Vec3::new(0.146, 0.006, -0.134)
+        Vec3::new(0.098, 0., 0.038)
     } else {
         return Vec3::ZERO;
     };
@@ -100,80 +70,33 @@ fn commitment(t: f32) -> f32 {
 struct Balance {
     slot: usize,
     hp: i32,
-    hit: f32,
-    impulse: f32,
-    direction: Option<Vec2>,
+    wound: weight::Wound,
+    rank: ranks::Rank,
     drive: Vec3,
-    recoil: Option<u32>,
     seen: bool,
 }
 
 impl Balance {
     fn standing(hp: i32) -> Self {
-        Self {
-            hp,
-            hit: f32::NEG_INFINITY,
-            ..default()
-        }
+        Self { hp, ..default() }
     }
 
-    fn contact(&mut self, hp: i32, now: f32, braced: bool) {
+    fn observe(&mut self, id: u32, hp: i32, now: f32, braced: bool, push: impl FnOnce() -> Option<Vec2>) {
         self.seen = true;
         if self.hp > hp {
-            // A volley can deepen a stagger without rewinding the shoulders
-            // to neutral on every arrow. A planted spear yields less.
-            let weight = ((self.hp - hp) as f32 / 220.).clamp(0., 1.);
-            let force = (0.42 + 0.58 * weight.sqrt()) * if braced { 0.61 } else { 1. };
-            if now - self.hit >= 0.35 {
-                self.hit = now;
-                self.impulse = force;
-            } else {
-                self.impulse = self.impulse.max(force);
-            }
+            self.wound.absorb(now, self.hp - hp, braced, push(), id);
         }
         self.hp = hp;
     }
 
-    fn pose(&mut self, id: u32, now: f32, dt: f32, drive: Vec3, committed: f32) -> Vec3 {
-        // Short follow-through also when the action changes mid-swing.
-        let blend = 1. - (-dt * 33.).exp();
-        self.drive = self.drive.lerp(drive, blend);
+    fn pose(&mut self, dt: f32, drive: Vec3) -> Vec3 {
+        // Follow-through belongs to the attack, not to a hit on this actor.
+        // Do not scale the figure down or interrupt this drive on HP loss.
+        self.drive = self.drive.lerp(drive, 1. - (-dt * 33.).exp());
         if self.drive.length_squared() < 1e-7 {
             self.drive = Vec3::ZERO;
         }
-        let t = now - self.hit;
-        if !(0.0..0.35).contains(&t) {
-            return self.drive;
-        }
-        // A heavy blow loads the legs longer than a glancing arrow.
-        // The initial kick is as prompt; only the return is delayed.
-        let load = 0.043 * self.impulse;
-        let back = rise(t, 0., 0.055) - rise(t, 0.064 + load, 0.201 + load);
-        let fold = rise(t, 0.026, 0.102 + load) - rise(t, 0.133 + load, 0.34);
-        let catch = rise(t, 0.19, 0.248) - rise(t, 0.248, 0.35);
-        let side = if id.wrapping_mul(0x9e37_79b9) >> 31 == 0 {
-            1.
-        } else {
-            -1.
-        };
-        // Let the knees and off shoulder take a blow during a committed
-        // cut. Stun and a stopped charge still own their entire clips.
-        let recoil = self.direction.map_or_else(
-            || {
-                Vec2::new(
-                    side * (0.083 * back - 0.036 * catch),
-                    0.051 * catch - 0.217 * back,
-                )
-            },
-            |push| push * (0.218 * back - 0.054 * catch),
-        );
-        let reaction = Vec3::new(
-            recoil.x * (1. - 0.46 * committed),
-            0.081 * fold,
-            recoil.y * (1. - 0.83 * committed),
-        );
-        self.drive * (1. - back * self.impulse * (0.89 - 0.82 * committed))
-            + reaction * self.impulse
+        self.drive
     }
 }
 
@@ -194,6 +117,7 @@ struct Company {
     ranged: Vec<Option<bool>>,
     engaged: bool,
     groups: HashMap<i32, (RegimentState, RegimentArchetype)>,
+    checks: Vec<(i32, Vec2)>,
     floor: duel::Floor,
     crowd: crowd::Crowd,
     clearance: clearance::Clearance,
@@ -223,20 +147,23 @@ impl Company {
 type Part = (
     &'static ChildOf,
     &'static Transform,
-    &'static PoseClock,
+    &'static mut PoseClock,
     &'static MeshMaterial3d<VatMaterial>,
     &'static mut GlobalTransform,
+);
+
+type Presentation<'w> = (
+    Res<'w, Time>,
+    Res<'w, Playback>,
+    Res<'w, super::Cues>,
+    Res<'w, super::BattleReports>,
+    Res<'w, crate::ReducedEffects>,
 );
 
 fn perform(
     runtime: Option<Res<HostRuntime>>,
     field: Option<Res<BattlefieldMap>>,
-    (time, playback, cues, reports): (
-        Res<Time>,
-        Res<Playback>,
-        Res<super::Cues>,
-        Res<super::BattleReports>,
-    ),
+    (time, playback, cues, reports, reduced): Presentation,
     actors: Query<(Entity, &ActorMark, &Actor, &Children)>,
     roots: Query<&GlobalTransform, Without<MeshMaterial3d<VatMaterial>>>,
     (materials, mut parts): (Res<Assets<VatMaterial>>, Query<Part>),
@@ -273,6 +200,17 @@ fn perform(
             state.groups.extend(player.regiments.iter().map(|r| (r.id, (r.state, r.archetype))));
         }
         let engaged = state.engaged;
+        state.checks.clear();
+        if !reduced.0 && dt > 0. {
+            state.checks.extend(reports.interceptions().map(|(_, id, at)| (id, at)));
+        }
+        let step = ranks::Step {
+            view,
+            checks: &state.checks,
+            now,
+            dt,
+            reduced: reduced.0,
+        };
         let mut place = |root, children: &Children, lean, parts: &mut Query<Part>| {
             if lean == Vec3::ZERO {
                 return;
@@ -311,15 +249,12 @@ fn perform(
                 .and_then(|id| state.groups.get(&id).copied());
             let order = group.map(|g| g.0);
             let braced = order == Some(RegimentState::Braced);
-            if balance.hp > mark.hp && now - balance.hit >= 0.35 {
-                balance.direction = cues.impacts.push(mark.id).and_then(|direction| {
-                    let rotation = roots.get(root).ok()?.rotation().inverse();
-                    Some((rotation * Vec3::new(direction.x, 0., direction.y)).xz())
-                });
-            }
-            balance.contact(mark.hp, now, braced);
+            balance.observe(mark.id, mark.hp, now, braced, || {
+                let direction = cues.impacts.push(mark.id)?;
+                let rotation = roots.get(root).ok()?.rotation().inverse();
+                Some((rotation * Vec3::new(direction.x, 0., direction.y)).xz())
+            });
             let saddle = actor.saddle();
-            let charging = order == Some(RegimentState::Charging) && unit.activity == Action::Move;
             let blocked = order == Some(RegimentState::ChargeBlocked);
             let attacking = unit.activity == Action::Attack && !blocked;
             let Some((tag, material)) = children.into_iter().find_map(|&id| {
@@ -334,13 +269,39 @@ fn perform(
             {
                 state.clearance.add(root, base, params.waist > 0.5, attacking);
             }
-            if !charging
-                && !attacking
+            let mounted = params.waist > 0.5;
+            let action = (params.actions >> (4 * (tag & 7))) & 15;
+            // An order can outlast a rear, and conversely. Only the
+            // actual rearing clip owns the horse's full reaction.
+            let rearing = action == 8;
+            let striking = attacking && matches!(action, 1 | 10..=15);
+            let wound = balance.wound.sample(now);
+            let carry = balance.rank.step(&step, unit, order, actor.gallop());
+            if (wound != Vec3::ZERO || carry != Vec3::ZERO)
+                && (params.waist > 0. || params.guard_atlas != 0)
+                && !rearing
+            {
+                let hold = if striking {
+                    let clip = params.clips[(tag & 7) as usize];
+                    commitment(progress(tag, clip, clock, wrap.as_secs_f32()))
+                } else {
+                    0.
+                };
+                let load = balance.wound.receive(wound, mounted, hold, reduced.0)
+                    + carry * (1. - hold);
+                // Contact and a block can arrive together. Neither may
+                // double the normal travel of the knees or spine.
+                let load = load.clamp(Vec3::new(-0.21, 0., -0.21), Vec3::new(0.21, 0.048, 0.22));
+                for &id in children {
+                    if let Ok((_, _, mut pose, _, _)) = parts.get_mut(id) {
+                        pose.strain = load;
+                    }
+                }
+            }
+            if !attacking
                 && !blocked
-                && !braced
                 && saddle == Vec3::ZERO
                 && balance.drive == Vec3::ZERO
-                && now - balance.hit >= 0.35
             {
                 if engaged && let Ok(base) = roots.get(root) {
                     state.crowd.add(base, mark.radius > 0.34, None);
@@ -350,20 +311,12 @@ fn perform(
             if params.waist <= 0. {
                 continue;
             }
-            let mounted = params.waist > 0.5;
-            // The VAT horse can still be rearing for a few frames after
-            // the simulation resumes attacking. Wait for a new clip tag.
-            if blocked {
-                balance.recoil = Some(tag);
-            } else if balance.recoil != Some(tag) {
-                balance.recoil = None;
-            }
             let mut melee = false;
             let mut contact = None;
             let mut committed = 0.;
-            let drive = if balance.recoil.is_some() {
+            let drive = if blocked || rearing {
                 Vec3::ZERO
-            } else if attacking {
+            } else if striking && !mounted && params.guard_atlas == 0 {
                 let ranged = group.is_some_and(|(_, kind)| kind == RegimentArchetype::Archer)
                     // The art key is shared by melee and ranged variants.
                     // Resolve only the actor that this seat presently sees.
@@ -379,20 +332,15 @@ fn perform(
                                 combat.weapons.iter().any(|w| w.projectile_speed_milli_per_tick > 0)
                             })
                     });
-                melee = !ranged;
-                let clip = params.clips[(tag & 7) as usize];
-                let t = progress(tag, clip, clock, wrap.as_secs_f32());
-                committed = commitment(t);
-                let mut cut = accent(mark.id, t, mounted, ranged);
-                // Courser takes already include the forehand extension.
-                if params.guard_atlas == 5 {
-                    cut.z = cut.z.min(0.);
-                }
-                if !ranged && !mounted {
-                    let index = tag & 7;
-                    let blade = index == params.cut;
-                    let thrust = index == params.thrust;
-                    cut += reach(t, blade, thrust);
+                let index = tag & 7;
+                let blade = index == params.cut;
+                let thrust = index == params.thrust;
+                melee = !ranged && (blade || thrust);
+                let mut cut = Vec3::ZERO;
+                if melee {
+                    let t = progress(tag, params.clips[index as usize], clock, wrap.as_secs_f32());
+                    committed = commitment(t);
+                    cut = reach(t, blade, thrust);
                     if !view.observing
                         && unit.owner_id != player.player_id
                         && ((blade && (0.40..0.90).contains(&t))
@@ -405,8 +353,7 @@ fn perform(
                             blade,
                             at: t,
                         });
-                    } else if (blade || thrust)
-                        && (0.38..0.94).contains(&t)
+                    } else if (0.38..0.94).contains(&t)
                         && let Some((lean, target)) = spacing::drive(view, unit, blade)
                     {
                         let adjust = spacing::shoulder(lean, material.tip_set)
@@ -424,12 +371,8 @@ fn perform(
                     }
                 }
                 cut
-            } else if charging && mounted {
-                saddle + Vec3::new(0., 0.025, 0.111)
             } else if mounted {
                 saddle
-            } else if braced && unit.activity == Action::Idle {
-                Vec3::new(0., 0.031, 0.064)
             } else {
                 Vec3::ZERO
             };
@@ -452,7 +395,7 @@ fn perform(
                 place(
                     root,
                     children,
-                    balance.pose(mark.id, now, dt, drive, committed),
+                    balance.pose(dt, drive),
                     &mut parts,
                 );
             }
@@ -462,8 +405,8 @@ fn perform(
                 state.crowd.add(base, false, Some(pose));
             }
         }
-        for duel::Pose { root, drive, committed } in state.crowd.resolve() {
-            let Ok((_, mark, _, children)) = actors.get(root) else {
+        for duel::Pose { root, drive, .. } in state.crowd.resolve() {
+            let Ok((_, _, _, children)) = actors.get(root) else {
                 continue;
             };
             let Some(balance) = state.units.get_mut(&root) else {
@@ -472,7 +415,7 @@ fn perform(
             place(
                 root,
                 children,
-                balance.pose(mark.id, now, dt, drive, committed),
+                balance.pose(dt, drive),
                 &mut parts,
             );
         }

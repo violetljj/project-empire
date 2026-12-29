@@ -8,6 +8,7 @@ use bevy::prelude::*;
 use std::f32::consts::TAU;
 
 mod gear;
+mod standard;
 mod wheels;
 
 type Rgb = [f32; 3];
@@ -22,7 +23,9 @@ const DARK: Rgb = [0.074, 0.039, 0.019];
 const CHAR: Rgb = [0.032, 0.023, 0.016];
 const EARTH: Rgb = [0.141, 0.078, 0.034];
 
-pub(super) fn sculpt(kind: Find, team: usize) -> Mesh {
+pub(super) const BREEZE: u8 = 12;
+
+pub(super) fn sculpt(kind: Find, team: usize, breeze: u8) -> Mesh {
     let mut k = Kit::default();
     let [r, g, b, _] = crate::lab::TEAM_COLOURS[team].to_linear().to_f32_array();
     let dye = [r * 0.72 + 0.046, g * 0.69 + 0.025, b * 0.64 + 0.014];
@@ -32,7 +35,7 @@ pub(super) fn sculpt(kind: Find, team: usize) -> Mesh {
         Find::Shot | Find::Rock => crater(&mut k, kind == Find::Shot),
         Find::Cart => wheels::cart(&mut k, dye),
         Find::Wreck | Find::Gun => wheels::wreck(&mut k, kind == Find::Gun),
-        Find::Colours => gear::colours(&mut k, dye),
+        Find::Colours => standard::pole(&mut k),
         Find::Shaft | Find::Lance => gear::pike(&mut k, dye, kind == Find::Lance),
         Find::Shield => gear::shield(&mut k, dye),
         Find::Musket => gear::musket(&mut k),
@@ -40,6 +43,9 @@ pub(super) fn sculpt(kind: Find, team: usize) -> Mesh {
     }
     let mut mesh = k.finish();
     weather(&mut mesh);
+    if kind == Find::Colours {
+        standard::drape(&mut mesh, breeze);
+    }
     mesh
 }
 
@@ -60,6 +66,25 @@ fn weather(mesh: &mut Mesh) {
             (1. + grain * 0.14 + soot - 0.21 * dust, dust)
         })
         .collect();
+    let Some(VertexAttributeValues::Float32x4(colours)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR) else {
+        return;
+    };
+    // Project the wear across faces in object space. Kit shades by
+    // height, so identify the four alloy pigments by chromaticity.
+    let uv: Vec<_> = points
+        .iter()
+        .zip(colours)
+        .map(|(&[x, y, z], &[r, g, b, _])| {
+            let metal = [IRON, STEEL, EDGE, GOLD]
+                .into_iter()
+                .any(|tone| Vec3::new(r, g, b).cross(Vec3::from(tone)).length_squared() < 1e-14);
+            [
+                0.75 + 0.224 * (x - 0.34 * y),
+                (if metal { 0.75 } else { 0.25 }) + 0.209 * (z + 0.47 * y),
+            ]
+        })
+        .collect();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
     if let Some(VertexAttributeValues::Float32x4(colours)) = mesh.attribute_mut(Mesh::ATTRIBUTE_COLOR) {
         for (pixel, (gain, dust)) in colours.iter_mut().zip(stains) {
             for (c, tint) in pixel.iter_mut().zip([0.017, 0.012, 0.006]) {

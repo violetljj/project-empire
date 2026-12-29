@@ -50,6 +50,21 @@ impl Engine {
     }
 }
 
+// Shared by the projectile and muzzle flash. Positions sampled at the
+// existing .28 gun / .40 engine release keys, not the idle silhouette.
+pub(crate) fn release_socket(key: &str, lane: f32) -> Option<Vec3> {
+    Some(match Engine::recognize(key)? {
+        Engine::Gun => GUN,
+        Engine::Organ => ORGAN + Vec3::X * lane * 0.057,
+        Engine::Bolt => Vec3::new(0., 0.502, 0.450),
+        Engine::Trebuchet => Vec3::new(0., 1.233, -0.133),
+        Engine::Thrower => Vec3::new(0., 0.803, -0.176),
+        Engine::Ram => return None,
+    })
+}
+const GUN: Vec3 = Vec3::new(0., 0.419, 0.489);
+const ORGAN: Vec3 = Vec3::new(0., 0.419, 0.420);
+
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 enum Part {
     Man(crew::Job, u8, bool),
@@ -298,9 +313,15 @@ fn operate(
             && e.death_tick.is_none()
         {
             let engine = rig.engine;
+            let previous = if reports.reloaded || field.is_changed() {
+                rig.clock = default();
+                view
+            } else {
+                &sample.previous
+            };
             let beat = rig
                 .clock
-                .observe(engine, e, view, &sample.previous, sample.alpha, at);
+                .observe(engine, e, view, previous, sample.alpha, at);
             mechanics(beat.phase, children, &mut poses);
             if budget > 0
                 && density >= 11.

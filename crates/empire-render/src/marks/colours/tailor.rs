@@ -61,26 +61,41 @@ fn point(cut: Cut, u: f32, v: f32, t: f32) -> Vec3 {
         Cut::Pennon => (1.57 * u, (v - 0.5) * (0.80 - 0.75 * u) + 0.43, 1.57),
         Cut::Fork | Cut::War => (1.46 * u - 0.345 * notch, v, 1.46),
     };
-    // A wave arrives at the notch before the two tips. Driving all three
-    // with the same UV would fold the short triangles back through the silk.
+    // Physical X is the length of an actual cut thread. At the notch and
+    // streamers, two vertices with the same u can be a palm's width apart.
+    // Advance a pair of unit phasors instead of computing sin/cos inside
+    // the quadrature loop; at most four such grids are built per frame.
     let reach = length / span;
     let beat = if war { 6.7 } else { 4.15 };
-    let gust = (t * 1.28 + 0.3).sin();
-    let phase = reach * 8.6 - beat * t + 0.68 * v + 0.44 * gust;
-    let (wave, slope) = phase.sin_cos();
-    let ripple = (1.91 * phase - 0.9 * v + 1.2).sin();
-    let fullness = if war { 0.145 } else { 0.098 };
-    let slack = (reach * 5.7 - 3.1 * v + 0.61 * gust).sin();
-    let pleat = (reach * 16.7 + v * 2.7 - 0.56 * wave).sin();
-    let fold = reach * (fullness + 0.022 * gust) * (wave + 0.26 * ripple)
-        + reach * (1. - reach) * (0.26 * slack + 0.096 * pleat);
-    // Shorten the projected length as a fold takes up slack. The lower
-    // edge lags behind the head; neither fastening translates in the wind.
-    Vec3::new(
-        0.018 + length - reach * (0.026 * wave.abs() + 0.015 * gust),
-        HEAD - HEIGHT * drop - reach * (0.115 - 0.047 * slope + 0.016 * ripple),
-        0.085 * length + fold + 0.046 * reach * (v * 4.4).sin(),
-    )
+    let wind = (t * 1.105 - 0.29).sin();
+    let gust = 0.58 + 0.28 * wind + 0.14 * (t * 1.988 + 0.41).sin();
+    let full = (0.50 + 0.50 * gust) * if war { 1.14 } else { 1. };
+    let veer = 0.093 + 0.125 * (2.26 * t + 0.5 * wind).sin();
+    let gather = 0.173 * (11.4 * drop + 0.48).sin();
+    let sag = -0.128 + 0.086 * gust;
+    let step = reach * 0.125;
+    let spin = |angle: f32| {
+        let (s, c) = angle.sin_cos();
+        Vec2::new(c, s)
+    };
+    let mut bow = spin(beat * t - 0.96 * drop + 0.5 * gust - 4.43 * step);
+    let mut flutter = spin(1.69 * beat * t + 1.28 * drop - 7.91 * step);
+    let rotate = spin(-8.86 * step);
+    let turn = spin(-15.82 * step);
+    // Most of the lifting force is common to the upper and lower edges.
+    // Let the creases run diagonally without stretching the embroidered
+    // lintel every time the two fork tips come level.
+    let lift = spin(0.96 * (drop - 0.51));
+    let mut thread = Vec3::ZERO;
+    for i in 0..8 {
+        let fade = (1. - (i as f32 + 0.5) * step * 3.85).max(0.);
+        let fold = veer + full * (0.454 * bow.y + 0.172 * flutter.y) + gather * fade * fade;
+        let rise = sag + 0.109 * full * bow.rotate(lift).x;
+        thread += Vec3::new(1., rise, fold).normalize();
+        bow = bow.rotate(rotate);
+        flutter = flutter.rotate(turn);
+    }
+    Vec3::new(0.018, HEAD - HEIGHT * drop, 0.) + thread * (length * 0.125)
 }
 
 pub(super) fn cloth(cut: Cut, now: f32) -> Mesh {
@@ -165,6 +180,31 @@ fn a_large_gap_is_visible_between_the_two_raising_streamers() {
         let edge = |v| point(Cut::Streamers, 0.91, v, step as f32 * 0.105);
         assert!(edge(0.50).y > edge(0.60).y + 0.33);
         assert!(edge(0.20).x > edge(0.).x + 0.15);
+    }
+}
+
+
+#[test]
+fn the_tower_and_the_fork_are_woven_in_the_same_inextensible_warp() {
+    for cut in [Cut::Fork, Cut::War] {
+        for j in 0..=ROWS {
+            let v = j as f32 / ROWS as f32;
+            let length = 1.46 - 0.345 * (1. - (2. * v - 1.).abs());
+            for tick in 0..64 {
+                let now = tick as f32 * 0.196;
+                let mut p = point(cut, 0., v, now);
+                let mut path = 0.;
+                for i in 1..=COLS {
+                    let q = point(cut, i as f32 / COLS as f32, v, now);
+                    path += p.distance(q);
+                    p = q;
+                }
+                assert!(
+                    (path - length).abs() < length * 0.02,
+                    "warp: {path} for {length}"
+                );
+            }
+        }
     }
 }
 

@@ -10,12 +10,16 @@ use empire_contracts::generated::{DesktopEntityActivity, ResourceType};
 use std::f32::consts::TAU;
 
 mod dust;
+mod passing;
+mod steering;
+mod trade;
+pub(crate) use trade::install;
 pub(super) use dust::road_dust;
 
 #[derive(Component)]
 pub(super) struct BundleMotion;
 
-mod packs;
+pub(crate) mod packs;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Cargo {
@@ -193,35 +197,88 @@ pub(super) struct Cart {
     phase: f32,
     moving: f32,
     trail: dust::Trail,
+    steering: steering::Steering,
+    docket: trade::Docket,
 }
 
 impl Cart {
     pub(super) fn new(at: Vec3, id: u32) -> Self {
-        Self { last: at, phase: (id % 31) as f32 * 0.47, moving: 0., trail: default() }
+        Self { last: at, phase: (id % 31) as f32 * 0.47, moving: 0., trail: default(), steering: default(), docket: default() }
     }
 }
 
-type Parts = (Or<(With<MeshTag>, With<WorldAssetRoot>)>, Without<Cart>);
+type Parts<'w, 's> = Query<'w, 's, (
+    &'static mut Transform,
+    Option<&'static crate::vat::RunningGear>,
+    Option<&'static mut crate::vat::PoseClock>,
+    &'static mut Visibility,
+), (Or<(With<MeshTag>, With<WorldAssetRoot>)>, Without<Cart>)>;
+
+#[derive(Default)]
+pub(super) struct Roadside {
+    occupied: std::collections::HashSet<u32>,
+    road: passing::Road,
+}
 
 pub(super) fn travel(
-    time: Res<Time>,
-    playback: Res<crate::vat::Playback>,
-    mut carts: Query<(&Transform, &Children, &mut Cart), With<ActorMark>>,
-    mut parts: Query<&mut Transform, Parts>,
+    (time, playback): (Res<Time>, Res<crate::vat::Playback>),
+    reduced: Res<crate::ReducedEffects>,
+    reports: Res<crate::regiments::BattleReports>,
+    mut carts: Query<(&Transform, &Children, &mut Cart, &ActorMark)>,
+    mut parts: Parts,
+    (field, street): (Option<Res<empire_client_core::BattlefieldMap>>, Option<Res<crate::street_life::Street>>),
+    mut roadside: Local<Roadside>,
 ) {
-    if playback.paused() {
-        return;
-    }
-    let dt = time.delta_secs().max(0.0001);
-    for (root, children, mut cart) in &mut carts {
+    let dt = (time.delta_secs() * playback.rate()).max(0.0001);
+    let Roadside { occupied, road } = &mut *roadside;
+    let view = reports.sample.as_ref().map(|s| s.current.as_ref());
+    occupied.clear();
+    occupied.extend(carts.iter().filter_map(|(_, _, c, _)| c.docket.reserved()));
+    road.gather(view, carts.iter().filter(|(_, _, _, mark)| mark.hp > 0)
+        .map(|(root, _, c, mark)| passing::Wagon::observe(mark.id, root, &c.steering)));
+    let mut berths = trade::Berths {
+        occupied,
+        watch: crate::street_life::Reception::new(&reports, street.as_deref()),
+        field: field.as_deref(),
+    };
+    for (root, children, mut cart, mark) in &mut carts {
         let at = root.translation;
         let delta = at - cart.last;
         cart.last = at;
-        let moved = delta.xz().length();
-        if moved > 1.5 {
+        let moved = if playback.paused() {
+            0.
+        } else {
+            delta.xz().length()
+        };
+        let reset = reports.reloaded || moved > 0.5;
+        let open = !reset
+            && !reduced.0
+            && children.into_iter().any(|&child| {
+                parts.get(child).is_ok_and(|(_, gear, ..)| {
+                    matches!(gear, Some(crate::vat::RunningGear::Freight(_, c)) if *c >= 0.99)
+                })
+            });
+        cart.docket
+            .observe(&reports, mark, root, open.then_some(&mut berths));
+        let room = cart.docket.room();
+        let turn_dt = if playback.paused() || mark.hp <= 0 { 0. } else { dt };
+        let here = passing::Wagon::observe(mark.id, root, &cart.steering);
+        let space = road.yield_to(here, field.as_deref(), view);
+        let stroke = cart.steering.step(root, delta, turn_dt, reset, room, space);
+        cart.docket.follow(&stroke.shown);
+        if let Some(sample) = &reports.sample {
+            trace!(target: "empire_client::render::haul",
+                "drawbar {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
+                mark.id, trade::clock(sample), turn_dt, root.scale.x,
+                at.x, at.z, (root.rotation * Vec3::Z).x, (root.rotation * Vec3::Z).z,
+                stroke.shown.translation.x, stroke.shown.translation.z,
+                (stroke.shown.rotation * Vec3::Z).x, (stroke.shown.rotation * Vec3::Z).z,
+                room, reset);
+        }
+        if reset {
             cart.trail = default();
             cart.moving = 0.;
-        } else {
+        } else if !playback.paused() {
             cart.moving += ((moved / dt).min(1.) - cart.moving) * (1. - (-8. * dt).exp());
             cart.phase = (cart.phase + moved * 7.9) % TAU;
             if moved > 0.0001 {
@@ -231,9 +288,21 @@ pub(super) fn travel(
         let (s, c) = cart.phase.sin_cos();
         let strength = cart.moving;
         for &child in children {
-            let Ok(mut body) = parts.get_mut(child) else { continue };
-            body.translation.y = 0.012 * strength * (1. + s);
-            body.rotation = Quat::from_euler(EulerRot::XZY, 0.014 * c * strength, 0.018 * s * strength, 0.);
+            let Ok((mut body, gear, pose, mut visible)) = parts.get_mut(child) else { continue };
+            let mut at = Transform::from_xyz(0., 0.008 * strength * (1. + s), 0.)
+                .with_rotation(Quat::from_euler(EulerRot::XZY, 0.012 * c * strength, 0.014 * s * strength, 0.));
+            if let Some(&gear) = gear {
+                if let Some(mut pose) = pose {
+                    let (start, end) = stroke.track(gear);
+                    trade::roll(&mut pose.tag, gear, start, end);
+                }
+                if let crate::vat::RunningGear::Freight(_, clearance) = gear {
+                    let settle = if reduced.0 { 0. } else { clearance };
+                    visible.set_if_neq(cart.docket.fit(&mut at, settle));
+                }
+                stroke.apply(&mut at);
+            }
+            body.set_if_neq(at);
         }
     }
 }

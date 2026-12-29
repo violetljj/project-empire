@@ -1,9 +1,11 @@
 //! Cloth correction on top of the authored take. The fly follows the pole;
 //! mantle folds follow their own moving samples in the mounted palette.
+mod barding;
 mod panels;
 mod train;
 use super::Palette;
 use crate::vat::score::{self, Guide, Score};
+pub(super) use barding::{Pattern, caparison, pressure};
 use bevy::prelude::*;
 pub(super) use panels::{Cut, Drive};
 use std::{collections::HashMap, sync::OnceLock};
@@ -23,6 +25,7 @@ pub(super) struct Frame<'a> {
 #[derive(Default)]
 pub(super) struct Drape {
     train: Option<Box<train::Train>>,
+    skirt: Option<Box<barding::Skirt>>,
     fly: Vec3,
     hem: Vec3,
 }
@@ -216,6 +219,12 @@ impl Drape {
         } else {
             None
         };
+        let skirt = caparison(f.score);
+        if skirt {
+            // A saddle without a mantle lends four unused rows to its
+            // caparison. In reduced effects and on entry they stay rigid.
+            barding::seat(out);
+        }
         if let Some(p) = panel {
             p.initialize(out);
             if crosswise() {
@@ -228,6 +237,15 @@ impl Drape {
         if !f.enabled || f.reset {
             *self = default();
             return;
+        }
+        if skirt {
+            if let Some(drive) = f.tail {
+                self.skirt
+                    .get_or_insert_with(default)
+                    .play(drive, f.dt, out);
+            } else {
+                self.skirt = None;
+            }
         }
         let Some((_, fly, hem)) = profile else { return };
         for (flag, tracks, joint, parent, shift) in [

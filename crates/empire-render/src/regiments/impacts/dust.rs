@@ -5,8 +5,10 @@ use crate::{battlefield::ground_height, plumes::Plumes};
 use bevy::math::Vec3Swizzles;
 
 #[derive(Clone, Copy)]
-enum Grain {
+pub(super) enum Grain {
+    Powder,
     Water,
+    Char,
     Stone,
     Loam,
     Silt,
@@ -15,7 +17,9 @@ enum Grain {
 impl Grain {
     fn tint(self, winter: bool) -> [f32; 3] {
         match self {
+            Self::Powder => [0.54, 0.53, 0.50],
             Self::Water => [0.56, 0.75, 0.83],
+            Self::Char => [0.109, 0.082, 0.066],
             Self::Stone => [0.39, 0.34, 0.29],
             Self::Loam if winter => [0.24, 0.27, 0.32],
             Self::Silt if winter => [0.68, 0.75, 0.84],
@@ -26,11 +30,11 @@ impl Grain {
 }
 
 pub(super) struct Dust {
-    at: Vec3,
-    width: f32,
-    height: f32,
-    grain: Grain,
-    opacity: f32,
+    pub(super) at: Vec3,
+    pub(super) width: f32,
+    pub(super) height: f32,
+    pub(super) grain: Grain,
+    pub(super) opacity: f32,
 }
 
 impl Impacts {
@@ -115,14 +119,14 @@ impl Hit {
             let width = if coarse {
                 width * 0.48
             } else if light {
-                width * 0.79
+                width * 0.64
             } else {
                 width
             };
             let density = if stone {
                 0.40
             } else if light {
-                0.90
+                0.59
             } else {
                 0.69
             };

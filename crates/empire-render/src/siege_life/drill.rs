@@ -2,9 +2,7 @@
 //! gunners from the same observed stroke, even across a pause or a long reload.
 use super::Engine;
 use bevy::prelude::*;
-use empire_contracts::generated::{
-    DesktopEntityActivity as Activity, ProjectileRenderStateKind as Kind, SIM_TPS,
-};
+use empire_contracts::generated::{DesktopEntityActivity as Activity, SIM_TPS};
 use empire_host::runner::{ActorLook, EntityView, WorldView};
 
 pub(super) fn entity(view: &WorldView, id: u32) -> Option<&EntityView> {
@@ -28,30 +26,12 @@ fn opening(e: &EntityView) -> f32 {
     }
 }
 
-fn discharge(engine: Engine, e: &EntityView, view: &WorldView, previous: &WorldView) -> bool {
-    // Other seats' cooldowns are private. Match only the first visible
-    // segment, at the observed shooter, moving along its actual facing.
-    let kind = match engine {
-        Engine::Gun | Engine::Organ => Kind::Cannonball,
-        Engine::Thrower | Engine::Trebuchet => Kind::Boulder,
-        Engine::Bolt => Kind::Bolt,
-        Engine::Ram => return false,
-    };
-    let a = (e.facing_milli_deg as f32 * 0.001).to_radians();
-    let direction = Vec2::new(a.cos(), a.sin());
-    view.projectiles.iter().any(|shot| {
-        if shot.kind != kind || shot.owner_id != e.owner_id {
-            return false;
-        }
-        let v = Vec2::new(shot.vx as f32, shot.vy as f32);
-        let at = Vec2::new((shot.x - e.x) as f32, (shot.y - e.y) as f32);
-        let origin = at - v;
-        origin.length_squared() < 580. * 580.
-            && origin.dot(direction) >= -3.
-            && origin.perp_dot(direction).abs() < 115.
-            && v.normalize_or_zero().dot(direction) > 0.93
-            && !previous.projectiles.iter().any(|p| p.id == shot.id)
-    })
+fn discharge(e: &EntityView, view: &WorldView, previous: &WorldView) -> bool {
+    // One published, visible launch, not the first segment of another
+    // gun's shot, nor a shot that just came back out of fog.
+    view.launches
+        .iter()
+        .any(|s| s.source == e.id && s.tick > previous.tick && s.tick <= view.tick)
 }
 
 #[derive(Default)]
@@ -69,6 +49,7 @@ pub(super) struct Beat {
     pub(super) march: f32,
     pub(super) walking: bool,
     pub(super) recoil: f32,
+    pub(super) heave: f32,
     pub(super) work: f32,
     pub(super) flash: f32,
     pub(super) age: f32,
@@ -93,6 +74,16 @@ fn timing(age: f32, interval: f32, engine: Engine) -> (f32, f32, f32) {
     (mechanism, recoil, work)
 }
 
+/// Bend and take the weight before the swing. A held order can brace,
+/// never finish the stroke: only an observed reset earns full extension.
+fn heave(age: f32, lift: f32) -> f32 {
+    if age < 0.56 {
+        let release = ((age - 0.055) / 0.44).clamp(0., 1.);
+        return 0.11 + 0.89 * (1. - release).powi(2);
+    }
+    0.11 * (1. - lift) + 0.67 * ((lift - 0.39) / 0.61).clamp(0., 1.).powi(2)
+}
+
 impl Drill {
     pub(super) fn observe(
         &mut self,
@@ -106,7 +97,12 @@ impl Drill {
         let tick = now.tick;
         let old = entity(prev, e.id)
             .filter(|o| o.model_index == e.model_index && o.owner_id == e.owner_id);
-        let recent = old.is_some() && tick.checked_sub(prev.tick).is_some_and(|d| d <= 4);
+        let recent = old.is_some()
+            && tick.checked_sub(prev.tick).is_some_and(|d| d <= 4)
+            && prev.observing == now.observing
+            && prev.player_view.as_ref().map(|p| p.player_id)
+                == now.player_view.as_ref().map(|p| p.player_id)
+            && self.last.is_none_or(|(t, _)| t <= tick);
         if !recent {
             *self = Self::default();
         }
@@ -133,7 +129,7 @@ impl Drill {
                 && if own {
                     before.is_some_and(|r| reload > r)
                 } else {
-                    e.activity == Activity::Attack && discharge(engine, e, now, prev)
+                    e.activity == Activity::Attack && discharge(e, now, prev)
                 };
             if seen {
                 self.bore = *pose;
@@ -162,10 +158,13 @@ impl Drill {
         });
         let (stroke, recoil, work) = timing(age, interval, engine);
         let mut phase = None;
+        let mut lift = 0.;
         if e.activity == Activity::Move {
             // The original 0.298-diameter wheels make one turn per clip.
             phase = Some((1, (self.travel / 0.936).fract()));
-        } else if e.activity == Activity::Attack && (own || engine != Engine::Ram) {
+        } else if e.activity == Activity::Attack && (own || engine != Engine::Ram)
+            || own && engine == Engine::Ram && age < 0.56 && e.activity == Activity::Idle
+        {
             // Suppress the otherwise automatic attack on a deploying frame.
             // An opposing ram has neither a shot nor a public reload:
             // preserve the ordinary melee pose rather than guessing a hit.
@@ -177,7 +176,7 @@ impl Drill {
                 let remaining = self
                     .last
                     .map_or(0., |(_, r)| r as f32 + tick as f32 - clock);
-                let lift = (1. - remaining / 7.).clamp(0., 1.);
+                lift = (1. - remaining / 7.).clamp(0., 1.);
                 let ready = if engine == Engine::Trebuchet {
                     open
                 } else {
@@ -196,6 +195,7 @@ impl Drill {
             walking,
             march: (self.travel / 0.58).fract(),
             recoil,
+            heave: heave(age, lift),
             work,
             age,
             flash: (1. - age / 0.135).clamp(0., 1.),
@@ -208,7 +208,7 @@ impl Drill {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use empire_contracts::generated::ProjectileRenderState;
+    use empire_host::runner::Launch;
 
     #[test]
     fn no_repeat_recoil_at_end_of_slow_reload() {
@@ -219,6 +219,10 @@ mod tests {
             assert_eq!((s, k), (1., 0.));
         }
         assert_eq!(timing(0., 4., Engine::Ram).0, 0.48);
+        assert!(heave(2., 0.3) < heave(2., 0.));
+        assert!(heave(2., 1.) < heave(0., 0.));
+        assert!(heave(0., 0.) > 0.99);
+        assert_eq!(heave(0.55, 0.), heave(2., 0.));
     }
 
     #[test]
@@ -269,31 +273,31 @@ mod tests {
     }
 
     #[test]
-    fn only_first_visible_matching_segment_can_drive_a_foreign_carriage() {
+    fn only_an_observed_launch_can_drive_the_corresponding_foreign_carriage() {
         let e = EntityView {
+            id: 17,
             owner_id: 2,
             ..default()
         };
-        let shot = ProjectileRenderState {
-            id: 4,
-            owner_id: 2,
-            kind: Kind::Cannonball,
-            x: 550,
-            y: 0,
-            z: 600,
-            vx: 280,
-            vy: 0,
-            vz: 0,
+        let before = WorldView {
+            tick: 9,
+            ..default()
         };
-        let before = WorldView::default();
         let mut view = WorldView {
-            projectiles: vec![shot],
+            tick: 10,
+            launches: vec![Launch {
+                shot: 2,
+                tick: 10,
+                source: 17,
+                origin: [0, 0, 900],
+            }],
             ..default()
         };
-        assert!(discharge(Engine::Gun, &e, &view, &before));
-        assert!(!discharge(Engine::Gun, &e, &view, &view));
-        assert!(!discharge(Engine::Thrower, &e, &view, &before));
-        view.projectiles[0].y = 300;
-        assert!(!discharge(Engine::Gun, &e, &view, &before));
+        assert!(discharge(&e, &view, &before));
+        assert!(!discharge(&e, &view, &view));
+        view.launches[0].source += 1;
+        assert!(!discharge(&e, &view, &before));
+        view.launches.clear();
+        assert!(!discharge(&e, &view, &before));
     }
 }

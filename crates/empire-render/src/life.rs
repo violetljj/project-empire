@@ -7,7 +7,7 @@ use bevy::mesh::MeshTag;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::AsBindGroup;
-use bevy::shader::ShaderRef;
+use bevy::shader::{ShaderRef, load_shader_library};
 use empire_client_core::BattlefieldMap;
 use empire_contracts::generated::SIM_TPS;
 use empire_host::runner::{ActorLook, EntityView};
@@ -24,6 +24,7 @@ mod hearth;
 mod signals;
 mod traders;
 use craft::Batch;
+pub(crate) use craft::booth_canopy;
 use traders::Trade;
 
 pub(crate) struct LifePlugin;
@@ -31,11 +32,18 @@ pub(crate) struct LifePlugin;
 impl Plugin for LifePlugin {
     fn build(&self, app: &mut App) {
         if crate::scene() == crate::Scene::Battlefield {
+            load_shader_library!(app, "life/linen.wesl");
             embedded_asset!(app, "life/motion.wesl");
             app.add_plugins(MaterialPlugin::<StreetMaterial>::default())
                 .add_systems(Update, dress_streets.after(super::feedback::raise_buildings));
         }
     }
+}
+
+/// Low 31 bits are the existing 1/256 s simulation clock. The top bit
+/// softens wind without changing the timing of a merchant's gestures.
+pub(crate) fn fittings_clock(tick: f32, reduced: bool) -> u32 {
+    ((tick * (256. / SIM_TPS as f32)) as u32 & 0x7fff_ffff) | (u32::from(reduced) << 31)
 }
 
 pub(crate) type StreetMaterial = ExtendedMaterial<StandardMaterial, StreetMotion>;
@@ -226,8 +234,8 @@ fn dress_streets(
     // One interpolated clock for the entire opaque batch, not an entity per
     // assistant. A frozen tick also freezes a raised hand and its parcel.
     let tick = (sample.previous.tick as f32).lerp(view.tick as f32, sample.alpha);
-    let clock = (tick * (256. / SIM_TPS as f32)) as u32;
-    let existing = streets.fittings.entity.filter(|_| streets.traders.active > 0);
+    let clock = fittings_clock(tick, reduced.0);
+    let existing = streets.fittings.entity;
     if let Some(id) = existing && let Ok(mut tag) = tags.get_mut(id) && tag.value != clock {
         *tag = MeshTag::new(clock);
     }
@@ -439,7 +447,7 @@ fn dress_streets(
     }
     traders.fill(fittings);
     fittings.refresh(&mut commands, &assets, || cloth_material(&field, &fog));
-    if existing.is_none() && traders.active > 0 && let Some(id) = fittings.entity {
+    if existing.is_none() && let Some(id) = fittings.entity {
         commands.entity(id).insert(MeshTag::new(clock));
     }
     if reduced.0 {

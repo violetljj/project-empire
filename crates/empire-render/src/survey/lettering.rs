@@ -21,7 +21,7 @@ fn glyph(ch: char) -> Option<&'static [u8; RECORD]> {
         .map(|i| &cells[i])
 }
 
-pub(super) fn strip() -> Image {
+pub(crate) fn strip() -> Image {
     Image::new_fill(
         Extent3d {
             width: WIDTH as u32,
@@ -35,7 +35,7 @@ pub(super) fn strip() -> Image {
     )
 }
 
-pub(super) fn set(
+pub(crate) fn set(
     images: &mut Assets<Image>,
     sprite: &mut ImageNode,
     node: &mut Node,

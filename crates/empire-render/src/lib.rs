@@ -13,6 +13,7 @@ mod actors;
 mod architecture;
 mod life;
 mod street_life;
+mod harvest;
 mod siege_life;
 mod aftermath;
 mod wildlife;
@@ -69,6 +70,8 @@ impl Plugin for RenderPlugin {
         if scene() == Scene::Battlefield {
             opaque_ready::install(app);
             street_life::install(app);
+            harvest::install(app);
+            traffic::install(app);
             siege_life::install(app);
             aftermath::install(app);
             wildlife::install(app);

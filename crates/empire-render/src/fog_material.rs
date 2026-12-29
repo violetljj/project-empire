@@ -104,6 +104,9 @@ impl<const SITE: bool> MaterialExtension for FogExtension<SITE> {
         layout: &MeshVertexBufferLayoutRef,
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        if !SITE && layout.0.contains(crate::harvest::BLADE) {
+            return crate::harvest::specialize(descriptor, layout);
+        }
         if key.bind_group_data.leaf
             && key.mesh_key.contains(MeshPipelineKey::MAY_DISCARD)
             && layout.0.contains(Mesh::ATTRIBUTE_UV_0) && layout.0.contains(Mesh::ATTRIBUTE_COLOR)

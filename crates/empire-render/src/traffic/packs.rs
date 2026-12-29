@@ -177,7 +177,8 @@ fn course<const N: usize>(k: &mut Kit, low: [Triple; N], high: [Triple; N], c: T
     }
 }
 
-fn creel(stage: usize) -> Kit {
+/// Same back socket, suspension and fill line regardless of the produce.
+pub(crate) fn wicker(stage: usize) -> (Kit, f32) {
     let mut k = harness();
     let mut last = profile::<12>(-0.085, 0.063, 0.052);
     k.face(&last, OAK);
@@ -206,6 +207,11 @@ fn creel(stage: usize) -> Kit {
     for (a, b) in profile::<12>(-0.082, 0.065, 0.054).into_iter().zip(profile::<12>(0.044, 0.098, 0.071)) {
         k.beam(a, b, 0.007, 0.007, HEMP);
     }
+    (k, level)
+}
+
+fn creel(stage: usize) -> Kit {
+    let (mut k, level) = wicker(stage);
     for (x, y, z, r, c) in [
         (-0.052, 0.060, -0.100, 0.032, [0.69, 0.046, 0.014]),
         (0.008, 0.060, -0.118, 0.035, [0.91, 0.126, 0.009]),

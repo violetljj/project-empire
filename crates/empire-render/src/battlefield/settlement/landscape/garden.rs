@@ -219,6 +219,7 @@ pub(super) fn dress(
     // Choose the second frontage only after every main worksite
     // has claimed its space. Never squeeze out a neighbour's trade.
     enclosure::dress(mesh, paint, neighbours, shops, &mut reserved);
+    pitches::lanes(paint, neighbours, &reserved, pitches);
 }
 
 #[cfg(test)]

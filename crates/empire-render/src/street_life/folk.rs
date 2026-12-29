@@ -6,6 +6,8 @@ use crate::architecture::Kit;
 use bevy::prelude::{Quat, Vec3};
 use std::f32::consts::TAU;
 
+mod handcart;
+pub(crate) use handcart::{KEYS, PUSH, barrow};
 mod wardrobe;
 mod work;
 use wardrobe::Cloth;
@@ -190,6 +192,10 @@ mod tests {
             (Role::Carrier, 0.),
             (Role::Carrier, 1.),
             (Role::Carrier, 2.),
+            (Role::Carrier, 3.),
+            (Role::Vendor, 1.),
+            (Role::Vendor, 4.),
+            (Role::Carrier, 5.),
         ] {
             for i in 0..12 {
                 let mut k = Kit::default();
@@ -201,8 +207,15 @@ mod tests {
                     panic!("a street figure needs a position stream");
                 };
                 assert!(points.iter().any(|p| p[1].abs() < 0.001));
+                // The apple reaches across the counter, never beyond the
+                // far edge of its booth (the vendor stands at z=-0.12).
+                let reach = if role == Role::Vendor && offset == 1. {
+                    0.61
+                } else {
+                    0.47
+                };
                 assert!(points.iter().all(|&[x, y, z]| {
-                    x.abs() <= 0.43 && (-0.01..=1.).contains(&y) && (-0.3..=0.47).contains(&z)
+                    x.abs() <= 0.43 && (-0.01..=1.).contains(&y) && (-0.3..=reach).contains(&z)
                 }));
             }
         }

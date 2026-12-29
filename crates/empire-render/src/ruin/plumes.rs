@@ -13,6 +13,7 @@ use super::Effects;
 use crate::fog::FogImage;
 
 mod embers;
+mod percussion;
 
 /// One tileable noise field. Fire reads red; the dust fans modulate
 /// density and light with the same curl instead of flat alpha discs.
@@ -28,8 +29,13 @@ pub(super) fn install(app: &mut App) {
     let weather = app.world().resource::<AssetServer>().add(turbulence());
     app.insert_resource(Turbulence(weather));
     embedded_asset!(app, "plumes/embers.wesl");
-    app.add_plugins(MaterialPlugin::<Veil>::default())
-        .add_systems(Update, (draw, embers::firelight).after(super::gather));
+    app.add_plugins(MaterialPlugin::<Veil>::default()).add_systems(
+        Update,
+        (
+            draw.after(super::rubble::remains),
+            embers::firelight.after(super::gather),
+        ),
+    );
 }
 
 type Veil = ExtendedMaterial<StandardMaterial, Vapour>;
@@ -77,7 +83,7 @@ struct Sheet {
 fn draw(
     mut commands: Commands,
     fog: Option<Res<FogImage>>,
-    effects: Res<Effects>,
+    (effects, debris): (Res<Effects>, Res<super::rubble::Debris>),
     reduced: Res<crate::ReducedEffects>,
     mut meshes: ResMut<Assets<Mesh>>,
     (assets, weather): (Res<AssetServer>, Res<Turbulence>),
@@ -96,8 +102,11 @@ fn draw(
     stamps.clear();
     for source in &effects.sources {
         embers::emit(stamps, source);
+        percussion::emit(stamps, source, reduced.0);
     }
-    if reduced.0 {
+    if !reduced.0 {
+        debris.landings(|at, age, width, key| percussion::landing(stamps, at, age, width, key));
+    } else {
         // Keep the fire warning and smoke column; discard the bright,
         // short-lived sparks, not the building's damage state.
         stamps.retain_mut(|s| {

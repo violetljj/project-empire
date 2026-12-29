@@ -1,6 +1,6 @@
 //! Read two published views, never look up an attacker, a hidden target or a
 //! destination. A projectile dropping out of the visible slice proves nothing.
-use super::{Cues, DropSite, Find};
+use super::{Carrier, Cues, DropSite, Find};
 use bevy::prelude::*;
 use empire_contracts::generated::{ProjectileRenderState as Shot, ProjectileRenderStateKind as Kind, SimEvent};
 use empire_host::{
@@ -85,6 +85,7 @@ pub(super) fn field(
     old: &WorldView,
     cues: &Cues,
     batches: &[TickEvents],
+    carriers: &[(u32, Carrier)],
 ) {
     let dt = now.tick.saturating_sub(old.tick);
     if !(1..=4).contains(&dt)
@@ -136,18 +137,22 @@ pub(super) fn field(
         let Some(prior) = before.first().filter(|a| wounded(a, after)) else {
             continue;
         };
-        if defeated.contains(&after.owner_id)
-            || !sight.is_visible(after.x.div_euclid(1000), after.y.div_euclid(1000))
-        {
+        if defeated.contains(&after.owner_id) || !sight.is_visible(after.x.div_euclid(1000), after.y.div_euclid(1000)) {
             continue;
         }
         let Some(model) = now.model_ids.get(after.model_index as usize) else {
             continue;
         };
-        let at = point(after.x, after.y);
         let seed = (after.id.wrapping_mul(0x9e37_79b9) ^ now.tick).wrapping_mul(0xc2b2_ae35);
-        if after.death_tick.is_some() {
-            let bearer = prior.regiment_id.is_some_and(|r| cues.carries_colours(r, prior.id));
+        if after.death_tick.is_some()
+            && old
+                .player_view
+                .as_deref()
+                .is_some_and(|p| p.is_visible(prior.x.div_euclid(1000), prior.y.div_euclid(1000)))
+            && let Ok(row) = carriers.binary_search_by_key(&after.id, |c| c.0)
+        {
+            let carrier = carriers[row].1;
+            let bearer = carrier.issued || prior.regiment_id.is_some_and(|r| cues.carries_colours(r, prior.id));
             if let Some(kind) = remains(model, bearer) {
                 let scatter = if matches!(kind, Find::Bow | Find::Shield | Find::Musket) {
                     5.68
@@ -155,13 +160,20 @@ pub(super) fn field(
                     1.12
                 };
                 let yaw = ((seed >> 24) as f32 / 255. - 0.5) * scatter;
+                // Fallen silk trails with the valley breeze (local +Z).
+                let bearing = if kind == Find::Colours {
+                    Vec2::new(0.6, -0.8)
+                } else {
+                    facing(prior.facing_milli_deg)
+                };
                 out.push(DropSite {
                     kind,
-                    at,
-                    direction: Vec2::from_angle(yaw).rotate(facing(prior.facing_milli_deg)),
+                    at: carrier.at,
+                    direction: Vec2::from_angle(yaw).rotate(bearing),
                     owner: after.owner_id,
                     seed,
                     tick: now.tick,
+                    carrier: Some(carrier),
                 });
             }
         }
@@ -191,6 +203,7 @@ pub(super) fn field(
             seed: shot.id as u32,
             owner: shot.owner_id,
             tick: now.tick,
+            carrier: None,
         });
     }
 }
@@ -218,6 +231,7 @@ pub(super) fn charge(out: &mut Vec<DropSite>, view: &WorldView, batches: &[TickE
                 seed: *regiment_id as u32,
                 owner: -1,
                 tick: view.tick,
+                carrier: None,
             });
         }
     }
@@ -226,6 +240,64 @@ pub(super) fn charge(out: &mut Vec<DropSite>, view: &WorldView, batches: &[TickE
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_dressed_root_outlives_the_company_cue_but_never_supplies_missing_evidence() {
+        use std::sync::Arc;
+        let (host, _) = empire_host::scenarios::spawn(
+            "regiment_clash",
+            include_bytes!("../../../empire-client/src/host/registry.generated.json"),
+            empire_host::SimSpeed::Normal,
+            true,
+        )
+        .unwrap();
+        let mut prior = host.sample_view().current.as_ref().clone();
+        drop(host);
+        // Use the actual clash seat's sight. Isolate one casualty in
+        // copies of its two published views, after the company disbands.
+        prior.tick = 40;
+        prior.model_ids = Arc::from(["knight".to_owned()]);
+        prior.entities = vec![EntityView {
+            id: 91,
+            owner_id: 1,
+            x: 16_100,
+            y: 18_100,
+            regiment_id: Some(8),
+            ..default()
+        }];
+        let mut hit = prior.clone();
+        hit.tick += 1;
+        hit.entities[0].death_tick = Some(hit.tick);
+        hit.entities[0].hp_permille = 0;
+        hit.entities[0].regiment_id = None;
+        let mut dressed = [(
+            91,
+            Carrier {
+                root: Entity::PLACEHOLDER,
+                issued: true,
+                at: Vec2::new(16.14, 18.14),
+            },
+        )];
+        let seen = |old: &WorldView, roots: &[(u32, Carrier)]| {
+            let mut drops = Vec::new();
+            field(&mut drops, &hit, old, &Cues::default(), &[], roots);
+            drops
+        };
+        let drops = seen(&prior, &dressed);
+        assert_eq!(drops.len(), 1);
+        assert_eq!(drops[0].kind, Find::Colours);
+        assert_eq!(drops[0].at, dressed[0].1.at);
+        let fly = drops[0].direction.perp();
+        assert!(fly.dot(Vec2::new(0.8, 0.6)) > 0.84);
+        assert!(seen(&prior, &[]).is_empty());
+        dressed[0].1.issued = false;
+        assert_eq!(seen(&prior, &dressed)[0].kind, Find::Lance);
+        let seat = Arc::make_mut(prior.player_view.as_mut().unwrap());
+        let mut fog = seat.fog.to_vec();
+        fog[(18 * seat.map_width + 16) as usize] = 1;
+        seat.fog = fog.into();
+        assert!(seen(&prior, &dressed).is_empty());
+    }
 
     #[test]
     fn never_turns_a_missing_or_newly_converted_actor_into_a_casualty() {

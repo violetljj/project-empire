@@ -109,13 +109,12 @@ impl Layout {
             return;
         }
         if engine == Engine::Ram {
-            let drive = 0.11 + 0.89 * b.recoil;
             for mate in [false, true] {
                 let s = if mate { 1. } else { -1. };
                 let (job, phase) = if b.walking {
                     (Job::Haul, (b.march + 0.18 * s).rem_euclid(1.))
                 } else {
-                    (Job::Heave, drive)
+                    (Job::Heave, b.heave)
                 };
                 self.crew(mate, job, phase, station.place(s * 0.171, -0.577, 0.));
             }
@@ -190,11 +189,7 @@ impl Layout {
     }
 
     fn powder(&mut self, b: &Beat, organ: bool, at: &Transform, eye: Quat) {
-        let muzzle = if organ {
-            Vec3::new(0., 0.414, 0.438)
-        } else {
-            Vec3::new(0., 0.457, 0.505)
-        };
+        let muzzle = if organ { super::ORGAN } else { super::GUN };
         if b.flash > 0. {
             let stretch = if organ {
                 Vec3::new(1.45, 0.66, 0.77)

@@ -111,7 +111,7 @@ pub(super) fn survey(
                 let frame = Transform::from_translation(site.origin)
                     .with_rotation(Quat::from_rotation_y(site.out.x.atan2(site.out.z)))
                     .with_scale(Vec3::splat(site.scale));
-                pitches.0.push(Pitch {
+                pitches.stalls.push(Pitch {
                     job,
                     frame,
                     seed: site.seed,
@@ -124,10 +124,190 @@ pub(super) fn survey(
     }
 }
 
+// Match a real front step to a grocer's counter or a public doorway. The
+// simulation owns deliveries and spending; these are short local errands only.
+pub(super) fn lanes(
+    paint: &mut Paint,
+    (lots, fixed): Neighbours<'_>,
+    reserved: &[Site],
+    pitches: &mut Pitches,
+) {
+    use crate::street_life::{Door, Lane};
+    use empire_contracts::map::TerrainType;
+
+    const APRON: f32 = 2.65;
+    let threshold = |lot: Lot| Door {
+        id: lot.plot.id,
+        at: lot.threshold(lot.front, 0.54),
+        out: lot.front,
+    };
+    let map = paint.map;
+    for &shop in lots {
+        if !shop.complete
+            || shop.plot.owner < 0
+            || !shop.plot.street()
+            || !matches!(
+                shop.plot.role(),
+                "market" | "town_center" | "guild_hall" | "caravanserai_palace"
+            )
+        {
+            continue;
+        }
+        let close = |p: Vec2, r: f32| (shop.centre - p).abs().max_element() <= 14. + r;
+        let homes: Vec<_> = lots
+            .iter()
+            .filter(|h| {
+                h.complete
+                    && h.plot.owner == shop.plot.owner
+                    && close(h.centre, 0.)
+                    && (matches!(
+                        h.plot.role(),
+                        "house"
+                            | "estate_manor"
+                            | "mill"
+                            | "granary"
+                            | "warehouse"
+                            | "blacksmith"
+                            | "lumber_camp"
+                            | "mining_camp"
+                    ) || (h.plot.role() == "town_center" && shop.plot.role() == "market"))
+            })
+            .map(|&h| threshold(h))
+            .collect();
+        if homes.is_empty() {
+            continue;
+        }
+        let buildings: Vec<_> = lots
+            .iter()
+            .filter(|h| close(h.centre, h.half.max_element()))
+            .collect();
+        let trees: Vec<_> = fixed
+            .iter()
+            .copied()
+            .filter(|&(p, r)| close(p, r))
+            .collect();
+        let fences: Vec<_> = reserved
+            .iter()
+            .filter(|s| close(s.origin.xz(), 1.6))
+            .collect();
+        let booth = pitches
+            .stalls
+            .iter()
+            .find(|p| p.id == shop.plot.id)
+            .map(|p| {
+                let x = if p.job == Job::Fair { -0.80 } else { 0. };
+                Door {
+                    id: p.id,
+                    at: p.frame.transform_point(Vec3::new(x, 0., 0.87)).xz(),
+                    out: (p.frame.rotation * Vec3::Z).xz(),
+                }
+            });
+        for (counter, goal) in [(true, booth), (false, Some(threshold(shop)))] {
+            let Some(end) = goal else { continue };
+            let ground = |p: Vec2| {
+                if p.min_element() < 0.31
+                    || p.x >= map.width as f32 - 0.31
+                    || p.y >= map.height as f32 - 0.31
+                {
+                    return None;
+                }
+                let ink = paint.texel(p);
+                // A booth occupies the dry edge of a square. The last
+                // paces can wrap around its end, not through its back wall.
+                if ink[0].max(ink[1]) < 49
+                    && !(counter
+                        && p.distance_squared(end.at) <= APRON * APRON
+                        && shop.distance(p) < 2.36)
+                {
+                    return None;
+                }
+                let tile = p.y as usize * map.width as usize + p.x as usize;
+                if !matches!(
+                    map.terrain[tile],
+                    TerrainType::Grass
+                        | TerrainType::Meadow
+                        | TerrainType::Dirt
+                        | TerrainType::Sand
+                ) || buildings.iter().any(|lot| lot.touches(p, 0.28))
+                    || trees
+                        .iter()
+                        .any(|&(c, r)| p.distance_squared(c) < (r + 0.27).powi(2))
+                    || fences.iter().any(|s| {
+                        let offset = p - s.origin.xz();
+                        offset.length_squared() < 3.6
+                            && Vec2::new(offset.dot(s.right.xz()), offset.dot(s.out.xz()))
+                                .abs()
+                                .cmplt(s.size() * s.scale + 0.246)
+                                .all()
+                    })
+                    || super::deck_height(map, p.x, p.y).is_some()
+                {
+                    return None;
+                }
+                Some(ground_height(map, p.x, p.y))
+            };
+            pitches
+                .lanes
+                .extend(Lane::survey(end, counter, &homes, ground));
+        }
+    }
+    // Only a surveyed approach wears down this strip of turf. Apply last
+    // so that one side path cannot provide a false road for another survey.
+    for lane in pitches.lanes.iter().filter(|l| l.counter) {
+        for p in lane.apron(APRON) {
+            paint.brush(p, p, 0.53, |q| {
+                let t = (1. - q.distance_squared(p) / (0.53 * 0.53)).max(0.);
+                Vec4::new(t * t * 0.47, 0., 0., 0.)
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::battlefield::settlement::{Plot, blank, tests::valley};
+
+    #[test]
+    fn errands_use_a_painted_street_between_open_doors_of_the_same_town() {
+        let map = valley();
+        let mut image = blank(&map);
+        let mut paint = Paint {
+            map: &map,
+            pixels: image.data.as_mut().unwrap(),
+            cache: None,
+        };
+        let mut market = Plot::new("market", 0, 9, 1.5);
+        market.ward = true;
+        let house = Plot::new("house", 0, 51, 1.);
+        let other = Plot::new("house", 1, 52, 1.);
+        let mut shop = Lot::new(
+            Entity::PLACEHOLDER,
+            &market,
+            &Transform::from_xyz(11., 0., 5.)
+                .with_rotation(Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)),
+            true,
+        );
+        let origin = Transform::from_xyz(3., 0., 5.)
+            .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
+        let home = Lot::new(Entity::PLACEHOLDER, &house, &origin, true);
+        let test = |paint: &mut Paint, lots: &[Lot], fixed: &[(Vec2, f32)]| {
+            let mut pitches = Pitches::default();
+            lanes(paint, (lots, fixed), &[], &mut pitches);
+            pitches.lanes.len()
+        };
+        assert_eq!(test(&mut paint, &[home, shop], &[]), 0);
+        paint.lane(home.door(), shop.door(), true);
+        assert_eq!(test(&mut paint, &[home, shop], &[]), 1);
+        assert_eq!(
+            test(&mut paint, &[home, shop], &[(Vec2::new(7., 5.), 1.5)]),
+            0
+        );
+        let rival = Lot::new(Entity::PLACEHOLDER, &other, &origin, true);
+        assert_eq!(test(&mut paint, &[rival, shop], &[]), 0);
+        shop.complete = false;
+        assert_eq!(test(&mut paint, &[home, shop], &[]), 0);
+    }
 
     #[test]
     fn fit_a_real_wall_and_refuse_a_blocked_lane() {

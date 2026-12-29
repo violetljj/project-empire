@@ -27,6 +27,8 @@ use empire_client_core::BattlefieldMap;
 use empire_contracts::generated::{DesktopCampStatePhase, DesktopEntityActivity, RegimentState};
 
 mod colours;
+mod poses;
+pub(crate) use poses::UnitPoses;
 mod wardrobe;
 mod epoch;
 mod ford;
@@ -475,8 +477,9 @@ fn load_unit_kinds(
         let Some(pair) = textures.prepare(name, bake, gltf, &meshes, &mut upload) else { continue };
         let KindState::Loading { gltf: handle, textures, bake } = std::mem::replace(state, KindState::Failed) else { continue };
         *state = match vat::build_unit_kind(bake, gltf, &skins, &upload.primitives, &gltf_materials, &mut meshes, &mut materials, pair, &TEAM_COLOURS) {
-            Ok(kind) => {
+            Ok(mut kind) => {
                 textures.rekey(&kind, &mut meshes);
+                kind.hitch(gltf, &upload.primitives, &mut meshes);
                 formation.register(name, &kind, gltf, &upload.primitives, &meshes);
                 vat::formation::localize_near(&kind, &mut meshes);
                 if std::env::var_os("EMPIRE_VAT_TIMINGS").is_some() {
@@ -546,9 +549,8 @@ fn sync_actors(
 ) {
     let (Some(sample), Some(field), Some(kit)) = (reports.sample.as_ref(), field, kit) else { return };
     let (previous, current) = (&sample.previous, &sample.current);
-    if playback.paused() != current.paused {
-        playback.switch(time.elapsed());
-    }
+    let next_clock = playback.next(time.elapsed(), time.wrap_period(), current.speed, current.paused);
+    playback.set_if_neq(next_clock);
     let action = playback.elapsed(time.elapsed());
     let clock = action.as_secs_f64().rem_euclid(time.wrap_period().as_secs_f64()) as f32;
     let now_s = action.as_secs_f32();
@@ -613,7 +615,7 @@ fn sync_actors(
         })
     };
     let live = actors.epoch.count(current);
-    let motion = motion::Frame::new(&time, clock, now_s, previous, current, sample.alpha);
+    let motion = motion::Frame::new(&time, clock, now_s, previous, current, sample.alpha).reports(&reports);
     for row in 0..live + actors.pending_memory.len() {
         let remembered;
         let (e, observed) = if row < live {
@@ -691,7 +693,10 @@ fn sync_actors(
                 None => actors_kind(actors, &library, e),
             };
             let rig = kind.and_then(|(k, _)| match k {
-                KindState::Ready(k) if k.bake.gait() != u32::MAX || k.bake.params.waist > 0.5 => Some(k),
+                // A warship has a rudder but no walk clip. It still needs
+                // its firing bank (not the bow) to follow the bearing.
+                KindState::Ready(k) if k.bake.battery.is_some()
+                    || k.bake.gait() != u32::MAX || k.bake.params.waist > 0.5 => Some(k),
                 _ => None,
             });
             let distance = actor.place(&motion, &mut transform, translation, e, rig);

@@ -40,7 +40,8 @@ impl Cut {
         self.points.extend(points.map(|p| p.to_array()));
         self.normals.extend([n.to_array(); N]);
         let corners = [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y];
-        let split = [Vec2::X, Vec2::new(1., 0.58), Vec2::new(0.67, 1.), Vec2::Y, Vec2::new(0., 0.46), Vec2::new(0.25, 0.)];
+        let split =
+            [Vec2::X, Vec2::new(1., 0.58), Vec2::new(0.67, 1.), Vec2::Y, Vec2::new(0., 0.46), Vec2::new(0.25, 0.)];
         let layout = if N == 6 { &split[..] } else { &corners[..N] };
         for (i, &st) in layout.iter().enumerate() {
             self.uvs.push(uv(swatch, st));
@@ -75,7 +76,7 @@ impl Cut {
         let mut top = foot.map(|(x, z)| point(Vec3::new(x * 0.71 + 0.15 * notch, 0.75 - 0.39 * x, z * 0.69)));
         let swatch = if colour.x > colour.y * 1.55 { MUD } else { STONE };
         let mut middle = foot.map(|(x, z)| point(Vec3::new(x * 0.98, 0.43 - 0.42 * x, z * 0.93)));
-        middle[3].y -= extent.y * notch * 0.21;
+        middle[3] -= turn * Vec3::Y * (extent.y * notch * 0.21);
         for i in 0..6 {
             let j = (i + 1) % 6;
             let tint = [0.71, 1.08, 0.85, 0.76, 0.97, 0.78][i];

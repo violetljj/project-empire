@@ -39,7 +39,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     // positive for a civilian panel). Reuse GBA for continuous bind-space
     // tailoring, including across UV splits. Do not change prepass alpha.
     @if(VERTEX_OUTPUT_INSTANCE_INDEX && VERTEX_UVS_A) {
-        if vat.waist > 0.0 {
+        if vat.waist > 0.0 || vat.guard_atlas != 0u {
             let mask = select(out.color.r - 1.0, -1.0, vertex.color.r > 0.5);
             out.color = vec4<f32>(mask, vertex.position);
             if vertex.color.r < 0.0 {
@@ -54,6 +54,17 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     // coordinates there without adding another interpolator to every unit.
     if vat.hull.x > 0.0 && vertex.color.r < 0.5 {
         out.color = vec4<f32>(vertex.position, 0.0);
+    }
+    @if(VERTEX_UVS_A && VERTEX_OUTPUT_INSTANCE_INDEX) {
+        // Both sides of a sail use the same continuous panel coordinates,
+        // including at the boundary between linen and the naval stripe.
+        let cut = vertex.gait_mask;
+        if vat.wind != 0.0 && cut.x == 238u {
+            out.color = vec4<f32>(vec3<f32>(cut.yzw) / 255.0, select(-3.0, -4.0, vertex.color.r > 0.5));
+        } else if vat.wind != 0.0 && cut.x >= 239u && cut.x <= 250u {
+            out.color = vec4<f32>(vec2<f32>(cut.yz) / 255.0, f32(cut.x),
+                                  select(-1.0, -2.0, vertex.color.r > 0.5));
+        }
     }
 }
 @if(VERTEX_OUTPUT_INSTANCE_INDEX)

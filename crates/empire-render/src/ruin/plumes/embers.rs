@@ -18,7 +18,7 @@ pub(super) fn sample(mut word: u32) -> f32 {
     (word ^ (word >> 16)) as f32 * (1. / 4_294_967_296.)
 }
 
-fn ramp(start: f32, end: f32, at: f32) -> f32 {
+pub(super) fn ramp(start: f32, end: f32, at: f32) -> f32 {
     let t = ((at - start) / (end - start)).clamp(0., 1.);
     t * t * (3. - 2. * t)
 }
@@ -45,7 +45,7 @@ pub(super) fn emit(out: &mut Vec<Stamp>, source: &Source) {
     };
     if source.age.is_some() {
         pressure(out, site, age, scale, dust);
-    } else if source.hit < 0.56 {
+    } else if source.strike.is_none() && source.hit < 0.56 {
         // The first chalky spall reads even before any smoke appears.
         let t = source.hit / 0.56;
         let alpha = 0.55 * ramp(0., 0.08, t) * (1. - ramp(0.15, 1., t));
@@ -98,7 +98,7 @@ pub(super) fn emit(out: &mut Vec<Stamp>, source: &Source) {
     }
 }
 
-fn burning(source: &Source) -> f32 {
+pub(super) fn burning(source: &Source) -> f32 {
     let age = source.age.unwrap_or(0.);
     let fuel = match source.site.fabric {
         Fabric::Stone => 0.48 * ramp(0.72, 0.97, source.damage),
@@ -235,36 +235,48 @@ fn pressure(out: &mut Vec<Stamp>, site: &Footing, age: f32, scale: f32, dust: Ve
     if age >= 3.5 {
         return;
     }
-    let weight = match site.fabric {
-        Fabric::Stone => 1.,
-        Fabric::Timber => 0.84,
-        Fabric::Canvas => 0.58,
-        Fabric::Field => 0.36,
+    let (weight, impact) = match site.fabric {
+        Fabric::Stone => (1., 0.56),
+        Fabric::Timber => (0.84, 0.48),
+        Fabric::Canvas => (0.58, 0.39),
+        Fabric::Field => (0.36, 0.26),
     };
-    for i in 0..21 {
+    let scar = site.scar.unwrap_or_default().normalize_or_zero();
+    for i in 0..19 {
         let key = site.id.wrapping_mul(71).wrapping_add(5 * i);
         let random = |j| sample(key.wrapping_add(j));
         let (a, b, c, d) = (random(0), random(1), random(2), random(3));
-        // High roof burst, low ring rushing outwards, then settling grit
-        // above the broken floor. Stagger each wave to avoid a perfect ring.
-        let (time, life, initial, travel, y, loft) = match i {
-            0..=4 => (0.13, 1.17, 0.28, 0.53, 0.46 * site.height * site.progress, 0.37),
-            5..=15 => (0.33, 1.35, 0.58, 0.93, 0.11, 0.66),
-            _ => (0.71, 2.03, 0.15, 0.41, 0.12, 0.95),
+        let dir = Vec2::from_angle(i as f32 * 2.39996 + 0.68 * a);
+        let world = site.rotation * dir.extend(0.).xzy();
+        let near = world.xz().dot(scar);
+        // Do not hide the fall behind its own dust. Mortar leaks first,
+        // the roof strike vents from the sill, the last course settles.
+        // Roll out from the broken bay and leave the near lip readable.
+        let (time, life, initial, travel, y, loft, opacity, width) = match i {
+            0..=3 => (
+                0.16,
+                0.74,
+                0.67,
+                0.5,
+                0.47 * site.height * site.progress,
+                0.38,
+                0.45,
+                0.72,
+            ),
+            4..=14 => (impact, 1.14, 0.69 + 0.21 * d, 1.03, 0.08, 0.52, 0.92, 1.),
+            _ => (impact + 0.32, 1.8, 0.37, 0.36, 0.12, 0.8, 0.47, 0.81),
         };
-        let t = (age - time - 0.24 * a) / (life + 0.48 * d);
+        let t = (age - time - 0.18 * a + 0.092 * near) / (life + 0.48 * d);
         if !(0.0..1.).contains(&t) {
             continue;
         }
-        let angle = i as f32 * 2.39996 + 0.68 * a;
-        let (s, c0) = angle.sin_cos();
-        let dir = Vec2::new(c0, s);
-        let push = (1. - (1. - t).powi(4)) * travel * (0.61 + 0.54 * c) * scale;
+        let push = (1. - (1. - t).powi(4)) * travel * (0.53 + 0.68 * c) * scale * (0.95 + 0.29 * near);
         let offset = dir / dir.abs().max_element() * site.half * initial + dir * push;
         let h = y + loft * scale * (0.5 + 0.69 * b) * t.sqrt();
         let at = site.center + site.rotation * Vec3::new(offset.x, h, offset.y) + WIND * (0.32 * t * t);
-        let size = scale * (0.34 + 0.64 * t.sqrt()) * (0.72 + 0.53 * b);
-        let strength = weight * ramp(0., 0.087, t) * (1. - ramp(0.15, 1., t));
+        let size = scale * (0.29 + 0.65 * t.sqrt()) * (0.69 + 0.61 * b) * width * (1. + 0.09 * near);
+        let pressure = opacity * (0.95 + 0.12 * near) * (1. - 0.29 * world.dot(FRONT).max(0.));
+        let strength = weight * pressure * ramp(0., 0.08, t) * (1. - ramp(0.14, 1., t));
         out.push(Stamp {
             at,
             radius: Vec2::new(size * 1.13, size * 0.83),
@@ -289,11 +301,13 @@ mod tests {
                 height: 2.,
                 fabric,
                 progress: 1.,
+                scar: None,
             },
             damage: 0.96,
             age: None,
             hit: f32::INFINITY,
             clock: 42.,
+            strike: None,
         }
     }
 

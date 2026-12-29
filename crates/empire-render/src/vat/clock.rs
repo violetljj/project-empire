@@ -37,6 +37,16 @@ impl Footfalls {
         self.phase = (self.phase + self.advanced).fract();
     }
 
+    /// A rim can go backwards. Both the shader's clock and its previous-frame
+    /// lookup wrap in turns, so encode reverse travel as a positive residue.
+    pub(crate) fn rolling(start: f64, end: f64, circumference: f32) -> Self {
+        let span = f64::from(circumference);
+        Self {
+            phase: (end / span).rem_euclid(1.) as f32,
+            advanced: ((end - start) / span).rem_euclid(1.) as f32,
+        }
+    }
+
     pub(crate) fn tag(&self, tag: &MeshTag, elapsed: f32) -> MeshTag {
         let phase = (self.phase * 1024.).round() as u32 & 1023;
         let mut bits = tag.value & 0x3fff;
@@ -82,14 +92,38 @@ pub fn retag(tag: &MeshTag, bake: &VatBake, clip: u32, start_seconds: f32, now: 
     pack(clip, (tag.value >> 3) & 7, old, phase, start_seconds)
 }
 
-/// Match loop_clock in pose.wesl. The previous phase carries individual
-/// differences forward when a whole group changes its activity on one tick.
+/// Match loop_clock in pose.wesl for skeletons. Direct workers use CPU keys
+/// for colour, depth and shadows; their fitted socket calls this same clock.
 pub(super) fn loop_clock(tag: u32, spread: f32) -> (f32, f32) {
     let seed = (tag >> 14) ^ ((tag >> 9) & 31).wrapping_mul(0x85eb_ca6b);
     let hash = seed.wrapping_mul(0x9e37_79b9);
     let offset = ((hash ^ (hash >> 16)) & 0xffff) as f32 / 65536.0;
-    let rate = 1.0 + ((hash >> 16) as f32 / 32768.0 - 1.0) * spread;
+    let variation = (hash >> 16) as f32 / 32768.0 - 1.0;
+    let rate = if spread < 0. {
+        // Negative range: favour the brisk end of a working stroke.
+        // Only direct bakes opt in. Never truncate the last recovery
+        // frames by shortening clip.z, which also indexes the atlas.
+        1. - spread * (0.76 + variation * 0.24)
+    } else {
+        1. + variation * spread
+    };
     (offset, rate)
+}
+
+// Work periods, not whole loops: the two field hands have alternating
+// strokes (build keys 15/39, mine 26/63, forage 17/51 at 30 Hz). The
+// civic rigs have one longer, deeper bend. Keep heft in the heavy pick
+// and give the hand picking grain a quicker return than either axe.
+fn work_range(name: &str, paired: bool) -> f32 {
+    match name {
+        "build" => -0.14,
+        "mine" if paired => -0.14,
+        "mine" => -0.23,
+        "gather" => -0.21,
+        "forage" if paired => -0.24,
+        "forage" => -0.30,
+        _ => 0.,
+    }
 }
 
 // Each clip has a four-bit motion code, shared with vat/body.wesl.
@@ -119,10 +153,18 @@ pub(super) fn strike_style(asset: &str) -> u32 {
 }
 
 impl VatBake {
+    /// The FieldWorker cast uses paired hand strokes; the Civic cast
+    /// lands one per cycle. The clip order varies between these rigs.
+    pub(crate) fn paired_strokes(&self) -> bool {
+        self.back.is_some() && self.find("forage").is_some_and(|i| self.clip_timing(i).0 > 2.)
+    }
+
     pub(super) fn configure_motion(&mut self, waist: f32) {
         self.params.waist = waist;
         self.params.idle_clip = self.find("idle").unwrap_or(u32::MAX);
         self.params.actions = 0;
+        let fitted = waist == 0. && self.back.is_some();
+        let paired = self.paired_strokes();
         for (slot, (clip, name)) in self.params.clips.iter_mut().zip(&self.clip_names).enumerate() {
             // The clip table varies (e.g. gather precedes attack on workers).
             // Never add breathing or wind to a death or stopped charge.
@@ -144,6 +186,7 @@ impl VatBake {
                 // to the authored gait. One-shots always keep their real timing.
                 clip.w = 1.0 + match name.as_str() {
                     "idle" => 0.13,
+                    name if fitted && matches!(action, 2 | 6) => work_range(name, paired),
                     "gather" | "mine" | "forage" | "build" => 0.065,
                     "walk" | "run" => 0.025,
                     _ => 0.0,
@@ -202,6 +245,8 @@ mod tests {
             params,
             strike: 1,
             guide: None,
+            battery: None,
+            hull: None,
             civil_step: false,
             back: None,
             clip_names: vec!["idle".into(), "walk".into(), "death".into()],
@@ -219,6 +264,48 @@ mod tests {
         bake.configure_motion(0.);
         let tag = retag(&vat_tag(0, 0, 0.), &bake, 1, 2., 2., 3600.);
         assert!(bake.phase(&tag, 2., 3600.) < 0.05);
+    }
+
+    #[test]
+    fn two_plucks_and_the_heavier_pick_keep_their_own_cadence() {
+        use crate::vat::{PoseClock, sockets::Back};
+        use serde_json::json;
+        // Put the absolute VAT row in the socket. A shifted or truncated
+        // loop then disagrees with the row actually sent to the renderer.
+        for (intervals, hits) in [(74, &[17., 51.][..]), (52, &[25.][..])] {
+            let mut bake = figure();
+            bake.clip_names[2] = "forage".into();
+            bake.params.clip_count = 3;
+            bake.params.fps = 30.;
+            let duration = intervals as f32 / 30.;
+            bake.params.clips[2] = Vec4::new(112., intervals as f32 + 1., duration, 1.);
+            let frames = 113 + intervals;
+            let rows: Vec<_> = (0..frames).map(|i| [i, 0, 0, 0, 0, 0, 1]).collect();
+            let meta = json!({"frames": frames, "backSocket":{"scale":1,"travel":1,"poses":rows}});
+            bake.back = Back::read(&meta, &bake.clip_names, &bake.params.clips).expect("valid rows");
+            bake.configure_motion(0.);
+            let paired = bake.paired_strokes();
+            assert_eq!(paired, intervals == 74);
+            for id in 1..16 {
+                let old = spawn_tag(&bake, 0, 0, 0., id);
+                let tag = retag(&old, &bake, 2, 2., 2., 3600.);
+                let (seed, pluck) = loop_clock(tag.value, bake.params.clips[2].w - 1.);
+                let rate = |tool| loop_clock(tag.value, work_range(tool, paired)).1;
+                assert!(pluck > rate("gather") && pluck > rate("mine") && rate("mine") > 1.);
+                assert!(pluck <= 1.30 && rate("walk") == 1.);
+                let pose = PoseClock::new(tag);
+                for &hit in hits {
+                    let now = 2. + (hit / 30. - 0.045 * seed * duration) / pluck;
+                    let phase = bake.phase(&pose.tag, now, 3600.);
+                    let keys = pose.cloth_keys(&bake.params, None, now);
+                    let row = keys[0] as f32 + f32::from_bits(keys[1]);
+                    let back = bake.back.as_ref().expect("worker socket");
+                    let socket = back.follow(&bake, &pose, phase, now, 3600.);
+                    assert!((row - 112. - hit).abs() < 0.0001);
+                    assert!((row - socket.translation.x).abs() < 0.0001);
+                }
+            }
+        }
     }
 
     #[test]

@@ -1,12 +1,17 @@
 //! The host has already censored the mailbox to the viewing seat. Recheck
 //! *current* fog every frame: a contact cannot outlive sight of its tile.
+mod breakwater;
 mod dust;
+mod gunwale;
 mod melee;
+mod powder;
 mod steel;
+pub(super) use powder::Report;
 use super::{Frame, facing_dir, on_ground};
 use crate::battlefield::{deck_height, water_surface};
 use bevy::prelude::*;
 use dust::Dust;
+pub(super) use steel::Filings;
 use empire_contracts::generated::{SIM_TPS, SimEvent, SimEventTacticalCalloutKind as Call};
 use empire_host::{
     runner::{EntityView, WorldView},
@@ -99,8 +104,12 @@ struct Hit {
 pub(super) struct Impacts {
     hits: Vec<Hit>,
     dust: Vec<Dust>,
-    filings: steel::Filings,
+    powder: Vec<Report>,
+    pub(super) filings: Filings,
     contacts: melee::Contacts,
+    brakes: breakwater::Brakes,
+    wakes: gunwale::Wakes,
+    breakers: steel::Breakers,
 }
 
 impl Impacts {
@@ -108,6 +117,10 @@ impl Impacts {
         self.hits.clear();
         self.contacts.clear();
         self.dust.clear();
+        self.powder.clear();
+        self.brakes.clear();
+        self.wakes.clear();
+        self.breakers.clear();
     }
 
     /// One contact may produce a block, a brace callout *and* visible HP loss.
@@ -158,7 +171,10 @@ impl Impacts {
         self.hits.retain(|h| now - h.born < h.weight.life() && seen(h.at));
     }
 
-    pub(super) fn advance(&mut self, frame: &Frame, reports: &[TickEvents], previous: Option<&WorldView>) {
+    pub(super) fn advance<'a>(
+        &mut self, frame: &Frame, reports: &[TickEvents], previous: Option<&WorldView>,
+        ship: impl Fn(&EntityView) -> Option<(&'a crate::vat::Hull, Transform)>,
+    ) {
         self.dust.clear();
         self.contacts.clear();
         self.expire(frame.now, |p| frame.visible(p.xz()) && frame.in_shot(p, 1.6));
@@ -186,6 +202,9 @@ impl Impacts {
                 };
                 if self.record(frame, born, p, weight, drive) && weight == Weight::Stop {
                     trace!(target: "empire_client::render::spacing", tick = batch.tick, "visible interception");
+                    if let (SimEvent::ChargeBlocked { regiment_id, .. }, Some(direction)) = (event, drive) {
+                        self.brakes.check(frame, *regiment_id, p, direction, born);
+                    }
                 }
             }
         }
@@ -195,6 +214,7 @@ impl Impacts {
             && (1..=4).contains(&frame.view.tick.saturating_sub(prev.tick))
         {
             self.contacts.observe(frame, prev);
+            let mut ends = gunwale::arrivals(prev, frame);
             for unit in &frame.view.entities {
                 if unit.hp_permille >= 1000 || unit.build_permille.is_some() {
                     continue;
@@ -216,11 +236,30 @@ impl Impacts {
                     continue;
                 }
                 let p = Vec2::new(unit.x as f32, unit.y as f32) / 1000.;
+                if !frame.reduced && (ends.is_some() || weight == Weight::Fall)
+                    && let Some((hull, deck)) = ship(unit)
+                {
+                    if let Some(ref mut shots) = ends
+                        && let Some(shot) = shots.take(unit, true)
+                        && let Some(at) = hull.strike(deck, shot.travel)
+                    {
+                        self.wakes.strike(frame, at, shot);
+                        // The flame or timber already marks the contact.
+                        if weight != Weight::Fall { continue; }
+                    }
+                    if weight == Weight::Fall && self.breakers.founder(frame, hull, deck) {
+                        continue;
+                    }
+                }
                 let push = self.push(unit.id);
                 let edge = push.map_or(p, |d| p - d * (unit.radius_milli as f32 * 0.00068));
                 self.record(frame, frame.now, edge, weight, push);
             }
         }
+        self.brakes.draw(frame, &mut self.dust, &mut self.filings);
+        self.wakes.draw(frame, &mut self.dust, &mut self.filings);
+        self.breakers.draw(frame, &mut self.dust, &mut self.filings);
+        self.smoke(frame);
         for hit in &self.hits {
             let age = frame.now - hit.born;
             if age >= 0. {

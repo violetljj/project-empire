@@ -26,6 +26,8 @@ use super::marks::Marks;
 use super::marks::Relation;
 
 mod breach;
+pub(crate) mod brocade;
+mod equipment;
 mod fronts;
 mod hoofbeats;
 mod impacts;
@@ -64,6 +66,7 @@ pub(super) struct Cues {
     standards: HashMap<i32, standards::Order>,
     contacts: Vec<(Vec3, f32)>,
     trails: hoofbeats::Trails,
+    muzzles: projectiles::Muzzles,
     impacts: impacts::Impacts,
     breaches: breach::Breaches,
     last: Option<(i32, bool, u32)>,
@@ -136,6 +139,7 @@ impl Plugin for RegimentsPlugin {
         if super::scene() != super::Scene::Battlefield {
             return;
         }
+        bevy::shader::load_shader_library!(app, "regiments/flight.wesl");
         kinetics::install(app);
         app.init_resource::<Cues>()
             .init_resource::<BattleReports>()
@@ -170,6 +174,7 @@ struct Frame<'a> {
     camera: &'a Frustum,
     eye: Vec3,
     right: Vec3,
+    span: f32,
     now: f32,
     reduced: bool,
 }
@@ -257,6 +262,7 @@ impl Cues {
         self.standards.clear();
         self.contacts.clear();
         self.trails.clear();
+        self.muzzles = default();
         self.impacts.clear();
         self.breaches = default();
         self.last = None;
@@ -298,10 +304,10 @@ type BattleLens<'w, 's> =
     Query<'w, 's, (&'static Frustum, &'static GlobalTransform, &'static Projection), With<Camera3d>>;
 
 fn draw_regiments(
-    runtime: Option<Res<HostRuntime>>,
-    field: Option<Res<BattlefieldMap>>,
+    (runtime, field): (Option<Res<HostRuntime>>, Option<Res<BattlefieldMap>>),
     (marks, reports, reduced): (Res<Marks>, Res<BattleReports>, Res<crate::ReducedEffects>),
     actors: Query<(&ActorMark, &Transform, Option<&super::battlefield::settlement::Plot>)>,
+    (poses, fittings): (crate::actors::UnitPoses, equipment::Fittings),
     mut cues: ResMut<Cues>,
     mut ranks: Local<Ranks>,
     (mut gizmos, mut warnings, cameras): (
@@ -319,9 +325,13 @@ fn draw_regiments(
         return;
     };
     let now = (sample.previous.tick as f32).lerp(view.tick as f32, sample.alpha) / SIM_TPS as f32;
+    let height = match projection {
+        Projection::Orthographic(lens) => lens.area.height(),
+        _ => 16.,
+    };
     let frame = Frame {
         field: &field, view, camera, now, reduced: reduced.0,
-        eye: *pose.back(), right: *pose.right(),
+        eye: *pose.back(), right: *pose.right(), span: height,
     };
     let viewer = (player.player_id, view.observing, view.tick);
     let reset = reports.reloaded || field.is_changed() || runtime.is_added() || cues.last.is_none_or(|(seat, watching, tick)| {
@@ -331,15 +341,21 @@ fn draw_regiments(
         cues.forget();
     }
     let new_tick = cues.last.replace(viewer).is_some_and(|last| view.tick != last.2);
-    // Archers and towers also fire in matches without regiment formations.
-    if !view.projectiles.is_empty() {
-        projectiles::draw(&mut gizmos, &field, view, sample.alpha, camera);
-    }
-    let Cues { companies, standards, contacts, trails, impacts, breaches, .. } = &mut *cues;
+    let Cues { companies, standards, contacts, trails, muzzles, impacts, breaches, .. } = &mut *cues;
     standards.clear();
+    // Arrows and the brief glints on blades share a depth-tested stream.
+    // Archers and towers also fire in matches without regiment formations.
+    muzzles.observe(view, &poses, &actors, &fittings);
+    if !view.projectiles.is_empty() {
+        projectiles::draw(impacts, &frame, sample.alpha, muzzles);
+    }
     if !reset {
         let previous = new_tick.then_some(sample.previous.as_ref());
-        impacts.advance(&frame, &reports.batches, previous);
+        impacts.advance(&frame, &reports.batches, previous, |unit| {
+            let (root, bake) = poses.unit(unit)?;
+            let (_, at, _) = actors.get(root).ok()?;
+            Some((bake.hull.as_deref()?, fittings.deck(root, *at).0))
+        });
         breaches.draw(&mut warnings, &frame, &reports.batches);
     }
     // Include free units as well as formed ranks. Contact shadows never
@@ -406,12 +422,16 @@ fn draw_regiments(
         cue.present = true;
         if let Some(seat) = field.seats.iter().find(|s| s.player_id == owner) {
             let forward = facing_dir(view.entities[index].facing_milli_deg);
-            let raised = cue.signal.raise(regiment.state, forward, now);
+            let raised = cue.signal.raise(regiment.state, forward, now, frame.reduced);
             let rotation = ranks.streets.lower(at.translation.xz(), forward, raised, &mut cue.trail);
             // Keep signalling so a missing kit can take over immediately,
             // but never grow a second pole through an authored bearer.
             if !ranks.issued.contains(&bearer) {
-                standards.insert(regiment.id, standards::order(regiment.archetype, owner, seat.color_index, at, rotation, standard_scale));
+                let grip = poses.root(bearer).map(|root| fittings.read(root)).unwrap_or_default();
+                let foot = grip.socket(regiment.archetype, at);
+                let mut colour = standards::order(regiment.archetype, owner, seat.color_index, foot, rotation, standard_scale);
+                cue.signal.follow(bearer, at.translation.xz(), now, frame.reduced, &mut colour);
+                standards.insert(regiment.id, colour);
             }
         }
 

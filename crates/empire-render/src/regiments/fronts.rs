@@ -29,17 +29,11 @@ fn line(ink: &mut Gizmos<RegimentGizmos>, frame: &Frame, body: &Body, points: &[
         let base = p + body.forward * (radius + 0.13);
         let wing = body.right * radius.clamp(0.22, 0.35);
         if braced {
-            let tip = base + body.forward * 0.16;
-            stroke(ink, frame, [base - wing, tip - wing * 0.28, tip + wing * 0.28, base + wing], tint);
-            let point = tip + body.forward * 0.22;
-            if frame.visible(tip) && frame.visible(point) {
-                ink.line_gradient(
-                    on_ground(frame.field, tip),
-                    on_ground(frame.field, point) + Vec3::Y * 0.10,
-                    tint,
-                    Color::srgba(1., 0.94, 0.72, 0.88),
-                );
-            }
+            // The actual leveled pike is the point. Keep the ground cue
+            // low and broad: a second white tip can read as fallen steel.
+            let rim = base + body.forward * 0.065;
+            stroke(ink, frame, [base - wing, rim - wing * 0.58, rim + wing * 0.58, base + wing],
+                tint.with_alpha(tint.alpha() * 0.58));
         } else {
             // The line has folded in on itself. This persists only for the
             // simulated block; the strike itself stays put in impacts.rs.
@@ -61,7 +55,7 @@ fn spearhead(points: &[(Vec2, f32)], body: &Body) -> Option<Vec2> {
 fn charge(ink: &mut Gizmos<RegimentGizmos>, frame: &Frame, body: &Body, points: &[(Vec2, f32)], tint: Color) {
     let Some(head) = spearhead(points, body) else { return };
     for phase in [0., 0.5] {
-        let t = (frame.now * 1.65 + phase).fract();
+        let t = if frame.reduced { phase } else { (frame.now * 1.65 + phase).fract() };
         let tip = head + body.forward * (0.33 + t * 0.74);
         let wing = body.right * (0.48 - 0.19 * t);
         let back = tip - body.forward * 0.31;
@@ -88,7 +82,7 @@ pub(super) fn draw(
         State::Charging => charge(ink, frame, body, &ranks.points, tint),
         State::Wavering => {
             // Two amber shoulders pull apart under the swaying standard.
-            let pulse = (frame.now * 7. + regiment.id as f32).sin();
+            let pulse = if frame.reduced { 0. } else { (frame.now * 7. + regiment.id as f32).sin() };
             for side in [-1., 1.] {
                 let edge = right * side;
                 let at = p + edge * (0.53 + 0.068 * pulse);

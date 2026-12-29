@@ -31,15 +31,27 @@ fn breach(mesh: &Mesh, at: &GlobalTransform, site: Footing, stage: u8) -> Option
     }
     let points = mesh.try_attribute(Mesh::ATTRIBUTE_POSITION).ok()?.as_float3()?;
     let space = at.affine();
-    let down = space.inverse().transform_vector3(Vec3::NEG_Y);
+    // Successive cuts settle the damaged lip *into* the wall before the
+    // break. Keep the plinth fixed and never skew the actor or its lot.
+    let thrust = site.scar.unwrap_or_default().normalize_or_zero();
+    let lean = (0.48 * site.radius() / site.height).min(0.38);
+    let down = space
+        .inverse()
+        .transform_vector3(Vec3::NEG_Y - thrust.extend(0.).xzy() * lean);
     let radius = site.radius().max(0.58);
     let hot = site.hotspot();
     let strength = (stage as f32 - 2.) / 6.;
+    let settle = if site.scar.is_some() {
+        strength * (0.35 + 0.65 * strength)
+    } else {
+        strength * strength
+    };
     let mut touched = false;
     let mut roof = Vec::with_capacity(points.len());
     let mut scored = Vec::with_capacity(points.len());
     let weight = match site.fabric {
         Fabric::Canvas => 0.40,
+        Fabric::Stone if site.scar.is_some() => 0.22,
         Fabric::Stone => 0.14,
         _ => 0.27,
     };
@@ -50,7 +62,7 @@ fn breach(mesh: &Mesh, at: &GlobalTransform, site: Footing, stage: u8) -> Option
         let xz = (world.xz() - hot.xz()) / radius;
         let near = (1. - xz.length_squared() / 1.42).clamp(0., 1.);
         let height = ((level - 0.34) / 0.57).clamp(0., 1.);
-        let amount = weight * site.height * near * height * strength * strength;
+        let amount = weight * site.height * near * height * settle;
         roof.push((local + down * amount).to_array());
         touched |= amount > 0.001;
         scored.push(level > 0.49 && xz.length_squared() < 0.39 * strength.powi(2));
@@ -105,7 +117,7 @@ pub(super) fn weather(
     wear.parts.retain(|entity, _| parts.contains(*entity));
     wear.roots.retain(|entity| houses.contains(*entity));
     for (root, model, work, dying) in &houses {
-        if dying || effects.frozen.contains(&root) {
+        if dying || effects.frozen.contains_key(&root) {
             continue;
         }
         let source = effects.damaged.get(&root);
@@ -201,5 +213,25 @@ mod tests {
         assert!(before.iter().zip(&after).any(|(a, b)| b[1] < a[1]));
         assert!(before.iter().zip(&after).all(|(a, b)| a[1] >= 0. || b == a));
         assert!(breach(&source, &at, site, stage(0.)).is_none());
+    }
+
+    #[test]
+    fn a_battered_parapet_loses_its_near_lip_but_not_the_far_course() {
+        let site = Footing {
+            half: Vec2::splat(0.5),
+            scar: Some(Vec2::X),
+            fabric: Fabric::Stone,
+            ..cottage()
+        };
+        let at = GlobalTransform::from_translation(site.center + Vec3::Y);
+        let source = Mesh::from(Cuboid::new(0.96, 2., 0.6));
+        let broken = breach(&source, &at, site, stage(0.94)).unwrap();
+        let points = broken.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+        assert!(
+            points
+                .iter()
+                .any(|p| p[0] > 0. && p[0] < 0.46 && p[1] > 0. && p[1] < 0.8)
+        );
+        assert!(points.iter().all(|p| p[0] >= 0. || p[1].abs() == 1.));
     }
 }

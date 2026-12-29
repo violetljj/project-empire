@@ -166,7 +166,7 @@ pub(super) fn update(
         &MeshMaterial3d<super::VatMaterial>,
     )>,
     materials: Res<Assets<super::VatMaterial>>,
-    (time, playback): (Res<Time>, Res<Playback>),
+    (time, playback, reduced): (Res<Time>, Res<Playback>, Res<crate::ReducedEffects>),
     mut batch: Local<Batch>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
@@ -184,18 +184,10 @@ pub(super) fn update(
         .get_or_init(|| std::env::var_os("EMPIRE_RIDER_TIMINGS").is_some())
         .then(std::time::Instant::now);
     batch.rows.clear();
-    let dt = if playback.paused() {
-        0.
-    } else {
-        time.delta_secs().min(0.1)
-    };
+    let dt = (time.delta_secs() * playback.rate()).min(0.1);
     let now = playback.elapsed(time.elapsed()).as_secs_f32();
     let clip = camera.clip_from_view() * Mat4::from(view.affine().inverse());
-    let wrap = time.wrap_period().as_secs_f32();
-    let wall = playback
-        .elapsed(time.elapsed())
-        .as_secs_f64()
-        .rem_euclid(wrap as f64) as f32;
+    let (wall, wrap) = playback.clock(&time);
     // Paired frame-time tests use the same executable, including shaders.
     static PLAIN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let plain =
@@ -246,7 +238,7 @@ pub(super) fn update(
         }
         let fit = subject.fit;
         let mut gait = subject.gait;
-        gait.strike = clock.score.sample(clock.tag.value, wall, wrap);
+        gait.strike = clock.strike(wall, wrap);
         // Includes the final two-army clearance, unlike the selection root.
         let root = Transform {
             translation: at,
@@ -265,9 +257,21 @@ pub(super) fn update(
         } else {
             0.
         };
-        let tail = if horse && drape::flexible(clock.score) {
+        let mantle = horse && drape::flexible(clock.score);
+        let skirt = horse && !reduced.0 && drape::caparison(clock.score);
+        let tail = if mantle || skirt {
             materials.get(material.id()).map(|m| {
-                let keys = clock.cloth_keys(&m.extension.params, gait.strike, gpu_time);
+                let (keys, lift) = if skirt {
+                    (
+                        [0; 8],
+                        drape::pressure(&clock, m.extension.params.canter_lag),
+                    )
+                } else {
+                    (
+                        clock.cloth_keys(&m.extension.params, gait.strike, gpu_time),
+                        [0; 4],
+                    )
+                };
                 let velocity = if dt > 0. && !reset {
                     root.rotation.inverse() * (root.translation - state.last) / dt
                 } else {
@@ -275,6 +279,7 @@ pub(super) fn update(
                 };
                 drape::Drive {
                     keys,
+                    lift,
                     tag: clock.tag.value,
                     turn,
                     velocity,
@@ -313,7 +318,7 @@ pub(super) fn update(
                 && gait.strike.is_some_and(|t| (0.18..0.90).contains(&t)))
                 || (horse
                     && health.is_some()
-                    && (gait.strike.is_some() || state.reins.hurt(health)));
+                    && gait.strike.is_some());
             let armed = !plain && horse && health.is_some() && clock.score.steel && dt > 0.;
             let routing = armed && gait.strike.is_some_and(|t| (0.02..0.97).contains(&t));
             let Batch { floor, space, .. } = &mut *batch;
@@ -342,7 +347,7 @@ pub(super) fn update(
                 state.reins.play(
                     bridle::Frame {
                         id: clock.score.id,
-                        health,
+                        strain: clock.strain,
                         phase: gait.strike,
                         opening,
                         turn,

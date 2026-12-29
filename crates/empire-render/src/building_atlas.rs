@@ -9,6 +9,9 @@ mod arris;
 mod chisel;
 mod cutout;
 mod eaves;
+mod gallery;
+mod selvedge;
+pub(crate) use gallery::Gallery;
 mod timber;
 
 use crate::battlefield::settlement::Plot;
@@ -30,7 +33,7 @@ type PaintKey = (AssetId<Mesh>, Option<usize>, bool);
 
 /// Shared by source, team (none on pre-painted masonry), and static roof profile.
 #[derive(Resource, Default)]
-struct Dressed(HashMap<PaintKey, Handle<Mesh>>);
+struct Dressed(HashMap<PaintKey, Handle<Mesh>>, gallery::Patterns);
 
 pub struct BuildingAtlasPlugin;
 
@@ -96,6 +99,12 @@ fn dress(
         let Ok(mut mesh) = handles.get_mut(entity) else {
             continue;
         };
+        if let Ok((parent, model)) = parents.get(root)
+            && let Ok(lot) = plots.get(parent.parent())
+            && let Some(rail) = dressed.1.fit(lot.role(), &mesh, &meshes, model.scale)
+        {
+            commands.entity(parent.parent()).insert(rail);
+        }
         let key = (mesh.0.id(), if ford { None } else { team }, building);
         let mut paint = |mesh: &mut Mesh3d, handle: Handle<Mesh>| {
             if let Some((actor, model_scale)) = court.filter(|_| !ford) {
@@ -130,6 +139,9 @@ fn dress(
         }
         if ford {
             chisel::fit(&mut fresh);
+        }
+        if building {
+            selvedge::fit(&mut fresh, &mesh.0, ford);
         }
         let handle = meshes.add(fresh);
         dressed.0.insert(key, handle.clone());

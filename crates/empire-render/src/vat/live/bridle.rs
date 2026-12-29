@@ -1,13 +1,13 @@
 //! Rein aids and recovery over the original mounted takes. The hand
-//! closes first, the neck yields, the poll tucks. The rider absorbs a
-//! witnessed loss of health at the seat, not at the weapon or hooves.
+//! closes first, the neck yields, the poll tucks. The mounted VAT already
+//! carries the rider's load; never apply a second torso reaction in close-up.
 use super::{Palette, exchange::transform, smooth};
 use bevy::prelude::*;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Frame {
     pub id: u32,
-    pub health: Option<i32>,
+    pub strain: Vec3,
     pub phase: Option<f32>,
     pub opening: Option<Vec3>,
     pub turn: f32,
@@ -19,14 +19,9 @@ pub(super) struct Frame {
 
 #[derive(Default)]
 pub(super) struct Reins {
-    hp: Option<i32>,
     aid: Vec2,
     neck: Vec2,
     jaw: Vec2,
-    blow: Vec2,
-    brace: Vec2,
-    rider: Vec2,
-    settle: Vec2,
 }
 
 // Apply a rotation around a point already transported by the parent.
@@ -48,30 +43,15 @@ fn take(t: f32) -> f32 {
 }
 
 impl Reins {
-    pub fn hurt(&self, hp: Option<i32>) -> bool {
-        matches!((self.hp, hp), (Some(old), Some(new)) if new < old)
-    }
-
     fn advance(&mut self, f: Frame) {
         let Frame {
             id,
             dt,
             opening,
-            health,
+            strain,
             ..
         } = f;
-        // Only actors in the visible guard query can bias the deflection.
-        // This is a cue, not knowledge of who dealt damage.
         let edge = opening.map_or(0., |p| (p.x * 4.).clamp(-1., 1.));
-        let loss = self.hp.unwrap_or_default() - health.unwrap_or_default();
-        if self.hurt(health) {
-            let hit = 0.42 + 0.58 * smooth(0., 140., loss as f32);
-            // Keep the previous pulse under sustained fire. Don't replay
-            // the first frame of a flinch on every damage tick.
-            self.blow = (self.blow + Vec2::new(-edge * hit, hit)).clamp(Vec2::NEG_X, Vec2::ONE);
-            trace!(target:"empire_client::render::bridle", "hit {id} {loss} {edge}");
-        }
-        self.hp = health;
         let pressure = opening.map_or(0., |p| {
             smooth(1.14, 0.59, p.z - p.y) * smooth(0.43, 0.15, p.x.abs())
         });
@@ -85,22 +65,10 @@ impl Reins {
         let load = (0.38 * pressure + 0.37 * steer.abs() + 0.70 * pull).min(1.);
         let lateral = steer + pressure * (0.21 * prefer - 0.74 * edge) + 0.23 * pull * prefer;
         let follow = |rate: f32| 1. - (-rate * dt).exp();
-        // Fast seat compression, slower torso lag, then a small forward
-        // counter-movement. Filter all of them in seconds, not frames.
-        let (last_brace, last_rider) = (self.brace, self.rider);
-        // Integrate the decaying impulse through the first spring exactly:
-        // a long display frame must not deliver a bigger blow.
-        let fade = (-dt * 10.8).exp();
-        let hold = (-dt * 24.).exp();
-        self.brace = self.brace * hold + self.blow * ((fade - hold) * (24. / 13.2));
-        self.blow *= fade;
-        self.rider = self
-            .rider
-            .lerp((last_brace + self.brace) * 0.5, follow(19.));
-        self.settle = self
-            .settle
-            .lerp((last_rider + self.rider) * 0.5, follow(8.));
-        let ask = Vec2::new(lateral, load) + 0.66 * self.brace;
+        // Follow the same witnessed load as the distant silhouette.
+        // No HP timer, spring or additional release edge at a LOD change.
+        let gather = Vec2::new(0.90 * strain.x, 7. * strain.y);
+        let ask = Vec2::new(lateral, load) + gather;
         self.aid = self
             .aid
             .lerp(ask.clamp(Vec2::NEG_X, Vec2::ONE), follow(30.));
@@ -111,38 +79,11 @@ impl Reins {
     }
 
     pub fn play(&mut self, f: Frame, out: &mut Palette) {
-        let Frame {
-            health, reset, dt, ..
-        } = f;
-        if reset || health.is_none() || self.hp.is_none() {
-            *self = Self {
-                hp: health,
-                ..default()
-            };
-        } else if dt > 0. {
+        if f.reset {
+            *self = Self::default();
+        } else if f.dt > 0. {
             self.advance(f);
         }
-        let compression = self.brace - self.settle * 0.38;
-        let lag = self.rider - self.settle * 0.87;
-        let sink = Vec3::new(
-            0.031 * compression.x,
-            -0.043 * compression.y,
-            -0.038 * compression.y,
-        );
-        let seat = Vec3::from_slice(&out[1][4..]) + Vec3::Y * 0.866;
-        let torso = Quat::from_euler(EulerRot::YXZ, lag.x * 0.14, -lag.y * 0.40, -lag.x * 0.31);
-        let d = seat - torso * seat + sink;
-        for i in [2, 3, 14, 15] {
-            transform(&mut out[i], torso, d);
-        }
-        // The eyes return to the line before the shoulders unwind.
-        swivel(
-            &mut out[3],
-            Vec3::Y * 1.10,
-            Quat::from_rotation_x(0.20 * lag.y),
-            Vec3::ZERO,
-        );
-        transform(&mut out[1], Quat::IDENTITY, sink);
 
         // Shorten the rein with a closing elbow. Keep a relaxed wrist;
         // the authored hand and the knot share exactly the same transform.
@@ -154,7 +95,7 @@ impl Reins {
         swivel(&mut out[9], Vec3::new(0.142, 0.976, 0.062), wrist, hand);
 
         let reach = if f.pacing { 0.72 } else { 1. };
-        let startle = self.brace - 0.85 * self.settle;
+        let startle = Vec2::new(0.71 * f.strain.x, 5.7 * f.strain.y);
         let bend = Vec3::new(
             -0.086 * self.neck.y - 0.23 * startle.y,
             0.176 * self.neck.x + 0.13 * startle.x,
@@ -179,7 +120,7 @@ impl Reins {
             Quat::from_euler(
                 EulerRot::YXZ,
                 self.jaw.x * 0.063,
-                0.196 * self.jaw.y + 0.14 * lag.y,
+                0.196 * self.jaw.y,
                 -0.034 * self.jaw.x,
             ),
             Vec3::ZERO,
@@ -198,7 +139,7 @@ impl Reins {
             let fist = Vec3::new(0.073, 0.952, 0.202);
             let check = point(&out[9], fist) - point(&out[2], fist);
             trace!(target:"empire_client::render::bridle", "aid {} {} {} {} {} {} {} {}",
-                f.id, pull, lead, bend.y, bend.x, check.length(), sink.y, -lag.y * 0.40);
+                f.id, pull, lead, bend.y, bend.x, check.length(), -f.strain.y, f.strain.z);
         }
     }
 }
@@ -230,49 +171,29 @@ mod tests {
     }
 
     #[test]
-    fn rider_absorbs_only_observed_loss_then_recovers_without_replaying_it() {
-        let mut peaks = vec![];
+    fn the_reins_follow_a_load_without_striking_the_rider_a_second_time() {
         for fps in [30, 60, 144] {
             let mut r = Reins::default();
             let mut f = Frame {
                 id: 7,
-                health: Some(900),
+                strain: Vec3::new(0.04, 0.022, -0.11),
                 dt: 1. / fps as f32,
                 ..default()
             };
-            sample(&mut r, f);
-            f.health = Some(940);
-            assert_eq!(sample(&mut r, f)[1][5], 0.);
-            f.health = Some(800);
-            let mut deepest = 0.;
-            let mut tilt = 0.;
-            let (mut at_seat, mut at_shoulder) = (0, 0);
-            for i in 0..fps {
+            let held = sample(&mut r, f);
+            assert!(r.aid.y > 0.);
+            assert_eq!(held[1], held[2]);
+            assert_eq!(held[1][5], 0.);
+            assert_eq!(held, sample(&mut r, Frame { dt: 0., ..f }));
+            f.strain = Vec3::ZERO;
+            for _ in 0..fps {
+                let old = r.aid;
                 let p = sample(&mut r, f);
-                if -p[1][5] > deepest {
-                    deepest = -p[1][5];
-                    at_seat = i;
-                }
-                if -p[2][0] > tilt {
-                    tilt = -p[2][0];
-                    at_shoulder = i;
-                }
-                let again = sample(&mut r, Frame { dt: 0., ..f });
-                assert_eq!(again, p);
+                assert!(r.aid.y >= 0. && r.aid.y <= old.y);
+                assert_eq!(p[1], p[2]);
             }
-            assert!(at_shoulder > at_seat);
-            assert!((0.015..0.03).contains(&deepest));
-            assert!((0.033..0.10).contains(&tilt));
-            assert!(sample(&mut r, f)[1][5].abs() < 0.0001);
-            peaks.push(deepest);
-            f.health = Some(630);
-            sample(&mut r, f);
-            f.health = None;
-            assert_eq!(sample(&mut r, f)[1][5], 0.);
-            f.health = Some(210);
-            assert_eq!(sample(&mut r, f)[1][5], 0.);
+            assert!(r.jaw.length() < 0.0001);
         }
-        assert!((peaks[0] - peaks[2]).abs() < 0.0015);
     }
 
     #[test]
@@ -280,7 +201,6 @@ mod tests {
         let mut r = Reins::default();
         let mut f = Frame {
             id: 22,
-            health: Some(1000),
             dt: 1. / 60.,
             steel: true,
             phase: Some(0.73),

@@ -251,14 +251,24 @@ pub(super) fn build(k: &mut Kit, job: Job, frame: u8, mate: bool) {
     };
     let roll = if job == Job::Wind { cos } else { 0. };
     let sway = if job == Job::Swab { sin } else { 0. };
+    // The back heel rolls up, hips pass the planted knee and elbows
+    // extend into the stroke. The marching grip stays close to the cart.
+    let brace = if job == Job::Heave { push } else { 0. };
     let dye = if mate { OCHRE } else { INDIGO };
     let lower = 0.013 * pace * sin.abs() - 0.043 * effort - 0.024 * push + 0.007 * roll;
-    let hip = Vec3::new(0.009 * pace * sin, 0.303 + lower, -0.015 - 0.019 * effort);
+    let hip = Vec3::new(
+        0.009 * pace * sin,
+        0.303 + lower,
+        -0.015 - 0.019 * effort + 0.025 * brace,
+    );
     let chest = hip
         + Vec3::new(
             0.022 * sway,
-            0.186 + 0.004 * cos - 0.027 * push,
-            0.016 + 0.055 * push - 0.054 * effort + 0.021 * pace + 0.023 * sway.abs(),
+            0.186 + 0.004 * cos - 0.027 * push - 0.009 * brace,
+            0.016 + 0.055 * push - 0.054 * effort
+                + 0.021 * pace
+                + 0.023 * sway.abs()
+                + 0.021 * brace,
         );
     for s in [-1., 1.] {
         let lift = 0.045 * (cos * s).max(0.) * pace;
@@ -278,9 +288,10 @@ pub(super) fn build(k: &mut Kit, job: Job, frame: u8, mate: bool) {
         joint(k, knee, 0.036, 0.041, [0.211, 0.159, 0.089]);
         bar(k, knee, foot, 0.054, BOOT);
         bar(k, knee.lerp(foot, 0.17), knee.lerp(foot, 0.31), 0.064, HIDE);
+        let heel = if s < 0. { 0.024 * brace } else { 0. };
         profile::<8>(
             k,
-            foot + Vec3::new(0., -0.014, -0.034),
+            foot + Vec3::new(0., -0.014 + heel, -0.034),
             foot + Vec3::new(0.01 * s, -0.017, 0.077),
             &[
                 (0., 0.024, 1.),
@@ -366,9 +377,8 @@ pub(super) fn build(k: &mut Kit, job: Job, frame: u8, mate: bool) {
             Job::Wind => handle + Vec3::new(s * 0.014, 0., -s * 0.019),
             Job::Swab => shaft + axis * (s * 0.056),
             Job::Light => Vec3::new(0.068 * s, 0.402 + 0.058 * t, 0.18 + 0.033 * t),
-            Job::Heave | Job::Haul => {
-                Vec3::new(0.073 * s, 0.324 + 0.026 * push, 0.193 + 0.042 * push)
-            }
+            Job::Heave => Vec3::new(0.073 * s, 0.352 - 0.014 * push, 0.152 + 0.138 * push),
+            Job::Haul => Vec3::new(0.073 * s, 0.324 + 0.026 * push, 0.193 + 0.042 * push),
             Job::Walk => shoulder + Vec3::new(s * 0.018, -0.202, 0.047 - 0.102 * s * sin),
             Job::Stand => Vec3::new(s * 0.077, 0.350 + 0.008 * cos, 0.127),
             Job::Flinch => Vec3::new(s * 0.098, 0.348 + 0.175 * effort, 0.119 - 0.053 * effort),

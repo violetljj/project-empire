@@ -2,6 +2,7 @@
 //! Both producers submit only this frame's visible posts. A lost report or a
 //! deselection takes the post, the cloth and their shadows away together.
 mod embroidery;
+pub(crate) use embroidery::loom;
 mod heraldry;
 mod tailor;
 
@@ -129,7 +130,7 @@ fn fly(
     existing: Query<(Entity, &Post, &Mount)>,
     sanctuaries: Query<(&crate::meridian::Sanctuary, Option<&crate::meridian::Finished>)>,
     (mut requests, mut locker): (ResMut<Requests>, Local<Locker>),
-    time: Res<Time>,
+    (time, playback, reduced): (Res<Time>, Res<crate::vat::Playback>, Res<crate::ReducedEffects>),
 ) {
     let reset = field.as_ref().is_none_or(|m| m.is_changed()) || fog.as_ref().is_none_or(|f| f.is_changed());
     if reset {
@@ -190,7 +191,10 @@ fn fly(
             fog: fog.0.clone(),
         },
     };
-    let now = time.elapsed_secs();
+    // The same world clock as the carrier. A tactical pause must freeze
+    // the mast's shadow and the embroidery along with the soldiers.
+    let stamp = if reduced.0 { 0.0 } else { playback.elapsed(time.elapsed()).as_secs_f64() };
+    let now = stamp as f32;
     for post in pending.drain(..) {
         let rally = post.silk == Silk::Rally;
         let mut mounted = seat(&post);
@@ -244,7 +248,7 @@ fn fly(
 
     // At most four small grids, independent of seat, progress or post count.
     // The ordinary depth, lighting and sun passes all see the same moving hem.
-    let frame = (time.elapsed_secs_f64() * 60.) as u64;
+    let frame = (stamp * 60.) as u64;
     if locker.frame != Some(frame) {
         locker.frame = Some(frame);
         for (&cut, mesh) in &locker.cloth {

@@ -5,6 +5,7 @@ use super::{
 };
 use bevy::{mesh::MeshTag, prelude::*};
 mod footing;
+mod helm;
 mod shift;
 pub(super) use footing::Footing;
 mod momentum;
@@ -25,12 +26,14 @@ pub(super) struct Frame<'a> {
     previous: &'a WorldView,
     current: &'a WorldView,
     alpha: f32,
+    stops: Vec<(i32, Vec2)>,
+    sight: release::Sight,
 }
 
 impl<'a> Frame<'a> {
     pub fn new(time: &Time, clock: f32, now_s: f32, previous: &'a WorldView, current: &'a WorldView, alpha: f32) -> Self {
         let paused = current.paused;
-        let dt = if paused { 0. } else { time.delta_secs() };
+        let dt = if paused { 0. } else { time.delta_secs() * current.speed.multiplier() };
         Self {
             clock,
             now_s,
@@ -41,7 +44,14 @@ impl<'a> Frame<'a> {
             previous,
             current,
             alpha,
+            stops: Vec::new(),
+            sight: default(),
         }
+    }
+
+    pub(super) fn reports(mut self, reports: &crate::regiments::BattleReports) -> Self {
+        self.stops.extend(reports.interceptions().map(|(riders, _, at)| (riders, at)));
+        self
     }
 }
 
@@ -86,7 +96,7 @@ impl Actor {
         e: &EntityView,
         rig: Option<&VatUnitKind>,
     ) -> f32 {
-        let target = frame.workstation(e).map_or_else(|| facing(e), |(_, aim)| aim);
+        let target = frame.work_heading(e, transform.rotation).unwrap_or_else(|| facing(e));
         let mut rotation = transform.rotation.slerp(target, frame.turn);
         let mut distance = 0.;
         if let Some(kind) = rig {
@@ -116,7 +126,12 @@ impl Actor {
             let giving_ground = e.activity == DesktopEntityActivity::Attack
                 && (kind.style.direct || mounted)
                 && delta.xz().length_squared() > 0.00000036;
-            if delta.length_squared() >= 0.25 || frame.dt > 0.2 {
+            if let Some(battery) = kind.bake.battery {
+                // Water height and the river bed can be several tiles apart.
+                // Never interpret that vertical difference as a teleport.
+                rotation = helm::steer(transform.rotation, target, e.activity, frame.dt, battery.broadside());
+                distance = delta.xz().length();
+            } else if delta.length_squared() >= 0.25 || frame.dt > 0.2 {
                 self.momentum.clear();
                 self.ride = Ride::default();
                 rotation = target;
@@ -174,17 +189,32 @@ pub(super) struct Parts<'a, 'w, 's, 't> {
 
 impl Parts<'_, '_, '_, '_> {
     fn update(&mut self, response: vat::Response, apply: impl Fn(&MeshTag) -> MeshTag) {
+        self.install(response, None, apply);
+    }
+
+    fn install(&mut self, response: vat::Response, handoff: Option<f32>, apply: impl Fn(&MeshTag) -> MeshTag) {
         for child in self.children.into_iter().flatten() {
             if let Ok(mut pose) = self.tags.get_mut(*child) {
                 let next = apply(&pose.tag);
-                if next.value != pose.tag.value || pose.response != response {
+                let clip = next.value & 7;
+                let release = handoff.map(|phase| (clip, phase)).or_else(|| {
+                    // Preserve a paused bow and the empty hand of an
+                    // outgoing shot, not a later draw on the same actor.
+                    pose.release.filter(|&(from, _)| {
+                        next.value == pose.tag.value
+                            || (clip != from && (next.value >> 6) & 7 == from)
+                    })
+                });
+                if next.value != pose.tag.value || pose.response != response || pose.release != release {
                     pose.tag = next;
                     pose.response = response;
+                    pose.release = release;
                 }
             }
         }
     }
 }
+
 
 impl Actor {
     #[allow(clippy::too_many_arguments)] // State, displacement and mesh parts are independent per actor.
@@ -219,13 +249,25 @@ impl Actor {
         // A stopped charge rears the horse once; kinds without the clips keep their ordinary one.
         let blocked = state == Some(RegimentState::ChargeBlocked);
         let recoil = kind.bake.find("recoil");
-        if let (true, false, Some(recoil)) = (blocked, self.blocked, recoil) {
-            self.recoil_until = now_s + kind.bake.clip_timing(recoil).0;
+        if let Some(recoil) = recoil {
+            if state == Some(RegimentState::Charging) {
+                self.ride.charge = e.regiment_id.map(|id| (id, frame.current.tick));
+            }
+            if blocked && !self.blocked
+                && let Some(delay) = self.ride.intercept(e, frame.current.tick, &frame.stops)
+            {
+                self.ride.catch = now_s + delay;
+                self.recoil_until = self.ride.catch + kind.bake.clip_timing(recoil).0;
+            }
         }
         self.blocked = blocked;
+        // Keep the last support under the horse during the short delay.
+        // Do not interpose a random idle key between gallop and recoil.
+        let pending = !self.dying && blocked && now_s < self.ride.catch;
         let clip = recoil
             .filter(|_| !self.dying && now_s < self.recoil_until)
-            .or_else(|| frame.workstation(e).and_then(|(work, _)| kind.bake.find(work)))
+            .map(|clip| if pending { self.clip } else { clip })
+            .or_else(|| frame.work_clip(e, &kind.bake, distance))
             .or_else(|| regiment_clip(state, e.activity).and_then(|name| kind.bake.find(name)))
             .unwrap_or_else(|| kind.bake.clip(unit_clip(e, grazer, &kind.bake)));
         // In autonomous combat, pursuit and crowd separation may move an
@@ -257,40 +299,65 @@ impl Actor {
         // the foot settle instead of balancing indefinitely on one leg.
         let gait = kind.bake.gait();
         let clip = if (clip == gait || ride::stride(kind, clip).is_some())
-            && distance < frame.dt * 0.025
+            && !pending && distance < frame.dt * 0.025
         {
             kind.bake.clip("idle")
         } else {
             clip
         };
-        let (duration, looping) = kind.bake.clip_timing(clip);
-        let aligned = !looping && !blocked && e.activity == DesktopEntityActivity::Attack
+        // A visible attack order may last several seconds. Breathing in
+        // guard during that interval is not another strike. A prepared
+        // weapon needs its own cooldown edge or a fresh public observation.
+        let aligned = !blocked && e.activity == DesktopEntityActivity::Attack
             && kind.bake.find("attack") == Some(clip)
-            // A directly baked melee body has no procedural waist either.
-            // Use the witnessed impact rather than looping phantom swings.
-            && (kind.bake.params.waist > 0. || kind.bake.params.guard_atlas != 0);
-        if aligned && let Some(start) = self.release.start(frame, e.id, duration) {
-            // The owner's reload edge is authoritative. Do not invent a
-            // second strike because the authored clip finished earlier.
-            self.clip = clip;
-            self.start = start;
-            self.pending = None;
-            parts.update(response, |tag| {
-                vat::vat_tag(clip, ((tag.value >> 3) & 7) as usize, start)
-            });
-            self.momentum.reset = false;
-            return;
-        }
-        if !aligned { self.release = Release::default(); }
-        // Attack is a one-shot swing: swing again once the last one finished, while still attacking.
-        // The clock wraps (an hour by default): time since the swing is taken around the wrap.
+            && !kind.bake.clip_timing(clip).1
+            && (kind.bake.params.waist > 0. || kind.bake.params.guard_atlas != 0 || kind.bake.battery.is_some());
+        let clip = if aligned {
+            let braced = state == Some(RegimentState::Braced);
+            if let Some(release::Stroke { start, handoff, lift }) =
+                self.release.start(frame, e, &kind.bake, clip, braced)
+            {
+                // Seat the back before lifting the hands, rather than
+                // taking the full shot angle through the lower spine.
+                response.pitch -= 0.34 * lift;
+                response.elevation = 0.66 * lift;
+                self.clip = clip;
+                self.start = start;
+                self.pending = None;
+                parts.install(response, handoff, |tag| {
+                    if tag.value & 7 != clip {
+                        return vat::retag(tag, &kind.bake, clip, start, clock, frame.wrap);
+                    }
+                    // Advance just the clock, retaining the outgoing pose
+                    // and its team during the short entry blend.
+                    let mut next = vat::vat_tag(clip, ((tag.value >> 3) & 7) as usize, start);
+                    next.value = (next.value & !0x3fff) | (tag.value & 0x3fff);
+                    next
+                });
+                self.momentum.reset = false;
+                return;
+            }
+            if self.release.gesture() {
+                clip
+            } else {
+                regiment_clip(state, DesktopEntityActivity::Idle)
+                    .and_then(|name| kind.bake.find(name))
+                    .unwrap_or_else(|| kind.bake.clip("idle"))
+            }
+        } else {
+            self.release.clear();
+            clip
+        };
+        let (duration, looping) = kind.bake.clip_timing(clip);
         let since = (clock - self.start).rem_euclid(frame.wrap);
-        let swing_again =
-            !looping && e.activity == DesktopEntityActivity::Attack && since > duration + 0.15;
+        // Keep authored non-weapon gestures and legacy props unchanged.
+        let swing_again = (!aligned || self.release.gesture()) && !blocked && !looping
+            && e.activity == DesktopEntityActivity::Attack
+            && kind.bake.find("attack") == Some(clip) && since > duration + 0.15;
         let mounted_stride = ride::stride(kind, self.clip);
         let settling =
             clip != self.clip && clip != gait && ride::stride(kind, clip).is_none()
-            && looping && kind.bake.clip_timing(self.clip).1 && {
+            && looping && kind.bake.clip_timing(self.clip).1 && !shift::releasing(&kind.bake, self.clip) && {
                 let since = match self.pending {
                     Some((pending, at)) if pending == clip => at,
                     _ => self.pending.insert((clip, now_s)).1,
@@ -372,18 +439,12 @@ pub(super) fn clip_start(looping: bool, id: u32, now: f32) -> f32 {
 /// The clip for an actor: what the simulation says it is doing, except that half of any idle herd
 /// grazes, so a pasture is never a field of statues.
 pub(super) fn unit_clip(e: &EntityView, grazer: bool, bake: &vat::VatBake) -> &'static str {
-    use empire_contracts::generated::VillagerRole;
     let activity = activity_of(e);
     let id = e.id;
-    if activity == DesktopEntityActivity::Gather && !grazer {
-        let work = match e.work_role {
-            Some(VillagerRole::Lumberjack) => "gather",
-            Some(VillagerRole::StoneMiner | VillagerRole::GoldMiner) => "mine",
-            _ => "forage",
-        };
-        if bake.find(work).is_some() {
-            return work;
-        }
+    if !grazer && let Some(work) = shift::tool(activity, e.work_role)
+        && bake.find(work).is_some()
+    {
+        return work;
     }
     if grazer && activity == DesktopEntityActivity::Idle && hash01(id, 7) < 0.5 {
         "gather"

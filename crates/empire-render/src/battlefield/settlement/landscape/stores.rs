@@ -1,5 +1,7 @@
 //! The quiet side of a working building. Relief on an existing plinth,
 //! not a fresh obstacle on the approach. Reuse the fogged margin batch.
+mod bolts;
+
 use super::super::ward::Fronts;
 use super::{Lot, MeshBuilder, Neighbours, Paint};
 use crate::battlefield::{deck_height, ground_height, is_water};
@@ -101,36 +103,6 @@ impl Rack {
                     }
                 }
             }
-        }
-    }
-
-    // A stack of compressed linen bolts. The folded ends and two straps
-    // read at a distance without competing with the coloured shop awnings.
-    fn bundles(&self, mesh: &mut MeshBuilder) {
-        for (i, x, y, w) in [
-            (0, -0.265, 0.119, 0.29),
-            (1, 0.306, 0.119, 0.254),
-            (2, -0.091, 0.397, 0.26),
-        ] {
-            let u = grain(self.seed, i);
-            let z = -0.057 + 0.094 * u;
-            let colour = Vec3::new(0.74, 0.65, 0.49) * (0.82 + u * 0.23);
-            self.plank(mesh, self.at(x, y, z), Vec3::new(w, 0.142, 0.172), colour);
-            for side in [-1., 1.] {
-                self.plank(
-                    mesh,
-                    self.at(x + side * w * 0.59, y, z),
-                    Vec3::new(0.019, 0.149, 0.182),
-                    OAK * 1.06,
-                );
-            }
-            let edge = self.at(x, y, z + 0.176);
-            mesh.tri(
-                edge - self.across * w,
-                edge + self.across * w,
-                edge - Vec3::Y * 0.089,
-                colour * 0.87,
-            );
         }
     }
 

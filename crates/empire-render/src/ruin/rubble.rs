@@ -44,7 +44,7 @@ fn ease(a: f32, b: f32, t: f32) -> f32 {
 }
 
 pub(super) fn install(app: &mut App) {
-    app.add_systems(Update, remains.after(super::gather));
+    app.init_resource::<Debris>().add_systems(Update, remains.after(super::gather));
 }
 
 #[derive(Default)]
@@ -52,6 +52,7 @@ struct Trace {
     seen: bool,
     collapsed: bool,
     elapsed: f32,
+    strike: Option<super::Strike>,
     heap: Option<(Entity, Entity)>,
     stain: u8,
     storm: Vec<flight::Shard>,
@@ -71,22 +72,38 @@ impl Trace {
     }
 }
 
-#[derive(Default)]
-struct Debris {
+#[derive(Resource, Default)]
+pub(super) struct Debris {
     sites: BTreeMap<u32, Trace>,
     plate: Option<Handle<Image>>,
     // Key 0 is opaque, the others a small shared ramp of ground opacities.
     surfaces: BTreeMap<u8, Handle<FoggedMaterial>>,
 }
 
-fn remains(
+impl Debris {
+    /// Tap the actual bounce, not a second independently timed explosion.
+    pub(super) fn landings(&self, mut puff: impl FnMut(Vec3, f32, f32, u32)) {
+        for (&id, trace) in &self.sites {
+            if trace.elapsed >= 2.2 {
+                continue;
+            }
+            for (i, piece) in trace.storm.iter().enumerate().step_by(3).take(7) {
+                if let Some((at, age, width)) = piece.landing(trace.elapsed) {
+                    puff(at, age, width, id.wrapping_add(i as u32));
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn remains(
     mut commands: Commands,
     field: Option<Res<BattlefieldMap>>,
     fog: Option<Res<FogImage>>,
     effects: Res<Effects>,
     mut meshes: ResMut<Assets<Mesh>>,
     assets: Res<AssetServer>,
-    mut debris: Local<Debris>,
+    mut debris: ResMut<Debris>,
 ) {
     let Debris { sites, surfaces, plate } = &mut *debris;
     if field.as_ref().is_none_or(|f| f.is_changed()) || fog.as_ref().is_none_or(|f| f.is_changed()) {
@@ -113,14 +130,17 @@ fn remains(
                         ..default()
                     },
                     extension: FogExtension {
-                        params: FogParams { map: Vec4::new(map.width as f32, map.height as f32, -1., 0.), cut: Vec4::ZERO },
+                        params: FogParams {
+                            map: Vec4::new(map.width as f32, map.height as f32, -1., 0.),
+                            cut: Vec4::ZERO,
+                        },
                         fog: fog.0.clone(),
                     },
                 })
             })
             .clone()
     };
-    for &Source { site, damage, hit, clock, age } in &effects.sources {
+    for &Source { site, damage, hit, clock, age, strike } in &effects.sources {
         let collapsed = age.is_some();
         if !collapsed && (site.fabric == Fabric::Field || hit >= 1.5) {
             continue;
@@ -128,13 +148,15 @@ fn remains(
         let t = age.unwrap_or(hit);
         let trace = sites.entry(site.id).or_default();
         trace.seen = true;
-        let start = trace.storm.is_empty() || trace.collapsed != collapsed || t < trace.elapsed;
+        let start =
+            trace.storm.is_empty() || trace.collapsed != collapsed || t < trace.elapsed || trace.strike != strike;
         if start {
             trace.clear(&mut commands);
             let seed = if collapsed { site.id } else { site.id ^ ((clock - t) * 60.) as u32 };
-            trace.storm = flight::eject(site, map, seed, collapsed, damage);
+            trace.storm = flight::eject(site, map, seed, collapsed, damage, strike);
             trace.settled = false;
             trace.collapsed = collapsed;
+            trace.strike = strike;
         } else if trace.elapsed == t || (2.2..10.).contains(&trace.elapsed) && t < 10. {
             continue;
         }
@@ -147,7 +169,8 @@ fn remains(
             let (stone, scar) = *trace.heap.get_or_insert_with(|| {
                 let (heap, ash) = bed::build(site, map);
                 let solid = commands.spawn((Mesh3d(meshes.add(heap)), MeshMaterial3d(surface(0)))).id();
-                let stain = commands.spawn((Mesh3d(meshes.add(ash)), MeshMaterial3d(surface(shade)), NotShadowCaster)).id();
+                let stain =
+                    commands.spawn((Mesh3d(meshes.add(ash)), MeshMaterial3d(surface(shade)), NotShadowCaster)).id();
                 trace.stain = shade;
                 (solid, stain)
             });

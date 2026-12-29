@@ -1,6 +1,9 @@
 //! A sliver of moving metal is much brighter than the terrain, but much smaller
 //! than a shield. Sweep out its path in world space, taper it at both ends and
 //! let the normal scene depth and tone mapper deal with the flash. No screen FX.
+mod incandescence;
+mod swell;
+pub(super) use swell::Breakers;
 use super::{Frame, Hit, Weight};
 use bevy::{
     asset::RenderAssetUsages,
@@ -11,7 +14,7 @@ use bevy::{
 };
 
 #[derive(Default)]
-pub(super) struct Filings {
+pub(in crate::regiments) struct Filings {
     positions: Vec<[f32; 3]>,
     colours: Vec<[f32; 4]>,
 }
@@ -59,7 +62,7 @@ fn phase(hit: &Hit) -> f32 {
 }
 
 impl Filings {
-    fn ribbon(&mut self, frame: &Frame, a: Vec3, b: Vec3, span: Vec2, start: Vec4, end: Vec4) {
+    pub(in crate::regiments) fn ribbon(&mut self, frame: &Frame, a: Vec3, b: Vec3, span: Vec2, start: Vec4, end: Vec4) {
         let Some(side) = (b - a).cross(frame.eye).try_normalize() else {
             return;
         };
@@ -69,6 +72,25 @@ impl Filings {
         }
         self.positions.extend(corners.map(|p| p.to_array()));
         self.colours.extend([start.to_array(), start.to_array(), end.to_array(), end.to_array()]);
+    }
+
+    // A glint has a hot filament and a soft fringe, not an opaque
+    // triangular shard. Keep positions in the same depth-tested stream.
+    fn glint(&mut self, frame: &Frame, a: Vec3, b: Vec3, width: f32, cold: Vec4, hot: Vec4) {
+        let Some(axis) = (b - a).cross(frame.eye).try_normalize() else { return };
+        let span = axis * width;
+        let points = [a, b, b - span, b + span];
+        if points.into_iter().any(|p| !frame.visible(p.xz())) { return; }
+        let rim = hot.with_w(0.);
+        let mid = a.lerp(b, 0.78);
+        for side in [-span, span] {
+            let p = [a, a + side * 0.09, mid, mid + side, b, b + side * 0.07];
+            for i in [0, 2] {
+                self.positions.extend(p[i..i+4].iter().map(|v| v.to_array()));
+                let (low, high) = if i == 0 { (cold, hot) } else { (hot, hot.with_w(0.)) };
+                self.colours.extend([low.to_array(), rim.to_array(), high.to_array(), rim.to_array()]);
+            }
+        }
     }
 
     /// First the edge rolls off the light, then a few angular splinters follow
@@ -87,6 +109,7 @@ impl Filings {
                 Weight::Fall | Weight::Counter => 0.73,
                 _ => 1.,
             };
+        let fine = (frame.span * 0.074).clamp(0.275, 1.);
         let side = hit.fan(1., 0.);
         let height = match hit.weight {
             Weight::Footing | Weight::Blow => 0.49 + 0.075 * p,
@@ -107,14 +130,13 @@ impl Filings {
             // The edge travels over a hand's breadth. Its centre is the
             // last place to cool: no floating cross or full weapon trail.
             let sheen = (1. - t * t) * emphasis;
-            let span = swath * scale * (0.18 + 0.15 * t);
+            let span = swath * scale * (0.18 + 0.15 * t) * (0.60 + 0.40 * fine);
             let centre = pin + span * (t - 0.50);
             let env = if frame.reduced { 0.33 } else { 1. };
             let core = (edge * env).extend(sheen * env);
             let tip = AMBER.extend(0.);
-            let width = (0.019 + 0.022 * scale) * sheen.sqrt();
-            self.ribbon(frame, centre - span, centre, Vec2::new(0., width), tip, core);
-            self.ribbon(frame, centre, centre + span * 0.64, Vec2::new(width, 0.), core, tip);
+            let width = (0.018 + 0.022 * scale) * sheen.sqrt() * fine;
+            self.glint(frame, centre - span, centre + span * 0.35, width, tip, core);
         }
 
         if frame.reduced {
@@ -164,12 +186,12 @@ impl Filings {
                 continue;
             }
             let fade = (1. - u * u) * emphasis;
-            let half = (0.012 + 0.013 * scale + 0.005 * c.abs()) * fade.sqrt();
-            self.ribbon(
+            let half = (0.012 + 0.011 * scale + 0.004 * c.abs()) * fade.sqrt() * fine;
+            self.glint(
                 frame,
                 tail + offset,
                 tip + offset,
-                Vec2::new(0., half),
+                half,
                 AMBER.extend(0.08 * fade),
                 edge.lerp(AMBER, u.sqrt()).extend(0.94 * fade),
             );

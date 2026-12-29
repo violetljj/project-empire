@@ -1,6 +1,9 @@
 import package::vat::body::{Pose, pivot_pose, effort, hem, follow, ride, rotate_yz, legs, striking, travelling, collapse, pinch};
 
 import package::vat::joints::skin;
+import package::vat::pennon::let_fall;
+import package::vat::canvas::billow;
+import package::vat::oxen::drive;
 
 // Colour, depth, motion vectors and shadows share a clock and one reaction
 // buffer. Direct bakes always have a row, even at rest (response::publish).
@@ -27,6 +30,7 @@ struct VatParams {
     guard_atlas: u32,
     canter_lag: f32,
     paired: u32,
+    wind: f32,
 }
 
 struct Step {
@@ -577,9 +581,9 @@ fn equipment(rest: vec3<f32>, joint: u32) -> bool {
 @if(!EMPIRE_DIRECT)
 fn blend_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32, brace: f32, take_key: f32) -> Pose {
     // CPU clip transitions and both drawing passes share one action clock.
-    let dt = select(rewind, 0.0, vat.playback.x > 0.5);
-    let raw = select(wall - dt, 0.0, vat.playback.x > 0.5) + vat.playback.y;
-    let time = select(raw, raw + WRAP, raw < 0.0);
+    let dt = rewind * (1.0 - vat.playback.x);
+    let raw = wall * (1.0 - vat.playback.x) - dt + vat.playback.y;
+    let time = raw - floor(raw / WRAP) * WRAP;
     let index = min(tag & 7u, vat.clip_count - 1u);
     let clip = vat.clips[index];
     let duration = max(clip.z, 0.0001);
@@ -679,6 +683,18 @@ fn support(p: Pose, grade: vec4<f32>, fallen: bool) -> Pose {
     return supported;
 }
 
+// The pivot lies between the two shoulders. Keep the arrow, string
+// and both gloves on one transform. Fall off across the ribcage, not
+// through the arrow as it crosses the face. Nothing below the belt.
+fn aim_pose(p: Pose, m: Response, mounted: bool, gear: bool) -> Pose {
+    let q = m.mode >> 16u;
+    if q == 0u { return p; }
+    let y = select(0.607, 1.051, mounted);
+    let t = select(smoothstep(y - 0.182,y,p.position.y),1.0,gear);
+    let turn = vec3<f32>(-t * f32(q) / 65535.0, 0.0, 0.0);
+    return pivot_pose(p, vec3<f32>(0.0,y,0.055), turn);
+}
+
 // Baked bodies have no skeleton weights. Establish the supports from
 // rest coordinates; the long shaft and pennant must not bend with a knee.
 fn carried_pose(input: Pose, rest: vec3<f32>, m: Response, joint: u32) -> Pose {
@@ -687,6 +703,9 @@ fn carried_pose(input: Pose, rest: vec3<f32>, m: Response, joint: u32) -> Pose {
     let side = sign(rest.x);
     let radius = length(rest.xz);
     let hardware = equipment(rest, joint);
+    @if(EMPIRE_DIRECT) {
+        p = aim_pose(p, m, false, hardware);
+    }
     let upper = select(smoothstep(0.235, 0.477, rest.y), 1.0, hardware);
     let leg = select(1.0 - smoothstep(0.085, 0.349, rest.y), 0.0, hardware);
     // Foreshorten passing steps in the same proportion as the CPU
@@ -712,14 +731,31 @@ fn carried_pose(input: Pose, rest: vec3<f32>, m: Response, joint: u32) -> Pose {
     return p;
 }
 
+// Solve the walking take *before* crossfading a stop. The standing leg
+// retains its own pose even when the other tap is in mid-stride.
+@if(EMPIRE_DIRECT)
+fn direct_key(v: Vertex, frame: u32, w: f32, curved: bool, position_only: bool) -> Pose {
+    let pose = interpolate_keys(v, frame, w, curved, position_only);
+    @if(!EMPIRE_MOUNT) {
+        if vat.waist == 0.0 && vat.guard_atlas == 0u && v.gait_mask.x >= 230u && v.gait_mask.x <= 237u {
+            let clip = vat.clips[1];
+            let offset = f32(frame) - clip.x;
+            if offset >= 0.0 && offset < clip.y - 1.0 {
+                return drive(pose, v.position, v.gait_mask, (offset + w) / (clip.y - 1.0), 1.0);
+            }
+        }
+    }
+    return pose;
+}
+
 // Direct bakes share frame selection across colour, depth, silhouettes and
 // shadow cascades. Only the outgoing weight varies across a body.
 @if(EMPIRE_DIRECT)
 fn sampled_pose(vertex: Vertex, m: Response, position_only: bool) -> Pose {
-    let pose = interpolate_keys(vertex, m.frame, m.weight, m.arc != 0u, position_only);
+    let pose = direct_key(vertex, m.frame, m.weight, m.arc != 0u, position_only);
     let mode = m.mode & 7u;
     if mode == 0u { return pose; }
-    let source = interpolate_keys(vertex, m.old_frame, m.old_weight, m.old_arc != 0u, position_only);
+    let source = direct_key(vertex, m.old_frame, m.old_weight, m.old_arc != 0u, position_only);
     // Mounted keys only emit HORSE: load == 0.32 for guard atlas 5.
     @if(EMPIRE_MOUNT)
     return mix_pose(source, pose, smoothstep(0.0, 1.0, m.fade));
@@ -727,21 +763,64 @@ fn sampled_pose(vertex: Vertex, m: Response, position_only: bool) -> Pose {
     return transition(vertex, source, pose, m.fade, mode);
 }
 
+// Motion load on the RIDER, never on the horse. Direct bakes keep their
+// fitted chest, glove, pennant, mantle and rein links at every LOD. The
+// older skinning rigs already supply a continuous rider mask and saddle.
+fn rider_weight(joint: u32) -> f32 {
+    if joint == 13u { return 0.5; } // leather between fist and bit
+    return select(1.0, 0.0, joint == 1u || joint == 7u || joint == 8u);
+}
+
+fn yield_seat(p: Pose, mask: vec4<u32>, motion: Response) -> Pose {
+    if motion.pitch == 0.0 && motion.shoulder == 0.0 && (motion.mode >> 16u) == 0u { return p; }
+    var amount = f32(mask.x) / 255.0;
+    var seat = vat.belt.xyz;
+    if vat.guard_atlas == 5u {
+        seat = vec3<f32>(0.0, 0.866, 0.0);
+        amount = select(mix(rider_weight(mask.x), rider_weight(mask.y), f32(mask.z) / 255.0),
+            1.0, mask.x >= 32u);
+    }
+    if amount == 0.0 { return p; }
+    let turn = vec3<f32>(motion.pitch, 0.43 * motion.shoulder, 0.85 * motion.shoulder);
+    var ready = p;
+    @if(EMPIRE_DIRECT) {
+        if amount > 0.99 && mask.x != 13u {
+            ready = aim_pose(p, motion, true, mask.x == 15u);
+        }
+    }
+    return pivot_pose(ready, seat, turn * amount);
+}
+
 // Same pair layout, but load just the requested 96-byte row. The history
 // pass needs position only; keep its curved taps, skin and slope correction.
 @if(EMPIRE_MOUNT)
 fn mounted_pose(vertex: Vertex, tag: u32, rewind: f32) -> Pose {
-    let previous = rewind > 0.0 && vat.playback.x < 0.5;
+    let previous = rewind > 0.0 && vat.playback.x < 1.0;
     let index = (tag >> 6u) & 0x3fffffu;
     let motion = mounted_rows[2u * index + select(0u, 1u, previous)];
     var pose = sampled_pose(vertex, motion, rewind > 0.0);
+    let clip = motion.tag & 7u;
+    if action_of(clip) == 9u {
+        if vertex.gait_mask.x == 15u && vertex.gait_mask.w == 255u {
+            pose = let_fall(pose, vat.clips[clip], motion.frame, motion.weight);
+        }
+        return support(pose, motion.grade, true);
+    }
     if (motion.mode & 8u) != 0u { return pose; }
-    if action_of(motion.tag & 7u) == 9u { return support(pose, motion.grade, true); }
     if motion.palette_id != 0u {
         pose = skin(vertex.position, vertex.normal, pose, vertex.gait_mask, motion.palette_id, previous);
     }
     if vertex.gait_mask.x == 1u { return support(pose, motion.grade, false); }
-    return pose;
+    return yield_seat(pose, vertex.gait_mask, motion);
+}
+
+// Sail pressure, not ship velocity: retain a little wind in harbour,
+// soften at the start of a broadside and spill the sail when sinking.
+fn pressure(clip: u32) -> f32 {
+    let family = action_of(clip);
+    if family == 9u { return 0.0; }
+    if family == 3u { return 1.0; }
+    return select(0.42, 0.72, family == 1u);
 }
 
 @if(!EMPIRE_MOUNT)
@@ -752,14 +831,25 @@ fn animated_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
     }
     let pair = reactions[(tag >> 6u) & 0x3fffffu];
     var motion = pair.current;
-    if rewind > 0.0 && vat.playback.x < 0.5 { motion = pair.previous; }
+    if rewind > 0.0 && vat.playback.x < 1.0 { motion = pair.previous; }
     // The saved tag already encodes the previous stride and its blend age.
     // Only wall-clock clips need to step back in time.
-    let dt = select(rewind, 0.0, vat.playback.x > 0.5);
+    let dt = select(rewind, 0.0, vat.playback.x == 1.0);
     @if(EMPIRE_DIRECT)
     var pose = sampled_pose(vertex, motion, false);
     @else
     var pose = blend_pose(vertex, motion.tag, wall - dt, 0.0, motion.brace, motion.take);
+    @if(EMPIRE_DIRECT) {
+        if vat.wind > 0.0 && vertex.gait_mask.x >= 239u {
+            let time = (wall - dt) * (1.0 - vat.playback.x) + vat.playback.y;
+            var strength = pressure(motion.tag & 7u);
+            if (motion.mode & 7u) != 0u {
+                let prior = pressure((motion.tag >> 6u) & 7u);
+                strength = mix(prior, strength, smoothstep(0.0, 1.0, motion.fade));
+            }
+            return billow(pose, vertex.position, vertex.gait_mask, time, strength);
+        }
+    }
     @if(EMPIRE_DIRECT)
     if (motion.mode & 8u) != 0u { return pose; }
     let fallen = action_of(motion.tag & 7u) == 9u;
@@ -768,6 +858,7 @@ fn animated_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
     }
     if fallen { return support(pose, motion.grade, true); }
     if vat.waist > 0.5 {
+        pose = yield_seat(pose, vertex.gait_mask, motion);
         if vat.guard_atlas == 5u && vertex.gait_mask.x != 1u { return pose; }
         return support(pose, motion.grade, false);
     }

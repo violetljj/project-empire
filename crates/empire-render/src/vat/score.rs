@@ -7,7 +7,21 @@ use std::{collections::HashMap, sync::OnceLock};
 type Point = [i16; 3];
 type FourFeet = [i16; 12];
 type Arm = [i16; 9];
-pub(super) struct Guide(pub Vec<Point>, pub Vec<Vec<FourFeet>>, Vec<Arm>, Vec<Point>);
+mod nock;
+pub(crate) use nock::Nock;
+pub(super) struct Guide(
+    pub Vec<Point>,
+    pub Vec<Vec<FourFeet>>,
+    Vec<Arm>,
+    Vec<Point>,
+    Option<nock::Rack>,
+);
+
+impl VatBake {
+    pub(crate) fn release_tip(&self, lane: f32) -> Option<Nock> {
+        self.guide?.4.as_ref().map(|rack| rack.take(lane))
+    }
+}
 
 pub(super) fn guide(asset: &str) -> Option<&'static Guide> {
     static TAKES: OnceLock<HashMap<String, Guide>> = OnceLock::new();
@@ -23,6 +37,12 @@ pub(super) fn guide(asset: &str) -> Option<&'static Guide> {
             let mut edges: HashMap<String, Vec<Point>> =
                 serde_json::from_str(include_str!("score/edges.json"))
                     .expect("compiled foot weapons");
+            // A powder tube needs the centre of its lip, not a selected
+            // point on the rim. Arrows use the *last* solid shaft, not
+            // necessarily the key that times the sword stroke.
+            let mut releases: HashMap<String, [Point; 2]> =
+                serde_json::from_str(include_str!("score/loose.json"))
+                    .expect("compiled V2 release sockets");
             let tracks: Tracks = serde_json::from_str(include_str!("score/trajectories.json"))
                 .expect("compiled V2 motion tracks");
             tracks
@@ -30,7 +50,10 @@ pub(super) fn guide(asset: &str) -> Option<&'static Guide> {
                 .map(|(id, (tips, feet))| {
                     let arm = arms.remove(&id).unwrap_or_default();
                     let forte = edges.remove(&id).unwrap_or_default();
-                    (id, Guide(tips, feet, arm, forte))
+                    let rack = releases
+                        .remove(&id)
+                        .and_then(|points| nock::Rack::read(&id, points, !feet.is_empty()));
+                    (id, Guide(tips, feet, arm, forte, rack))
                 })
                 .collect()
         })
@@ -120,7 +143,7 @@ impl Score {
     }
 
     pub fn forte(self, phase: f32) -> Option<Vec3> {
-        let Guide(tips, _, _, keys) = self.marks?;
+        let Guide(tips, _, _, keys, _) = self.marks?;
         (!keys.is_empty() && keys.len() == tips.len()).then(|| Self::at(keys, phase))
     }
 
@@ -135,7 +158,7 @@ impl Score {
 
     // Elbow, closed fist, ferrule and original tip at the same VAT key.
     pub fn arm(self, phase: f32) -> Option<[Vec3; 4]> {
-        let Guide(tips, _, arm, _) = self.marks?;
+        let Guide(tips, _, arm, ..) = self.marks?;
         if arm.is_empty() || arm.len() != tips.len() {
             return None;
         }

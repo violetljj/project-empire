@@ -33,7 +33,7 @@ pub(crate) struct Notes {
 }
 
 mod cartway;
-mod lettering;
+pub(crate) mod lettering;
 mod ribbon;
 
 #[derive(Component)]

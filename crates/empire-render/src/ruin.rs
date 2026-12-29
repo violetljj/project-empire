@@ -4,7 +4,7 @@
 use bevy::prelude::*;
 use empire_client_core::BattlefieldMap;
 use empire_host::runner::WorldView;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::actors::ActorMark;
 use crate::battlefield::settlement::Plot;
@@ -16,6 +16,10 @@ mod patina;
 mod plumes;
 pub(crate) use plumes::Turbulence;
 mod rubble;
+mod strike;
+#[cfg(test)]
+mod witness;
+use strike::Strike;
 
 const CLEAR: f32 = 14.;
 const MAX_SITES: usize = 48;
@@ -57,6 +61,9 @@ struct Footing {
     height: f32,
     fabric: Fabric,
     progress: f32,
+    /// The first visible structural blow fixes the weakened bay. A new
+    /// hit on another side does not teleport soot or an existing fire.
+    scar: Option<Vec2>,
 }
 
 impl Footing {
@@ -68,8 +75,11 @@ impl Footing {
     // Vary the failed bay without changing it on repair or camera movement.
     fn hotspot(self) -> Vec3 {
         let mix = (self.id.wrapping_mul(2654435761) >> 24) as f32 / 255.;
-        let dir = Vec3::new(0.64 - mix * 0.74, 0., mix * 0.74 - 0.10);
-        self.center + dir * self.radius() + Vec3::Y * (self.height * self.progress * 0.61)
+        let bay = self.scar.map_or_else(
+            || Vec2::new(0.64 - mix * 0.74, mix * 0.74 - 0.10) * self.radius(),
+            |edge| edge * 0.66,
+        );
+        self.center + Vec3::new(bay.x, self.height * self.progress * 0.61, bay.y)
     }
 
     fn overwritten(self, at: &Transform, plot: &Plot) -> bool {
@@ -92,6 +102,14 @@ struct Source {
     age: Option<f32>,
     hit: f32,
     clock: f32,
+    strike: Option<Strike>,
+}
+
+struct Loss {
+    site: Footing,
+    born: f32,
+    damage: f32,
+    strike: Option<Strike>,
 }
 
 #[derive(Resource, Default)]
@@ -99,10 +117,11 @@ struct Effects {
     sources: Vec<Source>,
     // Key by the render instance, not the reusable simulation id.
     damaged: BTreeMap<Entity, Source>,
-    frozen: BTreeSet<Entity>,
-    losses: Vec<(Footing, f32, f32)>,
+    frozen: BTreeMap<Entity, Option<Vec2>>,
+    losses: Vec<Loss>,
     breaking: Vec<(Entity, Footing)>,
     last_tick: u32,
+    viewer: Option<(i32, bool)>,
     clock: f32,
 }
 
@@ -148,10 +167,8 @@ fn gather(
     mut effects: ResMut<Effects>,
 ) {
     let fx = &mut *effects;
-    if reports.reloaded || map.as_ref().is_none_or(|field| field.is_changed()) || reports.sample.is_none() {
-        *fx = default();
-    }
     let (Some(sample), Some(field)) = (reports.sample.as_ref(), map) else {
+        *fx = default();
         for (root, .., dying) in &buildings {
             if dying {
                 commands.entity(root).despawn();
@@ -160,9 +177,14 @@ fn gather(
         return;
     };
     let view = &sample.current;
+    let viewer = view.player_view.as_ref().map(|p| (p.player_id, view.observing));
+    let reset = reports.reloaded || field.is_changed() || view.tick < fx.last_tick || fx.viewer != viewer;
+    if reset {
+        *fx = Effects { viewer, ..default() };
+    }
     let clock = playback.elapsed(time.elapsed()).as_secs_f32();
     let dt = (clock - fx.clock).max(0.);
-    let published = view.tick != fx.last_tick;
+    let published = !reset && view.tick != fx.last_tick;
     fx.last_tick = view.tick;
     fx.clock = clock;
     fx.sources.clear();
@@ -173,21 +195,23 @@ fn gather(
             .is_none_or(|p| p.is_visible(at.x.floor() as i32, at.z.floor() as i32))
     };
     fx.damaged.retain(|root, _| buildings.contains(*root));
-    fx.frozen.retain(|root| buildings.contains(*root));
+    fx.frozen.retain(|root, _| buildings.contains(*root));
     for (root, mark, model, at, plot, work, dying) in &buildings {
         // Last sight preserves static damage, never a fire or a new impact.
         if !dying
-            && (fx.damaged.contains_key(&root) || fx.frozen.contains(&root))
-            && view.remembered.binary_search_by_key(&mark.id, |r| r.id).is_ok()
+            && (fx.damaged.contains_key(&root) || fx.frozen.contains_key(&root))
+            && (!visible(at.translation) || view.remembered.binary_search_by_key(&mark.id, |r| r.id).is_ok())
         {
-            fx.frozen.insert(root);
-            fx.damaged.remove(&root);
+            if let Some(s) = fx.damaged.remove(&root) {
+                fx.frozen.insert(root, s.site.scar);
+            }
             continue;
         }
-        fx.frozen.remove(&root);
+        let remembered = fx.frozen.remove(&root).flatten();
         if dying {
             // The next system consumes this root, including the original atlas and its team dye.
-            let site = Footing {
+            let old = fx.damaged.remove(&root);
+            let mut site = Footing {
                 id: mark.id,
                 center: at.translation,
                 rotation: at.rotation,
@@ -195,12 +219,28 @@ fn gather(
                 height: model.height.unwrap_or(mark.height),
                 fabric: fabric(view, &field, plot),
                 progress: work.map_or(1., |w| w.shown.clamp(0., 1.)),
+                scar: old.and_then(|s| s.site.scar).or(remembered),
             };
-            let damage = fx.damaged.remove(&root).map_or(0., |s| s.damage);
+            let damage = old.map_or(0., |s| s.damage);
+            let strike = if published {
+                strike::observe(site, &sample.previous, view, true)
+            } else {
+                None
+            };
+            if site.scar.is_none() && damage < 0.075 {
+                site.scar = strike.map(|s| s.at.xz() - site.center.xz());
+            }
+            debug!(target: "empire_client::render::breach", "collapse tick={} site={} at={:?} fabric={:?} strike={strike:?}",
+                view.tick, site.id, site.center, site.fabric);
             if fx.losses.len() >= MAX_SITES {
                 fx.losses.remove(0);
             }
-            fx.losses.push((site, clock, damage));
+            fx.losses.push(Loss {
+                site,
+                born: clock,
+                damage,
+                strike,
+            });
             fx.breaking.push((root, site));
             continue;
         }
@@ -215,10 +255,11 @@ fn gather(
         }
         let damage = 1. - mark.hp as f32 * 0.001;
         let old = fx.damaged.get(&root);
-        let hit = match old {
+        let mut hit = match old {
             Some(s) if damage > s.damage => 0.,
             Some(s) => s.hit + dt,
-            None if time.elapsed_secs() == mark.hurt_at
+            None if published
+                && time.elapsed_secs() == mark.hurt_at
                 && sample
                     .previous
                     .entities
@@ -229,7 +270,7 @@ fn gather(
             }
             _ => f32::INFINITY,
         };
-        let site = Footing {
+        let mut site = Footing {
             id: mark.id,
             center: at.translation,
             rotation: at.rotation,
@@ -237,7 +278,27 @@ fn gather(
             height: mark.height,
             progress: 1.,
             fabric: old.map_or_else(|| fabric(view, &field, plot), |s| s.site.fabric),
+            scar: old.and_then(|s| s.site.scar).or(remembered),
         };
+        let mut strike = old.and_then(|s| s.strike);
+        if published && hit == 0. {
+            strike = strike::observe(site, &sample.previous, view, false);
+            if let Some(s) = strike {
+                if site.scar.is_none() && old.is_none_or(|prior| prior.damage < 0.075) {
+                    site.scar = Some(s.at.xz() - site.center.xz());
+                }
+                debug!(target: "empire_client::render::breach", "hit tick={} site={} at={:?} remaining={} strike={s:?}",
+                    view.tick, site.id, site.center, mark.hp);
+            } else if let Some(previous) = old.filter(|s| s.strike.is_some() && s.hit < 0.46) {
+                // An arrow in the next tick must not erase a ram's spall fan.
+                hit = previous.hit + dt;
+                strike = previous.strike;
+            }
+        }
+        if strike.is_some_and(|s| !visible(s.at)) {
+            hit = f32::INFINITY;
+            strike = None;
+        }
         fx.damaged.insert(
             root,
             Source {
@@ -246,6 +307,7 @@ fn gather(
                 damage,
                 age: None,
                 clock,
+                strike,
             },
         );
     }
@@ -253,7 +315,8 @@ fn gather(
     // A replacement foundation takes precedence over rubble, even while the
     // previous roof is falling. Never test this against hidden world objects.
     let check_lots = published || !fx.breaking.is_empty();
-    fx.losses.retain(|&(site, born, damage)| {
+    fx.losses.retain_mut(|loss| {
+        let Loss { site, born, damage, .. } = *loss;
         if clock - born >= CLEAR
             || check_lots
                 && buildings
@@ -262,6 +325,9 @@ fn gather(
         {
             return false;
         }
+        if !visible(site.center) || loss.strike.is_some_and(|s| !visible(s.at)) {
+            loss.strike = None;
+        }
         if visible(site.center) {
             fx.sources.push(Source {
                 site,
@@ -269,6 +335,7 @@ fn gather(
                 age: Some(clock - born),
                 hit: f32::INFINITY,
                 clock,
+                strike: loss.strike,
             });
         }
         true
@@ -290,6 +357,7 @@ mod tests {
             rotation: Quat::IDENTITY,
             fabric: Fabric::Timber,
             progress: 1.,
+            scar: None,
         }
     }
 

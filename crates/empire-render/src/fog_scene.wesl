@@ -251,14 +251,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 @if(VERTEX_UVS_A && VERTEX_UVS_B && !EMPIRE_LEAVES) {
     let crest_pixel = length(fwidth(in.uv));
     if fog.map.z == 0.25 && in.uv_b.x > 0.99 && in.uv_b.x < 1.01 && in.uv_b.y < -4.0 {
-        // Woven, not an extra layer hovering over the flag. The centre
-        // and the pierced hearts read at a distance even for pale seats.
-        let dark_ink = in.uv_b.y < -9.0;
-        let sd = -in.uv_b.y - select(6.0,12.0,dark_ink);
-        let ink = select(vec3(0.95,0.86,0.62),vec3(0.045,0.028,0.018),dark_ink);
-        let aa = clamp(crest_pixel * 3.05,0.019,0.48);
-        let base = pbr_input.material.base_color;
-        pbr_input.material.base_color = vec4(mix(base.rgb,ink,smoothstep(-aa,aa,sd)),base.a);
+        // The colour and its charge are a single mipmapped weave. A
+        // quiet satin response on flax and bullion, matte on dyed wool.
+        let dye = pbr_input.material.base_color.rgb;
+        let spun = smoothstep(0.18, 0.58, dot(dye, vec3(0.53,0.36,0.11)));
+        pbr_input.material.perceptual_roughness = 0.875 - 0.235 * spun;
+        pbr_input.material.metallic = 0.085 * spun;
     }
     if fog.map.z == 0.25 && in.uv_b.x > 0.99 && in.uv_b.y < -1.5 && in.uv_b.y > -3.0 {
         let base = pbr_input.material.base_color;
@@ -276,7 +274,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let patina = smoothstep(0.57,0.89,0.76*age + 0.24*nick) * metal;
         let enamel = vec3(0.146,0.305,0.274);
         let base = pbr_input.material.base_color;
-        let dyed = mix(base.rgb, enamel, 0.41*patina);
+        var wood = base.rgb;
+        // The staff shares the material draw, not the printed cloth UV.
+        @if(VERTEX_COLORS) { wood = in.color.rgb; }
+        let dyed = mix(wood, enamel, 0.41*patina);
         pbr_input.material.base_color = vec4(dyed * (0.655+0.44*age+0.17*nick),base.a);
         pbr_input.material.metallic = metal * (1.0 - 0.62 * patina);
         pbr_input.material.perceptual_roughness = clamp(in.uv.y + 0.26*patina + 0.13*(nick-0.5),0.29,0.94);
@@ -335,6 +336,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let roll = sin(diagonal + 0.81 * pull + 1.41 * pbr_input.N.y);
             let seam = smoothstep(0.0,0.160,uv.x);
             drape = (0.73 + 0.19*seam) * (0.96 + 0.18*roll + 0.045*pull);
+            if in.uv_b.y < -4.0 {
+                // The field fly has its own moving folds and woven hems.
+                drape = (0.83 + 0.12*seam) * (0.97 + 0.055*roll + 0.018*pull);
+            }
             if in.uv_b.y < -1.5 && in.uv_b.y > -3.0 {
                 drape *= 0.935 + 0.111 * pull;
             }

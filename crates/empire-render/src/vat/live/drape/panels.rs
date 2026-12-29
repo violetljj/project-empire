@@ -8,6 +8,7 @@ pub(super) const ROWS: [usize; 6] = [4, 5, 6, 10, 11, 12];
 #[derive(Clone, Copy, Default)]
 pub(in crate::vat::live) struct Drive {
     pub keys: [u32; 8],
+    pub lift: [u8; 4],
     pub tag: u32,
     pub velocity: Vec3,
     pub turn: f32,

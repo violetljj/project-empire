@@ -4,6 +4,7 @@
 use super::{Fit, drape, smooth};
 use crate::vat::stride::MASK;
 use bevy::{mesh::VertexAttributeValues, prelude::*};
+mod standard;
 
 fn weight(x: f32) -> u8 {
     (x.clamp(0., 1.) * 255.).round() as u8
@@ -134,18 +135,36 @@ impl Fit {
             // their drawing hand off the string to follow a rein.
             let riding = self == Self::Knight;
             let separate = riding && links.iter().any(|p| p[0].round() == 33.);
-            let panel = (separate && drape::enabled())
+            // A lance streamer and a full standard share the same grip.
+            // Only the latter has a long return. Byte four is unused on
+            // that mounted joint (hoof contacts use it on joint 1).
+            let standard = mesh
+                .indices()
+                .filter(|_| separate)
+                .and_then(|triangles| standard::cut(vertices, links, triangles));
+            let tailored = separate && drape::enabled();
+            let skirt = tailored.then(|| drape::Pattern::fit(vertices)).flatten();
+            let panel = (tailored && skirt.is_none())
                 .then(|| drape::Cut::fit(vertices, links))
                 .flatten();
             let joints = links
                 .iter()
                 .zip(vertices)
-                .map(|(&[pair, t], &p)| {
+                .enumerate()
+                .map(|(index, (&[pair, t], &p))| {
                     let code = pair.round() as u8;
+                    if let Some(cut) = skirt
+                        && let Some(link) = cut.weights(index, Vec3::from(p), code)
+                    {
+                        return link;
+                    }
                     if let Some(cut) = panel
                         && let Some(link) = cut.weights(Vec3::from(p), code)
                     {
                         return link;
+                    }
+                    if standard.as_ref().is_some_and(|fly| fly[index]) {
+                        return [15, 0, weight(smooth(0., -0.22, p[2])), 255];
                     }
                     if separate && let Some(link) = cloth(Vec3::from(p), code, t) {
                         return link;

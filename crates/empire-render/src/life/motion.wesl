@@ -1,5 +1,7 @@
 // TEXCOORD_1: zero on timber, positive weight on cloth (pinned at the hoist),
 // negative birth phase on smoke. Its second channel holds the breeze phase or plume scale.
+import package::life::linen::{town_linen, valley_wind};
+import package::regiments::flight::field_silk;
 import bevy_pbr::render::{
     mesh_functions,
     forward_io::{Vertex, VertexOutput, decompress_vertex},
@@ -19,13 +21,20 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     let t = globals.time;
     let w = vertex.uv_b.x;
     let phase = vertex.uv_b.y;
+    let linen = vertex.uv.x < -3.0 && w >= 0.0 && w < 1.0;
     let standard = w >= 0.0 && w <= 1.0 && vertex.uv.y >= 2.0;
     let regiment = standard && vertex.uv.y >= 4.0;
     let weft = vertex.uv.y - select(2.0,4.0,regiment);
     let wind = vec3<f32>(0.8, 0.0, 0.6);
     let crosswind = vec3<f32>(-0.6, 0.0, 0.8);
     let gust = sin(t * 1.1 - dot(p.xz, wind.xz) * 0.32);
-    if w >= 4.0 {
+    if linen {
+        let cut = town_linen(p, n, vertex.uv, vertex.uv_b, mesh_functions::get_tag(vertex_in.instance_index),
+            world_from_local[0].xyz, world_from_local[1].xyz, world_from_local[2].xyz);
+        p = cut.at;
+        n = cut.n;
+        tint = vec4<f32>(tint.rgb * cut.light, tint.a);
+    } else if w >= 4.0 {
         // The low meadow is batched in world space. Fold each spray
         // back into its own root as the blades become subpixel.
         let height = 2.0 / max(view.clip_from_view[1][1], 0.001);
@@ -45,7 +54,7 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     } else if w > 1.5 {
         // Two hand-keyed poses. UV0 holds lateral/reach offsets in world
         // space. The untextured fittings don't need those coordinates.
-        let seconds = f32(mesh_functions::get_tag(vertex_in.instance_index)) / 256.0;
+        let seconds = f32(mesh_functions::get_tag(vertex_in.instance_index) & 0x7fffffffu) / 256.0;
         // Lift, offer, set down, wait. Each counter has a different
         // pause; do not pump the same parcel continuously in lockstep.
         let cycle = seconds * (0.22 + 0.047 * sin(phase)) + phase;
@@ -82,22 +91,31 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
         let breath = 0.60 + 0.16 * sin(t * 1.17 + seed - 5.9 * age);
         let fade = smoothstep(0.0, 0.045, age) * (1.0 - smoothstep(0.20, 0.97, age)) * breath * heat;
         tint = vec4<f32>(tint.rgb * (0.48 + 0.55 * age), tint.a * fade);
+    } else if regiment {
+        let fly = field_silk(p, vertex.position, phase, mesh_functions::get_tag(vertex_in.instance_index),
+            world_from_local[0].xyz, world_from_local[1].xyz, world_from_local[2].xyz);
+        p = fly.at;
+        n = fly.n;
+        tint = vec4<f32>(tint.rgb * fly.light, tint.a);
     } else if w > 0.0 {
+        let tag = mesh_functions::get_tag(vertex_in.instance_index);
+        let beat = f32(tag & 65535u) * (6.2831853 / 65536.0);
+        let soft = select(1.0, 0.18, (tag & 0x80000000u) != 0u);
+        let breeze = (valley_wind(p, beat) - 0.58) * 2.1;
         let pleat = select(0.0, (weft - 0.5) * 1.29, standard);
-        let a = phase + t * 4.35 - w * 6.5 + gust * 0.59 + pleat;
-        let b = 1.67 * a + 0.32 * sin(t * 2.6 + phase);
+        let a = phase + beat * 177.0 - w * 6.5 + breeze * 0.59 + pleat;
+        let b = 1.67 * (phase - w * 6.5 + breeze * 0.59 + pleat)
+            + beat * 296.0 + 0.32 * sin(beat * 106.0 + phase);
         let fold = sin(a) + 0.31 * sin(b);
-        // The small street standard is cut on its own warp (craft/guild.rs).
-        // Global crosswind points almost straight across the screen, pulling
-        // its two short tails back through the notch in a gust. Displace it
-        // across the cloth instead. The regiment and laundry keep their axes.
-        let street = standard && !regiment;
-        let across = select(crosswind, vec3(0.147, 0.0, 0.759), street);
-        let along = select(wind, vec3(0.982, 0.0, -0.189), street);
-        p = p + across * w * (0.099 + 0.024 * gust) * fold
-            + along * (w * (0.031 * gust - 0.025 * abs(fold)))
-            + vec3<f32>(0.0, w * (0.042 * cos(a) + 0.019 * sin(b) - 0.021), 0.0);
-        n = normalize(n + along * (w * 0.55 * (cos(a) + 0.37 * cos(b))));
+        // The hanging cloth streams across the wind. A guild standard
+        // instead turns along its own warp, en route to the two cut tails.
+        let across = select(crosswind, vec3(0.147, 0.0, 0.759), standard);
+        let along = select(wind, vec3(0.982, 0.0, -0.189), standard);
+        let load = w * soft;
+        p += across * load * (0.091 + 0.025 * breeze) * fold
+            + along * load * (0.014 * breeze - 0.037 * abs(fold))
+            + vec3<f32>(0.0, load * (0.042 * cos(a) + 0.019 * sin(b) - 0.021), 0.0);
+        n = normalize(n + along * (load * 0.55 * (cos(a) + 0.37 * cos(b))));
     }
     out.world_position = vec4<f32>(p, 1.0);
     out.position = position_world_to_clip(p);
@@ -108,12 +126,17 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     out.uv_b = vertex.uv_b;
     // Preserve the maker's UV across the whole flying cloth rather than
     // repeating it on every quad. Reserve the other tag for still metalwork.
-    if standard {
+    if linen {
+        // Moving canvas keeps its own grain. A wooden batten and metal
+        // scale pan must not be lit as though they transmitted sunlight.
+        out.uv = vec2<f32>(vertex.uv.x + 5.0, vertex.uv.y);
+        out.uv_b = select(vec2<f32>(0.63, 0.17), vec2<f32>(0.0), phase > 5.5);
+    } else if standard {
         // On a cut pennon the marker spans the whole outline, but
         // wind travel still follows the length of the uncut cloth.
         out.uv = vec2(select(vertex.uv.x, w, regiment), weft);
-        // Regimental thread distance travels through the same wind as
-        // the silk. Negative tags cannot collide with a merchant pose.
+        // Distinguish a woven regiment texture from a guild stencil.
+        // Negative tags cannot collide with a merchant pose.
         out.uv_b = vec2(1.0, select(-2.0, -vertex.uv.x, regiment));
     } else if w == 0.0 && vertex.uv.x >= 2.0 {
         out.uv = vertex.uv;

@@ -1,16 +1,22 @@
 //! Colour at the scale of a street. The continuous folds are shaded in the
 //! same wind as the flags, not separate actors or animated materials.
-use super::{ASH, Batch, CLAY, FLAX, Vec3};
+use super::{ASH, Batch, CLAY, FLAX, Vec3, canvas::Cut};
+use std::f32::consts::TAU;
 
 const WELD: Vec3 = Vec3::new(0.56, 0.315, 0.072);
 const WOAD: Vec3 = Vec3::new(0.09, 0.217, 0.276);
 const SAGE: Vec3 = Vec3::new(0.169, 0.292, 0.195);
+const RACK_CUT: (usize, usize) = (10, 7);
 
 impl Batch {
     // Two tie points on the warehouse fascia. A pinned corner holds fast
     // while the hem breathes. Leave the arch's stock and the heraldry clear.
     pub(super) fn swag(&mut self, lot: u32, abundant: bool) {
-        let side = if crate::houses::store_kind(lot) == "linen" { 1. } else { -1. };
+        let side = if crate::houses::store_kind(lot) == "linen" {
+            1.
+        } else {
+            -1.
+        };
         let dye = [WOAD, SAGE, CLAY, WELD][(lot / 5 % 4) as usize];
         let width = if abundant { 1.185 } else { 0.931 };
         let drop = if abundant { 0.338 } else { 0.229 };
@@ -23,21 +29,15 @@ impl Batch {
                 0.961 + v * (0.005 + 0.012 * ridge),
             )
         };
-        for i in 0..10 {
-            let (u, v) = (i as f32 * 0.1, (i + 1) as f32 * 0.1);
+        self.sheet(10, 3, Cut::Hanging, 0.09, |i, j, u, _| {
             let shade = if i == 1 || i == 8 {
                 dye.lerp(FLAX, 0.6)
             } else {
                 dye
             };
-            for (a, b, tint) in [(0., 0.71, shade), (0.71, 0.83, FLAX), (0.83, 1., shade)] {
-                self.panel(
-                    [point(u, a), point(u, b), point(v, b), point(v, a)],
-                    tint,
-                    [a * 0.09, b * 0.09, b * 0.09, a * 0.09],
-                );
-            }
-        }
+            let trim = if j == 2 { FLAX } else { shade };
+            (point(u, [0., 0.645, 0.812, 1.][j]), trim)
+        });
     }
 
     // The right-hand apron of these two house types is empty above the stall.
@@ -61,23 +61,31 @@ impl Batch {
         for (i, colour) in fabrics.into_iter().enumerate() {
             let z = (i as f32 - 1.) * 0.384;
             let drop = [0.336, 0.410, 0.267][(i + lot as usize) % 3];
-            let point = |u: f32, v: f32| {
-                let dip = u * (1. - u);
-                Vec3::new(
-                    0.823 + v * (0.013 + 0.143 * dip),
-                    -v * (drop + 0.11 * dip),
-                    z + (0.5 - u) * 0.326,
-                )
-            };
-            for (a, b, tint) in [(0., 0.78, colour), (0.78, 1., colour.lerp(FLAX, 0.73))] {
-                for (u, v) in [(0., 0.5), (0.5, 1.)] {
-                    self.panel(
-                        [point(u, a), point(u, b), point(v, b), point(v, a)],
-                        tint,
-                        [a * 0.33, b * 0.33, b * 0.33, a * 0.33],
+            let trim = if colour == FLAX { dye } else { FLAX };
+            // The top fold wraps over the rail. The heavier wet centre
+            // hangs straight; the lighter free corners can catch the breeze.
+            self.sheet(
+                RACK_CUT.0,
+                RACK_CUT.1,
+                Cut::Hanging,
+                drop * 0.87,
+                |col, row, u, v| {
+                    let dip = 4. * u * (1. - u);
+                    let fold = (u * TAU * 1.71 + 1.34 * v + 8.1 * z).sin();
+                    let offset = Vec3::new(
+                        0.814 + 0.032 * (v * 7.).min(1.) + v * (0.015 * dip + 0.020 * fold),
+                        0.028 - v * (drop + 0.039 * dip + 0.014 * fold + 0.012),
+                        z + (0.5 - u) * (0.321 + v * 0.019),
                     );
-                }
-            }
+                    let shade = match row {
+                        6 => trim,
+                        7 => colour * 0.68,
+                        _ if col == 0 || col == RACK_CUT.0 => colour * 0.71,
+                        _ => colour,
+                    };
+                    (offset, shade * (1. + fold * 0.105))
+                },
+            );
         }
     }
 }
@@ -87,7 +95,16 @@ fn rack_clears_the_stall_even_on_the_lowest_house() {
     for lot in 0..36 {
         let mut batch = Batch::default();
         batch.rack(lot, lot % 2 == 0);
-        assert!(batch.indices.len() <= 3 * 60);
+        // Three rigid timbers + three indexed sheets; no per-face seams.
+        let (cols, rows) = RACK_CUT;
+        assert_eq!(batch.indices.len(), 3 * 36 + 3 * cols * rows * 6);
+        let linen = batch
+            .uv
+            .iter()
+            .zip(&batch.motion)
+            .filter(|(uv, _)| uv[0] < -3.);
+        assert_eq!(linen.clone().count(), 3 * (cols + 1) * (rows + 1));
+        assert_eq!(linen.filter(|(_, m)| m[0] == 0.).count(), 3 * (cols + 1));
         for ([x, y, z], [weight, _]) in batch.positions.iter().zip(batch.motion) {
             assert!(x.abs().max(z.abs()) + 0.18 * weight < 1.);
             assert!(1.89 * 0.94 + y - 0.09 * weight > 1.25);

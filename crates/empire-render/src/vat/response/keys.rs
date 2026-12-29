@@ -17,6 +17,22 @@ fn smooth(a: f32, b: f32, t: f32) -> f32 {
     x * x * (3. - 2. * x)
 }
 
+fn field_pike(p: &VatParams, action: u32) -> bool {
+    action == 7
+        && p.guard_atlas == 1
+        && p.thrust < p.clip_count
+        && (p.actions >> (4 * p.thrust)) & 15 == 15
+}
+
+// The authored brace holds a banner upright in one hand. Field spears
+// instead catch the staff in BOTH palms at attack keys 17–19 of 40.
+// Resolve the same key for all vertices and on both sides of a fade.
+// This is still the brace clock, never a release or an attack tag.
+fn guard(t: f32) -> f32 {
+    let cycle = t * std::f32::consts::TAU;
+    0.454 + 0.013 * cycle.sin() + 0.005 * (2. * cycle - 0.7).sin()
+}
+
 fn tap(p: &VatParams, index: u32, mut t: f32) -> [u32; 3] {
     let action = (p.actions >> (4 * index)) & 15;
     if p.guard_atlas == 5 && matches!(action, 4 | 5) {
@@ -84,8 +100,25 @@ pub(super) fn sample(p: &VatParams, tag: u32, take: f32, time: f32, plain: bool)
     } else {
         (age / duration).clamp(0., 1.)
     };
+    let prior_action = (p.actions >> (prev * 4)) & 15;
     let mut keys = [0; 8];
-    keys[..3].copy_from_slice(&tap(p, index, phase));
+    let current = if field_pike(p, action) {
+        // Follow the authored lowering arc when coming from the road.
+        // After a thrust both hands are already on the haft.
+        let lowered = if prev == index || prev == p.thrust {
+            1.
+        } else {
+            smooth(0., 0.46, age)
+        };
+        tap(p, p.thrust, guard(phase) * lowered)
+    } else if index == p.thrust && field_pike(p, prior_action) {
+        // A planted point starts and ends in both palms. The individual
+        // attack score must not lift it back through the road carry.
+        tap(p, index, phase.clamp(0.43, 0.68))
+    } else {
+        tap(p, index, phase)
+    };
+    keys[..3].copy_from_slice(&current);
     if plain {
         keys[7] = PLAIN;
     }
@@ -97,7 +130,6 @@ pub(super) fn sample(p: &VatParams, tag: u32, take: f32, time: f32, plain: bool)
     }
 
     let old = p.clips[prev as usize];
-    let prior_action = (p.actions >> (prev * 4)) & 15;
     let travelling = matches!(prior_action, 3..=5);
     let stopped = prev == p.gait
         || (p.waist == 0. && prior_action == 3)
@@ -115,7 +147,12 @@ pub(super) fn sample(p: &VatParams, tag: u32, take: f32, time: f32, plain: bool)
     } else {
         outgoing.clamp(0., 1.)
     };
-    keys[3..6].copy_from_slice(&tap(p, prev, old_t));
+    let previous = if field_pike(p, prior_action) {
+        tap(p, p.thrust, guard(old_t))
+    } else {
+        tap(p, prev, old_t)
+    };
+    keys[3..6].copy_from_slice(&previous);
     keys[6] = (age / fade).clamp(0., 1.).to_bits();
     keys[7] |= if p.waist > 0.5 {
         HORSE
@@ -152,6 +189,29 @@ mod tests {
         p.clips[2] = Vec4::new(34., 17., 1., 1.);
         p.clips[3] = Vec4::new(51., 17., 1., 0.);
         p
+    }
+
+    #[test]
+    fn the_rank_catches_the_shaft_while_the_bearer_keeps_the_colours_high() {
+        let mut p = atlas();
+        p.actions = 0x973f; // thrust, walk, brace, death
+        p.thrust = 0;
+        p.fps = 40.;
+        p.clips[0] = Vec4::new(100., 41., 1., 0.);
+        p.clips[2] = Vec4::new(201., 41., 1., 1.);
+        let rank = 2 | (2 << 6);
+        let held = sample(&p, rank, 0., 0.75, false);
+        assert!((117..=118).contains(&held[0]));
+        assert_ne!(held[1], sample(&p, rank, 0., 0.25, false)[1]);
+        assert!(sample(&p, 2 | (1 << 6), 0., 0.20, false)[0] < 110);
+        let leave = sample(&p, 2 << 6, 1.56, 0.09, false);
+        assert_eq!(leave[0], 122);
+        assert!((117..=118).contains(&leave[3]));
+        assert_eq!(sample(&p, 2 << 6, 1.34, 0.4, false)[0], 117);
+        assert_eq!(sample(&p, 2 << 6, 1.76, 0.8, false)[0], 127);
+        assert_eq!(sample(&p, 0, 1.76, 0.8, false)[0], 130);
+        p.thrust = u32::MAX;
+        assert!(sample(&p, rank, 0., 0.75, false)[0] >= 201);
     }
 
     #[test]

@@ -9,7 +9,7 @@ const END: C = [0.433, 0.244, 0.098];
 const WICKER: C = [0.555, 0.325, 0.126];
 const WHITE: C = [0.865, 0.706, 0.411];
 const DARK: C = [0.061, 0.036, 0.023];
-const SILK: [C; 8] = [
+pub(super) const SILK: [C; 8] = [
     [0.056, 0.183, 0.312],
     [0.57, 0.078, 0.026],
     [0.031, 0.28, 0.272],
@@ -84,7 +84,29 @@ fn booth(k: &mut Kit, x: f32, dye: C) {
     k.boxed([x, 1.006, -0.32], [1.138, 0.046, 0.044], DARK);
     k.boxed([x, 0.963, 0.156], [1.125, 0.037, 0.039], OAK);
     // The forward rail sits just under the bend, never through the roof.
-    k.awning(dye, 1.134, Vec3::new(x, 1.089, -0.386), Vec3::new(x, 1.013, 0.208), 9);
+    // The structural lining stays on the frame and casts shade over the
+    // display. A lighter outer fly billows above it (life/craft/canvas).
+    k.linen(8, 5, |i, j| {
+        let u = i as f32 / 8.;
+        let v = j as f32 / 5.;
+        let y = 1.059 - 0.067 * v - 0.132 * v * (1. - v);
+        (Vec3::new(x + (u - 0.5) * 1.056, y, -0.339 + 0.537 * v), Vec3::from(WHITE) * 0.52)
+    });
+    for (y, z) in [(0.951, 0.214), (1.034, -0.389)] {
+        k.beam([x - 0.561, y, z], [x + 0.561, y, z], 0.031, 0.031, OAK);
+        for s in [-1., 1.] {
+            let peg = x + s * 0.548;
+            let seat = if z > 0. { 0.152 } else { -0.32 };
+            k.beam([peg, y, seat], [peg, y, z], 0.025, 0.039, END);
+            k.boxed([peg, y, z], [0.028, 0.049, 0.046], WICKER);
+        }
+    }
+    for side in [-1., 1.] {
+        let p = x + side * 0.477;
+        k.beam([p, 0.946, 0.154], [p, 1.027, 0.294], 0.025, 0.025, END);
+        k.beam([p, 1.042, -0.32], [p, 1.108, -0.392], 0.023, 0.031, END);
+    }
+    k.beam([x - 0.558, 1.017, 0.289], [x + 0.558, 1.017, 0.289], 0.018, 0.022, OAK);
     // A knotted braid of dry bulbs and a hanging brass scale frame
     // the stall. They hang from the front beam, not the fabric.
     for sign in [-1., 1.] {
@@ -411,6 +433,7 @@ pub(super) fn build(k: &mut Kit, job: Job, style: u8, extra: bool) {
         }
     }
 }
+
 pub(super) fn sparks(k: &mut Kit, frame: u8) {
     let t = (frame + 1) as f32 * 0.115;
     for i in 0..9 {

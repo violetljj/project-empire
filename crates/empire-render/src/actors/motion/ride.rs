@@ -1,6 +1,6 @@
 //! Mounted takes already contain four independent footfalls. Retain the
 //! authored saddle / rein / hoof poses; change their clock, not the skeleton.
-use super::{Actor, VatUnitKind};
+use super::{Actor, EntityView, VatUnitKind};
 use bevy::prelude::*;
 
 #[derive(Default)]
@@ -10,15 +10,40 @@ pub(in crate::actors) struct Ride {
     cruise: f32,
     lean: Vec3,
     pub(super) collected: bool,
+    pub(super) charge: Option<(i32, u32)>,
+    pub(super) catch: f32,
 }
 
 impl Actor {
     pub(crate) fn saddle(&self) -> Vec3 {
         self.ride.lean
     }
+
+    pub(crate) fn gallop(&self) -> f32 {
+        self.ride.cruise
+    }
 }
 
 impl Ride {
+    pub(super) fn intercept(
+        &mut self,
+        e: &EntityView,
+        now: u32,
+        stops: &[(i32, Vec2)],
+    ) -> Option<f32> {
+        // First sight of a halted rank (or a restored save) is not a hit.
+        let (id, last) = self.charge.take()?;
+        if Some(id) != e.regiment_id || now.checked_sub(last)? > 4 {
+            return None;
+        }
+        let here = Vec2::new(e.x as f32, e.y as f32) * 0.001;
+        let travel = stops
+            .iter()
+            .find(|(riders, _)| *riders == id)
+            .map_or(0., |(_, at)| here.distance(*at).min(4.) * 0.041);
+        Some(travel + super::hash01(e.id, 6) * 0.026)
+    }
+
     pub(super) fn approach(&self, delta: Vec3, from: Quat, goal: Quat, dt: f32) -> Vec3 {
         // While changing reins, let the forehand turn before opening the
         // stride. Bound the separation from the simulation, and pay back
@@ -125,6 +150,27 @@ pub(super) fn stride(kind: &VatUnitKind, clip: u32) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_visible_charge_stops_only_once_from_the_contact_outwards() {
+        let mut ride = Ride::default();
+        let unit = EntityView {
+            regiment_id: Some(9),
+            x: 3000,
+            y: 2100,
+            ..default()
+        };
+        let stops = [(9, Vec2::new(3., 2.))];
+        assert_eq!(ride.intercept(&unit, 42, &stops), None);
+        ride.charge = Some((9, 41));
+        assert!(ride.intercept(&unit, 42, &stops).unwrap() < 0.035);
+        assert_eq!(ride.intercept(&unit, 42, &stops), None);
+        ride.charge = Some((9, 41));
+        let wing = EntityView { x: 6400, ..unit };
+        assert!(ride.intercept(&wing, 42, &stops).unwrap() > 0.135);
+        ride.charge = Some((9, 22));
+        assert_eq!(ride.intercept(&wing, 42, &stops), None);
+    }
 
     #[test]
     fn changing_reins_does_not_launch_the_mount_tail_first() {

@@ -7,6 +7,8 @@ use bevy::prelude::*;
 
 use super::{Fixture, Fly, Piece, Stock, TEAM_COLOURS};
 
+mod canvas;
+pub(crate) use canvas::booth_canopy;
 mod display;
 mod guild;
 mod merchant;
@@ -201,6 +203,7 @@ impl Batch {
         let hook = Vec3::new(0.212, 0.797, 0.143);
         let pan = hook - Vec3::Y * 0.235;
         let weight = 0.32;
+        let hook_start = self.positions.len();
         for i in 0..3 {
             let (s, c) = (std::f32::consts::TAU * i as f32 / 3.).sin_cos();
             let end = pan + Vec3::new(0.089 * c, 0.042, 0.089 * s);
@@ -225,21 +228,11 @@ impl Batch {
         for motion in &mut self.motion[first..] {
             motion[0] = weight;
         }
+        self.suspend(hook_start);
     }
 
     fn canopy(&mut self, colour: Vec3) {
-        let mut k = Kit::default();
-        let eave = Vec3::new(0., 0.852, 0.199);
-        k.awning(colour.to_array(), 1., Vec3::new(0., 1.043, -0.196), eave, 7);
-        let start = self.positions.len();
-        self.mount(k);
-        let phase = self.frame.translation.dot(Vec3::new(1.37, 0., 0.93));
-        for i in start..self.positions.len() {
-            let p = Vec3::from(self.positions[i]);
-            let below = (self.frame.transform_point(eave).y - p.y - 0.021).max(0.);
-            self.motion[i] = [below * 1.55, phase];
-            self.uv[i] = [0.; 2];
-        }
+        self.sail(colour, Vec3::new(0., 1.043, -0.196), Vec3::new(0., 0.875, 0.181), 1.);
     }
 
     // Rolled around the rear timber and held with two actual linen ties.
@@ -302,17 +295,15 @@ impl Batch {
                 - Vec3::Y * (v * (length + sag + 0.016 * u))
         };
         let trim = if colour == FLAX { CLAY } else { FLAX };
-        for (a, b, tint) in [(0., 0.77, colour), (0.77, 0.88, trim), (0.88, 1., colour)] {
-            for i in 0..4 {
-                let u = i as f32 * 0.25;
-                let v = u + 0.25;
-                self.panel(
-                    [point(u, a), point(u, b), point(v, b), point(v, a)],
-                    tint,
-                    [a * wind, b * wind, b * wind, a * wind],
-                );
-            }
-        }
+        self.sheet(4, 3, canvas::Cut::Hanging, wind, |i, j, u, _| {
+            let tint = match j {
+                2 => trim,
+                3 => colour * 0.72,
+                _ if i == 0 || i == 4 => colour * 0.68,
+                _ => colour,
+            };
+            (point(u, [0., 0.69, 0.87, 1.][j]), tint)
+        });
     }
 
     fn plume(&mut self, size: f32, forge: bool) {

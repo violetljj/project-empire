@@ -16,6 +16,8 @@ import bevy_pbr::render::{
 import package::vat::pose::vat;
 @if(VERTEX_COLORS)
 import package::vat::carvel::careen;
+@if(VERTEX_UVS_A && VERTEX_COLORS)
+import package::vat::sailcloth::{sailcloth, bale};
 
 const RIM_STRENGTH: f32 = 0.36;
 const RIM_POWER: f32 = 3.0;
@@ -30,6 +32,55 @@ fn nap_at(at: vec2<f32>, coverage: f32) -> f32 {
     return (fleck(at) - 0.5) * coverage;
 }
 
+// A dropped skirt opens out from the belt; the short upper layer
+// pulls in at the collar. Around a horse the tension runs from the
+// cantle or the chest instead. Use the rest cut, not the animated
+// height (nor an atlas UV which jumps at a facing or an embroidery).
+// xy: direction across the fold in bind XZ. z: slope. w: dyed return.
+@if(VERTEX_UVS_A && VERTEX_COLORS && VERTEX_OUTPUT_INSTANCE_INDEX)
+fn gathers(p: vec3<f32>, mounted: bool) -> vec4<f32> {
+    var t: vec2<f32>;
+    var phase: f32;
+    var hang: f32;
+    var pinch: f32;
+    if mounted && p.y < 0.795 {
+        let x = abs(p.x);
+        let dz = p.z - select(-0.313, 0.236, p.z > 0.0);
+        let a = atan2(dz, max(x, 0.001));
+        let drop = smoothstep(0.315, 0.74, p.y);
+        // Bend the folds around both quarters. A broader, tauter
+        // crown covers the rump; leave the tail slit and girth sewn.
+        t = vec2<f32>(-sign(p.x) * dz, x);
+        hang = smoothstep(0.015, 0.113, x) * smoothstep(0.014, 0.15, abs(p.z))
+             * (1.0 - smoothstep(0.673, 0.795, p.y)) * (1.0 - 0.47 * drop);
+        phase = 11.0 * a + 1.14 * sin(3.0 * a + drop) + drop * (1.19 + 0.65 * sin(2.0 * a));
+        pinch = 1.0 - smoothstep(0.008, 0.058, abs(p.y - 0.578 + 0.085 * dz));
+    } else {
+        let y = p.y - select(0.0, 0.362, mounted);
+        let z = (p.z - select(0.012, -0.010, mounted)) * 1.22;
+        let a = atan2(p.x, select(z, 0.001, abs(p.x) + abs(z) < 0.001));
+        let cape = smoothstep(0.512, 0.564, y);
+        // The collar gathers on a different bias from the two
+        // panels over the thighs. Use whole turns across the seam.
+        t = vec2<f32>(z, -p.x);
+        hang = smoothstep(0.24, 0.326, y) * (1.0 - smoothstep(0.699, 0.757, y))
+             * (1.0 - smoothstep(0.116, 0.151, abs(p.z)))
+             * (1.0 - smoothstep(0.138, 0.181, abs(p.x)));
+        phase = 7.0 * a + 0.94 * sin(3.0 * a + 1.46 * cape) + 1.75 * cape
+              + (y - 0.525) * (3.2 + 4.3 * sin(2.0 * a));
+        pinch = 1.0 - smoothstep(0.008, 0.052, abs(y - 0.518 - 0.017 * sin(a)));
+    }
+    // Narrow valleys absorb light. Round shoulders carry it across
+    // the grain; avoid black lines or a white satin highlight.
+    let radius = length(t);
+    hang *= smoothstep(0.031, 0.081, radius);
+    let crest = cos(phase);
+    let hollow = max(-crest, 0.0);
+    let slope = sin(phase) * (0.30 - 0.12 * crest) * hang;
+    let shade = (0.105 * crest - 0.175 * hollow * hollow - 0.13 * pinch) * hang;
+    return vec4<f32>(t / max(0.001, radius), slope, shade);
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var surface = in;
@@ -42,21 +93,32 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var paint = in.color;
 @if(VERTEX_COLORS)
     var fitting = false;
+@if(VERTEX_COLORS)
+    let sewn = vat.wind != 0.0 && in.color.a < -0.5;
 @if(VERTEX_UVS_A && VERTEX_COLORS && VERTEX_OUTPUT_INSTANCE_INDEX) {
-    if vat.waist > 0.0 {
-        fitting = in.color.r > 2.5;
+    if sewn {
         let dye = vat.teams[(get_tag(in.instance_index) >> 3u) & 7u].rgb;
-        let linen = vec3<f32>(1.0 + max(in.color.r, 0.0), 1.0, 1.0);
-        paint = select(vec4<f32>(mix(linen, dye, saturate(-in.color.r)), 1.0), vec4<f32>(1.0), fitting);
+        let dyed = select(-1.0, -3.0, in.color.a < -2.5) - in.color.a;
+        paint = vec4<f32>(mix(vec3<f32>(1.0), dye, saturate(dyed)), 1.0);
+    } else if vat.waist > 0.0 || vat.guard_atlas != 0u {
+        fitting = in.color.r > 2.5;
+        if in.color.r < 0.0 {
+            let dye = vat.teams[(get_tag(in.instance_index) >> 3u) & 7u].rgb;
+            paint = vec4<f32>(mix(vec3<f32>(1.0), dye, saturate(-in.color.r)), 1.0);
+        } else {
+            paint = vec4<f32>(select(1.0 + in.color.r, 1.0, fitting), 1.0, 1.0, 1.0);
+        }
     }
 }
 @if(VERTEX_COLORS)
     let timber = vat.hull.x > 0.0 && paint.a < 0.5;
 @if(VERTEX_COLORS)
-    let plank_pixel = fwidth(paint.xyz);
+    let plank_pixel = fwidth(in.color.xyz);
 @if(VERTEX_COLORS)
     surface.color = select(vec4<f32>(min(paint.r, 1.0), paint.gba), vec4<f32>(1.0), timber);
     var pbr_input = pbr_input_from_standard_material(surface, is_front);
+@if(VERTEX_UVS_A && VERTEX_COLORS && VERTEX_OUTPUT_INSTANCE_INDEX)
+    let soft_panel = vat.guard_atlas != 0u && in.color.r < -0.5 && pbr_input.material.metallic < 0.18;
     // The vertex colour has already multiplied the atlas. Recover its value,
     // not its hue: some cloth tiles have a warm underpaint, others neutral linen.
     // Bound the range so a dark fold cannot erase the team's identifying dye.
@@ -110,10 +172,38 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let pixel = fwidth(uv);
     @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     let span = length(fwidth(in.color.gba));
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX)
+    var cut_coverage = 0.0;
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX) {
+        if soft_panel && span < 0.047 {
+            let p = in.color.gba;
+            let mounted = vat.guard_atlas == 5u;
+            let y = p.y - select(0.0, 0.362, mounted);
+            let tunic = abs(p.x) < 0.181 && abs(p.z) < 0.151 && y > 0.24 && y < 0.757;
+            let skirt = mounted && p.y > 0.24 && p.y < 0.795 && abs(p.z) < 0.59;
+            if skirt || tunic {
+                let density = 0.5 * abs(view.clip_from_view[1][1]) * view.viewport.w;
+                cut_coverage = smoothstep(36.0, 77.0, density) * (1.0 - smoothstep(0.017, 0.047, span));
+            }
+        }
+    }
     let detail = 1.0 - smoothstep(0.48, 1.68, length(pixel));
     let nap_uv = vec2<f32>(0.072, 0.033);
     let nap_fade = 1.0 - smoothstep(0.44, 1.35, length(pixel * nap_uv));
-    if fitting {
+    if sewn {
+        let tex = pbr_input.material.base_color;
+        let light = clamp(0.56 + 0.48 * dot(pbr_input.N, lights.directional_lights[0].direction_to_light), 0.0, 1.0);
+        var yarn: vec3<f32>;
+        if in.color.a < -2.5 {
+            yarn = bale(tex.rgb, in.color.xyz, plank_pixel);
+        } else {
+            yarn = sailcloth(tex.rgb, in.color.xyz, plank_pixel.xy, light);
+        }
+        pbr_input.material.base_color = vec4<f32>(yarn, tex.a);
+        pbr_input.material.metallic = 0.0;
+        pbr_input.material.perceptual_roughness = 0.91;
+        pbr_input.material.reflectance = vec3<f32>(0.19);
+    } else if fitting {
         // Independently modelled attachments do not own an atlas island.
         // Shade the sculpted normal instead of sampling arbitrary armour.
         pbr_input.material.base_color = vec4<f32>(in.color.gba, 1.0);
@@ -195,7 +285,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let fine = 1.0 - smoothstep(0.003, 0.012, span);
                 var tension = 0.5;
                 var crease = 0.0;
-                if close > 0.0 {
+                if close > 0.0 && cut_coverage < 1.0 {
                     tension = fleck(vec2<f32>(across * 23.0, drop * 8.0 + 0.39 * lot));
                     let grain = vec2<f32>(across + 0.14 * drop + 0.022 * tension, drop - 0.29 * across);
                     crease = fleck(grain * vec2<f32>(76.0, 14.0)) - 0.5;
@@ -206,7 +296,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 // Make white binding read as flax rather than bright trim.
                 let flax = smoothstep(0.24, 0.58, lightness) * (1.0 - wool);
                 worn *= mix(vec3<f32>(1.0), vec3<f32>(0.78, 0.70, 0.57), flax);
-                worn *= mix(1.0, gathered, wool);
+                worn *= mix(1.0, gathered, wool * (1.0 - cut_coverage));
                 // Some lamellar plates and cuffs occupy a single atlas
                 // texel. Lay a matte nap along the cut in bind space;
                 // neither camera distance nor a turn may drag the grain.
@@ -281,6 +371,24 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let ridge = tangent * nap * (0.21 + 0.12 * wool - 0.08 * coat);
                 let planish = tangent * (0.17 * hammer + 0.12 * nap);
                 pbr_input.N = normalize(pbr_input.N + mix(planish, seam + ridge, dye));
+            }
+        }
+        @if(VERTEX_OUTPUT_INSTANCE_INDEX) {
+            // Leave the baked material alone on distant ranks and
+            // steeply foreshortened panels. Resolve masks before doing
+            // the polar mapping or fetching another instance frame.
+            if cut_coverage > 0.0 {
+                let fold = gathers(in.color.gba, vat.guard_atlas == 5u);
+                let axes = get_world_from_local(in.instance_index);
+                let across = axes[0].xyz * fold.x + axes[2].xyz * fold.y;
+                let normal = pbr_input.N;
+                let tangent = across - normal * dot(across, normal);
+                let slope = fold.z * cut_coverage / max(length(across), 0.001);
+                pbr_input.N = normalize(normal + tangent * slope);
+                let pigment = pbr_input.material.base_color;
+                let shade = fold.w * cut_coverage;
+                pbr_input.material.base_color = vec4<f32>(pigment.rgb * (1.0 + shade), pigment.a);
+                pbr_input.diffuse_occlusion *= 1.0 + min(shade, 0.0) * 0.37;
             }
         }
     }
