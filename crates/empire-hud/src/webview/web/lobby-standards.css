@@ -5,7 +5,7 @@
   --step: 40px;
   --rule: linear-gradient(90deg, transparent, rgb(var(--line-rgb) / .36) 10% 90%, transparent);
   grid-area: 2 / 2 / -1 / -1; position: relative; isolation: isolate; min-height: 0;
-  padding: 3vh 2% var(--baseline); margin-top: 7.8vh;
+  padding: 0 2% var(--baseline); margin-top: 3.2vh;
   display: flex; flex-direction: column; align-items: stretch;
   font-size: var(--text); letter-spacing: .06em;
 }
@@ -43,16 +43,16 @@
   --crest: clamp(46px,min(3.7vw,6.6vh),90px);
   --name: clamp(16px,min(1.38vw,2.45vh),30px);
 }
-.roster { flex: 1; grid-template-rows: minmax(0,1fr) calc(var(--row) * 1.3); }
-.duel { grid-template-columns: repeat(2,minmax(0,1fr)); align-items: center; margin-inline: -4%; }
+.roster { flex: 1; grid-template-rows: minmax(0,1fr) max(58px,10.35vh); }
+.duel { grid-template-columns: repeat(2,minmax(0,1fr)); align-items: center; margin-inline: 0; }
 .duel .crest {
-  display: grid; place-items: center; width: 100%; min-height: calc(var(--crest) * 1.98);
+  display: grid; place-items: center; width: 100%; min-height: 0;
 }
 .duel .crest > .mantle {
-  color: var(--silver); grid-area: 1 / 1; width: 75%; transition: color .22s;
+  color: var(--silver); grid-area: 1 / 1; width: min(75%, 18vh); transition: color .22s;
   filter: drop-shadow(0 2px 3px rgb(5 16 31 / .36));
 }
-.duel .crest > .court-seal { width: 24%; grid-area: 1 / 1; }
+.duel .crest > .court-seal { width: min(24%, 5.8vh); grid-area: 1 / 1; }
 .duel .crest > .court-seal > :first-child { stroke: var(--gold); }
 .clash {
   align-self: center; position: absolute; left: 50%; translate: -50% 0;
@@ -83,12 +83,14 @@
   position: relative; display: flex; align-items: center; gap: .44em; color: var(--ink);
   font-size: var(--name); font-weight: 560; letter-spacing: .08em; line-height: 1.4; white-space: nowrap;
 }
-.banner-name svg { position: absolute; left: calc(100% + .3em); width: .72em; stroke: var(--gold); stroke-width: 2; fill: none; transition: translate .18s; }
+.banner-civ[aria-pressed=true] :is(.banner-name, .mantle) { color: var(--gold); }
+.banner-civ[aria-pressed=true] {
+  background: radial-gradient(ellipse at center, #cca25e16, transparent 71%);
+}
 .banner-civ:is(:hover,:focus-visible) .crest .court-seal { scale: 1.05; }
 .duel .banner-civ:is(:hover,:focus-visible) .mantle { color: var(--gold); }
 .duel .banner-civ:active .crest .court-seal { scale: .96; }
 .banner-civ:is(:hover,:focus-visible) .banner-name, .level-controls button:is(:hover,:focus-visible) { color: var(--gold); }
-.banner-civ:is(:hover,:focus-visible) .banner-name svg { translate: 0 2px; }
 .banner-civ:focus-visible { outline-offset: -3px; }
 .level-controls { display: grid; grid-template-columns: 1fr 1.7fr 1fr; width: clamp(112px,9.4vw,186px); }
 .level-controls button { display: grid; place-items: center; height: min(44px,5.6vh); }
@@ -97,63 +99,40 @@
 .level-arrow:first-child svg { transform: scaleX(-1); }
 .rank { line-height: 1.2; letter-spacing: .08em; color: var(--ink); }
 .banner-level:is(:hover,:focus-visible) .rank { color: inherit; }
-/* A team is a column, not a second list below the first side. */
-.teams {
-  --crest: clamp(40px,min(4.1vw,7vh),91px);
-  --name: clamp(14px,min(1.2vw,2vh),23px);
-  grid-template-columns: repeat(2,minmax(0,1fr)); grid-template-rows: 1fr;
-  margin-inline: -3%; padding-block: 1.4vh;
+/* One aligned line per seat. A break divides the two sides, never the six free courts. */
+.roster:is(.teams,.independent) {
+  --crest: clamp(28px,min(3.05vw,5.3vh),68px);
+  --name: var(--text);
+  grid-template-rows: repeat(2,minmax(0,1fr));
+  padding-block: .6vh;
 }
-.team { display: grid; grid-template-rows: auto 1fr 1fr; align-items: center; min-height: 0; }
-.team-name {
-  font-size: var(--small); color: var(--muted); text-align: center;
-  letter-spacing: .2em; margin-bottom: .55vh;
+.roster.independent { grid-template-rows: repeat(6,minmax(0,1fr)); }
+.team { position: relative; display: grid; grid-template-rows: repeat(2,minmax(0,1fr)); padding-block: 1vh; }
+.team + .team { background: var(--rule) top / 100% 1px no-repeat; }
+.teams .clash { width: 1.46em; color: var(--gold); background: var(--night); }
+.roster:is(.teams,.independent) .banner {
+  display: grid; align-items: center; grid-template-columns: 45% minmax(0,1fr); gap: 1%;
 }
-.team + .team {
-  background: linear-gradient(transparent, var(--line) 22% 40%, transparent 40% 60%, var(--line) 60% 78%, transparent)
-    left center / 1px 100% no-repeat;
+.roster:is(.teams,.independent) .banner-civ {
+  grid-template-columns: 2.7em var(--crest) auto; gap: .45em; padding: 0;
+  align-items: center; justify-items: start; height: 100%;
 }
-.team .banner { display: grid; justify-items: center; }
-.team .banner-civ { gap: .42vh; padding: .36vh 0; }
-.team .banner-who { position: absolute; top: 15%; left: calc(50% - var(--crest) / 2); font-size: 0; }
-.team .banner-who::before { font-size: var(--small); translate: -1.4em; }
-.team .level-controls { font-size: var(--small); }
-.team .level-arrow svg { width: .78em; }
-.team .level-controls button { height: clamp(22px,3.58vh,40px); justify-items: center; }
-
-.team .own::after { content: "玩家"; font-size: var(--small); color: var(--gold); padding-block: .42vh; }
-.teams .clash { width: 7.6%; top: 52%; translate: -50% -50%; }
-
-/* Independent courts read across rows. No crossed blades or paired team lines. */
-.roster.independent {
-  --crest: clamp(30px,min(3.15vw,5.45vh),72px);
-  --name: clamp(14px,min(1.2vw,2vh),23px);
-  grid-template: repeat(3,minmax(0,1fr)) / repeat(2,minmax(0,1fr));
-  padding-block: 1vh;
+.roster:is(.teams,.independent) .banner-who { gap: .2em; letter-spacing: 0; }
+.roster:is(.teams,.independent) .banner-name { letter-spacing: .035em; }
+.independent .own::after { content: ""; background: var(--rule); height: 1px; }
+.teams .own::after {
+  content: "本队"; text-align: center; font-size: var(--small); color: var(--gold);
+  background: var(--rule) left center / 36% 1px no-repeat, var(--rule) right center / 36% 1px no-repeat;
 }
-.independent .banner { display: grid; align-content: center; justify-items: center; }
-.independent .banner-civ {
-  grid-template: auto auto / var(--crest) auto;
-  width: auto; align-items: center; justify-items: start; gap: 0 .55em; padding: .45vh 1em .45vh 0;
-}
-.independent .crest { grid-area: 1 / 1 / -1 / 2; }
-
-.independent .banner-who { gap: .36em; font-size: var(--small); }
-.independent .own .banner-who { color: var(--gold); }
-.independent .own::after {
-  content: ""; height: max(26px,3.7vh); width: 4em;
-  background: var(--rule) center / 100% 1px no-repeat;
-}
-.independent .level-controls button { height: max(26px,3.7vh); justify-items: center; }
+.roster:is(.teams,.independent) .banner-civ[aria-pressed=true] .court-seal { color: var(--gold); }
 
 /* Match particulars. The names form a single left axis and the values a
    single right axis, regardless of the active format or the seed length. */
-.terms, .difficulty { flex: none; }
-.difficulty, .seed, #competitive {
+.terms { flex: none; }
+.seed, #competitive {
   display: flex; align-items: center; height: var(--row); justify-content: space-between;
 }
-.difficulty, .roster:is(.teams,.independent) ~ .terms { background: var(--rule) top / 100% 1px no-repeat; }
-.difficulty > span, .seed label, .toggle-name { color: var(--muted); }
+.seed label, .toggle-name { color: var(--muted); }
 .seed, .toggle { white-space: nowrap; position: relative; }
 .seed { display: grid; grid-template-columns: 1fr var(--value) var(--step); }
 .seed label { margin-right: auto; }
@@ -202,9 +181,13 @@
   color: var(--alert); font-size: var(--small); background: var(--silk);
 }
 @media (max-height: 760px) {
-  .muster { margin-top: 3.4vh; }
+  .muster { margin-top: 1.4vh; }
 }
-@media (max-height: 700px) {
-  .teams { --crest: 6vh; }
-  .banner-civ { padding-block: .8vh; }
+@media (max-height: 650px) {
+  .muster { --baseline: 3vh; margin-top: 0; }
+  .banner-civ { padding-block: 0; row-gap: 3px; }
+  .duel .crest > .mantle { width: 15vh; }
+  .duel .crest > .court-seal { width: 4.9vh; }
+  .go { margin-top: 1.2vh; }
+  .sizes { height: 36px; gap: 1.55vw; }
 }

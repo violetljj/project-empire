@@ -80,13 +80,15 @@ function collect(time) {
   add('ledger/close', document.querySelector('#hegemony-ledger [data-close]'));
   // Fixed launch controls only. No lobby input contents or player identifiers.
   if (document.getElementById('table')) {
-    for (const name of ['solo','explore','lan','public','competitive','reroll','close-picker','inspect-civ']) {
+    for (const name of ['solo','explore','lan','public','competitive','reroll','inspect-civ']) {
       add('lobby/' + name, document.getElementById(name));
     }
     for (const [name, selector] of Object.entries({
       duel: '.sizes [data-seats="2"]', teams: '.sizes [data-seats="4"]',
       nation: '[data-pick="0"]', aegis: '[data-civ="aegis_kingdom"]',
-      harder: '[data-for="1"][data-tune="1"]', style: '[data-style="aggressor"]',
+      harder: '[data-for="1"][data-tune="1"]', style: '[data-persona="1"] [data-style="aggressor"]',
+      lastSeat: '[data-pick="5"]', lastStyle: '[data-persona="5"] [data-style="merchant"]',
+      steppe: '[data-civ="steppe_khanate"]', random: '[data-civ=""]',
       tour: '#lesson-route [data-preview="1"]', bookBack: '.folio-back',
     })) add('lobby/' + name, document.querySelector(selector));
   }
@@ -135,8 +137,7 @@ function collect(time) {
     add('archive/confirm-' + verb, document.querySelector('#archive [data-do="' + verb + '"]'));
   }
   add('film/open', document.getElementById('match-end-review'));
-  add('persona/1', document.querySelector('button[data-persona="1"]'));
-  add('plan/sentinel', document.querySelector('#ai-manual [data-style="sentinel"]'));
+  add('plan/sentinel', document.querySelector('[data-persona="1"] [data-style="sentinel"]'));
   add('film/view', document.querySelector('#archive .film-scrub [data-clip="view"]'));
   for (const verb of ['view', 'practice']) {
     add('film/first-' + verb, document.querySelector('#archive [data-event="0"] [data-clip="' + verb + '"]'));

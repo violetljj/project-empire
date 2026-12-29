@@ -36,7 +36,7 @@ svg { display: block; }
 
 #table {
   --edge: clamp(30px, 5.4vw, 145px);
-  --roll: clamp(324px, min(27.6vw, 57vh), 680px);
+  --roll: clamp(356px, min(32vw, 63vh), 740px);
   --gutter: clamp(30px, 5.3vw, 200px);
   --baseline: 5.4vh;
   position: fixed; inset: 0; isolation: isolate;
@@ -63,22 +63,22 @@ svg { display: block; }
 .modes { grid-area: 1 / 1 / 2 / -1; display: flex; align-items: center; gap: clamp(24px,2.5vw,54px); }
 .ensign { width: clamp(31px,4.8vh,62px); color: var(--cream); }
 .brand { width: 100%; }
-.mode, .quiet, #close-picker {
+.mode, .quiet {
   display: flex; gap: .55em; align-items: center; position: relative; min-height: 42px;
   font-size: clamp(16px,min(1.26vw,2.33vh),25px); letter-spacing: .13em; color: var(--muted);
 }
-.quiet, #close-picker { margin-left: auto; font-size: var(--text); }
-.quiet svg, #close-picker svg { width: 1.28em; }
+.quiet { margin-left: auto; font-size: var(--text); }
+.quiet svg { width: 1.28em; }
 .mode[aria-pressed=true] { font-weight: 600; color: var(--cream); }
 .mode[aria-pressed=true]::after {
   content: ""; position: absolute; inset: auto .1em -.1em 0; height: 2px;
   background: linear-gradient(to right, var(--brass), var(--gold) 24% 76%, var(--brass));
 }
-:is(.mode, .quiet, #reroll, #close-picker):enabled:is(:hover,:focus-visible) { color: var(--gold); }
+:is(.mode, .quiet, #reroll):enabled:is(:hover,:focus-visible) { color: var(--gold); }
 
 /* Map identity and pencil notes. Nothing moves while surveying a map. */
 .field { grid-area: 2 / 1; align-self: end; position: relative; margin-bottom: 6.6vh; }
-#map-name, .realm-display {
+#map-name {
   font: 680 clamp(44px,min(4.7vw,8.4vh),112px)/1.32 var(--font-display);
   letter-spacing: .12em; margin-left: -.045em; color: var(--ink);
   text-shadow: 0 2px 2px rgb(8 19 28 / .66), 0 4px 22px rgb(8 19 28 / .62);
@@ -180,7 +180,7 @@ svg { display: block; }
   .atlas { margin-inline: -1.1vw; }
 }
 @media (max-width: 970px) {
-  #table { --edge: 3.4vw; --roll: 322px; --gutter: 3.5vw; }
+  #table { --edge: 3.4vw; --roll: 356px; --gutter: 3.5vw; }
   .map-label { font-size: var(--small); }
 }
 /* The map name stays pinned to the painting. The glint indicates activity,

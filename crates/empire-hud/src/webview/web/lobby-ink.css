@@ -57,14 +57,7 @@
 #table .muster .banner-who { color: var(--silver); }
 #table .own .banner-who { color: var(--gold); }
 .banner-who .hall-stamp { width: 1.4em; height: 1.4em; }
-.independent .banner-who .hall-stamp { width: 1.16em; height: 1.16em; }
-.team .banner-who .hall-stamp { display: none; }
-.roster .difficulty {
-  display: grid; grid-template-columns: 1fr 1fr;
-  height: 100%; background: var(--rule) top / 100% 1px no-repeat;
-}
-.difficulty .ai-persona { width: 100%; justify-self: center; gap: .75em; }
-.difficulty .level-controls { margin-inline: 4%; grid-template-columns: 1fr 2.3fr 1fr; }
+.roster:is(.independent,.teams) .banner-who .hall-stamp { width: 1.16em; height: 1.16em; }
 .level-controls .banner-level {
   display: inline-flex; justify-content: center; align-items: center; gap: .6em;
 }
@@ -93,6 +86,4 @@
 @media (max-height: 650px) {
   .lobby .modes { --die: 35px; }
   .lobby .mode > span { font-size: 12px; }
-  .level-pair { gap: .5em; }
-  .independent .banner-civ { padding-block: .16vh; }
 }

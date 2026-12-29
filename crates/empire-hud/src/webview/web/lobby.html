@@ -158,6 +158,15 @@
       <p id="net-note" role="status" hidden></p>
       <button type="button" id="net-disconnect" hidden>取消连接</button>
     </section>
+    <section id="picker" aria-label="选择文明" hidden>
+      <div class="pick-heading">
+        <span class="seat"></span>
+        <strong class="pick-name"></strong>
+        <span class="pick-mark"></span>
+        <button type="button" id="inspect-civ" aria-haspopup="dialog" aria-controls="folio" hidden></button>
+      </div>
+      <div class="picker-grid" role="group"></div>
+    </section>
     <p id="pending-notice" role="status" hidden>尚未进入对局，请重试。</p>
     <div class="terms">
       <div class="seed">
@@ -184,23 +193,6 @@
     </div>
   </aside>
 
-  <div id="picker" class="picker" role="dialog" aria-modal="true" aria-labelledby="picker-title" hidden>
-    <div class="theatre" aria-hidden="true"></div>
-    <div class="picker-sheet">
-      <h2 class="picker-title" id="picker-title"><span class="seat"></span>选择文明</h2>
-      <button type="button" id="inspect-civ" aria-haspopup="dialog" aria-controls="folio" hidden>玩法图解　›</button>
-      <button type="button" id="close-picker" aria-label="关闭文明选择" data-ink="返回（Esc）">
-        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d="m10 5-7 7 7 7M4 12h16" stroke="currentColor" stroke-width="1.7"/></svg>
-      </button>
-      <div class="portrait" aria-live="polite" aria-atomic="true">
-        <div class="investiture" aria-hidden="true"></div>
-        <h3 class="realm-display"></h3>
-        <div class="pick-mark"></div>
-        <div class="pick-line"></div>
-      </div>
-      <div class="picker-grid"></div>
-    </div>
-  </div>
 </main>
 <dialog id="folio" aria-labelledby="folio-title">
   <div class="theatre" aria-hidden="true"></div>

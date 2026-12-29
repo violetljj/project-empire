@@ -2,10 +2,6 @@
    clickable seals on one artboard; no floating preview nested in the text. */
 #table[data-session] :is(#explore,#inspect-civ) { display:none }
 #explore > svg:not(.field-medal) { width:1.14em; color:var(--gold) }
-#inspect-civ { grid-area:1/1; justify-self:center; align-self:center; pointer-events:auto; padding:.38em .9em;
-  display:flex; gap:.7em; align-items:center; font-size:var(--text); color:var(--ink); letter-spacing:.13em }
-#inspect-civ .field-medal { width:clamp(32px,4.7vh,60px) }
-#inspect-civ:is(:hover,:focus-visible) { color:var(--gold) }
 #folio {
   --sigil-mid:var(--brass); --folio-edge:5vw; --spine:31.6vw;
   position:fixed; inset:0; margin:0; padding:0; border:0; width:100vw; height:100vh;

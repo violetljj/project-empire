@@ -9,12 +9,11 @@ import { createPicker } from './lobby-picker.js';
 import { installFolio } from './lobby-folio.js';
 import { blades, compass, sortie } from './lobby-insignia.js';
 import { seal } from './heraldry.js';
-import { CIVS } from './skyline.js';
 import { regalia } from './lobby-regalia.js';
 import { openingLesson } from './lobby-lesson.js';
 import { chapterBook } from './lobby-chapters.js';
 import { observeDensity } from './hit-regions.js';
-import { persona, personaButton, plansMenu } from './lobby-persona.js';
+import { persona, planStrip, selectPlan } from './lobby-persona.js';
 
 const host = window.chrome?.webview;
 const send = message => (host ? host.postMessage(message) : console.info('lobby →', message));
@@ -44,7 +43,7 @@ const DEMO = {
 
 let catalog = null;
 let state = null;
-const openPlan = plansMenu((seat, key) => { state.personas[seat-1] = key; save(); });
+let activeSeat = 0;
 let single, timer;
 // Keep temporarily absent seats when switching to a smaller map and back.
 // Only the visible seats ever go into the launch message.
@@ -143,8 +142,6 @@ function renderField() {
     </button>`).join('');
 }
 
-// The solo duel has one shared difficulty line. In teams each computer
-// gets its own controls beneath its crest.
 function levelOf(i) {
   return LEVELS.findIndex(([key]) => key === state.difficulties[i - 1]);
 }
@@ -177,18 +174,25 @@ function tuneLevel(i, step) {
 function banner(i) {
   const id = state.civs[i];
   const c = civ(id);
-  const mark = CIVS[id]?.[1] ?? '';
   const who = !i ? '玩家' : state.seats === 2 ? '电脑' : '电脑' + NUMERALS[i - 1];
   return `
     <article class="banner${i ? '' : ' own'}" style="--dye:var(--team-${i % 8}); --i:${i}" data-seat="${i}">
-      <button type="button" class="banner-civ" data-pick="${i}" data-who="${who}" data-ink="${who} · 选择文明${mark ? ' · ' + esc(mark) : ''}" aria-haspopup="dialog"
+      <button type="button" class="banner-civ" data-pick="${i}" data-who="${who}" data-ink="${who} · 切换到此席选文明" aria-controls="picker" aria-pressed="${i === activeSeat}"
           aria-label="${who}的文明：${esc(c?.displayName ?? '随机文明')}，点击选择">
         <span class="banner-who" aria-hidden="true">${stamp(i ? 'knight' : 'human')}${i && state.seats > 2 ? i : ''}</span>
         <span class="crest">${state.seats === 2 ? regalia(id) : ''}${seal(id ?? 'random', 82)}</span>
-        <span class="banner-name">${esc(c?.displayName ?? '随机文明')}<svg viewBox="0 0 16 10" aria-hidden="true"><path d="m2 2 6 6 6-6"/></svg></span>
+        <span class="banner-name">${esc(c?.displayName ?? '随机文明')}</span>
       </button>
-      ${state.seats === 2 || !i ? '' : `<div class="level-pair">${levelStrip(i)}${personaButton(i,state.personas[i-1])}</div>`}
+      ${state.seats === 2 || !i ? '' : `<div class="level-pair">${planStrip(i,state.personas[i-1])}${levelStrip(i)}</div>`}
     </article>`;
+}
+
+function selectSeat(i) {
+  activeSeat = i;
+  for (const button of document.querySelectorAll('.roster [data-pick]')) {
+    button.setAttribute('aria-pressed', String(+button.dataset.pick === i));
+  }
+  picker.show(i, $(`[data-pick="${i}"]`).dataset.who, state.civs[i], true);
 }
 
 function renderRoster() {
@@ -203,12 +207,15 @@ function renderRoster() {
     roster.innerHTML = seats.join('');
   } else if (team) {
     roster.innerHTML = Array.from({ length: seats.length / team }, (_, t) => `
-      <div class="team"><div class="team-name">${t ? '对手' : '本队'}</div>
+      <div class="team" role="group" aria-label="${t ? '对手' : '本队'}">
         ${seats.slice(t * team, (t + 1) * team).join('')}</div>`).join('') + blades;
   } else {
     roster.innerHTML = `<div class="duel">${seats.join('')}${blades}</div>
-      <div class="difficulty">${personaButton(1,state.personas[0])}${levelStrip(1)}</div>`;
+      <div class="difficulty">
+        <span class="banner-who" style="--dye:var(--team-1)" aria-hidden="true">${stamp('knight')}</span>
+        ${planStrip(1,state.personas[0])}${levelStrip(1)}</div>`;
   }
+  selectSeat(activeSeat < state.seats ? activeSeat : 0);
 }
 
 // ── The muster: the map strip, the seed, the rules and the start ─────────────────────────────────────
@@ -236,16 +243,16 @@ function chooseNation(i, id) {
   if (lesson.active) switchLesson(false);
   state.civs[i] = id;
   $(`.banner[data-seat="${i}"]`).outerHTML = banner(i);
+  selectSeat(i);
   save();
 }
-const picker = createPicker({ esc, choose: chooseNation });
-const loadFolio = installFolio({ current: () => state.civs[0], choose: chooseNation, closePicker: picker.close });
+const picker = createPicker(chooseNation);
+const loadFolio = installFolio({ current: () => state.civs[0], choose: chooseNation });
 
 const network = createNetwork({
   submit: send, live: !!host, esc, levels: LEVELS, picker, mapPrint, connect,
   maps: id => catalog.maps.find(m => m.id === id)?.displayName,
   guestLimit: () => maxSeats(catalog.maps),
-  nations: () => catalog.civilizations,
   config: () => ({ templateId: map().id, mapSize: size().sizeTiles, seats: state.seats, seed: state.seed }),
   names: id => civ(id)?.displayName ?? '随机文明',
   crest: id => seal(id, 44),
@@ -340,10 +347,14 @@ function bind() {
       reconfigure(state.skeleton, Number(t.dataset.seats));
       $('.sizes [aria-checked="true"]').focus();
     } else if (t.dataset.pick) {
-      const i = Number(t.dataset.pick);
-      picker.open(i, t.dataset.who, state.civs[i], catalog.civilizations);
-    } else if (t.dataset.persona && !network.active) openPlan(t, state.personas[Number(t.dataset.persona)-1]);
-    else if (t.dataset.level) tuneLevel(+t.dataset.level, 1);
+      selectSeat(+t.dataset.pick);
+      if (!e.detail) $('#picker [aria-pressed=true]')?.focus({preventScroll:true});
+    } else if (t.dataset.style && !network.active) {
+      const i = Number(t.parentElement.dataset.persona);
+      state.personas[i - 1] = t.dataset.style;
+      selectPlan(t);
+      save();
+    } else if (t.dataset.level) tuneLevel(+t.dataset.level, 1);
     else if (t.dataset.tune) tuneLevel(+t.dataset.for, +t.dataset.tune);
     else if (t.id === 'reroll') {
       state.seed = rollSeed();
@@ -388,7 +399,10 @@ function bind() {
       const group = [...e.target.parentElement.children];
       const next = group[(group.indexOf(e.target) + delta + group.length) % group.length];
       if (next.dataset.map) next.focus();
-      else next.click();
+      else {
+        next.click();
+        if (next.dataset.style) next.focus();
+      }
     } else if (e.target.matches('[data-level]')) {
       e.preventDefault();
       tuneLevel(+e.target.dataset.level, Math.sign(delta));
@@ -467,6 +481,8 @@ function load(data) {
   chapters.load(data.challenges);
   catalog = { maps: data.maps, civilizations: data.civilizations };
   lesson.load(catalog);
+  picker.load(catalog);
+  activeSeat = 0;
   loadFolio(catalog);
   let saved = data.saved;
   if (!host) try { saved = JSON.parse(localStorage.getItem('empire.lobby') ?? 'null'); } catch { saved = null; }

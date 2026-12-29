@@ -213,11 +213,15 @@ class Session:
                 self.press("challenges")
                 self.press(f"chapter/{chapter}")
             elif sentinel:
-                self.press("persona/1")
                 self.press("plan/sentinel")
                 self.press("start")
             elif self.scenario == "layers":
-                self.press("start")
+                # Both choices must be directly clickable on the map, without
+                # opening a picker first or changing this duel's saved setup.
+                lobby = self.press("start")["at"]
+                require(all(lobby.get(k, [0, 0, False])[2] for k in
+                            ("lobby/aegis", "lobby/random", "plan/sentinel", "lobby/style")),
+                        "Civilizations and plans must be available together in the lobby")
             else:
                 self.send("click", 1100, 651)
         sample = self.sample(running, "No live match", timeout=timeout)

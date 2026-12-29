@@ -45,7 +45,7 @@ export function readyReset(previous, next) {
   return rosterChanged ? '席位有变，请重新准备。' : '房规已变，请重新准备。';
 }
 
-export function createRoomView({ ask, names, crest, esc, levels, picker, nations }) {
+export function createRoomView({ ask, names, crest, esc, levels, picker }) {
   const roll = $('net-roll'), terms = $('net-rules');
   let status, busy, roomCode, choosing;
   const editableCiv = seat => seat.occupant === 'human' ? seat.seatIndex === status.yourSeat : host(status);
@@ -80,7 +80,7 @@ export function createRoomView({ ask, names, crest, esc, levels, picker, nations
     const civ = esc(names(civId));
     const seal = `${crest(civId)}<strong>${civ}</strong>`;
     const emblem = editableCiv(s)
-      ? `<button type="button" class="net-civ" data-net-civ="${i}" aria-haspopup="dialog" aria-label="${label}文明：${civ}">${seal}</button>`
+      ? `<button type="button" class="net-civ" data-net-civ="${i}" aria-controls="picker" aria-label="${label}文明：${civ}">${seal}</button>`
       : `<div class="net-civ">${seal}</div>`;
     const population = occupant === 'human'
       ? `<div class="net-members">${members(s).map(member).join('')}</div>`
@@ -120,12 +120,23 @@ export function createRoomView({ ask, names, crest, esc, levels, picker, nations
     if (before >= 0) list.querySelectorAll('button, select')[before]?.focus({ preventScroll: true });
   }
 
+  function selectSeat(index) {
+    const seat = seatAt(index);
+    if (roll.hidden || $('assembly').hidden || !seat || !editableCiv(seat)) return picker.close();
+    choosing = index;
+    for (const b of roll.querySelectorAll('[data-net-civ]')) {
+      b.setAttribute('aria-pressed', String(+b.dataset.netCiv === index));
+    }
+    picker.show(index, `第 ${index + 1} 席`, seat.civId, false, busy);
+  }
+
   function draw(next, pending) {
     status = next;
     busy = !!pending;
     const room = status.room;
     if (room.roomCode !== roomCode) {
       roomCode = room.roomCode;
+      choosing = status.yourSeat;
       $('net-key').textContent = roomCode;
       showRules(false);
       roll.scrollTop = terms.scrollTop = 0;
@@ -143,7 +154,7 @@ export function createRoomView({ ask, names, crest, esc, levels, picker, nations
     });
     render(terms, rules.map(rule).join(''));
     const origin = seatAt(choosing);
-    if (!$('picker').hidden && (!origin || !editableCiv(origin))) picker.close();
+    selectSeat(origin && editableCiv(origin) ? choosing : status.yourSeat);
     if (!host(status)) return ready(status) ? '取消准备' : '准备';
     const waiting = room.seats.some(s => s.occupant === 'human' &&
       members(s).some(m => m.clientId !== status.you && m.online && !m.ready));
@@ -171,8 +182,8 @@ export function createRoomView({ ask, names, crest, esc, levels, picker, nations
     const button = event.target.closest('[data-net-civ]');
     if (!button || busy) return;
     const index = +button.dataset.netCiv;
-    choosing = index;
-    picker.open(index, `第 ${index + 1} 席`, seatAt(index).civId, nations(), false);
+    selectSeat(index);
+    if (!event.detail) $('picker').querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
   });
 
   return {

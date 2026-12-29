@@ -45,7 +45,7 @@ function hero(id) {
   return {scene,note};
 }
 
-export function installFolio({ current, choose, closePicker }) {
+export function installFolio({ current, choose }) {
   const dialog = document.querySelector('#folio');
   const rail = dialog.querySelector('.folio-rail');
   const title = dialog.querySelector('h2');
@@ -113,7 +113,7 @@ export function installFolio({ current, choose, closePicker }) {
   }
   entrance.addEventListener('click',()=>open(0,current()));
   fromSeat.addEventListener('click',()=>open(+fromSeat.dataset.seat,
-    document.querySelector('#picker .previewing')?.dataset.civ));
+    fromSeat.dataset.civId));
   dialog.querySelector('.folio-leaves').innerHTML = pages.map(([icon,text],i) =>
     `<button type="button" data-leaf="${i}" aria-label="${text}" data-ink="${text}">${medal(icon)}<span>${text}</span></button>`).join('');
   dialog.addEventListener('click', e => {
@@ -137,7 +137,6 @@ export function installFolio({ current, choose, closePicker }) {
     if (b === apply) {
       const id = nations[index].id;
       dialog.close();
-      if (fromSeat.closest('#picker:not([hidden])')) closePicker();
       choose(seat,id);
       document.querySelector(`[data-pick="${seat}"]`)?.focus({preventScroll:true});
     }

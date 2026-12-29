@@ -84,7 +84,7 @@ export function openingLesson() {
       button.setAttribute('aria-pressed', String(active));
       $('#solo').setAttribute('aria-pressed', String(!active));
       brief.hidden = route.hidden = !active;
-      for (const node of document.querySelectorAll('.atlas, .muster > .sizes, .roster, .terms')) node.hidden = active;
+      for (const node of document.querySelectorAll('.atlas, .muster > .sizes, .roster, #picker, .terms')) node.hidden = active;
       $('#start span').textContent = active ? '开始引导' : '开战';
     },
   };

@@ -1,42 +1,41 @@
-.ai-persona {
-  display: inline-flex; gap: .55em; align-items: center; justify-content: center;
-  color: var(--ink); letter-spacing: .08em; min-height: 28px; min-width: 48px;
-}
-.ai-persona .chevron { width: .72em; stroke: var(--brass); stroke-width: 2; fill: none; }
-.ai-persona .field-medal { width: clamp(29px,5.5vh,60px); }
-.ai-persona:is(:hover,:focus-visible) { color: var(--gold); }
-.level-pair {
-  display: flex; flex-direction: row-reverse; align-items: center; justify-content: center;
-  font-size: var(--small); gap: .85em; width: 100%;
-}
-.level-pair .level-controls { font-size: inherit; grid-template-columns: minmax(34px,1fr); width: auto; }
-.level-pair .level-arrow, .level-pair .ai-persona span { display: none; }
-.level-pair .banner-level { padding-inline: .24em; }
-.level-pair .ai-persona { font-size: inherit; gap: .2em; min-width: 40px; }
-.level-pair .ai-persona .field-medal { width: clamp(24px,4.2vh,49px); }
-
-#ai-manual {
-  position: fixed; inset: auto; margin: 0; padding: .9em 1.38em 1em;
-  width: min(24em, calc(100vw - 28px)); max-height: calc(100vh - 28px); overflow: auto;
-  box-sizing: border-box; background: linear-gradient(112deg,#262626,#101010);
-  border: 1px solid rgb(var(--brass-rgb) / .58); box-shadow: 0 16px 64px #000a;
-  color: var(--ink); font: 500 var(--text)/1.5 var(--font-sans);
-}
-#ai-manual::backdrop { background: rgb(var(--night-rgb) / .38); }
-#ai-manual header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: .55em; }
-#ai-manual h2 { font: 560 1.14em/1.6 var(--font-display); letter-spacing: .07em; }
-#ai-manual [data-close] { width: 32px; min-height: 32px; display: grid; place-items: center; }
-#ai-manual [role=group] { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); border-block: 1px solid var(--line); }
-#ai-manual [data-style] {
-  display: grid; justify-items: center; gap: .35em; padding: .75em 0;
+/* Four orders belong to the computer on this line. No shared, implicit
+   AI target when the active civilisation happens to belong to the player. */
+.plans { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); align-items: center; }
+.plans button {
+  display: grid; justify-items: center; align-content: center;
+  height: 100%; font-size: var(--small); color: var(--muted);
   border-bottom: 2px solid transparent;
 }
-#ai-manual .field-medal { width: 3.5em; }
-#ai-manual b { font-weight: 500; letter-spacing: .08em; }
-#ai-manual .plan-note { text-align: center; margin-top: .9em; color: var(--muted); font-size: var(--small); }
-#ai-manual [aria-pressed=true] {
-  color: var(--gold); border-bottom-color: currentColor;
-  background: linear-gradient(transparent, rgb(var(--brass-rgb) / .12));
+.plans button:focus-visible { outline-offset: -2px; }
+.plans .field-medal {
+  width: min(85%,5.55vh); filter: grayscale(1) brightness(.8) drop-shadow(0 2px 1px #000);
+  transition: filter .18s, translate .18s;
 }
-#ai-manual button:is(:hover,:focus-visible) { color: var(--gold); }
-#ai-manual button:focus-visible { outline-offset: -1px; }
+.plans [aria-checked=true] {
+  border-bottom-color: currentColor; color: var(--gold);
+  background: linear-gradient(transparent, rgb(var(--brass-rgb) / .17));
+}
+.plans button:is([aria-checked=true],:hover,:focus-visible) .field-medal {
+  filter: drop-shadow(0 2px 2px #0008);
+}
+.plans button:is(:hover,:focus-visible) .field-medal { translate: 0 -2px; }
+.difficulty {
+  display: grid; grid-template-columns: 2.7em minmax(0,1fr) 34%; align-items: center;
+  height: 100%; background: var(--rule) top / 100% 1px no-repeat; gap: 1%;
+}
+.difficulty .banner-who { gap: .26em; justify-content: end; }
+.difficulty .plans { height: 88%; }
+.difficulty .level-controls { width: 100%; grid-template-columns: 1fr 2.3fr 1fr; }
+.level-pair {
+  display: grid; align-items: center;
+  grid-template-columns: minmax(0,1fr) 4.35em; gap: .4em;
+}
+.level-pair .plans { height: clamp(30px,5.5vh,74px); }
+.level-pair .field-medal { width: min(94%,4.55vh); }
+.level-pair .plans [aria-checked=false]:not(:hover,:focus-visible) .field-medal { opacity: .63; }
+.level-pair .level-controls { width: 100%; grid-template-columns: 1fr; }
+.level-pair .level-arrow, .level-pair .plans span { display: none; }
+@media (max-height: 600px) {
+  .difficulty .plans span { line-height: 1.16; }
+  .level-pair .plans { height: 27px; }
+}

@@ -21,7 +21,7 @@ export function mountInkHints(hud) {
     let x = Math.max(8, Math.min(innerWidth - w - 8, (r.left + r.right - w) / 2));
     let y = r.top > h + 16 ? r.top - h - 8 : Math.min(innerHeight - h - 8, r.bottom + 8);
     // Long explanations sit beside the register, not on top of its tabs or meters.
-    if (panel && (w > 180 || panel.matches('.roster, .terms'))) {
+    if (panel && (w > 180 || panel.matches('.roster, .terms, #picker'))) {
       const edge = panel.getBoundingClientRect();
       const right = edge.right + w + 20 <= innerWidth;
       if (right || edge.left >= w + 20) {
@@ -39,7 +39,7 @@ export function mountInkHints(hud) {
     hide();
     if (!el?.dataset.ink) return;
     current = el;
-    panel = el.closest('.city-register, .city-quarters, .field-sheet, .roster, .terms');
+    panel = el.closest('.city-register, .city-quarters, .field-sheet, .roster, .terms, #picker');
     timer = setTimeout(() => {
       // A modal lives in the browser's top layer, above every body-level z-index.
       const layer = el.closest('dialog[open]') ?? document.body;

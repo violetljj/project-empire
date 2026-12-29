@@ -265,12 +265,11 @@
 .net-select option { color: var(--ink); background: var(--night); }
 .net-select select:is(:hover,:focus-visible) { color: var(--gold); }
 .net-select select:focus-visible { outline: 1px solid var(--gold); }
-.net-select::after, button.net-civ strong::after {
+.net-select::after {
+  grid-area: 1/1; justify-self: end; margin-right: .16em;
   content: ""; display: inline-block; width: .43em; height: .43em; rotate: 45deg; pointer-events: none;
   border: solid var(--brass); border-width: 0 1.5px 1.5px 0; translate: 0 -.18em;
 }
-button.net-civ strong::after { margin-left: .45em; }
-.net-select::after { grid-area: 1/1; justify-self: end; margin-right: .16em; }
 #net-controls { min-height: var(--row); display: flex; align-items: center; justify-content: space-between; color: var(--muted); }
 #net-bench.warning { color: var(--danger); }
 #net-leave { color: var(--ink); min-height: 34px; }
