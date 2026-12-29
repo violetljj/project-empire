@@ -319,7 +319,7 @@ export class RoomManager {
         this.leave(silent);
       }
     }, () => publishSeats(room), this.turnTimeoutMs, room.desktop,
-    /\.r[2-7]$/.test(compatibility(room.simulationBuild)?.simulation ?? ''));
+    /\.r[2-8]$/.test(compatibility(room.simulationBuild)?.simulation ?? ''));
     room.match = match;
     match.prepareStart();
     publishSeats(room, 'match_started');

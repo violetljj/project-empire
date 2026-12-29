@@ -3,7 +3,7 @@ import { onlinePlayers, refreshSeat, type Player, type Room } from './room-membe
 
 // Advertise via the end-to-end welcome, not the HTTP upgrade: a direct guest's
 // HTTP peer is a local bridge, not necessarily the server at the far end.
-export const DESKTOP_RELAY_VERSION = LOCKSTEP_PROTOCOL_VERSION + '+field7';
+export const DESKTOP_RELAY_VERSION = LOCKSTEP_PROTOCOL_VERSION + '+field8';
 
 type Failure = { code: string; message: string };
 const build = /^desktop-v1-([a-zA-Z0-9._-]+)-([0-9a-f]{16})$/;

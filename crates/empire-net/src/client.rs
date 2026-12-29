@@ -601,12 +601,13 @@ fn permits_resignation(field: u8, build: &str) -> bool {
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
         && matches!(
             (field, revision),
-            (2..=7, "r2")
-                | (3..=7, "r3")
-                | (4..=7, "r4")
-                | (5..=7, "r5")
-                | (6 | 7, "r6")
-                | (7, "r7")
+            (2..=8, "r2")
+                | (3..=8, "r3")
+                | (4..=8, "r4")
+                | (5..=8, "r5")
+                | (6..=8, "r6")
+                | (7 | 8, "r7")
+                | (8, "r8")
         )
 }
 
@@ -627,6 +628,11 @@ fn resignation_requires_a_compatible_relay_and_known_rules() {
             .iter()
             .all(|r| allowed(7, r))
     );
+    assert!(
+        ["r2", "r3", "r4", "r5", "r6", "r7", "r8"]
+            .iter()
+            .all(|r| allowed(8, r))
+    );
     for (field, rule) in [
         (1, "r2"),
         (2, "r3"),
@@ -639,7 +645,9 @@ fn resignation_requires_a_compatible_relay_and_known_rules() {
         (6, "r7"),
         (7, "r07"),
         (7, "r8"),
-        (8, "r7"),
+        (8, "r08"),
+        (8, "r9"),
+        (9, "r8"),
         (3, "r1.r3"),
     ] {
         assert!(!allowed(field, rule));

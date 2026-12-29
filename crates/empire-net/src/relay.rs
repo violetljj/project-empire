@@ -90,6 +90,7 @@ impl Relay {
             Some("+field5") => 5,
             Some("+field6") => 6,
             Some("+field7") => 7,
+            Some("+field8") => 8,
             _ => 0,
         };
         // Ordered, per-connection opt-in. Old servers and proxies which strip
@@ -289,11 +290,13 @@ mod tests {
             (2, 0, 2, 5, 5),
             (2, 0, 2, 6, 6),
             (2, 0, 2, 7, 7),
-            (2, 0, 2, 8, 0),
+            (2, 0, 2, 8, 8),
+            (2, 0, 2, 9, 0),
             (3, 0, 2, 7, 7),
             (3, 4, 2, 7, 7),
             (3, 3, 3, 7, 7),
-            (3, 3, 3, 8, 0),
+            (3, 3, 3, 8, 8),
+            (3, 3, 3, 9, 0),
         ] {
             let peer = async {
                 let (stream, _) = server.accept().await.unwrap();

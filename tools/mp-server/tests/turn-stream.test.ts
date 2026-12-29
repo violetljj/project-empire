@@ -24,7 +24,7 @@ const update = {
 test('stream offer is ignored by the legacy application schema and not a field revision', () => {
   const welcome = {
     type: 'welcome', clientId: 'p', protocolVersion: LOCKSTEP_PROTOCOL_VERSION,
-    serverVersion: LOCKSTEP_PROTOCOL_VERSION + '+field7',
+    serverVersion: LOCKSTEP_PROTOCOL_VERSION + '+field8',
   };
   expect(ServerNetMessageSchema.parse({ ...welcome, turnStream: 3 })).toEqual(welcome);
   expect(() => decodeClient('#', true)).toThrow();

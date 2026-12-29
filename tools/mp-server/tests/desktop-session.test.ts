@@ -53,7 +53,7 @@ function setup(diplomacyLocked = true, build = revision) {
 
 test('distinguishes simulator and content revisions before a member takes a seat', () => {
   const { roomCode, host } = setup();
-  expect(host.last('welcome').serverVersion).toBe(LOCKSTEP_PROTOCOL_VERSION + '+field7');
+  expect(host.last('welcome').serverVersion).toBe(LOCKSTEP_PROTOCOL_VERSION + '+field8');
   expect(manager.lobbyRooms()[0]?.version).toEqual({
     protocol: LOCKSTEP_PROTOCOL_VERSION, simulation: 'desktop-26.r7', content: 'fedcba0012345678',
   });
@@ -66,6 +66,7 @@ test('distinguishes simulator and content revisions before a member takes a seat
     [revision.replace('.r7', '.r4'), 'simulation_mismatch'],
     [revision.replace('.r7', '.r5'), 'simulation_mismatch'],
     [revision.replace('.r7', '.r6'), 'simulation_mismatch'],
+    [revision.replace('.r7', '.r8'), 'simulation_mismatch'],
     [revision.replace('5678', '5768'), 'content_mismatch'],
     ['browser', 'version_mismatch'],
   ] as const) {
@@ -113,7 +114,7 @@ test('co-ruler reclaim replaces only its uncommitted input, never a committed ac
   expect(host.last('turn_bundle').bundle.commands).toMatchObject([{ entityIds: [43] }, { entityIds: [44] }]);
 });
 
-test.each(['.r2', '.r3', '.r4', '.r5', '.r6', '.r7'])('only the primary may resign in %s; room ownership is not required', rule => {
+test.each(['.r2', '.r3', '.r4', '.r5', '.r6', '.r7', '.r8'])('only the primary may resign in %s; room ownership is not required', rule => {
   const { host, guest, ally, opponent, start } = setup(true, revision.replace('.r7', rule));
   start();
   guest.send({ type: 'turn_commands', turn: 2, commands: [{ type: 'resign', playerId: 0 }] });
@@ -127,7 +128,7 @@ test.each(['.r2', '.r3', '.r4', '.r5', '.r6', '.r7'])('only the primary may resi
   for (const who of [host, guest, ally, opponent]) expect(who.last('turn_bundle').bundle.commands).toEqual(actual);
 });
 
-test.each(['.r1', '.r05', '.r06', '.r07', '.r8', ''])('unsupported %s cannot resign or block a legitimate replacement turn', rule => {
+test.each(['.r1', '.r05', '.r06', '.r07', '.r08', '.r9', ''])('unsupported %s cannot resign or block a legitimate replacement turn', rule => {
   const { host, guest, ally, opponent, start } = setup(true, revision.replace('.r7', rule));
   start();
   host.send({ type: 'turn_commands', turn: 2, commands: [{ type: 'resign', playerId: 0 }] });
