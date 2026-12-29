@@ -2,6 +2,111 @@ use super::*;
 use crate::blackwood::TEST_REGISTRY;
 
 #[test]
+fn grass_sea_six_independent_crowns_can_make_and_break_a_pact() {
+    use crate::{
+        EngineRunner,
+        hud::{CancelGate, HudAction, HudState},
+        runner::{SimRunner, WorldView},
+    };
+    use empire_contracts::generated::{DesktopHudActionRequest, DiplomaticStance, SimCommand};
+    use empire_sim::engine::{Engine, open_replay, play_replay};
+    use std::sync::Arc;
+
+    fn frame(runner: &EngineRunner) -> WorldView {
+        let mut frame = WorldView {
+            tick: runner.engine().world().tick,
+            ..Default::default()
+        };
+        runner.write_view(&mut frame);
+        frame
+    }
+    fn click(frame: &WorldView, verb: &str) -> Option<SimCommand> {
+        let hud = HudState::for_frame(frame, &[], None).unwrap();
+        let request = DesktopHudActionRequest {
+            action_id: format!("terms/5/{verb}"),
+            slot: None,
+            name: None,
+        };
+        match hud.resolve(&request, &mut CancelGate::default()) {
+            Some(HudAction::Command(cmd)) => Some(cmd.clone()),
+            _ => None,
+        }
+    }
+
+    let settings = SkeletonMatch {
+        skeleton: "grass_sea".into(),
+        seats: 6,
+        seed: 1000,
+        ..SkeletonMatch::default()
+    };
+    let (registry, mut config) = opening_with_ruleset(
+        TEST_REGISTRY,
+        PACKAGED_CATALOG,
+        &settings,
+        Some(RulesetId::DesktopV1),
+    )
+    .unwrap();
+    config.retain_history = Some(true);
+    chart_opening(&mut config);
+    assert_eq!(config.reveal_mode, Some(RevealMode::Normal));
+    assert_eq!(
+        config.players.iter().map(|p| p.team).collect::<Vec<_>>(),
+        [1, 2, 3, 4, 5, 6]
+    );
+    assert_eq!(config.players.iter().filter(|p| p.is_ai).count(), 5);
+    let registry = Arc::new(registry);
+    let engine = Engine::new_live(registry.clone(), config).unwrap();
+    let mut runner = EngineRunner::new(engine, 0);
+    let mut first = frame(&runner);
+    let view = first.player_view.as_ref().unwrap();
+    assert!(!view.diplomacy_locked && view.other_players.len() == 5);
+    assert!(view.allied_player_ids.is_empty());
+    let invitation = click(&first, "ally").unwrap();
+    Arc::make_mut(first.player_view.as_mut().unwrap()).diplomacy_locked = true;
+    assert!(click(&first, "ally").is_none());
+    runner.tick(&[invitation]);
+    assert!(!runner.engine().world().mutually_allied(0, 5));
+    for _ in 0..128 {
+        if runner.engine().world().mutually_allied(0, 5) {
+            break;
+        }
+        runner.tick(&[]);
+    }
+    let allied = frame(&runner);
+    assert_eq!(
+        allied
+            .player_view
+            .as_ref()
+            .unwrap()
+            .allied_player_ids
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        [5]
+    );
+    assert!(click(&allied, "declare").is_none());
+    let saved = runner.engine().capture_save().unwrap();
+    let copy = Engine::from_save(registry.clone(), saved).unwrap();
+    assert_eq!(copy.state_hash(), runner.engine().state_hash());
+    assert!(copy.world().mutually_allied(0, 5));
+    assert_eq!(Rematch::from_engine(&copy, 0).unwrap().settings.seats, 6);
+    runner.tick(&[click(&allied, "neutral").unwrap()]);
+    assert!(!runner.engine().world().mutually_allied(0, 5));
+    assert_eq!(
+        runner.engine().world().players[&0].stance(5),
+        DiplomaticStance::Neutral
+    );
+    runner.tick(&[click(&frame(&runner), "declare").unwrap()]);
+    let world = runner.engine().world();
+    assert_eq!(world.players[&0].stance(5), DiplomaticStance::Enemy);
+    let tape = runner.engine().export_replay().unwrap();
+    let mut copy = open_replay(registry, (*world.map).clone(), &tape).unwrap();
+    copy.install_gameplay_systems();
+    play_replay(&mut copy, &tape, world.tick).unwrap();
+    assert_eq!(copy.state_hash(), runner.engine().state_hash());
+}
+
+#[test]
 fn new_local_seats_get_the_landscape_but_not_the_enemy() {
     use empire_sim::rules::{EXPLORED, VISIBLE};
 

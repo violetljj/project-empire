@@ -2,6 +2,7 @@
 import { stageMaps } from './atlas.js';
 import { mapPrint } from './map-prints.js';
 import { createNetwork } from './lobby-lan.js';
+import { maxSeats, roomDescription, sizeName } from './lobby-format.js';
 import { createPicker } from './lobby-picker.js';
 import { blades, compass, sortie } from './lobby-insignia.js';
 import { seal } from './heraldry.js';
@@ -28,7 +29,7 @@ const DEMO = {
     { id: 'blackwood_pass', displayName: '黑林隘道', question: '林墙把世界切成几条路，你要决定守哪条、开哪条。', sizes: [{ seats: 2, sizeTiles: 88 }, { seats: 4, sizeTiles: 112, teamSize: 2 }] },
     { id: 'twin_river_crossings', displayName: '双河渡口', question: '两条河把地图分成三条带，渡口就是一切。', sizes: [{ seats: 2, sizeTiles: 96 }, { seats: 4, sizeTiles: 128, teamSize: 2 }] },
     { id: 'golden_basin_highlands', displayName: '金盆高地', question: '先下金盆占矿，还是扼住通往高地的山口？', sizes: [{ seats: 2, sizeTiles: 112 }, { seats: 4, sizeTiles: 128, teamSize: 2 }] },
-    { id: 'grass_sea', displayName: '草海', question: '草海好纵马。先绕袭敌城，还是护住自家的工场？', sizes: [{ seats: 2, sizeTiles: 96 }, { seats: 4, sizeTiles: 128, teamSize: 2 }] },
+    { id: 'grass_sea', displayName: '草海', question: '草海好纵马。先绕袭敌城，还是护住自家的工场？', sizes: [{ seats: 2, sizeTiles: 96 }, { seats: 4, sizeTiles: 128, teamSize: 2 }, { seats: 6, sizeTiles: 160, teamSize: 1, freeForAll: true }] },
     { id: 'longwater_demesne', displayName: '长川王畿', question: '沿河经营第二座城，还是把兵力都压在王桥？', sizes: [{ seats: 2, sizeTiles: 144 }] },
   ],
   civilizations: [
@@ -104,14 +105,12 @@ function previewField(m) {
   if (inspecting) forecast.textContent = m.sizes.map(sizeName).join('　·　');
 }
 
-const sizeName = s => s.teamSize === 2 && s.seats === 4 ? '组队对决'
-  : s.teamSize > 1 ? `${s.seats / s.teamSize} 对 ${s.seats / s.teamSize}`
-  : s.seats === 2 ? '双人对决' : `${NUMERALS[s.seats - 1]}人混战`;
 const scaleOf = size => size.sizeTiles + ' × ' + size.sizeTiles;
 function showField(m) {
   showPlate(m.id);
   const seats = lesson.active ? lesson.settings.seats : state.seats;
-  $('#map-tile-count').textContent = scaleOf(m.sizes.find(s => s.seats === seats) ?? m.sizes[0]);
+  const format = m.sizes.find(s => s.seats === seats) ?? m.sizes[0];
+  $('#map-tile-count').textContent = scaleOf(format);
   const name = $('#map-name');
   if (name.textContent !== m.displayName) {
     const turningPage = !!name.textContent;
@@ -123,12 +122,15 @@ function showField(m) {
     }
   }
   const question = $('#map-question');
-  question.textContent = lesson.strategy?.(m) ?? m.question;
+  question.textContent = format.freeForAll
+    ? '六国各自为战，自由外交。与谁结盟，又向谁出兵？' : lesson.strategy?.(m) ?? m.question;
 }
 
 function renderField() {
   previewField();
   const m = map();
+  $('#competitive .toggle-note').textContent = size().freeForAll
+    ? '对角两国的资源点位与数量对称' : '各方资源点位与数量相同';
   $('.sizes').innerHTML = m.sizes.map(s => `
     <button type="button" class="size" role="radio" aria-checked="${s.seats === state.seats}" data-seats="${s.seats}"
         ${m.sizes.length === 1 ? 'disabled' : ''} aria-label="${sizeName(s)}，${s.seats} 人">
@@ -186,11 +188,15 @@ function banner(i) {
 
 function renderRoster() {
   const team = size().teamSize > 1 ? size().teamSize : 0;
+  const independent = !team && state.seats > 2;
   const seats = state.civs.map((_, i) => banner(i));
   const roster = $('.roster');
   roster.dataset.seats = String(state.seats);
   roster.classList.toggle('teams', !!team);
-  if (team) {
+  roster.classList.toggle('independent', independent);
+  if (independent) {
+    roster.innerHTML = seats.join('');
+  } else if (team) {
     roster.innerHTML = Array.from({ length: seats.length / team }, (_, t) => `
       <div class="team"><div class="team-name">${t ? '对手' : '本队'}</div>
         ${seats.slice(t * team, (t + 1) * team).join('')}</div>`).join('') + blades;
@@ -230,6 +236,7 @@ const picker = createPicker({ esc, choose(i, id) {
 const network = createNetwork({
   submit: send, live: !!host, esc, levels: LEVELS, picker, mapPrint,
   maps: id => catalog.maps.find(m => m.id === id)?.displayName,
+  guestLimit: () => maxSeats(catalog.maps),
   nations: () => catalog.civilizations,
   config: () => ({ templateId: map().id, mapSize: size().sizeTiles, seats: state.seats, seed: state.seed }),
   names: id => civ(id)?.displayName ?? '随机文明',
@@ -247,17 +254,13 @@ const network = createNetwork({
   },
   present(room) {
     clearTimeout(previewTimer);
-    const { templateId, mapSize, seed, allowCoRule, allowAutopilot } = room.config;
+    const { templateId, mapSize } = room.config;
     const m = catalog.maps.find(it => it.id === templateId);
     if (m) showField(m);
     else { showPlate(templateId || 'unknown'); $('#map-name').textContent = '联机对局'; }
     $('#table').classList.remove('surveying');
     $('#map-tile-count').textContent = scaleOf({ sizeTiles: mapSize });
-    const sizes = new Map();
-    for (const { team } of room.seats) sizes.set(team, (sizes.get(team) ?? 0) + 1);
-    const formation = [...sizes.values()].join(' 对 ');
-    $('#net-map').textContent = [formation, `种子 ${seed}`, allowCoRule ? '允许共管' : '独立席位',
-      allowAutopilot ? '允许副官' : '禁用副官'].join('　·　');
+    $('#net-map').textContent = roomDescription(room, m?.sizes.find(s => s.seats === room.seats.length));
   },
 });
 function connect(scope) {
@@ -455,8 +458,7 @@ function load(data) {
   let saved = data.saved;
   if (!host) try { saved = JSON.parse(localStorage.getItem('empire.lobby') ?? 'null'); } catch { saved = null; }
   state = settle(saved);
-  reserve = { civs: [...state.civs], difficulties: [...state.difficulties], personas: [...state.personas] };
-  if (Array.isArray(saved?.personas)) reserve.personas = saved.personas.slice(0, 7).map(persona);
+  reserve = fit({ seats: maxSeats(catalog.maps) }, saved ?? state);
   render();
   // Only stagger the initial entrance. Changing the setup must not move a target.
   document.querySelectorAll('.banner').forEach(banner => banner.classList.add('hung'));

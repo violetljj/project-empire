@@ -1,7 +1,38 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { seatTitle } from '../../crates/empire-hud/src/webview/web/court.js';
-import { decisionText, draftPeace, exchange, fealtyDecision, peaceRisk, treatyRows, treatyTime } from '../../crates/empire-hud/src/webview/web/treaty.js';
+import { allianceChange, allianceReading, decisionText, draftPeace, exchange, fealtyDecision, peaceRisk, treatyRows, treatyTime } from '../../crates/empire-hud/src/webview/web/treaty.js';
+
+test('alliance reports require a real public transition, never a load, defeat or vassalage', () => {
+  const enemy = { relation: 'war' };
+  const invite = { ...enemy, theirAlly: true };
+  const pact = { ...invite, ourAlly: true, relation: 'ally' };
+  assert.equal(allianceChange(null, invite), '');
+  assert.equal(allianceChange(invite, invite), '');
+  assert.equal(allianceChange(enemy, { ...pact, overlordId: 0 }), '');
+  assert.equal(allianceChange(pact, { ...enemy, defeated: true }), '');
+  assert.match(allianceChange(enemy, invite), /愿意结盟/);
+  assert.match(allianceChange(invite, enemy), /撤回示好/);
+  assert.match(allianceChange(invite, pact), /已与我方结盟/);
+  assert.match(allianceChange(pact, { ...invite, relation: 'peace' }), /同盟已解除/);
+});
+
+test('an overture never claims to protect us or end a war; two consents unlock breakup', () => {
+  const war = { relation: 'war', playerId: 5 };
+  const ours = allianceReading({ ...war, ourAlly: true });
+  const theirs = allianceReading({ ...war, theirAlly: true });
+  assert.equal(allianceReading(war).label, '提议结盟');
+  assert.match(allianceReading(war).hint, /仍能进攻/);
+  assert.equal(ours.verb, 'neutral');
+  assert.match(ours.notice, /仍能进攻.+宣战/);
+  assert.equal(ours.commit, '确认撤回');
+  assert.equal(theirs.verb, 'ally');
+  assert.equal(theirs.label, '接受结盟');
+  const pact = allianceReading({ relation: 'ally', ourAlly: true, theirAlly: true });
+  assert.equal(pact.verb, 'neutral');
+  assert.equal(pact.commit, '确认解盟');
+  assert.match(pact.hint, /另行宣战/);
+});
 
 const west = { id: 'w', name: '西岸', ownerPlayerId: 0, controllerPlayerId: 1, capture: {} };
 const east = { id: 'e', name: '东岸', ownerPlayerId: 1, controllerPlayerId: 0, capture: {} };

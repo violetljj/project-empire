@@ -5,6 +5,39 @@ import { seatTitle } from './court.js';
 import { engraving } from './engraving.js';
 import { province, ticksPerSecond } from './race-reading.js';
 
+// An overture changes one side's stance, not both. Never describe it as a truce.
+export function allianceReading(r) {
+  const war = r.relation === 'war';
+  if (r.ourAlly && r.theirAlly) return {
+    verb: 'neutral', label: '解除同盟', commit: '确认解盟',
+    hint: '我方改为中立，解除同盟。若要开战，须另行宣战。',
+  };
+  if (r.ourAlly) return {
+    verb: 'neutral', label: '撤回示好', commit: '确认撤回',
+    hint: war ? '撤回后我方中立，对方仍能进攻。可再宣战。' : '撤回结盟意向，我方改为中立，不宣战。',
+    notice: war ? '我方已示好，对方仍能进攻。撤回后可宣战。' : '我方已示好，尚未结盟。',
+  };
+  if (r.theirAlly) return {
+    verb: 'ally', label: '接受结盟', commit: '确认结盟',
+    hint: '对方已示好。双方都同意，才成为盟友。', notice: '对方愿意结盟，等待我方回应。',
+  };
+  return {
+    verb: 'ally', label: '提议结盟', commit: '确认示好',
+    hint: war ? '仅我方示好，对方仍能进攻。双方同意才结盟。' : '仅表明我方意向。双方同意才结盟。',
+  };
+}
+
+// Only announce changes seen in two consecutive public rosters. Pledges of
+// fealty and defeat have their own reports and are not diplomatic alliances.
+export function allianceChange(before, now) {
+  if (!before || now.defeated || before.overlordId != null || now.overlordId != null) return '';
+  if (before.relation !== 'ally' && now.relation === 'ally') return '已与我方结盟';
+  if (before.relation === 'ally' && ['war', 'peace'].includes(now.relation)) return '同盟已解除';
+  if (!before.theirAlly && now.theirAlly && !now.ourAlly) return '愿意结盟，前往列国回应';
+  if (before.theirAlly && !now.theirAlly && !before.ourAlly) return '已撤回示好';
+  return '';
+}
+
 // Only the host knows all public affiliations. A hidden capital, the visible
 // flags or the number of panels in the embassy cannot establish victory.
 export function fealtyDecision(d, offer) {

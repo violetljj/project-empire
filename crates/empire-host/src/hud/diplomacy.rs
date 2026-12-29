@@ -37,6 +37,9 @@ struct Rival {
     civ: String,
     /// war | peace | ally | vassal (ours) | overlord (theirs over us)
     relation: &'static str,
+    // An overture is a public stance, not a mutual alliance or a peace treaty.
+    our_ally: bool,
+    their_ally: bool,
     weariness: i32,
     power: i32,
     defeated: bool,
@@ -115,6 +118,8 @@ pub(super) fn roster(
                 civ_id: seat.civ_id.clone(),
                 civ: name(&seat.civ_id),
                 relation,
+                our_ally: seat.our_stance == DiplomaticStance::Ally,
+                their_ally: seat.their_stance == DiplomaticStance::Ally,
                 weariness: seat.war_weariness,
                 power: seat.power,
                 defeated: seat.defeated,

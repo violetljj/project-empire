@@ -5,15 +5,15 @@
 .ai-persona svg { width: .72em; stroke: currentColor; stroke-width: 2; fill: none; }
 .ai-persona:hover { color: var(--ink); }
 .difficulty .ai-persona { margin-left: auto; margin-right: clamp(9px,1.4vw,32px); }
-.team .level-pair {
+.level-pair {
   display: flex; align-items: center; justify-content: center; font-size: var(--small);
   gap: .35em; width: 100%;
 }
-.team .level-pair .level-controls { font-size: inherit; grid-template-columns: minmax(34px,1fr); width: auto; }
-.team .level-pair .level-arrow { display: none; }
-.team .level-pair .banner-level { padding-inline: .24em; }
-.team .level-pair .rank::after { content: " ›"; color: var(--muted); }
-.team .level-pair .ai-persona { font-size: inherit; }
+.level-pair .level-controls { font-size: inherit; grid-template-columns: minmax(34px,1fr); width: auto; }
+.level-pair .level-arrow { display: none; }
+.level-pair .banner-level { padding-inline: .24em; }
+.level-pair .rank::after { content: " ›"; color: var(--muted); }
+.level-pair .ai-persona { font-size: inherit; }
 #ai-manual {
   position: fixed; inset: auto; margin: 0; padding: 16px 21px;
   width: min(24em, calc(100vw - 28px)); max-height: calc(100vh - 28px); overflow: auto;

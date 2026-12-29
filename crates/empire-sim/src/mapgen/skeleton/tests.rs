@@ -168,6 +168,31 @@ fn document_is_byte_stable_and_uses_the_requested_seed() {
 }
 
 #[test]
+fn free_for_all_counts_neighbours_in_the_same_symmetry_cell_as_rivals() {
+    let (registry, mut def) = open_map();
+    def.sizes[0].seats = 4;
+    let mut home = def.regions[0].clone();
+    let mut start = def.sites[0].clone();
+    home.id = "east".into();
+    start.id = "east_start".into();
+    home.seat_slot = Some(1);
+    start.seat_slot = Some(1);
+    start.candidates[0].x = 0.58;
+    home.centre = Some(start.candidates[0].clone());
+    def.regions.push(home);
+    def.sites.push(start);
+    let nearest = |def: &MapSkeletonDef| {
+        let run = generate(&registry, def, 1000, 4, true).unwrap();
+        let floor = run.report.attempts.last().unwrap().floor.as_ref().unwrap();
+        floor.nearest_enemy_path_tiles[0].unwrap()
+    };
+    // The other cell is 53 rows away; the adjacent home is just 34 columns away.
+    assert!(nearest(&def) >= 53);
+    def.sizes[0].free_for_all = Some(true);
+    assert!(nearest(&def) < 53);
+}
+
+#[test]
 fn impossible_walking_distance_exhausts_sixteen_distinct_subseeds() {
     let (registry, mut def) = open_map();
     let mut random_start = def.clone();

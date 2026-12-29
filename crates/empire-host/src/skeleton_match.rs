@@ -138,10 +138,9 @@ fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.into())
 }
 
-/// Symmetric map cells are teams; on free layouts each occupied seat is its own team.
+/// The same starting alliances used to check enemy distances in the generator.
 pub fn team_size(skeleton: &MapSkeletonDef, seats: i32) -> i32 {
-    let cells = skeleton::cell_count(skeleton);
-    if cells == 1 { 1 } else { seats / cells }
+    skeleton::default_team_size(skeleton, seats)
 }
 
 /// The desktop map catalogue comes from the content pack in its authored order.
@@ -207,6 +206,13 @@ pub(super) fn opening_with_ruleset(
     .map;
     let team_size = team_size(skeleton, settings.seats);
     let players = match_players(&registry, settings, team_size)?;
+    // Independent crowns use the room default: a survey party needs an
+    // unexplored frontier to discover other districts and their banners.
+    let scout_opening = ruleset == Some(RulesetId::DesktopV1)
+        && skeleton
+            .sizes
+            .iter()
+            .any(|s| s.seats == settings.seats && s.free_for_all == Some(true));
     let config = MatchConfig {
         ruleset,
         seed: settings.seed,
@@ -217,7 +223,7 @@ pub(super) fn opening_with_ruleset(
         diplomacy_locked: None,
         starting_age: None,
         starting_resources_mode: None,
-        reveal_mode: None,
+        reveal_mode: scout_opening.then_some(RevealMode::Normal),
         treaty_minutes: None,
         seasons_enabled: None,
         retain_history: None,

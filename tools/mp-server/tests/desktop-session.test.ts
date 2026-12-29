@@ -181,6 +181,74 @@ function restore(roomCode: string, reconnectToken: string) {
   return { ...back, ready: () => back.receive('{"type":"match_opening_ready"}') };
 }
 
+test('Grass Sea six-seat diplomacy reaches every independent player and survives a sixth-seat reconnect', () => {
+  manager = new RoomManager();
+  const host = peer();
+  host.send({ type: 'create_room', playerName: '甲', seatCount: 6, config: { templateId: 'grass_sea', seed: 1000 } });
+  const { roomCode } = host.last('room_state').room;
+  const guests = Array.from({ length: 5 }, (_, i) => {
+    const guest = peer();
+    guest.send({ type: 'join_room', playerName: '客' + i, roomCode, seatIndex: i + 1 });
+    return guest;
+  });
+  expect(manager.lobbyRooms()).toMatchObject([{ seats: 6, occupied: 6, allowCoRule: false }]);
+  const extra = peer();
+  extra.send({ type: 'join_room', playerName: '额外', roomCode });
+  expect(extra.last('error').code).toBe('room_full');
+  guests.forEach((guest, i) => guest.send({ type: 'update_seat', seatIndex: i + 1, ready: true }));
+  host.send({ type: 'start_match' });
+  const players = [host, ...guests];
+  const { room } = host.last('match_started');
+  expect(room.config).toMatchObject({ diplomacyLocked: false, mapSize: 160 });
+  expect(room.seats.map(seat => seat.team)).toEqual([0, 1, 2, 3, 4, 5]);
+  players.forEach((player, i) => {
+    expect(player.last('match_started')).toMatchObject({ room, yourSeatIndex: i });
+    player.send({ type: 'turn_commands', turn: 2, commands: [{
+      type: 'set_diplomacy', playerId: i, targetPlayerId: 5 - i, stance: 'ally',
+    }] });
+  });
+  const { bundle } = host.last('turn_bundle');
+  expect(bundle.commands).toEqual(players.map((player, i) => ({
+    type: 'set_diplomacy', playerId: i, targetPlayerId: 5 - i, stance: 'ally', clientId: player.last('welcome').clientId,
+  })));
+  for (const player of players) expect(player.last('turn_bundle').bundle).toEqual(bundle);
+  const sixth = players.pop()!;
+  sixth.disconnect();
+  const returned = restore(roomCode, sixth.last('match_started').reconnectToken!);
+  expect(returned.last('reconnect_snapshot')).toMatchObject({ yourSeatIndex: 5, initialSeats: room.seats });
+  expect(returned.last('reconnect_snapshot').bundles[2]).toEqual(bundle);
+  returned.ready();
+  for (const player of players) player.sendOrder(3);
+  returned.send({ type: 'turn_commands', turn: 3, commands: [{ type: 'set_diplomacy', playerId: 5, targetPlayerId: 0, stance: 'enemy' }] });
+  expect(host.last('turn_bundle').bundle.commands).toEqual([{
+    type: 'set_diplomacy', playerId: 5, targetPlayerId: 0, stance: 'enemy', clientId: sixth.last('welcome').clientId,
+  }]);
+});
+
+test('Grass Sea resizing restores the authored teams, not stale edits; vacant seats receive independent AI', () => {
+  manager = new RoomManager();
+  const host = peer();
+  const room = () => host.last('room_state').room;
+  const teams = () => room().seats.map(seat => seat.team);
+  host.send({ type: 'create_room', playerName: '甲', seatCount: 4, config: { templateId: 'grass_sea' } });
+  host.send({ type: 'resize_room', seatCount: 6 });
+  expect(teams()).toEqual([0, 1, 2, 3, 4, 5]);
+  expect(room().config.diplomacyLocked).toBe(false);
+  host.send({ type: 'update_seat', seatIndex: 5, team: 0 });
+  host.send({ type: 'update_room_config', config: { diplomacyLocked: true, seed: 1001 } });
+  expect(teams()).toEqual([0, 1, 2, 3, 4, 0]);
+  expect(room().config.diplomacyLocked).toBe(true);
+  host.send({ type: 'resize_room', seatCount: 4 });
+  expect(teams()).toEqual([0, 0, 1, 1]);
+  expect(room().config.mapSize).toBe(128);
+  host.send({ type: 'update_room_config', config: { diplomacyLocked: false } });
+  host.send({ type: 'resize_room', seatCount: 6 });
+  host.send({ type: 'start_match' });
+  const seats = host.last('match_started').room.seats;
+  expect(seats.map(seat => seat.occupant)).toEqual(['human', 'ai', 'ai', 'ai', 'ai', 'ai']);
+  expect(seats.map(seat => seat.team)).toEqual([0, 1, 2, 3, 4, 5]);
+});
+
 test('a desktop seat holds the pause through replay and a second cut, without consuming a turn timeout', () => {
   vi.useFakeTimers();
   const { host, ally, guest, opponent, start, roomCode } = setup();

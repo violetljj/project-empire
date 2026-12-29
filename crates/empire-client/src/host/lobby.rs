@@ -331,6 +331,7 @@ fn picker_data(catalog: &[u8]) -> io::Result<Value> {
                 "seats": size.seats,
                 "sizeTiles": size.size_tiles,
                 "teamSize": skeleton_match::team_size(map, size.seats),
+                "freeForAll": size.free_for_all.unwrap_or(false),
             })).collect();
             json!({ "id": map.id, "displayName": map.display_name, "question": map.question, "sizes": sizes })
         })

@@ -56,13 +56,28 @@ impl fmt::Display for SkeletonError {
 }
 impl std::error::Error for SkeletonError {}
 
-/// The team roster and the generator share the authored cell partition.
+/// The geometry and mirrored resource draws use the authored cell partition.
 pub fn cell_count(def: &MapSkeletonDef) -> i32 {
     use empire_contracts::generated::MapSkeletonDefSymmetryKind::*;
     match def.symmetry.kind {
         Free => 1,
         Rotate => def.symmetry.order,
         MirrorX | MirrorY | MirrorDiagonal => 2,
+    }
+}
+
+/// A symmetric layout need not imply alliances. Keep the roster and the
+/// nearest-rival / escape checks on the same starting team partition.
+pub fn default_team_size(def: &MapSkeletonDef, seats: i32) -> i32 {
+    let cells = cell_count(def);
+    let independent = def
+        .sizes
+        .iter()
+        .any(|size| size.seats == seats && size.free_for_all == Some(true));
+    if cells == 1 || independent {
+        1
+    } else {
+        seats / cells
     }
 }
 

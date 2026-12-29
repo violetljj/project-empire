@@ -320,6 +320,9 @@ impl Coordinator {
                         offer.from_player_id == owner || offer.to_player_id == owner
                     });
                     seat.surrender.plan(&view, own_offers, &mut commands);
+                    if configured_ai {
+                        diplomacy::answer_alliance(&view, &mut commands);
+                    }
                 }
                 if let Some(observe) = observe {
                     observe(owner, AiStage::Planning, false);

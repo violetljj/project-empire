@@ -229,14 +229,20 @@ const GOLDEN_BASIN_HIGHLANDS = MapSkeletonDefSchema.parse({
   ],
 });
 
-// 草海 (MAPS.md §5.4). Later team sizes can use the outer grassland at (0.12, 0.51) and (0.53, 0.12).
+// 草海 (MAPS.md §5.4). Half a ring, mirrored through the shrine. Each of the six
+// independent capitals has a near grove before the contested inland timber belt.
+const GRASS_RING = [
+  { id: 'sunset', names: ['落霞坡', '朝晖坡'], centre: { x: 0.12, y: 0.28 }, wood: { x: 0.19, y: 0.33 } },
+  { id: 'ridge', names: ['朔风岭', '熏风岭'], centre: { x: 0.50, y: 0.08 }, wood: { x: 0.42, y: 0.11 } },
+  { id: 'falcon', names: ['鹰回原', '雁归原'], centre: { x: 0.88, y: 0.28 }, wood: { x: 0.81, y: 0.33 } },
+];
 const GRASS_SEA = MapSkeletonDefSchema.parse({
   id: 'grass_sea',
   displayName: '草海',
   question: '草海好纵马。先绕袭敌城，还是护住自家的工场？',
   biome: 'steppe',
   lightPreset: 'dusk',
-  sizes: [{ seats: 2, sizeTiles: 96 }, { seats: 4, sizeTiles: 128 }],
+  sizes: [{ seats: 2, sizeTiles: 96 }, { seats: 4, sizeTiles: 128 }, { seats: 6, sizeTiles: 160, freeForAll: true }],
   symmetry: { kind: 'rotate', order: 2 },
   minSpawnPathTiles: 66,
   forestCover: 0,
@@ -244,6 +250,10 @@ const GRASS_SEA = MapSkeletonDefSchema.parse({
     { id: 'home', kind: 'home', territoryNames: ['西风原', '东风原'], centre: { x: 0.18, y: 0.22 }, radiusTiles: 11, seatSlot: 0, seatCounts: [2] },
     { id: 'home_west', kind: 'home', territoryNames: ['西草甸', '东草甸'], centre: { x: 0.16, y: 0.33 }, radiusTiles: 11, seatSlot: 0, seatCounts: [4] },
     { id: 'home_north', kind: 'home', territoryNames: ['北马原', '南马原'], centre: { x: 0.36, y: 0.155 }, radiusTiles: 11, seatSlot: 1, seatCounts: [4] },
+    ...GRASS_RING.map(({ id, names, centre }, seatSlot) => ({
+      id: `home_${id}`, kind: 'home', territoryNames: names, centre, radiusTiles: 11, seatSlot, seatCounts: [6],
+    })),
+    { id: 'oak_wood', kind: 'hinterland', territoryNames: ['西橡林', '东橡林'], centre: { x: 0.30, y: 0.22 }, radiusTiles: 2, seatCounts: [6] },
     { id: 'steppe', kind: 'midfield', territoryNames: ['逐鹿原'], centre: { x: 0.50, y: 0.50 }, radiusTiles: 12 },
     { id: 'west_spring', kind: 'lake', territoryNames: ['雁栖泉', '沙鸥泉'], centre: { x: 0.34, y: 0.44 }, radiusTiles: 4, jitterTiles: 1 },
     { id: 'north_spring', kind: 'lake', territoryNames: ['月牙泉', '星落泉'], centre: { x: 0.58, y: 0.26 }, radiusTiles: 4, jitterTiles: 1 },
@@ -254,6 +264,15 @@ const GRASS_SEA = MapSkeletonDefSchema.parse({
     { id: 'start', kind: 'start', candidates: [{ x: 0.18, y: 0.22 }], seatSlot: 0, seatCounts: [2] },
     { id: 'start_west', kind: 'start', candidates: [{ x: 0.16, y: 0.33 }], seatSlot: 0, seatCounts: [4] },
     { id: 'start_north', kind: 'start', candidates: [{ x: 0.36, y: 0.155 }], seatSlot: 1, seatCounts: [4] },
+    ...GRASS_RING.flatMap(({ id, centre, wood }, seatSlot) => [
+      { id: `start_${id}`, kind: 'start', candidates: [centre], seatSlot, seatCounts: [6] },
+      { id: `home_wood_${id}`, kind: 'grove', candidates: [wood], radiusTiles: 5, seatCounts: [6],
+        contents: [{ defId: 'oak_tree', count: { min: 8, max: 10 } }] },
+    ]),
+    {
+      id: 'oak_wood', kind: 'grove', candidates: [{ x: 0.30, y: 0.22 }], radiusTiles: 6, seatCounts: [6],
+      regionValue: 'core_resource', contents: [{ defId: 'oak_tree', count: { min: 12, max: 17 } }],
+    },
     { id: 'home_wood', kind: 'grove', candidates: [{ x: 0.275, y: 0.14 }], radiusTiles: 5, seatCounts: [2], contents: [{ defId: 'oak_tree', count: { min: 7, max: 9 } }] },
     { id: 'home_wood_west', kind: 'grove', candidates: [{ x: 0.13, y: 0.20 }], radiusTiles: 6, seatCounts: [4], contents: [{ defId: 'oak_tree', count: { min: 8, max: 10 } }] },
     { id: 'home_wood_north', kind: 'grove', candidates: [{ x: 0.43, y: 0.12 }], radiusTiles: 6, seatCounts: [4], contents: [{ defId: 'oak_tree', count: { min: 8, max: 10 } }] },

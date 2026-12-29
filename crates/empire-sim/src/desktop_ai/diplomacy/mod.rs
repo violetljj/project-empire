@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::{PlayerView, PublicSeat};
 
+mod alliance;
+pub(super) use alliance::answer_alliance;
 mod armistice;
 pub(super) use armistice::{land_balance, recovery_offer};
 pub(super) mod surrender;

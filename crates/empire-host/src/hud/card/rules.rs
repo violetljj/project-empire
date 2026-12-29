@@ -45,6 +45,7 @@ impl CommandCard<'_> {
             }
         }
         if !view.diplomacy_locked && view.overlord_id.is_none() {
+            self.alliances();
             self.declarations();
         }
         for rival in view.other_players.iter().filter(|r| {
@@ -89,8 +90,49 @@ impl CommandCard<'_> {
         }
     }
 
+    /// Set only our side of the relationship. A shared opening team is a
+    /// victory condition, not a temporary pact that this button can dissolve.
+    fn alliances(&mut self) {
+        let view = self.view;
+        for rival in view
+            .other_players
+            .iter()
+            .filter(|r| !r.defeated && r.overlord_id.is_none() && r.team != view.team)
+        {
+            let target = rival.player_id;
+            let (verb, label, stance) = if rival.our_stance == DiplomaticStance::Ally {
+                let label = if view.mutually_allied(target) {
+                    "解除同盟"
+                } else {
+                    "撤回示好"
+                };
+                ("neutral", label, DiplomaticStance::Neutral)
+            } else {
+                let label = if rival.their_stance == DiplomaticStance::Ally {
+                    "接受结盟"
+                } else {
+                    "提议结盟"
+                };
+                ("ally", label, DiplomaticStance::Ally)
+            };
+            self.offer(
+                format!("terms/{target}/{verb}"),
+                Kind::Terms,
+                format!("{}・{label}", self.seat_label(target)),
+                true,
+                None,
+                HudAction::Command(SimCommand::SetDiplomacy {
+                    player_id: view.player_id,
+                    target_player_id: target,
+                    stance,
+                    queued: None,
+                }),
+            );
+        }
+    }
+
     /// Expiry removes the protection; it does not itself start another war.
-    /// Only offer war against an independent, peaceful rival, never an ally.
+    /// A neutral seat may also return fire after a one-sided declaration.
     fn declarations(&mut self) {
         use empire_contracts::generated::SIM_TPS;
 
@@ -100,7 +142,6 @@ impl CommandCard<'_> {
                 && !r.defeated
                 && r.overlord_id.is_none()
                 && r.our_stance == DiplomaticStance::Neutral
-                && r.their_stance != DiplomaticStance::Enemy
                 && !view.allied_player_ids.contains(&r.player_id)
         }) {
             let target = rival.player_id;

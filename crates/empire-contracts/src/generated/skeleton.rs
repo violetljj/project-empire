@@ -39,6 +39,8 @@ pub struct MapSkeletonDefSizes {
     pub seats: i32,
     #[serde(rename = "sizeTiles")]
     pub size_tiles: i32,
+    #[serde(rename = "freeForAll", skip_serializing_if = "Option::is_none")]
+    pub free_for_all: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

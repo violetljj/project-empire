@@ -10,11 +10,20 @@ const axes = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 
 export function ownerShape(ctx, owner, radius) {
   ctx.beginPath();
-  switch (owner % 4) {
+  switch (owner % 6) {
     case 1: ctx.moveTo(0, -radius * 1.28); ctx.lineTo(radius, radius); ctx.lineTo(-radius, radius); break;
     case 2: ctx.rect(-radius, -radius, 2 * radius, 2 * radius); break;
     case 3: ctx.moveTo(0, -radius * 1.25); ctx.lineTo(radius * 1.25, 0);
       ctx.lineTo(0, radius * 1.25); ctx.lineTo(-radius * 1.25, 0); break;
+    case 4: ctx.moveTo(0, radius * 1.28); ctx.lineTo(radius, -radius); ctx.lineTo(-radius, -radius); break;
+    case 5: {
+      const arm = radius * .48, tip = radius * 1.27;
+      ctx.moveTo(-arm, -tip); ctx.lineTo(arm, -tip); ctx.lineTo(arm, -arm);
+      ctx.lineTo(tip, -arm); ctx.lineTo(tip, arm); ctx.lineTo(arm, arm);
+      ctx.lineTo(arm, tip); ctx.lineTo(-arm, tip); ctx.lineTo(-arm, arm);
+      ctx.lineTo(-tip, arm); ctx.lineTo(-tip, -arm); ctx.lineTo(-arm, -arm);
+      break;
+    }
     default: ctx.arc(0, 0, radius, 0, Math.PI * 2);
   }
   ctx.closePath();

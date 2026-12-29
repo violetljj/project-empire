@@ -44,6 +44,8 @@ export function fieldWords(state) {
         (t?.leadDecay && !trial ? '控地被追平时，进度会回退。' : '')],
       timing,
       ['答复与停战', state?.diplomacy?.locked ? '本局外交受限，不能按一般和约规则议和。' : offer + peace],
+      ['结盟与解盟', state?.diplomacy?.locked ? '本局锁定外交，不能临时结盟。' :
+        '在列国选择对象。单方示好不保证停战，双方都同意才结盟。解盟后要另行宣战。'],
       ['现报与旧报', '旧报只代表上次所见。派人重新侦察，才能确认守军和旗位现况。'],
     ]],
   ];

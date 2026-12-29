@@ -100,15 +100,15 @@ test('a pending claim is not control; the first and last in-flight fractions sta
   assert.equal(hint(memory, '0'), undefined);
 });
 
-test('four seats keep distinct non-colour marks, including after seat wrap', () => {
+test('six seats keep distinct non-colour marks, including after seat wrap', () => {
   function mark(id) {
     const shape = [];
     const ctx = new Proxy({}, { get: (_, verb) => (...params) => shape.push([verb, ...params]) });
     ownerShape(ctx, id, 4);
     return JSON.stringify(shape);
   }
-  assert.equal(new Set([0, 1, 2, 3].map(mark)).size, 4);
-  assert.equal(mark(5), mark(1));
+  assert.equal(new Set([0, 1, 2, 3, 4, 5].map(mark)).size, 6);
+  assert.equal(mark(7), mark(1));
 });
 
 test('mixed stance, queued endpoints and order hints follow the actual keyboard table', () => {

@@ -332,7 +332,7 @@ pub(super) fn certify(
         actual[w.index((p.tile_x, p.tile_y))] = Some(p);
     }
     let present = |p: &MapEntityPlacement| actual[w.index((p.tile_x, p.tile_y))] == Some(p);
-    let per_cell = spawns.len() / layout.cells as usize;
+    let team_size = super::default_team_size(def, spawns.len() as i32) as usize;
     if def.id == "blackwood_pass" {
         pass::check(&w, layout, &spawns, &mut report.unreachable);
     }
@@ -341,7 +341,7 @@ pub(super) fn certify(
         let rivals: Vec<_> = spawns
             .iter()
             .enumerate()
-            .filter(|(i, _)| *i != seat && (layout.cells == 1 || i / per_cell != seat / per_cell))
+            .filter(|(i, _)| i / team_size != seat / team_size)
             .map(|(_, p)| *p)
             .collect();
         let nearest = rivals

@@ -106,6 +106,7 @@ fn check_cell_counts(def: &MapSkeletonDef) {
         map.sizes = vec![MapSkeletonDefSizes {
             seats,
             size_tiles: 88,
+            free_for_all: None,
         }];
         map.sites[1].seat_counts = None;
         let layout =

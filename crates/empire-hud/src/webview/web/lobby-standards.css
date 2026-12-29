@@ -141,13 +141,35 @@
 .team .own::after { content: "玩家"; font-size: var(--small); color: var(--gold); padding-block: .42vh; }
 .teams .clash { width: 7.6%; top: 52%; translate: -50% -50%; }
 
+/* Independent courts read across rows. No crossed blades or paired team lines. */
+.roster.independent {
+  --crest: clamp(30px,min(3.15vw,5.45vh),72px);
+  --name: clamp(14px,min(1.2vw,2vh),23px);
+  grid-template: repeat(3,minmax(0,1fr)) / repeat(2,minmax(0,1fr));
+  padding-block: 1vh;
+}
+.independent .banner { display: grid; align-content: center; justify-items: center; }
+.independent .banner-civ {
+  grid-template: auto auto / var(--crest) auto;
+  width: auto; align-items: center; justify-items: start; gap: 0 .55em; padding: .45vh 1em .45vh 0;
+}
+.independent .crest { grid-area: 1 / 1 / -1 / 2; }
+.independent .banner-mark, .independent .pips { display: none; }
+.independent .banner-who { gap: .36em; font-size: var(--small); }
+.independent .own .banner-who { color: var(--gold); }
+.independent .own::after {
+  content: ""; height: max(26px,3.7vh); width: 4em;
+  background: var(--rule) center / 100% 1px no-repeat;
+}
+.independent .level-controls button { height: max(26px,3.7vh); justify-items: center; }
+
 /* Match particulars. The names form a single left axis and the values a
    single right axis, regardless of the active format or the seed length. */
 .terms, .difficulty { flex: none; }
 .difficulty, .seed, #competitive {
   display: flex; align-items: center; height: var(--row); justify-content: space-between;
 }
-.difficulty, .roster.teams ~ .terms { background: var(--rule) top / 100% 1px no-repeat; }
+.difficulty, .roster:is(.teams,.independent) ~ .terms { background: var(--rule) top / 100% 1px no-repeat; }
 .difficulty > span, .seed label, .toggle-name { color: var(--muted); }
 .seed, .toggle { white-space: nowrap; position: relative; }
 .seed { display: grid; grid-template-columns: 1fr var(--value) var(--step); }

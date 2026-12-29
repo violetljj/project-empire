@@ -37,6 +37,49 @@ fn negotiation_table() -> PlayerView {
 }
 
 #[test]
+fn a_pact_needs_a_counterweight_and_cannot_buy_off_an_attack() {
+    use DiplomaticStance::{Ally, Enemy, Neutral};
+    let mut view = negotiation_table();
+    view.team = 0;
+    let partner = &mut view.other_players[0];
+    partner.team = 1;
+    partner.their_stance = Ally;
+    partner.power = 100;
+    let mut rival = partner.clone();
+    rival.player_id = 2;
+    rival.team = 2;
+    rival.their_stance = Enemy;
+    let answer = |view: &PlayerView| {
+        let mut orders = Vec::new();
+        answer_alliance(view, &mut orders);
+        match orders.as_slice() {
+            [] => None,
+            [
+                SimCommand::SetDiplomacy {
+                    target_player_id: 1,
+                    stance,
+                    ..
+                },
+            ] => Some(*stance),
+            _ => panic!("unexpected diplomatic orders: {orders:?}"),
+        }
+    };
+    assert_eq!(answer(&view), None, "no third crown");
+    view.other_players.push(rival);
+    assert_eq!(answer(&view), Some(Ally));
+    view.visible_attackers.push(1);
+    assert_eq!(answer(&view), None);
+    view.visible_attackers.clear();
+    view.diplomacy_locked = true;
+    assert_eq!(answer(&view), None);
+    view.diplomacy_locked = false;
+    view.other_players[0].our_stance = Ally;
+    assert_eq!(answer(&view), None);
+    view.other_players[1].defeated = true;
+    assert_eq!(answer(&view), Some(Neutral));
+}
+
+#[test]
 fn an_occupier_demands_title_and_the_loser_discounts_only_known_lost_land() {
     let mut view = negotiation_table();
     view.war_weariness = 70;

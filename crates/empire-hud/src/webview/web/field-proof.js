@@ -78,7 +78,13 @@ function collect(time) {
   add('book/close', document.querySelector('#tech-index [data-book-close]'));
   add('ledger/explain', document.querySelector('#hegemony-ledger [data-disclose]'));
   add('ledger/close', document.querySelector('#hegemony-ledger [data-close]'));
-  add('embassy/peace', document.querySelector('#realms-sheet [data-verb="peace"]'));
+  add('lobby/grass', document.querySelector('.atlas [data-map="grass_sea"]'));
+  add('lobby/six', document.querySelector('.sizes [data-seats="6"]'));
+  add('embassy/sixth', document.querySelector('#realms-sheet [data-visit="5"]'));
+  for (const verb of ['peace', 'ally', 'neutral', 'declare']) {
+    add('embassy/' + verb, document.querySelector(`#realms-sheet [data-verb="${verb}"]`));
+  }
+  add('embassy/confirm', document.querySelector('#realms-sheet [data-key="accept"]'));
   add('embassy/cancel', document.querySelector('#realms-sheet [data-withdraw]'));
   add('embassy/close', document.querySelector('#realms-sheet [data-close]'));
   // Observe the first usable navigation target, never a city/tech name,

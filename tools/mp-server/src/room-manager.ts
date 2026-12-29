@@ -28,17 +28,18 @@ function validMap(build: string, id: string, seats: number): boolean {
   return build.startsWith('desktop-') && skeletons.some(map => map.id === id && map.sizes.some(size => size.seats === seats));
 }
 
-// Match skeleton_match::team_size: one authored cell per side. Only a layout change
-// resets manual team edits; a change to the seed or any other rule must preserve them.
+// Match skeleton_match::team_size: terrain symmetry need not imply an alliance.
+// Only a new layout resets teams; diplomacy remains an independent host rule.
 function desktopLayout(room: Room, resetTeams: boolean): void {
   if (!room.desktop) return;
   const { config, seats } = room.state;
   const map = skeletons.find(map => map.id === config.templateId)!;
-  config.mapSize = map.sizes.find(size => size.seats === seats.length)!.sizeTiles;
+  const size = map.sizes.find(size => size.seats === seats.length)!;
+  config.mapSize = size.sizeTiles;
   if (!resetTeams) return;
   const { kind, order } = map.symmetry;
   const cells = kind === 'free' ? 1 : kind === 'rotate' ? order : 2;
-  const perTeam = cells === 1 ? 1 : seats.length / cells;
+  const perTeam = size.freeForAll || cells === 1 ? 1 : seats.length / cells;
   for (const seat of seats) seat.team = Math.floor(seat.seatIndex / perTeam);
 }
 

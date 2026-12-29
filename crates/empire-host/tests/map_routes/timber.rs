@@ -291,18 +291,33 @@ fn play(game: &mut Engine, mode: &str) -> Vec<Value> {
 #[test]
 #[ignore = "all eight civilizations pay and build on the longest surveyed Grass Sea openings"]
 fn grass_sea_first_wood_is_produced_not_just_reachable() {
+    check_timber(
+        &[
+            (2, 991321, false),
+            (2, 991213, true),
+            (4, 991321, false),
+            (4, 991109, true),
+        ],
+        192,
+    );
+}
+
+#[test]
+#[ignore = "six independent openings per civilization, normal and mirrored resource draws"]
+fn grass_sea_six_first_wood_reaches_all_six_treasuries() {
+    // Farthest nearest tree in a 1000..=1099 survey in each mode, breaking ties
+    // by the sum of all six radial distances. Production uses visible sites only.
+    check_timber(&[(6, 1003, false), (6, 1077, true)], 192);
+}
+
+fn check_timber(cases: &[(i32, i64, bool)], expected_builds: usize) {
     single_threaded(|| {
         let content = registry();
         let catalog = catalog(PACKAGED_CATALOG).unwrap();
         let map = catalog.iter().find(|m| m.id == "grass_sea").unwrap();
         let mut failures = Vec::new();
         let mut seats_played = 0;
-        for (seats, seed, competitive) in [
-            (2, 991321, false),
-            (2, 991213, true),
-            (4, 991321, false),
-            (4, 991109, true),
-        ] {
+        for &(seats, seed, competitive) in cases {
             for id in content
                 .table("civilizations")
                 .unwrap()
@@ -334,7 +349,7 @@ fn grass_sea_first_wood_is_produced_not_just_reachable() {
                 }
             }
         }
-        assert_eq!(seats_played, 192);
+        assert_eq!(seats_played, expected_builds);
         assert!(failures.is_empty(), "{failures:?}");
     });
 }

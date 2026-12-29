@@ -27,7 +27,7 @@ export function createNetwork(options) {
   function drawSeats() {
     if (!mode || here()) return;
     const joining = mode === 'join';
-    const limit = joining ? 4 : config().seats;
+    const limit = joining ? options.guestLimit() : config().seats;
     const current = joining ? guestSeat : Math.min(limit - 1, hostSeat);
     if (seats.childElementCount !== limit + Number(joining)) {
       seats.innerHTML = Array.from({ length: limit + Number(joining) }, (_, n) => {

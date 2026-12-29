@@ -6,7 +6,7 @@ import { engraving } from './engraving.js';
 import { civName, seatTitle } from './court.js';
 import { hegemonyClocks } from './hegemony.js';
 import { clock, fmt } from './realm-parts.js';
-import { treatyTime, draftPeace, exchange, peaceReading, treatyRows } from './treaty.js';
+import { allianceReading, treatyTime, draftPeace, exchange, peaceReading, treatyRows } from './treaty.js';
 
 const relation = { war: '交战中', peace: '和平共处', ally: '同盟', vassal: '我方藩属', overlord: '我方宗主' };
 const types = { core_resource: '核心资源', strategic_pass: '要冲', rich_mine: '富矿',
@@ -103,14 +103,22 @@ export function embassy({ sheet, esc, send, onLayout }) {
 
   // The letter is a proposal, never a promise about what a rival will accept.
   function treaty(r) {
-    const keys = r.defeated ? [] : r.relation === 'war'
-      ? ['peace','vassal','demand','yield'] : r.relation === 'peace' ? ['declare'] : [];
+    const alliance = allianceReading(r);
+    // The host offers only legal actions, including a return declaration when
+    // neutral under attack. Do not infer those rights from the shared "war" title.
+    const keys = r.defeated ? [] : [alliance.verb,'peace','vassal','demand','declare','yield'];
     // Keep the confirmation away from the original hit target. A second
     // click at the same spot must never surrender or break a peace.
     const choices = keys.flatMap(key => {
       const id = `terms/${r.playerId}/${key}`, a = action(id);
       if (!a || (confirm && confirm !== id)) return [];
-      const [label, mark] = terms[key];
+      const pact = key === alliance.verb;
+      const [label, mark] = pact ? [alliance.label, key === 'ally' ? 'shield' : 'cease'] : terms[key];
+      if (pact && confirm === id && a.enabled) {
+        return `<button type="button" data-withdraw data-key="${id}">${icon('close')}取消</button>
+          <button type="button" class="${key === 'ally' ? 'send-peace' : 'grave'}" data-id="${id}"
+            data-key="accept" aria-describedby="pact-advice">${icon(mark)}${alliance.commit}</button>`;
+      }
       if (key === 'peace' && confirm === id && a.enabled) {
         return `<button type="button" data-withdraw data-key="${id}">${icon('close')}取消</button>
           <button type="button" class="send-peace" data-id="${id}" data-key="accept"
@@ -123,7 +131,7 @@ export function embassy({ sheet, esc, send, onLayout }) {
       }
       const grave = key === 'declare' || key === 'yield';
       return `<button type="button" data-verb="${key}" data-key="${id}" aria-describedby="pact-advice"
-        ${grave ? 'data-confirm' : key === 'peace' ? 'data-review' : 'data-id'}="${id}" aria-disabled="${!a.enabled}">${icon(mark)}<span>${label}</span></button>`;
+        ${grave ? 'data-confirm' : pact || key === 'peace' ? 'data-review' : 'data-id'}="${id}" aria-disabled="${!a.enabled}">${icon(mark)}<span>${label}</span></button>`;
     });
     update(orders, choices.join(''));
     orders.hidden = !choices.length;
@@ -164,6 +172,8 @@ export function embassy({ sheet, esc, send, onLayout }) {
     const gains = held(visit, state.playerId), losses = held(state.playerId, visit);
     const names = list => list.length > 2 ? `${list[0].name}等 ${list.length} 地` : list.map(g => g.name).join('、');
     const lord = leader(d) ? `宗主　${seatName(d.overlordId)}` : '';
+    const alliance = allianceReading(r);
+    const overture = !r.defeated && action(`terms/${visit}/${alliance.verb}`)?.enabled && alliance.notice;
     let line = '', tone = '';
     if (confirm?.endsWith('/peace')) {
       line = `致${seatName(r.playerId)} · 停战 ${duration} · 以目前所见为准`;
@@ -171,17 +181,22 @@ export function embassy({ sheet, esc, send, onLayout }) {
       line = wearinessRule;
     } else if (!confirm && other) {
       line = `${other.civ}${seatName(other.playerId) === other.civ ? '' : ' · ' + seatName(other.playerId)} · ${other.defeated ? '已覆灭' : relation[other.relation]}`;
+      if (!other.defeated && other.theirAlly && !other.ourAlly) line += ' · 愿意结盟';
     } else if (sel?.getAttribute('aria-disabled') === 'true') {
       line = d.locked ? '外交锁定，仅可劝降或投降' : leader(d) || leader(r) ? '藩属不能独立缔约' : '当前不可缔约';
+    } else if (key === alliance.verb) {
+      line = alliance.hint; tone = key === 'neutral' && r.theirAlly ? 'grave' : 'risk';
     } else if (key === 'yield') {
       line = `若${seatName(r.playerId)}接受投降，本局战败`; tone = 'grave';
     } else if (key === 'declare') {
-      line = '结束和平，立即交战'; tone = 'grave';
+      line = r.relation === 'war' ? '我方也将视对方为敌，立即参战' : '结束和平，立即交战'; tone = 'grave';
     } else if (key === 'demand') {
       line = '对方接受后退出战局，库存归我方';
     } else if (key === 'vassal') {
       line = gains.length ? `${names(gains)}归我，恢复全额产出` : '对方若称臣，将随我方作战';
       if (d.uniteIfAccepted?.includes(visit)) line = '若按现状称臣，我方将统一' + (gains.length ? ' · ' + line : '');
+    } else if (!key && overture) {
+      line = overture; tone = 'risk';
     } else if (key === 'peace' || (!key && truceRisk)) {
       const cost = losses.length ? `须让出${names(losses)}` : '';
       line = [`停战 ${duration}`, cost, gains.length && `获得${names(gains)}`,
@@ -244,6 +259,7 @@ export function embassy({ sheet, esc, send, onLayout }) {
   function render(next) {
     if (sheet.hidden) return;
     if (state?.playerId !== next.playerId) { visit = null; confirm = null; }
+    const previous = state?.diplomacy.rivals.find(c => c.playerId === visit);
     state = next;
     races = hegemonyClocks(state);
     const rivals = state.diplomacy.rivals;
@@ -251,6 +267,10 @@ export function embassy({ sheet, esc, send, onLayout }) {
     const first = rivals.slice().sort((a,b) => rank(a) - rank(b)
       || deadline(a.playerId) - deadline(b.playerId))[0];
     const r = rivals.find(c => c.playerId === visit) ?? first;
+    // A withdrawal can become a breakup while the pointer is down. Review
+    // the new situation instead of recycling an old confirmation.
+    if (confirm && previous && r && (previous.relation !== r.relation ||
+        previous.ourAlly !== r.ourAlly || previous.theirAlly !== r.theirAlly)) confirm = null;
     if (confirm && (!action(confirm)?.enabled || r?.defeated)) confirm = null;
     if (visit !== r?.playerId) { visit = r?.playerId; confirm = null; }
     nav.hidden = rivals.length < 2;
@@ -258,8 +278,10 @@ export function embassy({ sheet, esc, send, onLayout }) {
       const name = seatName(c.playerId);
       const same = name !== c.civ;
       const seat = same ? '<b aria-hidden="true">' + (c.playerId + 1) + '</b>' : '';
-      return `<button type="button" data-visit="${c.playerId}" data-key="${c.playerId}"
-        aria-label="${esc(same ? c.civ + ' · ' + name : name)}" aria-pressed="${c === r}">${seal(c.civId,24)}${seat}</button>`;
+      const invite = !c.defeated && c.theirAlly && !c.ourAlly && action(`terms/${c.playerId}/ally`)?.enabled;
+      const title = (same ? c.civ + ' · ' + name : name) + (invite ? ' · 愿意结盟' : '');
+      return `<button type="button" data-visit="${c.playerId}" data-key="${c.playerId}" ${invite ? 'data-invite' : ''}
+        aria-label="${esc(title)}" aria-pressed="${c === r}">${seal(c.civId,24)}${seat}</button>`;
     }).join(''));
     audience.hidden = !r;
     orders.parentElement.hidden = !r || readOnly();
@@ -282,7 +304,7 @@ export function embassy({ sheet, esc, send, onLayout }) {
     if (d.confirm || d.review) confirm = d.confirm ?? d.review;
     if ('withdraw' in d) confirm = null;
     if (d.id && action(d.id)?.enabled && Number(d.id.split('/')[1]) === visit) {
-      if (['yield','declare','peace'].includes(d.id.split('/')[2]) && confirm !== d.id) return;
+      if (['yield','declare','peace','ally','neutral'].includes(d.id.split('/')[2]) && confirm !== d.id) return;
       send({ type:'action', actionId: d.id });
       confirm = null;
     }

@@ -1,18 +1,18 @@
 import { seatTitle } from './court.js';
 import { openSheet } from './sheets.js';
 // In: state.diplomacy = { weariness, power, overlordId?, locked, seats: [{ playerId, civ }], rivals: [{ playerId,
-//       civId, civ, relation: war|peace|ally|vassal|overlord, weariness, power, defeated, overlordId? }],
+//       civId, civ, relation: war|peace|ally|vassal|overlord, ourAlly, theirAlly, weariness, power, defeated, overlordId? }],
 //       offers: [{ id, from, civId, kind: peace|vassalage|surrender, theyYield, cede?: [regionId],
 //       tribute?: [{ regionId, gold, ticks }], ratePct?, expiresTick }] },
 //     state.regions = [{ id, name, captureTile: {x, y}, values: [{ kind }], ownerPlayerId?, controllerPlayerId?,
 //       occupiedValuePermille?, capture?: { playerId?, progressPermille, contested } }],
-//     state.actions with ids terms/{offerId}/{true|false} and terms/{playerId}/{peace|vassal|demand|yield|declare}.
+//     state.actions with ids terms/{offerId}/{true|false} and terms/{playerId}/{peace|vassal|demand|yield|declare|ally|neutral}.
 // Out: {type:'action', actionId} and {type:'jump', x, y} in tiles.
 
 import { engraving } from './engraving.js';
 import { createFronts } from './fronts.js';
 import { embassy } from './embassy.js';
-import { treatyTime, exchange, treatyRows, peaceReading, decisionText, fealtyDecision } from './treaty.js';
+import { allianceChange, treatyTime, exchange, treatyRows, peaceReading, decisionText, fealtyDecision } from './treaty.js';
 
 /** Held by force: someone controls it, someone else holds the title. */
 export const occupied = g => g.ownerPlayerId != null && g.controllerPlayerId != null && g.ownerPlayerId !== g.controllerPlayerId;
@@ -68,7 +68,14 @@ export function createDiplomacy({ esc, send, crest, onLayout, report = () => {} 
   function renderCard() {
     const offers = activeLetters();
     const o = state?.outcome || state?.defeated ? null : offers.find(o => o.id === shownOffer) ?? offers[0];
-    chip.toggleAttribute('data-pending', !!o);
+    // An overture has no expiry or binding terms. Point to the embassy,
+    // never present it as one of the timed, payable peace letters.
+    const invited = !state.outcome && !state.defeated && !state.review && !state.observing &&
+      dip().rivals.some(r => r.theirAlly && !r.ourAlly && !r.defeated &&
+        state.actions?.some(a => a.id === `terms/${r.playerId}/ally` && a.enabled));
+    chip.toggleAttribute('data-pending', !!o || invited);
+    const label = invited ? '列国 · 有国家愿意结盟' : '列国';
+    if (chip.getAttribute('aria-label') !== label) chip.setAttribute('aria-label', label);
     if (!o) {
       if (!card.hidden) { card.hidden = true; card.replaceChildren(); onLayout(); }
       shownOffer = null;
@@ -193,6 +200,14 @@ export function createDiplomacy({ esc, send, crest, onLayout, report = () => {} 
         signature = '';
         shownOffer = null;
         if (!sheet.hidden) toggle(false);
+      } else if (dip() && next.diplomacy && !next.observing && !next.review && !next.matchEnded) {
+        for (const rival of next.diplomacy.rivals) {
+          const before = dip().rivals.find(r => r.playerId === rival.playerId);
+          const change = allianceChange(before, rival);
+          if (!change) continue;
+          const name = seatTitle(next.diplomacy, rival.playerId, rival.civ);
+          report({ kind: 'treaty', tick: next.tick, text: name + ' · ' + change });
+        }
       }
       state = next;
       chip.toggleAttribute('hidden', !dip());

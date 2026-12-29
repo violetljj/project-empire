@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 d03039adb213c704f13904727a2ce146dac549e999e6e867a22ba195a5c38b51",
+  "$comment": "Source SHA-256 b3eef6fb9d34ad2e994b4e18d192b0d813ef4064986699b12d4828561b6d5fcb",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -12085,6 +12085,10 @@
                 "type": "integer",
                 "minimum": 48,
                 "maximum": 256
+              },
+              "freeForAll": {
+                "type": "boolean",
+                "x-zod-optional": true
               }
             },
             "required": [

@@ -147,7 +147,7 @@ fn parse(data: &[u8], addr: SocketAddr, nonce: &str) -> Option<((String, u16), V
         || name.chars().any(char::is_control)
         || map.len() > 64
         || !map.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-        || !matches!(seats, 2 | 4)
+        || !matches!(seats, 2 | 4 | 6)
         || occupied > seats
     {
         return None;
@@ -190,5 +190,24 @@ mod tests {
         assert!(room.get("secret").is_none());
         assert!(parse([192, 168, 1, 10], "b").is_none());
         assert!(parse([8, 8, 8, 8], "a").is_none());
+    }
+
+    #[test]
+    fn six_seat_hints_still_require_valid_occupancy() {
+        let reply = |seats, occupied| {
+            let packet = json!({"nonce":"a","port":12345,"room":{
+                "code":"AB2345","hostName":"甲","templateId":"grass_sea","seats":seats,
+                "occupied":occupied,"allowCoRule":false}});
+            parse(
+                packet.to_string().as_bytes(),
+                ([127, 0, 0, 1], PORT).into(),
+                "a",
+            )
+        };
+        let (_, room) = reply(6, 5).expect("six-seat lobby");
+        assert_eq!(room["seats"], 6);
+        assert_eq!(room["occupied"], 5);
+        assert!(reply(6, 7).is_none());
+        assert!(reply(7, 1).is_none());
     }
 }

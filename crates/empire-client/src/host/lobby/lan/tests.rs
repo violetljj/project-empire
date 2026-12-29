@@ -8,7 +8,17 @@ fn embedded_room_discovery_to_match() -> io::Result<()> {
         std::env::var("EMPIRE_LAN_TEST_LOOPBACK").as_deref(),
         Ok("1")
     );
-    two_workers("lan", "")
+    two_workers("lan", "", "blackwood_pass", &[0, 0, 1, 1], None)
+}
+
+#[test]
+#[ignore = "starts a real embedded server; run with EMPIRE_LAN_TEST_LOOPBACK=1"]
+fn embedded_six_empire_discovery_to_match() -> io::Result<()> {
+    assert_eq!(
+        std::env::var("EMPIRE_LAN_TEST_LOOPBACK").as_deref(),
+        Ok("1")
+    );
+    two_workers("lan", "", "grass_sea", &[0, 1, 2, 3, 4, 5], Some(5))
 }
 
 #[test]
@@ -16,14 +26,20 @@ fn embedded_room_discovery_to_match() -> io::Result<()> {
 fn temporary_public_invitation_to_match() -> io::Result<()> {
     let provider = std::env::var("EMPIRE_TEST_TUNNEL").expect("choose localhost.run or cloudflare");
     assert!(matches!(provider.as_str(), "localhost.run" | "cloudflare"));
-    two_workers("quick", &provider)
+    two_workers("quick", &provider, "blackwood_pass", &[0, 0, 1, 1], None)
 }
 
-fn two_workers(scope: &str, provider: &str) -> io::Result<()> {
+fn two_workers(
+    scope: &str,
+    provider: &str,
+    map: &str,
+    teams: &[i32],
+    seat: Option<usize>,
+) -> io::Result<()> {
     let direct = scope == "quick" && std::env::var("EMPIRE_TEST_DIRECT").as_deref() == Ok("1");
     let mut a = Worker::web(json!({
-        "action":"create","scope":scope,"provider":provider,"name":"甲","seats":4,"seat":0,"direct":direct,
-        "config":{"templateId":"blackwood_pass","mapSize":112,"seed":1000}
+        "action":"create","scope":scope,"provider":provider,"name":"甲","seats":teams.len(),"seat":0,"direct":direct,
+        "config":{"templateId":map,"seed":1000}
     }))?;
     let deadline = Instant::now() + Duration::from_secs(90);
     let recv = |w: &Worker| loop {
@@ -49,10 +65,11 @@ fn two_workers(scope: &str, provider: &str) -> io::Result<()> {
     };
     assert!(code.is_string());
     let mut b = Worker::web(json!({
-        "action":"join","scope":scope,"name":"乙","code":code,"direct":direct
+        "action":"join","scope":scope,"name":"乙","code":code,"seat":seat,"direct":direct
     }))?;
     let joined = recv(&b);
-    assert_eq!(joined["status"]["room"]["seats"][1]["name"], "乙");
+    let guest = seat.unwrap_or(1);
+    assert_eq!(joined["status"]["room"]["seats"][guest]["name"], "乙");
     assert!(joined.get("invite").is_none());
     assert_eq!(joined["localOwner"], false);
     if scope == "quick" {
@@ -65,7 +82,7 @@ fn two_workers(scope: &str, provider: &str) -> io::Result<()> {
     );
     while recv(&b)["status"]["room"]["config"]["allowAutopilot"] != true {}
     send(&b, json!({"action":"ready","ready":true}));
-    while recv(&a)["status"]["room"]["seats"][1]["ready"] != true {}
+    while recv(&a)["status"]["room"]["seats"][guest]["ready"] != true {}
     send(&a, json!({"action":"start"}));
     while [&a, &b]
         .iter()
@@ -81,12 +98,14 @@ fn two_workers(scope: &str, provider: &str) -> io::Result<()> {
     };
     assert_eq!(live(&first)["localOwner"], true);
     assert_eq!(live(&second)["localOwner"], false);
+    assert_eq!(second.lan_status().unwrap().your_seat as usize, guest);
     for runtime in [&first, &second] {
         let status = runtime.lan_status().unwrap();
         assert!(status.room.config.allow_autopilot);
+        assert!(!status.room.config.diplomacy_locked);
         assert_eq!(
             status.room.seats.iter().map(|s| s.team).collect::<Vec<_>>(),
-            [0, 0, 1, 1]
+            teams
         );
     }
     // Only the private control pipe may signal a deliberate shutdown.

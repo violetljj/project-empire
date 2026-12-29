@@ -1,5 +1,5 @@
 /* Keep the landscape, light and start rail shared with the skirmish screen.
-   A denser muster accommodates four full seats without covering the map. */
+   Keep all six independent seats visible; co-rulers can extend the scroll. */
 #table[data-session] { --roll: clamp(355px, min(31.6vw, 64vh), 780px); }
 #table[data-session] .roster,
 #table[data-session] #competitive,
@@ -170,6 +170,11 @@
   text-align: left; gap: .66em; height: 100%; min-height: 52px; pointer-events: none;
 }
 .net-civ:is(button) { cursor: pointer; pointer-events: auto; }
+#net-roll:has([data-slot="5"]) {
+  & li { min-height: 7.65vh; padding-block: .23vh; }
+  & .net-civ { min-height: 48px; }
+  & .net-select select { min-height: 1.8em; }
+}
 .net-civ strong { align-self: start; padding-top: .18em; font-weight: 600; letter-spacing: .02em; }
 #net-roll .court-seal { color: var(--ink); filter: var(--shadow-icon); }
 .net-civ:is(button):is(:hover,:focus-visible) .court-seal { color: var(--gold); }

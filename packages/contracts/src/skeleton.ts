@@ -96,7 +96,12 @@ export const MapSkeletonDefSchema = z.object({
   biome: z.enum(['forest', 'temperate', 'riverlands', 'golden_highland', 'steppe', 'coastal']),
   lightPreset: z.enum(['golden', 'dawn', 'noon', 'dusk', 'winter']),
   /** Supported seat counts and the square size for each. */
-  sizes: z.array(z.object({ seats: z.number().int().min(2).max(8), sizeTiles: z.number().int().min(48).max(256) })).min(1),
+  sizes: z.array(z.object({
+    seats: z.number().int().min(2).max(8),
+    sizeTiles: z.number().int().min(48).max(256),
+    /** One empire per team at launch, even when several homes share a symmetry cell. */
+    freeForAll: z.boolean().optional(),
+  })).min(1),
   /** How the authored cell repeats: point symmetry (`rotate`, order = cells), mirrors, or none. */
   symmetry: z.object({
     kind: z.enum(['rotate', 'mirror_x', 'mirror_y', 'mirror_diagonal', 'free']),
