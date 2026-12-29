@@ -1,6 +1,8 @@
 # Private WebView2 data for a single desktop-probe/runtime.py launch, never
 # the player's data directory. Unknown names or a crash dump veto retirement.
 $probeProfileNames = @(
+    'Subresource Filter/Unindexed Rules/\d+(?:\.\d+){3}/manifest\.json'
+    'Trust Protection Lists/\d+(?:\.\d+){3}/(?:Mu|Sigma)/(?:Advertising|Analytics|CompatExceptions|Content|Cryptomining|Entities|Fingerprinting|Other|Social|Staging|TransparentAdvertisers)'
     'Breadcrumbs|Last Version|Local State|Variations(?:RuntimeSeedV2|SafeSeedV2|SeedV2)?|DevToolsActivePort'
     'CrashpadMetrics(?:-active)?\.pma|BrowserMetrics-spare\.pma|BrowserMetrics/BrowserMetrics-[0-9A-F]+-[0-9A-F]+\.pma'
     'Crashpad/(?:metadata|settings\.dat|throttle_store\.dat)'

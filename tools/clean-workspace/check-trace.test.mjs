@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { link, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -94,4 +94,62 @@ test('test and Clippy retain the latest complete graph per worktree and requeste
   for (const flag of ['--test', '--target', '--release', '--all-targets']) {
     assert.equal(await beginCheckTrace('check', ['check', '--tests', flag], target, tree), undefined);
   }
+});
+
+test('disk pressure keeps recent whole graphs by action and tree, including all-fresh hits but not failures', async t => {
+  const fixture = await mkdtemp(join(tmpdir(), 'empire-cache-pressure-'));
+  t.after(() => rm(fixture, { recursive: true }));
+  const tree = join(fixture, 'main'), art = tree + '-art', target = join(tree, 'target');
+  const lease = process.env[LEASE_ENV];
+  process.env[LEASE_ENV] = JSON.stringify({ id: 'test', directory: join(fixture, 'queue') });
+  t.after(() => {
+    if (lease === undefined) delete process.env[LEASE_ENV];
+    else process.env[LEASE_ENV] = lease;
+  });
+  for (const root of [tree, art]) await mkdir(join(root, 'crates'), { recursive: true });
+  const hour = 3_600_000;
+  let now = Date.UTC(2026, 11, 29);
+  t.mock.method(Date, 'now', () => now);
+  const unit = key => key + '/' + '1'.repeat(16);
+  async function publish(root, action, name, dependencies = [], success = true, flags = []) {
+    const finish = await beginCheckTrace(action, [action, '-p', name, ...flags], target, root);
+    const trace = [name, ...dependencies].map(pkg => JSON.stringify({
+      reason: 'compiler-artifact', fresh: true, target: { name: pkg, kind: ['lib'] }, profile: { test: false },
+      manifest_path: join(root, 'crates', pkg, 'Cargo.toml'),
+      filenames: [join(target, 'debug', 'build', unit(pkg), 'out', 'lib.rmeta')],
+    }));
+    await finish(trace, success, writeFile);
+  }
+  const retained = async (slots, hours = 6) =>
+    new Set((await retainedCheckFamilies(tree, { slots, hours, now })).families);
+  const expected = (...names) => new Set(names.map(unit));
+  await publish(tree, 'check', 'focus');
+  await publish(tree, 'test', 'sim', ['solver', 'shared']);
+  await publish(tree, 'test', 'net', ['shared']);
+  await publish(tree, 'clippy', 'lint');
+  await publish(art, 'test', 'art');
+  assert.deepEqual(await retained(1), expected('focus', 'net', 'shared', 'lint', 'art'));
+  now += hour;
+  await publish(tree, 'test', 'sim', ['solver', 'shared']);
+  await publish(tree, 'test', 'net', [], false);
+  assert.deepEqual(await retained(1), expected('focus', 'sim', 'solver', 'shared', 'lint', 'art'));
+  await publish(tree, 'test', 'sim', ['solver', 'shared'], true, ['--lib']);
+  assert.deepEqual(await retained(2), expected('focus', 'sim', 'solver', 'shared', 'net', 'lint', 'art'));
+  now += 5 * hour;
+  await publish(tree, 'test', 'sim', ['solver', 'shared']);
+  now += 2 * hour;
+  assert.deepEqual(await retained(2), expected('focus', 'sim', 'solver', 'shared'));
+  assert.deepEqual(await retained(), expected('focus', 'sim', 'solver', 'shared', 'net', 'lint', 'art'));
+
+  // Initial upgrade: missing slot times inherit the old receipt mtime.
+  // Rewriting one slot must not pin yesterday's other four graphs again.
+  const path = join(target, '.desktop-cache', 'check-main.json');
+  const receipt = JSON.parse(await readFile(path, 'utf8'));
+  delete receipt.workloadUsedAt;
+  await writeFile(path, JSON.stringify(receipt));
+  const yesterday = new Date(now - 24 * hour);
+  await utimes(path, yesterday, yesterday);
+  await publish(tree, 'test', 'client');
+  assert.deepEqual(await retained(4), expected('focus', 'client'));
+  assert.deepEqual(await retained(), expected('focus', 'sim', 'solver', 'shared', 'net', 'lint', 'art', 'client'));
 });

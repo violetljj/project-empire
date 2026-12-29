@@ -168,6 +168,9 @@ try {
     $lobby = Join-Path $probe 'webview/skirmish-lobby.json'
     $extra = Join-Path $profile 'Default/notes.txt'
     Write-TmpFixture (Join-Path $probe 'game.log') 'EMPIRE_READY'
+    Write-TmpFixture (Join-Path $profile 'Subresource Filter/Unindexed Rules/2026.12.11.3/manifest.json')
+    Write-TmpFixture (Join-Path $profile 'Trust Protection Lists/1.0.0.39/Mu/Content')
+    Write-TmpFixture (Join-Path $profile 'Trust Protection Lists/1.0.0.39/Sigma/Analytics')
     foreach ($leaf in $lobby,$state,$extra,(Join-Path $profile 'Last Version'),(Join-Path $profile 'Default/Preferences')) {
         Write-TmpFixture $leaf
     }

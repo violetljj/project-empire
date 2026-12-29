@@ -4,9 +4,12 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'target.ps1')
 . (Join-Path $PSScriptRoot 'cache-policy.ps1')
 function Get-RunningProcesses { @() } # Each fixture supplies real profile/session lock files.
+function Get-CacheVolumeFreeBytes { return 24000000000L } # Never depend on the host volume.
 $base = Get-AbsolutePath ([IO.Path]::GetTempPath())
 $workspace = Join-Path $base ('empire-cache-test-' + [guid]::NewGuid().ToString('N'))
 $profile = Join-Path $workspace 'target/debug'
+$outerLease = $env:EMPIRE_JOB_LOCK_LEASE
+$fixtureQueue = Join-Path $workspace 'queue'
 $held = $null
 $link = $null
 function Write-Fixture([string]$Path, [string]$Data) {
@@ -32,6 +35,7 @@ function Session([string]$Bucket, [string]$Id, [int]$Age) {
     return $path
 }
 try {
+    $env:EMPIRE_JOB_LOCK_LEASE = ConvertTo-Json -Compress @{ id='test'; directory=$fixtureQueue }
     $baseline = Join-Path $profile '.cargo-lock'
     Write-Fixture $baseline ''
     $old = Unit bevy 1111111111111111 lib-bevy out/libbevy.rlib 10
@@ -80,7 +84,11 @@ try {
         $free = 20000000000L
         function Get-CacheVolumeFreeBytes { return $free }
         $target = Join-Path $tree 'target'
-        Assert-Cache (-not (Test-CacheSessionHeadroom $target)) 'Unknown size must not grant extra retention.'
+        function Assert-UnknownSize([string]$Case) {
+            $limits = Get-CacheRetention $target
+            Assert-Cache ($limits.level -eq 'normal' -and !$limits.extended) "$Case must prove neither extra retention nor pressure."
+        }
+        Assert-UnknownSize 'No receipt'
         $stamp = Join-Path $tree 'target/.desktop-cache/last-successful-sweep'
         Write-Fixture $stamp ''
         Write-Fixture (Join-Path $tree 'target/.desktop-cache/target-size-generation') 'current'
@@ -90,15 +98,16 @@ try {
                 generation = $Generation; sweep = $mtime + 0.3 + $Offset }
             Write-Fixture $hint (ConvertTo-Json -InputObject $data -Compress)
         }
-        Write-SizeHint -Age 600000
-        Assert-Cache (-not (Test-CacheSessionHeadroom $target)) 'Expired sizes must not grant extra retention.'
+        Write-SizeHint -Age 600000 -Bytes 40000000000L
+        Assert-UnknownSize 'Expired size'
         Write-SizeHint -Age -600000
-        Assert-Cache (-not (Test-CacheSessionHeadroom $target)) 'Future sizes must not grant extra retention.'
+        Assert-UnknownSize 'Future size'
         Write-SizeHint -Generation 'stale'
-        Assert-Cache (-not (Test-CacheSessionHeadroom $target)) 'New builds must invalidate a previous size.'
+        Assert-UnknownSize 'A different build generation'
         Write-SizeHint -Offset -1
-        Assert-Cache (-not (Test-CacheSessionHeadroom $target)) 'A new sweep must invalidate a previous size.'
+        Assert-UnknownSize 'A previous sweep'
         Write-SizeHint
+        Assert-Cache ((Get-CacheRetention $target).extended) 'Exact capacity limits still allow hot sessions.'
         $hot = @(
             Session 'empire_sim-main' lib 1
             Session 'empire_sim-main' prev 2
@@ -121,6 +130,7 @@ try {
         Assert-Cache ((Invoke-CachePolicy -Workspace $tree -Preview).groups -eq 4) 'Low free space must disable extra retention.'
         $free = 20000000000L
         Write-SizeHint -Bytes 35000000001L
+        Assert-Cache ((Get-CacheRetention $target).level -eq 'large-target') 'A proven oversize target invokes the first pressure tier.'
         Assert-Cache ((Invoke-CachePolicy -Workspace $tree -Preview).groups -eq 4) 'A large target must disable extra retention.'
         Write-SizeHint -Bytes 1000
         foreach ($i in 0..5) { [IO.Directory]::SetLastWriteTimeUtc($hot[$i], [datetime]::UtcNow.AddHours(-7).AddMinutes(-$i)) }
@@ -133,6 +143,65 @@ try {
             $protected = Invoke-CachePolicy -Workspace $tree
             Assert-Cache ($protected.groups -eq 0 -and $protected.skipped -eq 1) 'Unsafe nested files must not displace a safe session.'
         } finally { [IO.File]::SetAttributes($file, [IO.FileAttributes]::Normal) }
+    }
+    & {
+        $tree = Join-Path $workspace 'incremental-pressure'
+        $profile = Join-Path $tree 'target/debug'
+        Write-Fixture (Join-Path $profile '.cargo-lock') ''
+        $free = 20000000000L
+        function Get-CacheVolumeFreeBytes { return $free }
+        $render = Session 'empire_render-main' a 1
+        $duplicate = Session 'empire_render-clippy' b 2
+        $sim = Session 'empire_sim-test' c 3
+        $warm = Session 'empire_client-main' d 430
+        $yesterday = Session 'empire_net-main' e 1800
+        $cold = Session 'empire_host-main' f 5000
+        $unsafe = Session 'empire_render-main' bad 0
+        $unsafeFile = Join-Path $unsafe 'dep-graph.bin'
+        try {
+            [IO.File]::SetAttributes($unsafeFile, [IO.FileAttributes]::ReadOnly)
+            foreach ($case in @(
+                @(20000000000L, 0), @(12000000000L, 1), @(8000000000L, 3),
+                @(7440000000L, 4), @(4000000000L, 4), @(3999999999L, 6)
+            )) {
+                $free = $case[0]
+                $result = Invoke-CachePolicy -Workspace $tree -Preview
+                Assert-Cache ($result.groups -eq $case[1]) "Wrong session count at $free bytes: $($result.groups)"
+                Assert-Cache (Test-Path -LiteralPath $cold) 'A pressure preview must not mutate the oldest session.'
+            }
+            $publishing = Join-Path $fixtureQueue 'queue.json'
+            Write-Fixture $publishing ('[{"ownerPid":' + $PID + ',"checksPending":1}]')
+            $wait = Invoke-CachePolicy -Workspace $tree
+            Assert-Cache ($wait.busyProfiles -eq 1 -and (Test-Path -LiteralPath $cold)) 'A graph publication protects an incremental-only profile.'
+            Write-Fixture $publishing '[]'
+            foreach ($name in '.cargo-build-lock', '.cargo-artifact-lock') {
+                $busyPath = Join-Path $profile $name
+                Write-Fixture $busyPath ''
+                $lease = Open-ArtifactLock $tree $busyPath
+                try {
+                    $busy = Invoke-CachePolicy -Workspace $tree
+                    Assert-Cache ($busy.busyProfiles -eq 1 -and (Test-Path -LiteralPath $cold)) 'An auxiliary profile lock must defer the whole sweep.'
+                } finally { $lease.Dispose() }
+            }
+            $free = 7440000000L
+            $marker = Join-Path (Split-Path $cold) 's-f-aaaa.lock'
+            $lease = Open-ArtifactLock $tree $marker
+            try {
+                $trim = Invoke-CachePolicy -Workspace $tree
+                Assert-Cache ($trim.groups -eq 3 -and $trim.lockedUnits -eq 1) 'A held session survives despite age and pressure.'
+                foreach ($path in $render, $sim, $cold, $unsafe) { Assert-Cache (Test-Path -LiteralPath $path) "Unexpected deletion: $path" }
+                foreach ($path in $warm, $duplicate, $yesterday) { Assert-Cache (!(Test-Path -LiteralPath $path)) "Expected retirement: $path" }
+            } finally { $lease.Dispose() }
+            Assert-Cache ((Invoke-CachePolicy -Workspace $tree).groups -eq 1) 'Retire the cold session after its lock clears.'
+            Assert-Cache ((Invoke-CachePolicy -Workspace $tree).groups -eq 0) 'No repeat churn at constant pressure.'
+            # Two seven-byte sessions. A small fixture budget checks ordering
+            # and the exact boundary without allocating any large test files.
+            & {
+                function Get-CacheRetention { return @{ level='fixture'; hours=6; slots=2; sessions=1; bytes=7L } }
+                $trim = Invoke-CachePolicy -Workspace $tree
+                Assert-Cache ($trim.bytes -eq 7 -and (Test-Path -LiteralPath $render) -and !(Test-Path -LiteralPath $sim)) 'The byte budget applies across crates, retaining the newest safe session.'
+            }
+        } finally { [IO.File]::SetAttributes($unsafeFile, [IO.FileAttributes]::Normal) }
     }
     $pair = Join-Path $workspace 'check-policy/twin'
     $checkFixture = @'
@@ -152,8 +221,8 @@ for (const checkout of [tree, art]) {
   await mkdir(join(checkout, 'crates'), { recursive: true });
   await writeFile(join(checkout, 'Cargo.lock'), 'original');
 }
-async function unit(checkout, pkg, ids, success = true, tests = false) {
-  const publish = await beginCheckTrace('check',['check','--jobs','8','-p',pkg,...(tests?['--tests']:[])],target,checkout);
+async function unit(checkout, pkg, ids, success = true, tests = false, action = 'check') {
+  const publish = await beginCheckTrace(action,[action,'--jobs','8','-p',pkg,...(tests?['--tests']:[])],target,checkout);
   assert.equal((await retainedCheckFamilies(tree)).publishing, true);
   const trace = [];
   for (const id of [ids].flat()) {
@@ -194,6 +263,9 @@ await writeFile(join(target,'.desktop-cache','check-twin.json'),'{truncated');
 assert.deepEqual(await chosen(),artExpected);
 await currentUnits(tree,mainIds);
 assert.deepEqual(await chosen(),expected);
+await unit(tree, roots[1], '9'.repeat(16), true, false, 'test');
+await unit(tree, roots[2], 'ab'.repeat(8), true, false, 'test');
+await unit(tree, roots[1], 'ef'.repeat(8), true, false, 'clippy');
 await writeFile(join(target,'debug','.cargo-lock'),'');
 '@
     $checkFixture | & node --input-type=module - (Join-Path $PSScriptRoot 'check-trace.mjs') $pair
@@ -204,8 +276,45 @@ await writeFile(join(target,'debug','.cargo-lock'),'');
     foreach ($oldFamily in 'empire-client/5555555555555555','focus-a/6666666666666666','focus-a/7777777777777777') {
         Assert-Cache (-not (Test-Path -LiteralPath (Join-Path $pair "target/debug/build/$oldFamily"))) 'The failed target and replaced versions of A must expire.'
     }
-    Write-Host 'PASS native unit retention, bounded hot workspace sessions, pressure and expiry, held locks, scope and reparse safety.'
+    & {
+        # Deliberately older than both test suites: only the current binary
+        # and its fingerprint closure prove this build variant is still live.
+        $profile = Join-Path $pair 'target/debug'
+        $client = Unit empire-client 1010101010101010 bin-empire-client out/empire-client.exe 600
+        $dep = Unit focus-a eeeeeeeeeeeeeeee lib-focus-a out/libfocus_a.rlib 600
+        Write-Fixture (Join-Path $client 'fingerprint/bin-empire-client.json') '{"deps":[[0,"focus_a",false,1]]}'
+        Write-Fixture (Join-Path $dep 'fingerprint/lib-focus-a') '0100000000000000'
+        $exe = Join-Path $profile 'empire-client.exe'
+        $null = New-Item -ItemType HardLink -Path $exe -Target (Join-Path $client 'out/empire-client.exe')
+        $canonical = Join-Path $pair 'target/.desktop-cache/client-debug.jsonl'
+        $trace = @(
+            @{reason='compiler-artifact'; filenames=@((Join-Path $dep 'out/libfocus_a.rlib')) }
+            @{reason='compiler-artifact'; filenames=@($exe); executable=$exe; profile=@{test=$false}; target=@{kind=@('bin');name='empire-client'} }
+            @{reason='build-finished'; success=$true }
+        ) | ForEach-Object { ConvertTo-Json -Depth 6 -Compress -InputObject $_ }
+        Write-Fixture $canonical ($trace -join "`n")
+        $oldSuite = Join-Path $profile 'build/focus-a/9999999999999999'
+        $suite = Join-Path $profile 'build/focus-b/abababababababab'
+        $lint = Join-Path $profile 'build/focus-a/efefefefefefefef'
+        $alias = Join-Path $workspace 'consumer.rmeta'
+        $null = New-Item -ItemType HardLink -Path $alias -Target (Join-Path $oldSuite 'out/focus-a.rmeta')
+        function Get-CacheVolumeFreeBytes { return 3000000000L }
+        $reader = [IO.File]::OpenRead($alias)
+        try {
+            $blocked = Invoke-CachePolicy -Workspace $pair -BuildTrace $canonical
+            Assert-Cache ($blocked.lockedUnits -eq 1 -and $blocked.groups -eq 0) 'Do not retire a reader-held hard link or part of its graph.'
+        } finally { $reader.Dispose() }
+        $trim = Invoke-CachePolicy -Workspace $pair
+        Assert-Cache ($trim.groups -eq 1 -and !(Test-Path -LiteralPath $oldSuite)) 'Only the older test slot is unprotected under emergency pressure.'
+        Remove-Item -LiteralPath $canonical
+        Assert-Cache ((Invoke-CachePolicy -Workspace $pair).groups -eq 0) 'Promoted executable fallback must also preserve its dependency closure.'
+        foreach ($path in $client, $dep, $exe, $suite, $lint, $alias) {
+            Assert-Cache (Test-Path -LiteralPath $path) "Lost a required build or consumer file: $path"
+        }
+    }
+    Write-Host 'PASS native graph retention, pressure tiers, session budgets, held leases, hard-linked client closure and reparse safety.'
 } finally {
+    $env:EMPIRE_JOB_LOCK_LEASE = $outerLease
     if ($held) { $held.Dispose() }
     if ($link -and (Test-Path -LiteralPath $link)) { Remove-Item -LiteralPath $link }
     if (Test-Path -LiteralPath $workspace) {

@@ -138,29 +138,114 @@ function Get-CacheVolumeFreeBytes([string]$Target) {
     return [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Target)).AvailableFreeSpace
 }
 
-function Test-CacheSessionHeadroom([string]$Target) {
+function Get-CacheRetention([string]$Target) {
+    # Same decimal GB as cargo-build.mjs. Only debug incremental *sessions*
+    # receive a byte budget. Never chase a disk-space goal by dropping units
+    # from the active desktop graph or a still-hot test/Clippy graph.
+    $freeBytes = Get-CacheVolumeFreeBytes $Target
+    if ($freeBytes -lt 4000000000L) {
+        return @{ level='emergency'; hours=2; slots=1; sessions=0; bytes=0L }
+    }
+    if ($freeBytes -lt 8000000000L) {
+        return @{ level='critical'; hours=6; slots=2; sessions=1; bytes=1500000000L }
+    }
+    if ($freeBytes -lt 12000000000L) {
+        return @{ level='tight'; hours=24; slots=3; sessions=1; bytes=2500000000L }
+    }
+    $size = if ($freeBytes -ge 20000000000L) { Get-CacheSizeHint $Target }
+    if ($freeBytes -lt 20000000000L -or $size -gt 35000000000L) {
+        $level = if ($null -ne $size) { 'large-target' } else { 'low' }
+        return @{ level=$level; hours=72; slots=4; sessions=2; bytes=4000000000L }
+    }
+    # A missing or stale measurement proves neither headroom nor overage.
+    return @{ level='normal'; slots=0; extended=($null -ne $size) }
+}
+
+function Add-PressuredSessions($Crates, $Limits, $Expired, $Stats) {
+    # Sort across crates, not by directory enumeration order. A cold crate's
+    # last session is expendable. Unsafe trees cannot displace a safe one.
+    $since = [datetime]::UtcNow.AddHours(-$Limits.hours)
+    $recent = [Collections.Generic.List[hashtable]]::new()
+    foreach ($crate in $Crates.Keys) {
+        foreach ($unit in $Crates[$crate]) {
+            $info = Get-CacheTreeInfo $unit.dir
+            if (-not $info) { $Stats.skipped++; continue }
+            $info.sessionLock = $unit.sessionLock
+            if (!$Limits.sessions -or $unit.finalized -lt $since) { $Expired.Add($info); continue }
+            $info.crate = $crate
+            $info.finalized = $unit.finalized
+            $recent.Add($info)
+        }
+    }
+    $kept = @{}
+    $remaining = $Limits.bytes
+    foreach ($unit in ($recent | Sort-Object @{Expression='finalized';Descending=$true},path)) {
+        if ($kept[$unit.crate] -ge $Limits.sessions -or $unit.bytes -gt $remaining) {
+            $Expired.Add($unit)
+            continue
+        }
+        $remaining -= $unit.bytes
+        $kept[$unit.crate]++
+    }
+}
+
+function Get-CacheSizeHint([string]$Target) {
     # cargo-build.mjs decides when to sweep. Reuse its size hint here, never
     # start a second target scan or relax either of the forced-sweep limits.
-    if ((Get-CacheVolumeFreeBytes $Target) -lt 20000000000L) { return $false }
     try {
         $cache = Join-Path $Target '.desktop-cache'
         $hint = Get-PlainItem $Target (Join-Path $cache 'target-size.json')
-        if (-not $hint) { return $false }
+        if (-not $hint) { return $null }
         $record = ConvertFrom-Json -AsHashtable -InputObject ([IO.File]::ReadAllText($hint.FullName))
         if ($record.bytes -isnot [string] -or $record.bytes -notmatch '^\d+$' -or $record.at -isnot [long] -or
             $record.generation -isnot [string] -or -not $record.generation -or
             ($record.sweep -isnot [long] -and $record.sweep -isnot [double])) { throw 'Invalid target size receipt' }
         $age = [datetimeoffset]::UtcNow.ToUnixTimeMilliseconds() - $record.at
-        if ($age -lt 0 -or $age -ge 600000 -or [long]$record.bytes -gt 35000000000L) { return $false }
+        if ($age -lt 0 -or $age -ge 600000) { return $null }
         $sweep = Get-PlainItem $Target (Join-Path $cache 'last-successful-sweep')
         $generation = Get-PlainItem $Target (Join-Path $cache 'target-size-generation')
-        if (-not $sweep -or -not $generation) { return $false }
+        if (-not $sweep -or -not $generation) { return $null }
         # Node reports fractional mtimeMs, DateTimeOffset truncates to milliseconds.
-        return [math]::Floor($record.sweep) -eq ([datetimeoffset]$sweep.LastWriteTimeUtc).ToUnixTimeMilliseconds() -and
-            $record.generation -ceq [IO.File]::ReadAllText($generation.FullName)
+        if ([math]::Floor($record.sweep) -ne ([datetimeoffset]$sweep.LastWriteTimeUtc).ToUnixTimeMilliseconds() -or
+            $record.generation -cne [IO.File]::ReadAllText($generation.FullName)) { return $null }
+        return [long]$record.bytes
     } catch {
         Write-Warning "Cannot read target size, keeping only two incremental sessions per crate: $($_.Exception.Message)"
-        return $false
+        return $null
+    }
+}
+
+function Add-OrdinarySessions([bool]$Headroom, $Crates, $Expired, $Stats) {
+    $hotSince = [datetime]::UtcNow.AddHours(-6)
+    foreach ($crate in $crates.Keys) {
+        $units = $crates[$crate]
+        if ($units.Count -le 2) { continue }
+        $ordered = $units | Sort-Object @{Expression='finalized';Descending=$true},name
+        # Keep the original two even when both belong to one bucket. A
+        # second checkout's lib/test/clippy sessions use different hashes.
+        $keep = @{}
+        $buckets = @{}
+        foreach ($unit in $ordered) {
+            if ($keep.Count -ge 2) {
+                if ($crate -notlike 'empire_*' -or $keep.Count -ge 6 -or $unit.finalized -lt $hotSince) { break }
+                if ($buckets[$unit.bucket]) { continue }
+                if (-not $headroom) { break }
+            }
+            $keep[$unit.dir.FullName] = $true
+            $buckets[$unit.bucket] = $true
+        }
+        if ($keep.Count -eq $ordered.Count) { continue }
+        # Only if there are evictions, prove the two newest *safe*
+        # sessions are retained. A nested junction must not cost a slot.
+        $safe = 0
+        foreach ($unit in $ordered) {
+            if ($safe -ge 2 -and $keep[$unit.dir.FullName]) { continue }
+            $info = Get-CacheTreeInfo $unit.dir
+            if (-not $info) { $stats.skipped++; continue }
+            if ($safe -lt 2) { $safe++; continue }
+            $info.sessionLock = $unit.sessionLock
+            $expired.Add($info)
+        }
     }
 }
 
@@ -185,16 +270,23 @@ function Invoke-CachePolicy {
         }
         $build = Get-PlainItem $profile (Join-Path $profile 'build')
         $expired = [Collections.Generic.List[hashtable]]::new()
+        $limits = Get-CacheRetention $target
+        $graphArgs = @()
+        if ($limits.slots) {
+            $graphArgs = @($limits.slots, $limits.hours)
+            Write-Host ("Cache pressure {0}: {1} recent graphs/action/tree, {2} sessions/crate, {3:N0} incremental bytes, {4}h." -f
+                $limits.level, $limits.slots, $limits.sessions, $limits.bytes, $limits.hours)
+        }
+        $checkGraph = & node (Join-Path $PSScriptRoot 'check-trace.mjs') $Workspace @graphArgs
+        if ($LASTEXITCODE) { throw 'Could not read the native check/test/Clippy receipts.' }
+        $checked = ConvertFrom-Json -AsHashtable -InputObject $checkGraph
+        if ($checked.publishing) {
+            Write-Host 'Deferred cache cleanup: a Cargo command is publishing its native unit graph.'
+            $stats.busyProfiles++
+            $stats.skipped++
+            return $stats
+        }
         if ($build) {
-            $checkGraph = & node (Join-Path $PSScriptRoot 'check-trace.mjs') $Workspace
-            if ($LASTEXITCODE) { throw 'Could not read the native check/test/Clippy receipts.' }
-            $checked = ConvertFrom-Json -AsHashtable -InputObject $checkGraph
-            if ($checked.publishing) {
-                Write-Host 'Deferred cache cleanup: a Cargo command is publishing its native unit graph.'
-                $stats.busyProfiles++
-                $stats.skipped++
-                return $stats
-            }
             $protected = $null
             $checkout = @{clientId=$null; units=@()}
             if ($BuildTrace) {
@@ -234,8 +326,6 @@ function Invoke-CachePolicy {
         $incremental = Get-PlainItem $profile (Join-Path $profile 'incremental')
         if ($incremental) {
             $crates = @{}
-            $hotSince = [datetime]::UtcNow.AddHours(-6)
-            $headroom = $null
             $unsafe = [IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Hidden -bor
                 [IO.FileAttributes]::System -bor [IO.FileAttributes]::ReadOnly
             foreach ($dir in $incremental.EnumerateDirectories()) {
@@ -260,36 +350,10 @@ function Invoke-CachePolicy {
                     }
                 }
             }
-            foreach ($crate in $crates.Keys) {
-                $units = $crates[$crate]
-                if ($units.Count -le 2) { continue }
-                $ordered = $units | Sort-Object @{Expression='finalized';Descending=$true},name
-                # Keep the original two even when both belong to one bucket. A
-                # second checkout's lib/test/clippy sessions use different hashes.
-                $keep = @{}
-                $buckets = @{}
-                foreach ($unit in $ordered) {
-                    if ($keep.Count -ge 2) {
-                        if ($crate -notlike 'empire_*' -or $keep.Count -ge 6 -or $unit.finalized -lt $hotSince) { break }
-                        if ($buckets[$unit.bucket]) { continue }
-                        if ($null -eq $headroom) { $headroom = Test-CacheSessionHeadroom $target }
-                        if (-not $headroom) { break }
-                    }
-                    $keep[$unit.dir.FullName] = $true
-                    $buckets[$unit.bucket] = $true
-                }
-                if ($keep.Count -eq $ordered.Count) { continue }
-                # Only if there are evictions, prove the two newest *safe*
-                # sessions are retained. A nested junction must not cost a slot.
-                $safe = 0
-                foreach ($unit in $ordered) {
-                    if ($safe -ge 2 -and $keep[$unit.dir.FullName]) { continue }
-                    $info = Get-CacheTreeInfo $unit.dir
-                    if (-not $info) { $stats.skipped++; continue }
-                    if ($safe -lt 2) { $safe++; continue }
-                    $info.sessionLock = $unit.sessionLock
-                    $expired.Add($info)
-                }
+            if ($limits.slots) {
+                Add-PressuredSessions $crates $limits $expired $stats
+            } else {
+                Add-OrdinarySessions $limits.extended $crates $expired $stats
             }
         }
         foreach ($unit in $expired) {

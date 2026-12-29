@@ -140,6 +140,19 @@ async function readReceipt(target, tree) {
           .every(a => Array.isArray(a) && a.every(id => typeof id === 'string' && familyId.test(id)))) {
       throw new Error('invalid native check tree or Cargo families');
     }
+    // Old receipts know when the file last changed, not which graph was used.
+    // Import that bound once: a fresh test must not rejuvenate unrelated slots.
+    const touched = receipt.workloadUsedAt;
+    receipt.workloadUsedAt = Object.create(null);
+    let modified;
+    for (const slot of Object.keys(receipt.workloads)) {
+      const stamp = touched?.[slot];
+      if (Number.isSafeInteger(stamp) && stamp > 0) receipt.workloadUsedAt[slot] = stamp;
+      else {
+        modified ??= Math.trunc((await stat(path)).mtimeMs);
+        receipt.workloadUsedAt[slot] = modified;
+      }
+    }
     return receipt;
   } catch (error) {
     // A check receipt is additional evidence. The original desktop trace and the
@@ -172,12 +185,22 @@ export async function beginCheckTrace(action, args, target, tree) {
         const inputs = await inputHash(tree);
         await queue.update(async () => {
           const current = await readReceipt(target, tree);
-          const receipt = current?.inputs === inputs ? current : { tree, inputs, desktop: [], focused: [], workloads: {} };
+          const receipt = current?.inputs === inputs ? current
+            : { tree, inputs, desktop: [], focused: [], workloads: {}, workloadUsedAt: {} };
           // Test/Clippy graphs belong to the requesting root, not each dependency:
           // testing host and testing sim can need different variants of the same sim library.
           const store = ['desktop', 'focused'].includes(graph.slot) ? receipt : receipt.workloads;
           const units = graph.slot === 'focused' ? mergeFocused(receipt.focused, graph.families) : graph.families;
-          if (store[graph.slot]?.join('\n') === units.join('\n')) return;
+          const same = store[graph.slot]?.join('\n') === units.join('\n');
+          if (store === receipt.workloads) {
+            // A successful all-fresh invocation is a cache hit, not an idle
+            // graph. Coalesce immediate repeats only while it is still newest.
+            const now = Date.now(), used = receipt.workloadUsedAt[graph.slot];
+            if (same && now >= used && now - used < 60_000 &&
+                Object.keys(store).at(-1) === graph.slot) return;
+            receipt.workloadUsedAt[graph.slot] = now;
+            delete store[graph.slot]; // stable recency tie-break for same-ms updates
+          } else if (same) return;
           store[graph.slot] = units;
           await mkdir(join(target, '.desktop-cache'), { recursive: true });
           await atomicFile(receiptFile(target, tree), JSON.stringify(receipt) + '\n');
@@ -193,7 +216,30 @@ export async function beginCheckTrace(action, args, target, tree) {
   };
 }
 
-export async function retainedCheckFamilies(primary) {
+function recentWorkloads(receipt, { slots, hours, now = Date.now() }) {
+  if (!slots) return Object.values(receipt.workloads);
+  // Keep whole graphs (including every transitive dependency) per action
+  // and checkout. A Clippy run cannot force the last test suite cold.
+  const actions = new Map(), used = receipt.workloadUsedAt;
+  const eligible = Object.keys(receipt.workloads).reverse().sort((a, b) => used[b] - used[a]);
+  const keep = [];
+  for (const slot of eligible) {
+    const action = slot.split(':', 1)[0];
+    const group = actions.get(action) ?? { count: 0, units: new Set() };
+    if (group.count >= slots || now - used[slot] > hours * 3_600_000) continue;
+    // A selected package and --workspace often share the same units.
+    // Don't spend two slots on files already protected by a newer graph.
+    const graph = receipt.workloads[slot];
+    if (graph.every(id => group.units.has(id))) continue;
+    for (const id of graph) group.units.add(id);
+    group.count++;
+    actions.set(action, group);
+    keep.push(graph);
+  }
+  return keep;
+}
+
+export async function retainedCheckFamilies(primary, limits = {}) {
   const target = join(primary, 'target');
   const protectedUnits = new Set();
   // The caller already holds the native Cargo profile locks. A check that starts after
@@ -209,7 +255,7 @@ export async function retainedCheckFamilies(primary) {
     try { inputs = await inputHash(tree); }
     catch (error) { if (error.code === 'ENOENT') continue; throw error; }
     if (receipt.inputs === inputs) {
-      for (const graph of [receipt.desktop, receipt.focused, ...Object.values(receipt.workloads)]) {
+      for (const graph of [receipt.desktop, receipt.focused, ...recentWorkloads(receipt, limits)]) {
         for (const id of graph) protectedUnits.add(id);
       }
     }
@@ -218,5 +264,9 @@ export async function retainedCheckFamilies(primary) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  console.log(JSON.stringify(await retainedCheckFamilies(resolve(process.argv[2]))));
+  const [slots, hours] = process.argv.slice(3).map(Number);
+  if (process.argv.length > 3 && ![slots, hours].every(n => Number.isSafeInteger(n) && n > 0)) {
+    throw new Error('Expected a positive graph count and lifetime in hours');
+  }
+  console.log(JSON.stringify(await retainedCheckFamilies(resolve(process.argv[2]), { slots, hours })));
 }
