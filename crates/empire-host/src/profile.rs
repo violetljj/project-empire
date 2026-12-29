@@ -73,7 +73,8 @@ fn bucket(stage: TickStage) -> usize {
         TickStage::Rules(Phase::BeforeCombat | Phase::Combat | Phase::Relics | Phase::Wildlife) => {
             2
         }
-        TickStage::Rules(
+        TickStage::Economy(_)
+        | TickStage::Rules(
             Phase::BuildingAuras
             | Phase::Influence
             | Phase::Economy
@@ -163,6 +164,8 @@ impl Probe {
                 let index = match stage {
                     AiStage::View => 0,
                     AiStage::Planning => 1,
+                    // These nested spans are already included in View.
+                    AiStage::Ratings | AiStage::Projection | AiStage::Economy | AiStage::Recruitment => return,
                 };
                 // This probe always opens the four Blackwood seats with IDs 0..4.
                 let seat = id as usize;

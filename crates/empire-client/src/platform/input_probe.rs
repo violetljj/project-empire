@@ -37,7 +37,14 @@ fn record(
         cursor: input.cursor,
         camera: camera.map(|(pose, _)| pose.translation.to_array()),
         zoom: camera.and_then(|(_, lens)| match lens {
-            Projection::Orthographic(p) => Some(p.scale),
+            // The battlefield changes the fixed height, not the scale.
+            // A centre zoom moves no transform but must still emit an edge.
+            Projection::Orthographic(p) => Some(match p.scaling_mode {
+                bevy::camera::ScalingMode::FixedVertical { viewport_height } => {
+                    viewport_height * p.scale
+                }
+                _ => p.scale,
+            }),
             Projection::Perspective(p) => Some(p.fov),
             _ => None,
         }),

@@ -63,3 +63,8 @@ inherits = "release"
 
 [profile.profiling.package.empire-client]
 debug-assertions = true
+
+# The opt-in background-window guard lives in core. Keep its probe
+# policy in sync with the client, without enabling it in release.
+[profile.profiling.package.empire-client-core]
+debug-assertions = true

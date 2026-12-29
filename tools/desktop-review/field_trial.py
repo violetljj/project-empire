@@ -19,6 +19,7 @@ import time
 from types import SimpleNamespace
 import wave
 
+import field_muster
 import field_match
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -269,6 +270,10 @@ def run(o):
            "EMPIRE_PROBE_TRACE=1","EMPIRE_MATCH_PROBE=1","EMPIRE_PROBE_FPS=1","EMPIRE_FRAME_US=1",
            f"EMPIRE_GRAPHICS={o.quality}",f"EMPIRE_AUDIO={int(not o.mute)}",
            f"EMPIRE_WEBVIEW2_HUD={int(not o.no_hud)}"]
+    ranks = o.case in field_muster.TEAMS
+    hold = getattr(o, "hold", False)
+    if hold and not ranks:
+        raise ValueError("--hold is only for wings, sun or desert")
     live = None
     if getattr(o, "limit", 0):
         prefs = session.profile/"ProjectEmpire"/"player-settings.json"
@@ -282,8 +287,17 @@ def run(o):
         env.extend(["EMPIRE_MAP_SKELETON=blackwood_pass","EMPIRE_MAP_SEED=1221","EMPIRE_MAP_SEATS=2",
                     "EMPIRE_MAP_CIVS=aegis_kingdom,random"])
     elif live is None:
-        (folder/"scenario.json").write_text(json.dumps(fixture(o.case),ensure_ascii=False),"utf8")
-        env.extend(["EMPIRE_CONTENT_REGISTRY="+str(ROOT/"crates/empire-client/src/host/registry.generated.json"),
+        registry = ROOT/"crates/empire-client/src/host/registry.generated.json"
+        if ranks:
+            match_config = field_muster.arrange(fixture("army"), o.case, hold)
+            if hold:
+                registry = field_muster.durable_copy(match_config, registry, folder)
+            focus = "50,49.5" if hold else "32,31.5"
+            env.extend(["EMPIRE_LAB_FOCUS="+focus, "EMPIRE_SPEED=1"])
+        else:
+            match_config = fixture(o.case)
+        (folder/"scenario.json").write_text(json.dumps(match_config,ensure_ascii=False),"utf8")
+        env.extend(["EMPIRE_CONTENT_REGISTRY="+str(registry),
                     "EMPIRE_MATCH_CONFIG="+str(folder/"scenario.json")])
         if o.case=="siege":
             env.append("EMPIRE_SPEED=2")
@@ -331,7 +345,8 @@ def run(o):
                         # A HUD-free host may already have advanced while its
                         # window is attaching. Anchor all motions to 4 seconds of
                         # actual play, not four seconds after finding the HWND.
-                        target = round(80*sample["speed"])
+                        # The mixed columns need their first volleys and all 16 models loaded.
+                        target = 200 if ranks else round(80*sample["speed"])
                         if live:
                             target = live.sample(match[-1], lambda: win32.key(session.owned(), "P", 90))
                         if not sample["paused"] and start is None and sample["tick"] >= target:
@@ -361,6 +376,8 @@ def run(o):
     report = summarize(folder,o,start,finish,samples,match,actions,log)
     if live:
         report["match"] = live.receipt(match, log)
+    if ranks:
+        field_muster.check(report, folder, registry, hold)
     if o.adapter or o.backend:
         check = gpu_request(log, o.adapter, o.backend)
         report["gpuRequest"] = check
@@ -399,11 +416,12 @@ def run(o):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("case",choices=["throng","siege","army","fog","match","ward","civic"])
+    parser.add_argument("case",choices=["throng","siege","army","fog","match","ward","civic",*field_muster.TEAMS])
     parser.add_argument("--checkpoint", help="Resume an autonomous .empire-lab image for match")
     parser.add_argument("--seat", type=int, help="Observer's player ID in a checkpoint")
     parser.add_argument("--focus", help="Match camera focus x,z")
     parser.add_argument("--limit", type=int, choices=[0,30,60,90,120], default=0, help="Private client FPS setting")
+    parser.add_argument("--hold", action="store_true", help="Isolated 40x HP load fixture for wings, sun or desert")
     parser.add_argument("--out",required=True)
     parser.add_argument("--size",choices=["1280x720","1920x1080"],default="1280x720")
     parser.add_argument("--adapter", type=str.strip, help="Require an actual GPU name containing this text")
@@ -421,8 +439,10 @@ if __name__=="__main__":
         field_match.validate(options)
     except ValueError as error:
         parser.error(str(error))
+    if options.hold and options.case not in field_muster.TEAMS:
+        parser.error("--hold is only for wings, sun or desert")
     if options.zoom is None:
-        options.zoom = {"fog": 19, "army": 25}.get(options.case, 17)
+        options.zoom = 7.8 if options.case in field_muster.TEAMS else {"fog": 19, "army": 25}.get(options.case, 17)
     if not math.isfinite(options.zoom) or options.zoom <= 0:
         parser.error("--zoom must be finite and positive")
     if options.adapter is not None and (not options.adapter or not options.adapter.isprintable()):

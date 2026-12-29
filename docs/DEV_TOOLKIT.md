@@ -227,6 +227,7 @@ try {
 - `shot 名称 [--crop x,y,w,h] [--zoom N]` 和 `burst N --every 毫秒` 都用 PrintWindow。`stable` 返回左、中、右的连续帧差，`max` 是所有栏和帧对的最大值。
 - `click x y`、`drag x1 y1 x2 y2`、`key H`、`resize 1920x1080` 均作用于指定窗口。点击和拖拽默认左键，可追加 `--button right` 测右键改令、取消和列阵。坐标从客户区左上角起算，单位是物理像素。`launch --scale 1.25` 设置界面缩放。
 - 交互排查：调试版 `launch --env EMPIRE_PROBE_INPUT=1 EMPIRE_PROBE_TRACE=1`，操作后 `--run <id> feedback --last 8` 读取选中、框选、建筑预览、列阵线和末次订单回显。有变化才记录。按操作语义匹配（如右键用新增的 `echo.seq`），`(publishedUs - sentUs) / 1000` 是从投递松键或悬停到桌面渲染层拿到状态的毫秒数，两者取本机 Unix 微秒。不是模拟确认，也不含屏幕显示延迟。
+- 移动机位计时：`profiling` 对客户端和 `empire-client-core` 同时保留后台窗口探针，发行版不变。查采样窗口内的 `EMPIRE_INPUT_FRAME`：平移看 `camera` 实际位移，推拉看 `zoom` 的范围（战场正交镜头为可见高度，单位格）。只有按键或滚轮投递记录不能证明镜头动过。旧构建若只记录正交倍率，居中推拉时倍率可能一直是 1。
 - 大厅实测：调试版 `launch --env EMPIRE_PROBE_INPUT=1 EMPIRE_PROBE_LOBBY=1` 可在后台从选图进入对局。不要同时指定直达场景、地图、内容表或 `EMPIRE_LAB_SECONDS`；读写的是本次 WebView2 临时目录内的开局设置。
 - 画面响应对照：默认只让透明 WebView2 界面使用软件合成，3D 仍用显卡。若要对比帧率与交互延迟，启动前设置 `EMPIRE_WEBVIEW2_GPU=1` 可恢复 WebView2 默认合成；不同模式并测请使用各自的 `EMPIRE_WEBVIEW2_DATA_DIR`。
 - `EMPIRE_SCENARIO` 支持 `opening` 开局、`economy` 采集施工、`battle` 双方交战、`town` 城堡时代城镇、`fog` 已探索地形与记忆建筑。场景使用固定种子和开局镜头。

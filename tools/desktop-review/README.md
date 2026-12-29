@@ -16,6 +16,8 @@ node tools/job-lock/cli.mjs run --name field-audio --resource gpu -- python -B -
 ```
 
 * **开场真的画出来了吗？** `terrain_handoff.py` 默认跑五次：高档对照、故意漏绘的高档、低档、禁用缓存、密林街市。核对放行前的连续地表提交、树影与地表缓存漏绘重试、静止复用，以及开场、推进、平移后的实际截图。用 `--cases normal high` 可只跑同场缓存对照。检查 `report.json` 的 `faults`、`reuse` 和 `fieldViews`；黑底上只有人物、只有 HUD 的帧不合格。另看 `depthWarnings`：启用树冠缓存时，叶片和全屏复光阶段的顶点位置都应标为不变；若出现 Equal 深度比较警告，检查对应管线，不要只看重画成功次数。调试开关 `EMPIRE_TEST_SKIP_GROUND=1` 只用于这种故障注入，不是性能预设。
+* **千人接战**：`node tools/job-lock/cli.mjs run --name field-sun --exclusive -- python -B -X utf8 tools/desktop-review/field_trial.py sun --hold --mute --backend vulkan --size 1920x1080 --quality high --zoom 7.8 --out tmp/field-sun`。每次用新目录。换成 `wings` 测骑兵和火器、`desert` 测驼骑和甲骑，视高 18 / 42 测中远景。种子 1221，双方各 8 种、500 人，关 AI，200 刻后采 12 秒。核对场景与内容摘要、帧时尾部和模拟速度，不能用场内人数代替同屏数。
+* **分开测换装和伤亡**：`--hold` 只改输出目录的测试副本，兵种生命 ×40、扩大场地；每个采样点应有 1,000 人和两座城堡。战歌领主会被内容层还原血量，固定人数时换成掷矛手。去掉 `--hold` 复查正常伤亡与倒地，不能直接横比两种配置。旧、新模型在同一客户端按 A/B/B/A 顺序测；单验代码时不换资产。
 * **卡在什么时候？** `field_trial.py` 的 `throng`、`army`、`siege`、`fog` 分别为两军接战、四席冲车与城墙、两倍速围攻、黑林开局。用 `--motion pan` 检查平移，`--passes` 单列 GPU 诊断，`--no-hud`、`--png` 可另跑差分。比较同机器、同客户端、同场景的 `frame.ms` 与实际推进速度；并发编译下的短局不能当独占基准，正式配对计时时另排独占。帧间隔来自客户端呈现后的打点，不是显示器扫描时间；PDH 记录客户端进程的图形分配，不代表硬件峰值。
 * **远景低档是否值得？** 同一二进制、显卡、尺寸和镜头，先后各试一次带 / 不带 `--full-formation` 的 `army --motion pan`。前者强制保留所有步兵顶点索引，是对照组；后者看 `report.json → formation.variants` 的原始面数、远景面数和一次性建模耗时，另看 `changes` 的真实像素密度。圣盾西欧长枪兵和弓箭手用预制四档，另看 `formation.tiers` 的实际网格、档位、面数与每格像素。无对应记录、摄像机近或没有切低档时，不可归功于远景减面。
 * **真正在用哪张卡？** `field_trial.py` 可加 `--adapter Intel --backend vulkan`。名称只作不区分大小写的子串匹配，实际型号与后端看 `report.json` 的 `gpuRequest`。指定后端时仅清理测试子进程的 SDK 覆盖并按显式参数选择；不改系统首选显卡。缺日志、名称不符或后端回退均判失败，不能当作该卡成绩。两项都不传则保持默认。
