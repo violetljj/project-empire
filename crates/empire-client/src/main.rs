@@ -6,9 +6,10 @@ use bevy::prelude::*;
 mod host;
 mod platform;
 
-// The task pools are created before adapter selection. Only an explicit
-// DX12-only launch can use the wider pipeline-compiler pool. Leave Vulkan,
-// automatic selection and mixed fallback lists at Bevy's normal allocation.
+// The task pools are created before adapter selection. Only use a wider
+// compiler pool on the single backends measured here. During a cold entry
+// the ground may already be visible while actors and ore still cast only
+// shadows. Keep automatic selection and fallback lists at Bevy's defaults.
 fn background_limit(backend: &str, requested: &str, available: usize) -> Option<usize> {
     if let Some(n) = requested
         .parse::<usize>()
@@ -20,10 +21,10 @@ fn background_limit(backend: &str, requested: &str, available: usize) -> Option<
     // Eight async slots were measured on a host that could still supply
     // four IO workers and four foreground workers. Do not take their slots
     // on a smaller machine or when the process has a restricted CPU budget.
-    let only_dx12 = ["dx12", "d3d12"]
+    let measured = ["dx12", "d3d12", "vulkan"]
         .iter()
         .any(|name| backend.trim().eq_ignore_ascii_case(name));
-    (available >= 16 && only_dx12).then_some(8)
+    (available >= 16 && measured).then_some(8)
 }
 
 fn main() {
@@ -82,16 +83,20 @@ mod tests {
 
     #[test]
     fn compiler_pool_preserves_small_hosts_and_fallback_selection() {
-        for backend in ["", "vulkan", "dx12,vulkan", "vulkan,dx12", "other"] {
+        for backend in ["", "metal", "dx12,vulkan", "vulkan,dx12", "other"] {
             assert_eq!(background_limit(backend, "", 32), None);
         }
         for available in [1, 4, 8, 12, 15] {
             assert_eq!(background_limit("dx12", "", available), None);
+            assert_eq!(background_limit("vulkan", "", available), None);
         }
         assert_eq!(background_limit("DX12", "", 16), Some(8));
         assert_eq!(background_limit(" d3d12 ", "", 18), Some(8));
         assert_eq!(background_limit("dx12", "4", 32), Some(4));
         assert_eq!(background_limit("vulkan", "16", 6), Some(6));
-        assert_eq!(background_limit("vulkan", "17", 32), None);
+        assert_eq!(background_limit("vulkan", "17", 32), Some(8));
+        assert_eq!(background_limit(" Vulkan ", "", 16), Some(8));
+        assert_eq!(background_limit("vulkan", "4", 18), Some(4));
+        assert_eq!(background_limit("", "17", 32), None);
     }
 }

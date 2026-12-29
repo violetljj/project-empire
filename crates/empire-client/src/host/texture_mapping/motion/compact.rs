@@ -42,6 +42,19 @@ impl AssetLoader for PackedBakeLoader {
             .map_err(io::Error::other)?;
         let mut position = header(&first)?;
         let mut normal = header(&second)?;
+        // Shared pages are addressed from the same asset tree as the pair.
+        // A checkout mirror must never mix its tracks with a live rebake.
+        if let Some(root) = folder.parent().and_then(|p| p.parent())
+            && !root.as_os_str().is_empty()
+        {
+            for page in position.pages.iter_mut().chain(&mut normal.pages) {
+                page.path = root
+                    .join(&page.path)
+                    .to_str()
+                    .ok_or_else(invalid)?
+                    .replace('\\', "/");
+            }
+        }
         let layout = pair(&mut position, &mut normal, count)?;
 
         let (mut positions, pages) = position.decode(None)?;

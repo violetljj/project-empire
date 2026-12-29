@@ -349,6 +349,12 @@ node "$art/plates.cjs" $out
 - 更换步兵武器时运行上述 `combat-tracks.mjs --edges`，从原动作中提取与尖端保持刚性距离的刃根/杆身。更换盾或骑乘布料时，从仓库根运行 `node crates/empire-render/src/vat/live/buckler/bake.mjs` 或 `node crates/empire-render/src/vat/live/drape/contacts.mjs`。三者均可追加 `--check` 核对。轨迹随渲染包编译；这不替代模型变更后的按 ID 构建。新装备要核对取样范围和顶点绑定，不能把控缰手当盾或让旗杆跟着旗尾形变。
 - 同一构建仅将 `EMPIRE_LAB_PLAIN_STEEL=1` 设给对照组，保留原出招避让。诊断 `empire_client::render::bind=trace`：`bind` 为两段的间距、`guard` 为盾内穿入深度，记录双方 ID、同帧前后值（千分之一格）和接触点；`rim` 为盾间挤压权重（0–1）。`empire_client::render::drape=trace` 为旗尾及旧披风采样点最大侵入及偏移（千分之一格）。非攻击期盾、旗尾和旧披风用静息参考点叠加动态关节。按时间窗和单位/配对去重，不能把连续帧当成命中次数或把采样当成逐三角面检测。
 
+**动画交付与源码启动。** 编辑输入仍是 `vat.json` 和两张 16 位 PNG。正式桌面打包由 [motion.py](../tools/desktop-package/motion.py) 按完整轨迹去重、写入 `.evat` 和共享 `.evp`，逐样本回读后才替换交付清单中的 PNG。客户端不匹配、缺少编码依赖或单层不合算时保留原图。交付体积按实际入选成员的字节求和，不计作者副本、开发缓存、程序或中继。
+
+- 从根目录运行 `pwsh -NoProfile -File tools/desktop-package/motion-cache.ps1`（Python 3.14+、NumPy）让源码启动也走同一读取路径。它不是一次模型重烘。缓存位于已忽略的 `crates/empire-client/assets/.desktop-cache/vat2`，新代全部就绪才切换入口，重复执行复核后复用，编码器改变可用 `-Refresh` 重建。修改源图或帧表后，再次加载时按长度和修改时间逐套跳过旧缓存；编辑中需热更新时显式用 `EMPIRE_ASSET_WATCH=1`。
+- 直采网格在完整位置和法线轨迹均相同时合并采样列，保留每个顶点的 UV、切线、蒙皮和握点。先按作者顶点编号生成远景层级，再按实际绘制顺序重排近景顶点。披风只提前排除不可能接触的外物，越界仍走全量检查。
+- 对照时让同一客户端分别指向原 PNG 清单与仅替换动画的清单。原图组用 `EMPIRE_LAB_SOURCE_ANIMATION=1` 跳过运行时合列，用 `EMPIRE_LAB_FULL_BRUSH=1` 和 `EMPIRE_LAB_ORIGINAL_STREAM=1` 关掉披风预筛与近景重排。`EMPIRE_VAT_TIMINGS=1` 记录首次请求、图层配对、兵种可绘制三个时点；最后一项含模型装配，不等于窗口首帧或玩家可操作时间。用 `packed_atlases_equal_bevy_png_pixels` 对照原始与交付目录的实际 Bevy 解码。
+
 **骑乘披风。** [裁片](../crates/empire-render/src/vat/live/drape/panels.rs)把自由布面沿经向分成六段，分叉双尾各三段。单肩披风保留原有鞍侧权重曲线。仅近景用骑乘调色板空闲的腿行 4–6、10–12；首权重的位 4（纵向）或位 5（双向）表示在动画表面变形，不走人腿逆绑定。领口、握点、翼架和蹄位不随布料动。更换这些模型或动画时，更新上述 contacts 后运行 `node crates/empire-render/src/vat/live/drape/panels.mjs`（可加 `--check`），同时核对内衬、纹章和静态挂点。不要对未核实的硬件岛复用这些行。
 
 - [形变](../crates/empire-render/src/vat/live/drape/train.rs)读取与直采着色器一致的帧对和过渡，以可见位移、转速、步相及挥击姿态驱动弯折；先避邻骑与兵器，再沿骑手背部、鞍桥、马臀和翼架收拢。马鞍和脊背用随动作移动的近似包络，非全布料物理。远景继续原烘焙。录制直行、急停反转和近战，单独设 `EMPIRE_LAB_PLAIN_MANTLE=1` 对照旧的整片下摆；关闭整层交锋也会恢复旧绑定。

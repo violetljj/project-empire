@@ -13,6 +13,7 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
 };
 use std::collections::HashMap;
+mod installed;
 
 type Pair = (Handle<Image>, Handle<Image>);
 
@@ -50,7 +51,12 @@ impl Atlas {
     pub(crate) fn request(assets: &AssetServer, key: &str) -> Self {
         // The live inspector can replace one layer without reloading a mesh.
         // Keep the original layout there; never pair across revisions.
-        if assets.watching_for_changes() {
+        let original = std::env::var("EMPIRE_LAB_SOURCE_ANIMATION").as_deref() == Ok("1");
+        let inspecting = std::env::var_os("EMPIRE_REVIEW_ASSET").is_some()
+            || std::env::var_os("EMPIRE_HUD_REVIEW_SELECT").is_some()
+            || std::env::var("EMPIRE_SCENE").as_deref() == Ok("review")
+            || std::env::var("EMPIRE_ASSET_WATCH").as_deref() == Ok("1");
+        if original || (assets.watching_for_changes() && inspecting) {
             return Self(Stage::Ready(super::load_bake_textures(assets, key), vec![]));
         }
         let [p, n] = super::bake_texture_paths(key);
@@ -58,6 +64,12 @@ impl Atlas {
             // A dedicated asset identity: the inspector's raw layer handles
             // can never accidentally resolve to images with compact strides.
             return Self(Stage::Portable(assets.load(format!("vat/{key}/vat.json"))));
+        }
+        if let Some(path) = installed::cached(&super::super::lab::asset_root(), key) {
+            return Self(Stage::Portable(assets.load(path)));
+        }
+        if assets.watching_for_changes() {
+            return Self(Stage::Ready(super::load_bake_textures(assets, key), vec![]));
         }
         Self(Stage::Source((
             assets.load_builder().with_settings(hold).load(p),
@@ -71,6 +83,7 @@ impl Atlas {
         match &self.0 {
             Stage::Portable(handle) => {
                 if assets.load_state(handle.id()).is_failed() {
+                    warn!("VAT pair for {key} unavailable; retrying the original layer paths");
                     self.0 = Stage::Ready(super::load_bake_textures(assets, key), vec![]);
                 }
                 false
@@ -171,6 +184,16 @@ impl Atlas {
             }
             Stage::Ready(..) => unreachable!("handled above"),
         };
+        if std::env::var_os("EMPIRE_VAT_TIMINGS").is_some() {
+            let portable = matches!(self.0, Stage::Portable(_));
+            let pixels = images
+                .get(&pair.0)
+                .map_or(0, |p| p.height() as usize * output_width as usize);
+            info!(
+                "EMPIRE_VAT_READY name={name} packed={portable} pixels={pixels} paired={}",
+                !columns.is_empty()
+            );
+        }
         bake.params.width = output_width;
         bake.params.paired = u32::from(!columns.is_empty());
         self.0 = Stage::Ready(pair.clone(), columns);
