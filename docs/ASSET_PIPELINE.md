@@ -332,7 +332,11 @@ node "$art/plates.cjs" $out
 
 **近景接战。** [落脚修正](../crates/empire-render/src/vat/live/contact.rs)读取步骑避让之后的显示位置。行进时扣除原步幅，只补侧移、转向和步幅残差；已有双腿逆解的角色不重复锁脚。攻击中让位时交替补步，骑乘按对角蹄组换重心。带关节标记的模型只在基础岛上生成鞋靴或蹄部权重，低垂的枪、剑和马镫不跟地形弯折。前臂、握点和持具沿用原动画的相对位置。骑手和坐骑共用采样时刻，当前跑步、冲锋相对慢步的采样相位分别滞后 24/96 周期（马）、9/96 周期（驼）；换步序后需重新对齐四蹄。
 
-**战斗动作轨迹。** 更换 V2 关节标记、兵器或动作后，在仓库根运行 `node packages/assets-gen/blender/v2/authoring/sources/form-guard/combat-tracks.mjs`，加 `--check` 只核对。它从作者 GLB 和 16 位位置图集追踪同一持具端点与四块蹄底，按片段保存千分之一格坐标到 [trajectories.json](../crates/empire-render/src/vat/score/trajectories.json)。随渲染包编译，不覆盖图集，也不替代改模后的按 ID 构建。单次攻击在取帧前分别调整蓄力与回收，保留 0、0.56 命中键和 1；近景收势保持双臂与武器同一变换。骑乘走跑按各蹄的实际位移和高度换支撑，不再用统一步幅估计转弯内外侧。
+**战斗动作轨迹。** 更换 V2 关节标记、兵器或动作后，在仓库根运行 `node packages/assets-gen/blender/v2/authoring/sources/form-guard/combat-tracks.mjs`，加 `--check` 只核对。它从作者 GLB 和 16 位位置图集追踪同一持具端点与四块蹄底，按片段保存千分之一格坐标到 [trajectories.json](../crates/empire-render/src/vat/score/trajectories.json)。随渲染包编译，不覆盖图集，也不替代改模后的按 ID 构建。
+
+**离手点。** 修改弓、弩、投掷武器或火铳时，同一命令加 `--release` 生成 [loose.json](../crates/empire-render/src/vat/score/loose.json)，加 `--release --check` 核对。每行依次是出手帧的尖端和从尾到尖的向量，单位为千分之一格。取实际消失的箭杆、弩矢或投掷物；火铳取管口中心，向量置零。检查新兵器是否列入 [release.mjs](../packages/assets-gen/blender/v2/authoring/sources/form-guard/release.mjs)，改帧序时同步调整取样和渲染器里的交接键。实机逐帧追一支弹体，从持有、离手到入轨，不只对最终命中点。喷火船另用 `--nozzles` 生成 [nozzles.json](../crates/empire-render/src/vat/score/nozzles.json)，加 `--nozzles --check` 复核。火流前端已经飞出，供液端仍要跟随甲板起伏及 `Nozzle` 关节后坐。
+
+**步法与节奏。** 单次攻击在取帧前分别调整蓄力与回收，保留 0、0.56 命中键和 1；近景收势保持双臂与武器同一变换。骑乘走跑按各蹄的实际位移和高度换支撑，不再用统一步幅估计转弯内外侧。
 
 **近身骑乘。** [四蹄换步](../crates/empire-render/src/vat/live/contact/close.rs)只在近景、非行进且有完整蹄底轨迹时接管。支撑蹄留在世界位置，抬起后才重新瞄准落点；下肢先扣掉源动作的同一段位移和抬升，再叠加侧步、退步、转向换蹄或前探接战。先落地的一蹄不等同组另一蹄落下就已承重。鞍、马身和骨盆跟随同一重心，骑手以上从鞍座反向平衡，握点与器械不各自追帧。行进、冲锋、受阻和死亡保留原片段，不改寻路、攻击或伤害。`empire_client::render::riding=trace` 的 `step` 记录单位、步法（Yield / ReinBack / Change / Bind）、先落蹄索引及总时长；它是动画响应，不是四条新的作战指令。
 

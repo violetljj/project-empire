@@ -1,7 +1,8 @@
 // Compile the original 30 Hz V2 takes to sparse contact tracks. Keep one
 // blade vertex through the entire cut and the same four sole patches
 // through each gait. Coordinates are signed millitiles in GLB (+Z ahead).
-// From the repo root: node <this file> [--check] [--arms | --edges]
+// From the repo root: node <this file> [--check] [--arms | --edges | --release | --nozzles]
+import { nozzleRing, nozzleTrack, projectileRack, release, triangles } from './release.mjs';
 import { createRequire } from 'node:module';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -10,8 +11,11 @@ const source = resolve('packages/assets-gen/blender/v2/authoring/desktop');
 const sharp = createRequire(resolve('tools/desktop-assets/package.json'))('sharp');
 const arms = process.argv.includes('--arms');
 const edges = process.argv.includes('--edges');
+const sockets = process.argv.includes('--release');
+const pipes = process.argv.includes('--nozzles');
+if ([sockets, edges, arms, pipes].filter(Boolean).length > 1) throw Error('Choose one output');
 const dir = 'crates/empire-render/src/vat/score/';
-const output = dir + (edges ? 'edges.json' : arms ? 'mounted-arms.json' : 'trajectories.json');
+const output = dir + (pipes ? 'nozzles.json' : sockets ? 'loose.json' : edges ? 'edges.json' : arms ? 'mounted-arms.json' : 'trajectories.json');
 sharp.cache(false);
 sharp.concurrency(2);
 
@@ -19,14 +23,17 @@ function mesh(id) {
   const glb = readFileSync(join(source, id + '.glb'));
   const end = 20 + glb.readUInt32LE(12);
   const g = JSON.parse(glb.subarray(20, end).toString());
+  if (pipes) return nozzleRing(id, glb, g, end);
   if (!g.meshes.some(m => m.name === 'GuardLOD1') && !g.nodes.some(n => n.name === 'FieldWorker')) return;
+  const ix = sockets ? triangles(glb,g,end) : undefined;
   const attr = g.meshes[0].primitives[0].attributes;
   const uv = g.accessors[attr.TEXCOORD_1];
-  if (!uv) return () => 0;
+  if (!uv) return { joint: () => 0, ix };
   const view = g.bufferViews[uv.bufferView];
   const pos = end + 8 + (view.byteOffset ?? 0) + (uv.byteOffset ?? 0);
   if (uv.componentType !== 5126) throw Error(id + ': expected float joint pair');
-  return i => Math.round(glb.readFloatLE(pos + i * (view.byteStride ?? 8))) & 15;
+  const joint = i => Math.round(glb.readFloatLE(pos + i * (view.byteStride ?? 8))) & 15;
+  return { joint, ix };
 }
 
 // Track the *same* little patches of the rigid right-hand island throughout
@@ -74,7 +81,7 @@ function forte(id, vertices, joint, at, attack, keys, tip, frame) {
     Math.round(1000*patch.reduce((s,[i,,t])=>s+t*at(i,f,k)+(1-t)*at(tip,f,k),0)/patch.length)));
 }
 
-async function extract(id, joint) {
+async function extract(id, { joint, ix, lip }) {
   const folder = join(source, 'vat', id);
   const meta = JSON.parse(readFileSync(join(folder, 'vat.json')));
   const { vertices, frames, clips, bounds, atlas: { width } } = meta;
@@ -83,12 +90,14 @@ async function extract(id, joint) {
   if (edges && (riding || !attack || !/_(spearman|halberdier|militia|shield_swordsman|pavise_warden|eagle_scout|jaguar_warrior|frost_berserker|saga_champion|manor_bill|caravan_warden|cistern_guard|sun_snare|rail_maul)_/.test(id))) return;
   const thrown = id.startsWith('v2_herd_outrider_');
   if (arms && (!riding || !attack || thrown || /archer|carbine|mangudai/.test(id))) return;
+  if (pipes && !attack) throw Error(id + ': missing discharge');
   if (!attack && !riding) return [[], []];
   const tex = await sharp(join(folder, 'positions.png')).toColourspace('rgb16').raw({depth:'ushort'}).toBuffer();
   const raw = new Uint16Array(tex.buffer, tex.byteOffset, tex.length / 2);
   const delta = bounds.min.map((v,i) => (bounds.max[i] - v) / 65535);
   const at = (v,f,k) => bounds.min[k] + delta[k] * raw[3 * ((Math.floor(v / width)*frames + f)*width + v%width) + k];
   const keys = (c, f) => Array.from({length:c.frameCount}, (_,i) => f(c.firstFrame+i));
+  if (pipes) return nozzleTrack(id, lip, at, attack, keys);
   if (arms) return armTrack(id, vertices, joint, at, attack, keys);
   const patch = [[],[],[],[]];
   const idle = find('idle').firstFrame;
@@ -109,6 +118,7 @@ async function extract(id, joint) {
         patch[Number(x < 0) + 2*Number(z < 0)].push(v);
     }
   }
+  if (sockets) return release(id,vertices,at,attack,tip,ix);
   if (edges) return forte(id, vertices, joint, at, attack, keys, tip, forward);
   const point = tip >= 0 ? keys(attack, f => [0,1,2].map(k => Math.round(at(tip,f,k)*1000))) : [];
   if (!riding) return [point, []];
@@ -124,9 +134,11 @@ async function extract(id, joint) {
 const lines = [];
 let mounts = 0;
 for (const id of readdirSync(join(source, 'vat')).filter(x => x.startsWith('v2_')).sort()) {
-  const joint = mesh(id);
-  if (!joint) continue;
-  const track = await extract(id, joint);
+  if (sockets && !projectileRack(id)) continue;
+  if (pipes && !id.includes("_fire_ship_")) continue;
+  const rig = mesh(id);
+  if (!rig) continue;
+  const track = await extract(id, rig);
   if (!track) continue;
   if (track[1].length) mounts++;
   lines.push(JSON.stringify(id) + ':' + JSON.stringify(track));
@@ -136,4 +148,4 @@ if (!mounts || !lines.length || text.includes('null')) throw Error('Incomplete c
 if (process.argv.includes('--check')) {
   if (readFileSync(output, 'utf8').replaceAll('\r\n','\n') !== text) throw Error('Stale combat tracks');
 } else writeFileSync(output, text);
-console.log(edges ? `${lines.length} foot weapons` : arms ? `${lines.length} mounted weapon tracks` : `${lines.length} profiles; ${mounts} four-hoof tracks`);
+console.log(pipes ? `${lines.length} recoil tracks` : sockets ? `${lines.length} release sockets` : edges ? `${lines.length} foot weapons` : arms ? `${lines.length} mounted weapon tracks` : `${lines.length} profiles; ${mounts} four-hoof tracks`);
