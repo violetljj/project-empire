@@ -345,10 +345,29 @@ def png_signature(data):
     return "".join(crcs)
 
 
-def inputs(root, *, release_bc=False):
+def freeze_hud(inventory, folder):
+    # The WebView tree stays editable during a long release. Follow imports, pack
+    # and hash the very same bytes, not a later mix of pages and modules.
+    from release_support import stamp
+    originals = {name: path for name, path in inventory.items() if name.startswith("hud/")}
+    before = {name: stamp(path) for name, path in originals.items()}
+    for name, source in originals.items():
+        target = folder / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with source.open("rb") as src, target.open("xb") as dst:
+            shutil.copyfileobj(src, dst)
+        inventory[name] = target
+    for name, path in originals.items():
+        if stamp(path) != before[name] or inventory[name].stat().st_size != before[name][0]:
+            raise ValueError(f"HUD changed during snapshot: {name}")
+
+
+def inputs(root, *, release_bc=False, hud_snapshot=None):
     inventory = {}
     for target, relative in TREES.items():
         add_tree(inventory, root / relative, target, RUNTIME_TYPES if target == "assets" else WEB_TYPES)
+    if hud_snapshot is not None:
+        freeze_hud(inventory, hud_snapshot)
     files = {}
     selected = {}
 
@@ -489,16 +508,17 @@ def main(root, build, target, output=None, *, bc=False, png=False):
     version = json_data(root / "package.json")["version"]
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][a-zA-Z0-9.+-]+)?", version):
         raise ValueError(f"Invalid package version: {version}")
-    files = inputs(root, release_bc=bc and matches("crates/empire-render/src/terrain.rs"))
-    files.update(build_notices(build, root))
-    size = sum(path.stat().st_size for path in files.values())
-    print(f"[desktop-package] Verified {len(files):,} resource files / {size/2**30:.2f} GiB before Cargo", flush=True)
     work = root / "tmp/task-286"
     work.mkdir(parents=True, exist_ok=True)
     scratch = Path(mkdtemp(dir=work, prefix="portable-"))
     suffix = "-bc" if bc else "-png" if png else ""
     destination = (output or root / "dist/desktop") / f"ProjectEmpire-{version}-win64{suffix}.zip"
     try:
+        files = inputs(root, release_bc=bc and matches("crates/empire-render/src/terrain.rs"),
+                       hud_snapshot=scratch / "snapshot")
+        files.update(build_notices(build, root))
+        size = sum(path.stat().st_size for path in files.values())
+        print(f"[desktop-package] Verified {len(files):,} resource files / {size/2**30:.2f} GiB before Cargo", flush=True)
         params = start(root, build, version, bc, png=png)
         (scratch / "origin.json").write_text(json.dumps(params), encoding="utf-8")
         files.update(relay_inputs(scratch))

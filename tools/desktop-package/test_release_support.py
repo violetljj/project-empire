@@ -13,6 +13,24 @@ import release_support as release
 
 
 class PortableKit(unittest.TestCase):
+    def test_webview_snapshot_survives_edits_but_rejects_torn_copy(self):
+        original = self.files["hud/lobby.js"]
+        before = original.read_bytes()
+        frozen = self.files.copy()
+        package.freeze_hud(frozen, self.root / "snapshot")
+        original.write_bytes(b"next lobby")
+        self.assertEqual(frozen["hud/lobby.js"].read_bytes(), before)
+        self.assertEqual(frozen["empire-client.exe"], self.files["empire-client.exe"])
+        copy = shutil.copyfileobj
+
+        def changed(src, dst):
+            copy(src, dst)
+            if Path(src.name) == original:
+                original.write_bytes(b"late update to lobby")
+
+        with patch("package.shutil.copyfileobj", changed), self.assertRaisesRegex(ValueError, "HUD changed"):
+            package.freeze_hud(self.files.copy(), self.root / "concurrent")
+
     def setUp(self):
         self.work = TemporaryDirectory(prefix="便携 包 ")
         self.addCleanup(self.work.cleanup)
