@@ -86,7 +86,7 @@ impl Rematch {
     }
 }
 
-fn change_sides(config: &mut MatchConfig) -> io::Result<()> {
+pub(super) fn change_sides(config: &mut MatchConfig) -> io::Result<()> {
     let seats = config.players.len();
     let map = &mut config.map;
     if seats < 2 || !seats.is_multiple_of(2) || map.player_starts.len() != seats {

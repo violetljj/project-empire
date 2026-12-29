@@ -48,7 +48,7 @@ fn grass_sea_six_independent_crowns_can_make_and_break_a_pact() {
     .unwrap();
     config.retain_history = Some(true);
     chart_opening(&mut config);
-    assert_eq!(config.reveal_mode, Some(RevealMode::Normal));
+    assert_eq!(config.reveal_mode, Some(RevealMode::Explored));
     assert_eq!(
         config.players.iter().map(|p| p.team).collect::<Vec<_>>(),
         [1, 2, 3, 4, 5, 6]
@@ -108,16 +108,38 @@ fn grass_sea_six_independent_crowns_can_make_and_break_a_pact() {
 
 #[test]
 fn new_local_seats_get_the_landscape_but_not_the_enemy() {
+    assert_chart(SkeletonMatch::default(), false);
+}
+
+#[test]
+fn every_six_seat_skirmish_charts_the_land_even_on_reversed_starts() {
+    for skeleton in ["six_rivers", "grass_sea"] {
+        for reversed in [false, true] {
+            let settings = SkeletonMatch {
+                skeleton: skeleton.into(),
+                seats: 6,
+                seed: 1000,
+                ..SkeletonMatch::default()
+            };
+            assert_chart(settings, reversed);
+        }
+    }
+}
+
+fn assert_chart(settings: SkeletonMatch, reversed: bool) {
     use empire_sim::rules::{EXPLORED, VISIBLE};
 
-    let settings = SkeletonMatch::default();
-    let (registry, config) = opening_with_ruleset(
+    let (registry, mut config) = opening_with_ruleset(
         TEST_REGISTRY,
         PACKAGED_CATALOG,
         &settings,
         Some(RulesetId::DesktopV1),
     )
     .unwrap();
+    assert_eq!(config.reveal_mode, None);
+    if reversed {
+        rematch::change_sides(&mut config).unwrap();
+    }
     let (host, _) = spawn_local(registry, config, &settings, SimSpeed::Normal, true).unwrap();
     let replay = host
         .request_replay()
@@ -131,7 +153,7 @@ fn new_local_seats_get_the_landscape_but_not_the_enemy() {
     assert!(seat.fog.contains(&VISIBLE));
     assert!(seat.fog.contains(&EXPLORED));
     assert!(seat.visible_enemies.is_empty());
-    assert!(frame.entities.iter().all(|actor| actor.owner_id != 1));
+    assert!(frame.entities.iter().all(|actor| actor.owner_id <= 0));
     assert!(frame.remembered.iter().any(|a| {
         seat.resolved_defs[a.def_id.as_ref()]
             .tags

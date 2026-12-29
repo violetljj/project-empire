@@ -206,13 +206,6 @@ pub(super) fn opening_with_ruleset(
     .map;
     let team_size = team_size(skeleton, settings.seats);
     let players = match_players(&registry, settings, team_size)?;
-    // Independent crowns use the room default: a survey party needs an
-    // unexplored frontier to discover other districts and their banners.
-    let scout_opening = ruleset == Some(RulesetId::DesktopV1)
-        && skeleton
-            .sizes
-            .iter()
-            .any(|s| s.seats == settings.seats && s.free_for_all == Some(true));
     let config = MatchConfig {
         ruleset,
         seed: settings.seed,
@@ -223,7 +216,9 @@ pub(super) fn opening_with_ruleset(
         diplomacy_locked: None,
         starting_age: None,
         starting_resources_mode: None,
-        reveal_mode: scout_opening.then_some(RevealMode::Normal),
+        // Seat layout affects diplomacy, not the opening chart. The local
+        // game applies its default in chart_opening, including on a rematch.
+        reveal_mode: None,
         treaty_minutes: None,
         seasons_enabled: None,
         retain_history: None,
