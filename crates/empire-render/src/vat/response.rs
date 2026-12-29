@@ -60,6 +60,9 @@ impl Response {
 pub(crate) struct PoseClock {
     pub tag: MeshTag,
     pub response: Response,
+    /// Post-propagation torso load. Consumed once, independently of gait
+    /// updates, so that a resting actor cannot retain a previous injury.
+    pub(crate) strain: Vec3,
     pub(super) palette: u32,
     pub(super) score: super::score::Score,
     phase: f32,
@@ -95,6 +98,7 @@ impl PoseClock {
             previous_tag: tag.value,
             tag,
             response: Response::default(),
+            strain: Vec3::ZERO,
             previous: Response::default(),
             previous_keys: None,
         }
@@ -113,12 +117,18 @@ impl PoseClock {
         direct: Option<(&super::VatParams, f32)>,
     ) -> u32 {
         let tag = self.score.outgoing(self.tag.value);
+        let strain = std::mem::take(&mut self.strain);
+        let mut response = self.response;
+        response.shoulder -= strain.x;
+        response.focus -= strain.x * 0.18;
+        response.pitch += strain.z;
+        response.sink += strain.y;
         let old = std::mem::replace(&mut self.previous_tag, tag);
         let previous_phase = std::mem::replace(&mut self.old_phase, self.phase);
         let plain = previous_phase == 0.
             && self.phase == 0.
             && self.palette == 0
-            && self.response == Response::default()
+            && response == Response::default()
             && self.previous == Response::default();
         let plan = direct.map(|(params, time)| keys::sample(params, tag, self.phase, time, plain));
         let last = std::mem::replace(&mut self.previous_keys, plan);
@@ -126,7 +136,7 @@ impl PoseClock {
             return tag;
         }
         let index = rows.len() as u32;
-        let mut current = self.response.row(tag);
+        let mut current = response.row(tag);
         current[14] = self.palette;
         current[15] = self.phase.to_bits();
         if let Some(plan) = plan {
@@ -151,7 +161,7 @@ impl PoseClock {
             }
         }
         rows.push([current, previous]);
-        self.previous = self.response;
+        self.previous = response;
         INDIRECT | (index << 6) | (tag & 63)
     }
 }
@@ -233,6 +243,28 @@ pub(super) fn publish(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn absorbing_a_blow_does_not_accumulate_on_or_erase_the_stride() {
+        let mut clock = PoseClock::new(MeshTag::new(24));
+        clock.response.pitch = 0.04;
+        let mut rows = Vec::new();
+        let load = Vec3::new(0.07, 0.022, -0.14);
+        clock.strain = load;
+        clock.publish(&mut rows, false, None);
+        let loaded = rows[0][0];
+        assert_eq!(f32::from_bits(loaded[4]), load.y);
+        assert_eq!(f32::from_bits(loaded[1]), -load.x);
+        assert!((f32::from_bits(loaded[3]) + 0.10).abs() < 1e-6);
+        assert_eq!(clock.response.pitch, 0.04);
+        clock.strain = load;
+        clock.publish(&mut rows, true, None);
+        assert_eq!(rows[1], [loaded, loaded]);
+        clock.publish(&mut rows, false, None);
+        assert_eq!(rows[2][1], loaded);
+        assert_eq!(rows[2][0][4], 0);
+        assert_eq!(f32::from_bits(rows[2][0][3]), 0.04);
+    }
 
     #[test]
     fn direct_keys_follow_the_actor_not_its_previous_buffer_slot() {
