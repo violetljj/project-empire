@@ -308,7 +308,7 @@ mod tests {
         assert_eq!(bounds(points), bounds(&p));
         let idx: Vec<_> = mesh.indices().unwrap().iter().collect();
         assert_eq!(idx.len(), source.len() + 3 * (24 + 2 * 20));
-        for tri in idx[source.len()..].chunks_exact(3) {
+        for tri in idx[source.len()..].as_chunks::<3>().0 {
             let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| Vec3::from(points[i]));
             assert!(
                 (b - a)

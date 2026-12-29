@@ -81,7 +81,7 @@ fn only_credible_patches_hold_debris_and_dirt_stops_at_the_bridge() {
     assert!(pose.rotation.abs_diff_eq(Quat::IDENTITY, 0.001));
     map.terrain.fill(TerrainType::DeepWater);
     assert!(footing::seat(&map, shaft).is_none());
-    for row in map.terrain.chunks_exact_mut(12) {
+    for row in map.terrain.as_chunks_mut::<12>().0 {
         row[..2].fill(TerrainType::Grass);
         row[9..].fill(TerrainType::Grass);
     }

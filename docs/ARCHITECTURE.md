@@ -23,6 +23,10 @@
 | 联机或存档分叉 | [联机宿主](../crates/empire-host/src/network/) / [录像](../crates/empire-host/src/replay.rs) | [Rust 对端](../crates/empire-net/src/) ↔ [中继](../tools/mp-server/src/)；先核版本、规则集与完整指令批次 |
 | 静音或资产缺失 | [音频事件和混音](../crates/empire-audio/src/) / [桌面转码](../tools/desktop-assets/src/) | 区分作者源件、运行时副本和[发行清单](../tools/desktop-package/package.py) |
 
+**战场表现的改动入口**：[actors.rs](../crates/empire-render/src/actors.rs) 只安排帧内同步、查询与命令顺序；同名子目录的 `library` 管动画加载，`models` 选模型，`spawn` 和 `scenery` 分别建实体与布景，`update` 处理在场状态和离场。不要把同步拆成多个会改变命令生效时机的系统。
+
+[hud.js](../crates/empire-hud/src/webview/web/hud.js) 持有唯一战场快照并路由消息和焦点。同目录 `field-subjects.js` 查名称、图标和显示成本，`field-status.js` 画顶栏与空闲栏，`field-selection.js` 画档案与队列，`field-commands.js` 管命令提示和晋升。跨面板行为从入口协调，不复制权威状态。
+
 ## 3. 原生数据流与依赖
 
 ### 3.1 权威状态只在模拟核

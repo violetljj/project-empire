@@ -166,7 +166,7 @@ mod tests {
             assert!(v.normal.is_normalized());
             assert!(v.position.distance(nose) < 0.052);
         }
-        for corners in c.indices.chunks_exact(3) {
+        for corners in c.indices.as_chunks::<3>().0 {
             let [a, b, d] =
                 [corners[0], corners[1], corners[2]].map(|i| c.vertices[i as usize].position);
             assert!((b - a).cross(d - a).length() > 1e-9);

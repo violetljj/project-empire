@@ -65,7 +65,7 @@ mod tests {
     fn work(stream: &[usize]) -> usize {
         let mut batch = HashSet::<usize>::new();
         let mut cost = 0;
-        for tri in stream.chunks_exact(3) {
+        for tri in stream.as_chunks::<3>().0 {
             let new = tri.iter().filter(|&v| !batch.contains(v)).count();
             if batch.len() + new > 32 {
                 cost += batch.len();
