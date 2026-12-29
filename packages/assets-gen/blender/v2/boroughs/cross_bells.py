@@ -5,6 +5,8 @@ The girders start above a mounted standard. Feet never enter the public lane.
 from math import cos, sin, pi
 from random import Random
 
+import market_bower
+
 
 def merchant(k, s, east):
     x = 1.498*s
@@ -25,8 +27,10 @@ def merchant(k, s, east):
     for u in [-1.,0.,1.]:
         k.box((x+.369*u,-1.40,.387),(.057,.047,.436),'cut')
     k.box((x,-1.166,.607),(.91,.49,.082),'cut')
-    if s<0:
-        k.pot(x-.196,-1.21,.65,.133,.219,'porcelain' if east else 'jade')
+    if not east:
+        market_bower.wares(k, x, s)
+    elif s<0:
+        k.pot(x-.196,-1.21,.65,.133,.219,'porcelain')
         for i in range(3):
             k.drum((x+.083+.054*i,-1.21+.079*i,.65),.092,.094,.166,7,'clay' if i else 'gold')
     else:
@@ -56,8 +60,19 @@ def merchant(k, s, east):
     for i in range(4):
         y = -.846+i*.441
         h = .52+.16*cos(i*2.73)
-        k.box((x+s*.413,y,.76+h*.51),(.067,.392,h),'team' if i<2 else wood)
-        k.box((x+s*.428,y,.76),(.074,.409,.058),'gold')
+        if east or i > 1:
+            k.box((x+s*.413,y,.76+h*.51),(.067,.392,h),'team' if i<2 else wood)
+            k.box((x+s*.428,y,.76),(.074,.409,.058),'gold')
+        else:
+            # Dyes hang with the weave, not as two solid blue shutters.
+            k.box((x+s*.393, y, .76+h), (.081, .416, .043), 'cut')
+            def pleat(u, v):
+                d = .41 + v*(.024 + .029*sin(8.72*u+i))
+                return (x+s*d, y+.356*(u-.5), .76+h*(1.-v)+.041*sin(pi*u)*v)
+            for j in range(5):
+                a, b = j/5., (j+1)/5.
+                for t, v, mat in ((0., .89, 'team'), (.89, .95, 'gold'), (.95, 1., 'team')):
+                    k.sheet([pleat(a, t), pleat(a, v), pleat(b, v), pleat(b, t)], mat)
     k.box((x,.973,1.81),(.761,.59,.24),'team')
     k.box((x,.984,1.662),(.796,.637,.065),'cut')
 
@@ -68,27 +83,6 @@ def raceme(k, x, y, top, span, fall, yaw):
     k.sheet([(x-u, y-v, top-fall), (x+u,y+v,top-fall*.93),
              (x+u-.096*sin(yaw),y+v+.096*cos(yaw),top+.077),
              (x-u-.096*sin(yaw),y-v+.096*cos(yaw),top)], 'wreath_violet')
-
-
-def canopy(k, rng):
-    # A single bowed trunk, then sparse radial branches with interlocking sprays.
-    k.beam((1.615,.278,2.897), (1.53,.23,3.44), .133,.114,'tar')
-    k.beam((1.53,.23,3.43),(1.67,.19,3.91), .099,.081,'tar')
-    for i in range(13):
-        a = i*2.371
-        r = .422*(1.-i/17.)
-        x = 1.548+cos(a)*r
-        y = .162+sin(a)*r*1.53
-        z = 3.936+.037*i+rng.uniform(-.137,.109)
-        k.beam((1.596,.204,3.636),(x,y,z-.022),.047,.039,'oak')
-        for j in (0,1):
-            t = a+1.57*j
-            w = rng.uniform(.25,.358)
-            u, v = w*cos(t), w*sin(t)
-            dx, dy = (v*.68,-u*.68) if j else (-v*.37,u*.37)
-            h = .298 if j else .319
-            k.sheet([(x-u-dx,y-v-dy,z-.21), (x+u-dx,y+v-dy,z-.21),
-                     (x+u+dx,y+v+dy,z+h), (x-u+dx,y-v+dy,z+h+.052)],'wreath_pearl')
 
 
 def gables(k, bx, rng):
@@ -174,8 +168,7 @@ def west(k):
     for y in (-.535,.693):
         k.box((.461,y,3.715),(2.58,.098,.117),'oak')
     k.roof((.207,.089,3.736),2.234,1.726,.282,'umber_tile',trim='oak')
-    for j in range(5):
-        k.box((1.294+.121*j,.029,3.77),(.062,1.523,.086),'cut')
+    market_bower.gallery(k, Random(17391))
     for i in range(11):
         x = -.833+i*.198
         k.beam((x,-.857,3.668),(x,-.578,3.787),.054,.056,'cut')
@@ -194,18 +187,14 @@ def west(k):
     k.beam((-.902,-.793,4.12),(-.12,-.793,4.12),.088,.096,'tar')
     k.beam((-.736,-.793,3.796),(-.447,-.793,4.109),.063,.06,'cut')
     k.beam((-.201,-.793,4.12),(-.201,-.793,3.895),.034,.043,'iron')
-    k.drum((-.201,-.793,3.773),.158,.067,.208,9,'gold')
-    k.drum((-.201,-.793,3.741),.165,.164,.043,9,'cut')
-    k.drum((-.201,-.793,3.714),.044,.059,.06,6,'gold')
+    market_bower.bell(k)
     for i in range(14):
         x=-.777+i*.203
         k.box((x,-1.039,3.101),(.094,.128,.353),'chalk')
     k.box((.55,-1.039,3.249),(2.83,.192,.088),'lime')
-    # Keep the historic flowering tree and trailing vines independent of
-    # the 11 x 4 random loose slates replaced by the merchant's canopy.
-    for _ in range(11*4):
-        rng.randrange(3)
-    canopy(k,rng)
+    # Independent of the tree, the hanging flower boxes break up the
+    # long straight rail rather than hanging one curtain of petals.
+    rng = Random(351)
     for x,span,length in [(-1.599,.42,.343),(-.901,.57,.397),(-.526,.472,.729),
                           (.254,.664,.481),(.787,.49,.473),(1.039,.703,.701),
                           (1.579,.684,1.091),(1.993,.537,.856)]:

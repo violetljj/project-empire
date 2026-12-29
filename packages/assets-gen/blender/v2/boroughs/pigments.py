@@ -88,6 +88,9 @@ def maps(names, *, cold=False, apron=None, cell=None, guild=None):
         box = np.s_[y:y+size, x:x+size]
         if key == 'apron':
             patch = apron(size)
+        elif key.startswith('folio_'):
+            from folio_leaf import sheet
+            patch = sheet(key, size)
         elif guild is not None and key in ('umber_tile', 'slate'):
             from guild_glaze import fired
             patch = fired(key, size)

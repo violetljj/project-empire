@@ -5,6 +5,8 @@ of the river. The blackened step, not a through arch, faces the cart.
 """
 from math import cos, pi, sin
 
+import market_stalls as stall
+
 
 def dressed_stone(k):
     # Walk-in bays: close behind the traders, no fake tunnel through a collision box.
@@ -50,30 +52,22 @@ def dressed_stone(k):
     for i in range(10):
         rough = .012*cos(i*2.38)
         k.box((-1.206+.268*i, -1.186, 1.507+rough), (.259, .16, .130+rough), 'quarry' if i%3 else 'chalk')
-    # Ballast stones, flowers self-seeded along the drain.
-    for x in (-.911, -.733, .051, .227, .915):
-        k.shrub(x, -1.166, 1.51, .13+.021*sin(x*67), 'straw')
-    for x, z in ((-.816, 1.403), (-.933, 1.30), (.38, 1.427)):
-        k.shrub(x, -1.273, z, .105, None)
-
+    # Saxifrage between the coping stones, not a row of cones on the fascia.
+    for x in (-1.089, -.602, .067, .257, .972):
+        stall.tuft(k, x, -1.214, 1.552, .113+.027*sin(x*67), 7,
+                   'straw' if x in (-.602, .257) else None)
 
     # Interrupted parapet turning back along the footway, ivy on the wet side.
     for i in range(5):
         k.box((-1.297, -.922+i*.227, 1.506+.013*sin(i*3.28)), (.166, .213, .158), 'quarry')
-    for i in range(22):
-        y = -.832+i*.016+.069*sin(i*3.72)
-        z = 1.595-i*.041+.037*sin(i*2.14)
-        r = .118-.0021*i
-        x = -1.393-.024*sin(i*1.12)
-        k.sheet([(x, y-r, z), (x-.057, y, z-r*1.35), (x, y+r, z), (x, y, z+.052)],
-                ['leaf', 'sage', 'turf', 'leaf'][i%4])
+    stall.drain(k)
     k.box((-.882, -.734, 1.553), (.466, .363, .182), 'oak')
     for x in (-1.02, -.739):
         k.box((x, -.736, 1.56), (.039, .386, .196), 'cut')
     # Two low bunches under the terrace awning. The old tall spray
     # reached through the sagging centre of the cloth.
     for x in (-.989, -.808):
-        k.shrub(x, -.706, 1.622, .102, 'herb')
+        stall.tuft(k, x, -.706, 1.637, .102, 7, 'herb')
 
 
 def tithe_loft(k):
@@ -144,18 +138,13 @@ def market_bell(k):
             k.beam((u, v, 2.418), (x, v, 2.774), .059, .057, 'oak')
         k.box((x, y+s*.291, 2.442), (.742, .069, .078), 'cut')
     k.box((x, y, 2.394), (.637, .058, .073), 'tar')
-    k.drum((x, y, 2.049), .038, .023, .353, 6, 'iron')
-    for z, lo, hi, h in ((1.883, .149, .152, .033), (1.916, .152, .094, .079),
-                         (1.995, .094, .076, .097), (2.092, .076, .035, .042)):
-        k.drum((x, y, z-.109), lo*1.33, hi*1.33, h, 9, 'gold')
-    k.drum((x, y, 1.714), .038, .028, .115, 5, 'iron')
+    stall.belfry(k, x, y)
     k.roof((x, y, 2.425), .837, .764, .379, 'slate', trim='tar', sweep=.079, axis='y')
     k.drum((x, y-.356, 2.808), .048, 0., .137, 6, 'gold')
-    k.box((x+.368, y, 1.796), (.023, .309, .425), 'team')
-    k.box((x+.368, y, 1.62), (.032, .311, .036), 'gold')
+    stall.silk(k, x+.357, y, 2.005, .332, .424, side=True)
     k.box((x+.36, y, 2.007), (.048, .465, .039), 'cut')
     k.box((-.762, -1.286, 1.544), (.295, .052, .051), 'oak')
-    k.box((-.762, -1.297, 1.351), (.212, .022, .386), 'team')
+    stall.silk(k, -.762, -1.286, 1.544, .238, .391)
 
 
 def factors(k):
@@ -187,17 +176,7 @@ def factors(k):
         k.box((x, -.954, .177), (.534, .144, .273), 'oak')
         for t in (-.12, .14):
             k.pot(x+t, -.853+.7*t, .338, .109, .183, 'chalk' if t < 0 else 'clay')
-    for i, x in enumerate((-.858, -.544, .781, .482)):
-        y = -1.208+.036*sin(i*2.19)
-        k.drum((x, y, .043), .117, .134, .204, 6, 'oak')
-        k.drum((x, y, .22), .141, .142, .032, 6, 'cut')
-        if x < 0:
-            k.dome((x, y, .247), .128, .09, 7, 'straw', rings=2)
-        else:
-            for u in range(5):
-                a = u*2.39
-                k.beam((x, y, .264), (x+.094*cos(a), y+.103*sin(a), .449+.07*sin(a)), .052, .061, 'straw')
-            k.drum((x, y, .25), .062, .054, .066, 7, 'honey')
+    stall.market_day(k)
 
 
 def build(k, role, variant):

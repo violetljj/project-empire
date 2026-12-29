@@ -63,7 +63,7 @@ def _bowl(k):
                         for offset, radius in ((-.105, a), (-.105, b), (.105, b), (.105, a))]
             k.extrude(points(.026), (0., 0., z-.026), 'brick' if i else 'lime')
             k.extrude(points(z-.004), (0., 0., .074), 'chalk' if (i+j)%4 else 'snow')
-    lectern(k, (-.946, -.945, .164), .773, cover='wine')
+    lectern(k, (-.946, -.945, .164), .773, cover='wine', illumination='tide')
 
 
 def harbour(k):
@@ -174,6 +174,6 @@ def meridian(k):
     standard(k, 'desert_oasis', (-1.427, .591, 1.489), .414, .777, (0., -1.))
     k.box((-.439, -.804, .116), (1.173, .851, .149), 'sand')
     k.box((-.439, -.804, .207), (1.209, .893, .071), 'plaster')
-    lectern(k, (-.448, -.781, .231), .973, yaw=-.287, cover='indigo')
+    lectern(k, (-.448, -.781, .231), .973, yaw=-.287, cover='indigo', illumination='rose')
     k.pot(-1.203, -.816, .026, .167, .323, 'turquoise')
     _fronds(k, -1.211, -.827, .317, .253)

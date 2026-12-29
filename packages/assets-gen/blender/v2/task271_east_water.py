@@ -1,8 +1,9 @@
 """Waterfront, late masonry, enclosed civic wards and their unbuilt state."""
-from mesh import mesh,plain,profile_z
-from task271_east_forms import (EARTH,LIME,STONE,WOOD,awning,bins,block,column,cover,crock,
-                               emblem,hall,lacquer,steps,stick,wall,yard)
+from mesh import mesh,profile_z
+from task271_east_forms import (EARTH,STONE,WOOD,bins,block,
+                               emblem,hall,steps,stick,wall,yard)
 from task271_east_military import furnace
+import task271_east_wards as baysmith
 
 
 def dock(fp,work):
@@ -67,11 +68,6 @@ def stone_bastion(fp,work):
     emblem(work,.63,-.27,1.91,.31,.41,post_base=1.24)
 
 
-def ward_corner(x,y):
-    block("Stone corner course",(x,y,.172),(.46,.46,.345),STONE)
-    block("Square tamped corner return",(x,y,.69),(.40,.40,.80),EARTH)
-    block("Dark coping at the outer corner",(x,y,1.14),(.46,.46,.109),STONE)
-
 
 def ward_complete(fp,work):
     # Interior is entirely open: when overlaid on a populated 12x12 district this geometry
@@ -86,28 +82,17 @@ def ward_complete(fp,work):
         length=span/count
         for i in range(count):
             shift=(i+.5)*length-span/2
-            wall(x+(shift if axis=="x" else 0),y+(shift if axis=="y" else 0),length,height,axis,floor=0)
+            baysmith.finished(work, x+(shift if axis == "x" else 0),
+                              y+(shift if axis == "y" else 0), length, height, axis)
     for x in (-line,line):
         bays(x,0,line*2,.98,"y")
-        for y in (-line,line): ward_corner(x,y)
+        for y in (-line,line): baysmith.pier(x, y, .46, .46, 1.177)
     bays(0,line,line*2,1.00)
     opening=1.47
     for sign in (-1,1):
         bays(sign*(line+opening)*.5,-line,line-opening,.99)
-        for x in (sign*opening,sign*3.43):
-            block("Engaged southern wall pier",(x,-line,.65),(.27,.36,1.29),EARTH)
-    # Gate roof sits within the grid boundary; its visually continuous axis opens in both directions.
-    gy=-half+.91
-    for sign in (-1,1):
-        for dy in (-.43,.43): column("Authority-gate pillar",sign*1.03,gy+dy,0,1.85,.12)
-        block("Earth gate cheek",(sign*1.39,gy-.19,.62),(.54,.96,1.23),EARTH)
-    for py in (-.44,.44):
-        block("Gate tie across the avenue",(0,gy+py,1.84),(2.49,.17,.19),lacquer())
-    cover("Ceremonial gate of a complete ward",work,0,gy,3.10,1.72,1.97,.68,hip=.47,up=.25,crown=.245)
-    for x in (-1.24,1.24):
-        emblem(work,x,gy-.72,1.60,.364,.68,post_base=.04)
-    for i in range(3):
-        block("Thin threshold paving confined to the gate",(0,gy-.69+i*.49,.024),(1.67,.43,.048),STONE)
+        baysmith.pier(sign*3.43, -line, .319, .405, 1.183)
+    baysmith.gateway(work, -half+.91)
 
 
 def ward_incomplete(fp,work):
@@ -122,37 +107,13 @@ def ward_incomplete(fp,work):
         for i in range(count):
             offset = (i+.5)*bay-span/2
             cx,cy = (x+offset,y) if axis == "x" else (x,y+offset)
-            base = (bay,.36,.16) if axis == "x" else (.36,bay,.16)
-            fill = (bay-.018,.31,h) if axis == "x" else (.31,bay-.018,h)
-            block("Uncapped survey plinth",(cx,cy,.08),base,STONE)
-            block("Exposed unfinished lift",(cx,cy,.15+h/2),fill,EARTH)
-    for x in (-e,e):
-        for y in (-e,e):
-            block("Surveyed corner stone",(x,y,.087),(.46,.46,.174),STONE)
-            stick("Lean setting-out stake",(x-.05,y-.05,.04),(x+.034,y+.033,.72),.067)
-    for x in (-4.24,-2.87,.93):
-        block("Unfinished earth footing",(x,-e,.067),(.84,.20,.134),EARTH)
+            baysmith.unfinished(cx, cy, bay, h, axis, i, count)
+    for x in (-e, e):
+        for y in (-e, e):
+            block("Surveyed corner stone", (x, y, .087), (.46, .46, .174), STONE)
+            block("Chiseled stone plinth", (x, y, .194), (.38, .38, .055), STONE)
+            baysmith.stake(x, y, .18, .59)
+    for i, x in enumerate((-4.24, -2.87, .93)):
+        baysmith.trace(x, -e, i)
 
-    # One working corner carries the silhouette. The mould has been struck at
-    # its eastern end, exposing successive battered lifts and a descending end.
-    ox,y = 3.93,-4.97
-    loam = plain("Fresher ochre lift in the mould",(.43,.26,.135),.97)
-    for i,lifts in enumerate((3,4,3,2)):
-        x = ox+(i-1.5)*.85
-        block("Rubble sole under the wall mould",(x,y,.12),(.85,1.64,.24),STONE)
-        for level in range(lifts):
-            width = 1.56-.11*level
-            block("Exposed compacted earth course",(x,y,.23+(level+.5)*.36),
-                  (.85,width,.36),loam if level == 1 else EARTH)
-    for side in (-1,1):
-        for x in (ox-1.28,ox-.43):
-            for level in range(3):
-                block("Retained side board",(x,y+side*(.79-.025*level),.43+.34*level),
-                      (.86,.092,.31),WOOD)
-        for x in (ox-1.58,ox-.84,ox-.10):
-            block("Wedge post against the mould",(x,y+side*.86,.83),(.13,.12,1.66),WOOD)
-        stick("Raking shore on the end board",(ox+.32,y+side*.92,.06),
-              (ox-.10,y+side*.80,1.23),.13)
-    # A survey cloth fixed immediately in front of the working bay reads as
-    # colour at game scale without creating a gate in the empty centre.
-    emblem(work,ox-.09,-5.90,2.73,1.92,1.40,post_base=.02)
+    baysmith.mould(work, 3.93, -4.97)

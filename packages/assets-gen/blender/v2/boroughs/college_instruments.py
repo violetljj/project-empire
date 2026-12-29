@@ -67,7 +67,7 @@ def orb(k, c, r, mat='gold', n=10, rows=6):
         k.panel([old[i-1], old[i], (x, y, z+r)], mat)
 
 
-def lectern(k, at, width=.752, *, yaw=-pi/4, cover='wine', chart=False):
+def lectern(k, at, width=.752, *, yaw=-pi/4, cover='wine', chart=False, illumination='sun'):
     """A real open folio with lifted leaves and rubric; or a weighted star chart."""
     x, y, z = at
     f = bay(x, y, yaw)
@@ -113,20 +113,5 @@ def lectern(k, at, width=.752, *, yaw=-pi/4, cover='wine', chart=False):
             k.panel([d((.222+t*cos(b))*w, (.153+t*sin(b))*w, .101*w)
                      for t, b in [(.019, a-1.1), (span, a), (.019, a+1.1)]], 'madder')
         return
-    for s in (-1, 1):
-        for a, b, p, q in [(0., .118, .081, .124), (.118, .426, .124, .091)]:
-            def page(u, v, offset=0.):
-                h = p+(q-p)*(u-a)/(b-a)+offset
-                return d(s*u*w, v*w, h*w)
-            k.extrude([page(a, -.267, -.036), page(b, -.267, -.036),
-                       page(b, .264, -.036), page(a, .264, -.036)][::s],
-                      factor(d.n, .036*w), 'linen' if s < 0 else 'plaster')
-            if a:
-                for j in range(6):
-                    v = .187-.072*j
-                    u = .354+.036*sin(7*j+s)
-                    k.panel([page(.144, v, .006), page(u, v, .006),
-                             page(u, v+.021, .006), page(.144, v+.021, .006)][::s],
-                            'madder' if not j else 'oak')
-    k.beam(d(0., -w*.33, w*.08), d(0., w*.264, w*.08), .023, .019, 'madder')
-    k.beam(d(0., -w*.33, w*.08), d(.043, -w*.319, -w*.159), .023, .019, 'madder')
+    from folio_leaf import open_volume
+    open_volume(k, d, w, illumination)

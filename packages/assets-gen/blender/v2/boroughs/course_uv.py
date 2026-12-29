@@ -92,6 +92,9 @@ def register(kit, v, face, normals, centres, dims, origins, land, rng):
     tex = (origin[face]+jitter[face]+uv*zoom[face])/dims
     tex[apron[face]] = (origin[face[apron[face]]]+v[apron[face], :2]*[SCALE, -SCALE]/land)/dims
     wildings.register(labels, face, origin, tex, dims)
+    if any(key.startswith('folio_') for key in centres):
+        import folio_leaf
+        folio_leaf.register(labels, face, centres, tex, dims)
 
     foliage = np.isin(labels, list(HERBS))
     vegetation = foliage[face]

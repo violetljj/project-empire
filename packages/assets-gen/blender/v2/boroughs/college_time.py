@@ -99,7 +99,7 @@ def water(k):
     lamp(k, 1.222, -1.264, 1.541, .448)
     k.box((-.591, -.796, .094), (1.403, 1.137, .119), 'stone')
     k.box((-.589, -.794, .172), (1.447, 1.175, .068), 'chalk')
-    lectern(k, (-.568, -.818, .197), .927, yaw=-.246, cover='oxblood')
+    lectern(k, (-.568, -.818, .197), .927, yaw=-.246, cover='oxblood', illumination='seal')
 
 
 def _eclipse(k, f, z):
@@ -203,7 +203,7 @@ def dawn(k):
     k.box((.858, -.953, 1.411), (1.103, .829, .066), 'turquoise')
     palapa(k, .861, -.955, 1.455, 1.142, .858, .427, ridge=.287)
     standard(k, 'meso_sun', (1.14, -1.421, 1.331), .361, .669)
-    lectern(k, (.837, -.987, .301), .581, yaw=-.216, cover='turquoise')
+    lectern(k, (.837, -.987, .301), .581, yaw=-.216, cover='turquoise', illumination='steps')
     k.box((-1.087, -.936, .193), (.559, .744, .324), 'lime')
     k.box((-1.084, -.924, .39), (.603, .786, .112), 'chalk')
     agave(k, -1.082, -.968, .394, .363)

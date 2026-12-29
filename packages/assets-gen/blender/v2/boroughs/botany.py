@@ -131,12 +131,14 @@ class Brush:
         """Back-lit leaf fans, compound flower heads and a few dusty gaps.
         A canopy spreads; a raceme falls from the top edge of its swatch.
         """
-        tree = tint == "pearl"
+        if tint == 'pearl':
+            from market_bower import bloom
+            bloom(self, rng)
+            return
         ochre = (174, 140, 75)
         sprig = [(65,85,42), (88,111,51), (119,137,55), (153,157,66),
                  (184,178,88), (151,167,77)]
-        bloom = ([(218,201,150), (238,220,170), (252,243,210), (255,250,228)]
-                 if tree else [(116,82,134), (145,95,166), (192,138,184), (215,185,210)])
+        bloom = [(116,82,134), (145,95,166), (192,138,184), (215,185,210)]
         if tint == 'wine':
             # Bougainvillea bracts around a cool, dusty leaf mass.
             sprig = [(47,70,55), (58,90,56), (83,110,63), (124,137,60),
@@ -145,11 +147,11 @@ class Brush:
         elif tint == 'zinnia':
             bloom = [(151,71,33), (204,81,39), (229,128,49), (252,195,83)]
         # Paired leaves on the hidden woody structure, lightest on the tips.
-        for n in range(23 if tree else 12):
+        for n in range(12):
             a = rng.uniform(-2.78, -.34)
-            p = 50+rng.uniform(-10,10), 72 if tree else 28
+            p = 50+rng.uniform(-10,10), 28
             d = rng.uniform(19.,47.)
-            q = 50+d*cos(a), (53+d*sin(a) if tree else 28+.42*d*sin(a))
+            q = 50+d*cos(a), 28+.42*d*sin(a)
             self.mark(p,q,rng.uniform(.76,1.51),ochre)
             for i in range(12):
                 t = rng.uniform(.19,1.04)
@@ -159,25 +161,25 @@ class Brush:
                 r = rng.uniform(3.7,10.)
                 pal = rng.choice(sprig[:4] if t<.64 else sprig[2:])
                 self.mark((x,y),(x+r*cos(b),y+r*sin(b)), r*.326,pal,.92)
-        for j in range(19 if tree else 8):
-            a = rng.uniform(-2.84, -.36)
-            r = rng.uniform(14.,40.)
-            x = 50+r*cos(a) if tree else 14+j*10.+rng.uniform(-4.,4.)
-            y = 54+r*sin(a) if tree else rng.uniform(19.,38.)
+        for j in range(8):
+            # Keep the established sequence for other garden atlases.
+            rng.uniform(-2.84, -.36)
+            rng.uniform(14.,40.)
+            x = 14+j*10.+rng.uniform(-4.,4.)
+            y = rng.uniform(19.,38.)
             d = rng.uniform(28.,62.)
             if tint in ('wine','zinnia'):
                 # Shortening the lower sprays makes a dense, uneven mass.
                 d *= .48 if tint == 'zinnia' else .69
                 y -= 4.*sin(j*2.31)
-            if not tree:
-                self.mark((x,y-8.),(x,y+d),.82,(141,129,53))
+            self.mark((x,y-8.),(x,y+d),.82,(141,129,53))
             for _ in range(34):
                 t = rng.random()
-                dx = rng.uniform(-1.,1.)*(11. if tree else (7.-4.7*t))
+                dx = rng.uniform(-1.,1.)*(7.-4.7*t)
                 if tint in ('wine','zinnia'):
                     dx *= 1.74
-                p = x+dx, (y+rng.uniform(-8.,8.) if tree else y+t*d)
-                radius = rng.uniform(1.16,3.2)*(1. if tree else 1.-.32*t)
+                p = x+dx, y+t*d
+                radius = rng.uniform(1.16,3.2)*(1.-.32*t)
                 pigment = rng.choice(bloom[1:] if dx<1.8 else bloom[:3])
                 self.mark(p,(p[0]-.75,p[1]+1.9),radius,pigment,.29)
 

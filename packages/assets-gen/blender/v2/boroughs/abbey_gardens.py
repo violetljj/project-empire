@@ -21,21 +21,6 @@ def _lantern(k,x,y):
     k.drum((x,y,.803),.057,.032,.073,7,'quarry')
 
 
-def _plum(k,x,y):
-    """A twisted branch over the gravel, staying below the open gallery."""
-    def limb(a,b,w):
-        k.beam((x+a[0],y+a[1],a[2]),(x+b[0],y+b[1],b[2]),w,w*.82,'tar')
-    limb((0,0,.033),(-.059,-.038,.321),.09)
-    limb((-.059,-.038,.321),(.049,-.018,.587),.063)
-    for i,(a,b,z) in enumerate([(-.153,.083,.509),(.066,.128,.697),(-.069,-.138,.77)]):
-        limb((-.043,-.031,.348) if not i else (.026,-.019,.553),(a,b,z),.044)
-        for j in range(4):
-            u=x+a+.087*cos(2.4*j)
-            v=y+b+.084*sin(2.4*j)
-            m=('sage','rose','blossom','rose')[j]
-            k.drum((u,v,z-.032+.015*j),.112,.081,.091+.021*sin(j*2.52),6,m)
-
-
 def bronze(k):
     """A visible hollow bell, hanging striker and bracketed open pavilion."""
     y=.183
@@ -91,7 +76,8 @@ def bronze(k):
         standard(k,'east_asia',(.853*s,y-.816,1.728),.331,.714)
     standard(k,'east_asia',(-.985,y,1.967),.414,.744,(0.,-1.))
     standard(k,'east_asia',(0.,y+.872,1.674),.396,.701,(-1.,0.))
-    _plum(k,-1.135,-1.014)
+    from abbey_plum import plum
+    plum(k,-1.077,-1.014)
     herb(k,1.136,-.977,.025,.216)
 
 

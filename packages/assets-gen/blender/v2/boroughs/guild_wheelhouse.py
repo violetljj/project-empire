@@ -6,6 +6,52 @@ from guild_bench import bench, dividers, pin, slats
 from siege_fittings import block, turn
 
 
+def _shakes(k, x, front, back, span, h, rise, sign, slate):
+    """One dark deck under split shingles. Only the butt and the two
+    arrises are exposed: no straight battens sticking up through the lap.
+    """
+    low, high = front-.157, back+.159
+    rows = 6 if slate else 7
+    columns = 8 if slate else 9
+    run = span+.124
+
+    def point(t, v, lift):
+        return x+sign*run*t, v, h+rise+.053-t*(rise+.163)+lift
+
+    deck = [point(t, v, 0.) for t, v in [(0.,low),(1.,low),(1.,high),(0.,high)]]
+    k.extrude(deck[::-sign],(0.,0.,-.047),'coal' if slate else 'tar')
+    for j in range(rows):
+        start = j/rows
+        shift = .47*(j%2)
+        joints = [low]+[low+(i+shift)*(high-low)/columns for i in range(1,columns)]+[high]
+        for i,(u,v) in enumerate(zip(joints, joints[1:])):
+            phase = 5.83*i + 4.13*j + sign
+            u += .0029
+            v -= .0025
+            end = (j+1)/rows + .008 + .006*cos(phase*3.38)
+            chip = .011 + .005*sin(phase)
+            top = .071 + .0034*sin(phase*3.11)
+            # A split cedar butt is less even than the two quarries
+            # of blue slate. The next course passes under this lip.
+            chipped = sin(phase*3.74)
+            left = ([(end-chip, u, top-.006), (end, u+.014, top)]
+                    if chipped < -.38 else [(end, u, top)])
+            right = ([(end+.004*sin(phase), v-.009, top-.002), (end-.007, v, top-.006)]
+                     if chipped > .25 else [(end+.006*sin(phase), v, top-.002)])
+            shape = [(start, u, .033), *left, *right, (start, v, .033)]
+            face = [point(*q) for q in shape]
+            shade = ('slate' if (i+3*j)%7 else 'coal') if slate else (
+                'cut' if (i*3+j*5)%11==1 else 'oak')
+            k.panel(face[::sign], shade)
+            # The dark substrate closes the hairline lateral joints.
+            # Give depth to the exposed ends, not the hidden bevels.
+            for jnt, (p,q) in enumerate(zip(face,face[1:])):
+                if (jnt == 0 and i > 0) or (jnt == len(face)-2 and i+1 < columns):
+                    continue
+                a,b = (q[0],q[1],q[2]-.037), (p[0],p[1],p[2]-.037)
+                k.panel([q,p,b,a][::sign], 'coal' if slate else 'tar')
+
+
 def _gables(k,x,front,back,w,h,rise,slate=False):
     d=back-front
     span=w*.5
@@ -25,18 +71,9 @@ def _gables(k,x,front,back,w,h,rise,slate=False):
     for s in (-1,1):
         x0=x+s*(span+.097)
         k.box((x0,(front+back)/2,h-.073),(.078,d+.338,.106),'tar')
-        for j in range(5):
-            def p(t,y):
-                return x+s*(span+.124)*t,y,h+rise+.048-t*(rise+.163)+.089*(t-j/5)
-            a,b=j/5,(j+1)/5+.014
-            mat=('slate' if j%3 else 'coal') if slate else ('cut' if j==2 else 'oak')
-            u,v=front-.149-.009*(j%2),back+.16-.008*(j%2)
-            k.extrude([p(a,u),p(b,u),p(b,v),p(a,v)][::s],(0.,0.,.048),mat)
-            for i in range(5):
-                t=front+.074+(d-.168)*(i+(j%2)*.37)/5
-                k.beam(p(a,t),p(b+.013,t),.018,.076,'slate' if slate else 'cut')
+        _shakes(k,x,front,back,span,h,rise,s,slate)
         for v in (front-.154,back+.159):
-            k.beam((x,v,h+rise+.091),(x0,v,h-.033),.075,.109,'oak')
+            k.beam((x,v,h+rise+.112),(x0,v,h-.017),.079,.113,'oak',True)
     k.box((x,(front+back)*.5,h+rise+.099),(.119,d+.411,.094),
           'iron' if slate else 'tar')
 
@@ -58,7 +95,9 @@ def _joinery(k):
         k.box((-.583,.619,z),(.493,.491,.057),'tar')
     k.box((-.583,.618,2.544),(.483,.467,.132),'oak')
     k.roof((-.583,.618,2.52),.637,.649,.294,'slate','coal',.268)
-    k.drum((-.583,.618,2.799),.064,.036,.132,6,'gold')
+    k.drum((-.583,.618,2.799),.068,.059,.034,12,'tar')
+    k.drum((-.583,.618,2.831),.058,.04,.048,12,'gold')
+    k.dome((-.583,.618,2.879),.042,.052,12,'gold',3)
 
     for v in (-.33,.435,1.111):
         k.box((-1.242,v,.871),(.105,.121,1.514),'tar')
@@ -91,15 +130,39 @@ def _gear(k,x,y,z,r,n,phase):
     for i in range(n):
         a=phase+tau*i/n
         b=phase+tau*(i+1)/n
-        ra,rb=a+(b-a)*.245,a+(b-a)*.739
-        profile=[pt(a,.721,-.071),pt(a,.9,-.071),pt(ra,.9,-.071),pt(ra,1.072,-.071),
-                 pt(rb,1.072,-.071),pt(rb,.9,-.071),pt(b,.9,-.071),pt(b,.721,-.071)]
-        k.extrude(profile,(0.,-.142,0.),'cut' if i%5 else 'oak')
+        # Rounded roots and two short flats at the working end of each
+        # cog. Stagger the segment joints away from the working faces.
+        tooth=[(0.,.722),(0.,.901),(.20,.901),(.26,.944),(.31,1.043),
+               (.36,1.071),(.64,1.071),(.69,1.043),(.74,.944),
+               (.80,.901),(1.,.901),(1.,.722)]
+        profile=[pt(a+(b-a)*u,rad,-.071) for u,rad in tooth]
+        # The radial end faces of adjacent segments coincide exactly.
+        # Close the inside and outside of the ring, not the contact planes.
+        front=[(u,v-.142,w) for u,v,w in profile]
+        wood='cut' if i%5 else 'oak'
+        k.panel(profile[::-1],wood)
+        k.panel(front,wood)
+        for j, p in enumerate(profile):
+            if j not in (1, len(profile)-1):
+                k.panel([profile[j-1],p,front[j],front[j-1]],wood)
+        if n>8:
+            # Narrow iron strap over the oak rim; heads fall over solid wood.
+            terms = ((a,.778),(a,.837),(b,.837),(b,.778))
+            k.panel([pt(phi,m,.074) for phi,m in terms],'iron')
+            u,v,w=pt(.5*(a+b),.811,.074)
+            # Raised heads seated flush on the strap. The shank is buried.
+            rim=[(u+.013*cos(t*tau/6),v-.001,w+.013*sin(t*tau/6)) for t in range(6)]
+            for j, p in enumerate(rim):
+                k.panel([rim[j-1], p, (u,v-.009,w)], 'gold')
     for i in range(4 if n>8 else 2):
         t=phase+i*pi/(4 if n>8 else 2)
         k.beam(pt(t,.797,0.),pt(t,-.797,0.),.087+.008*i,.171*r,'oak')
-    pin(k,x,y,z,r*.231,.211,'tar',10)
-    pin(k,x,y-.083,z,r*.143,.123,'gold')
+    sides = 16 if n>8 else 10
+    pin(k,x,y,z,r*.254,.225,'tar',sides)
+    pin(k,x,y-.109,z,r*.209,.037,'iron',sides)
+    pin(k,x,y-.126,z,r*.138,.034,'gold',sides)
+    pin(k,x,y-.142,z,r*.083,.024,'oak',8)
+    k.beam(pt(phase,.091,.156),pt(phase,-.091,.156),r*.044,.012,'iron',True)
 
 
 def _lift(k):
@@ -118,8 +181,8 @@ def _lift(k):
     _gear(k,-.693,-1.127,.725,.491,15,-pi/15)
     _gear(k,-.046,-1.115,.725,.163,5,pi)
     for u in (-.081,.526):
-        pin(k,u,-.97,1.462,.073,.175,'iron')
-        pin(k,u,-1.055,1.462,.041,.047,'gold')
+        pin(k,u,-.97,1.462,.077,.175,'iron',12)
+        pin(k,u,-1.055,1.462,.041,.047,'gold',12)
     for s in (-1,1):
         k.beam((-.05+s*.105,-.801,.728),(-.05+s*.091,-1.002,1.447),.027,.026,'reed')
         k.beam((-.05,-1.003+s*.032,1.482),(.544,-1.006+s*.032,1.487),.028,.028,'reed')

@@ -43,7 +43,8 @@ def foundation(name, footprint, height, surface):
     return mesh(name,vertices,faces,surface)
 
 
-def banner(style, decal_dir, center, width, height, *, support="wood_old_planks", floor=None):
+def banner(style, decal_dir, center, width, height, *, support="wood_old_planks",
+           floor=None, edging=None):
     """Give the team color and the two-sided crest their own materials and UVs."""
     x, y, top = center
     width *= 1.18
@@ -65,6 +66,10 @@ def banner(style, decal_dir, center, width, height, *, support="wood_old_planks"
     cloth = mesh("Player pennant", [cloth_point(i/(count-1),v) for v in (0,1) for i in range(count)],
                  face, team_cloth(), smooth=True, auto_uv=False)
     surface_uv(cloth)
+    if edging is not None:
+        # Stitch to the actual strips. Sampling an analytic wave again
+        # between strips can leave the trim on the wrong side of the silk.
+        edging(cloth_point, count-1, width, height)
     name = f"MAT_HERALDRY_{style.upper()}"
     decal = bpy.data.materials.get(name) or make_decal(style, Path(decal_dir)/f"emblem_{style}.png")
     clip_width = min(.72, height/width*.72)
