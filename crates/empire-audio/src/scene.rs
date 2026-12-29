@@ -1,4 +1,6 @@
+mod district;
 mod pressure;
+mod ranks;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -44,7 +46,8 @@ pub(crate) struct Scene {
     intensity: f32,
     beds: [bool; 3],
     next_terrain: f64,
-    terrain: [f32; 4],
+    terrain: crate::terrain::Landscape,
+    district: district::District,
 }
 
 impl Scene {
@@ -88,6 +91,7 @@ impl Scene {
         if changed {
             let previous = self.last.as_deref().unwrap_or(&frame.previous);
             events::derive(previous, view, &mut self.events);
+            self.district.observe(previous, view, &mut self.events);
             if let Some(call) = events::warning::first(self.last.as_deref(), view) {
                 self.events.shots.push(call);
             }
@@ -98,11 +102,15 @@ impl Scene {
             self.events
                 .shots
                 .sort_unstable_by(|a, b| distance(a).total_cmp(&distance(b)));
+            let mut ranks = ranks::Ranks::default();
             for signal in &self.events.shots {
                 if let Some(stats) = &mut stats {
                     stats.event(signal.id);
                 }
                 match signal.id {
+                    // The nearest audible column tracks its approach and
+                    // falls silent at contact, rather than ringing from spawn.
+                    "formation.charge" => continue,
                     "alert.under_attack" => {
                         voices.ring(listener, previous, view, signal.source);
                         continue;
@@ -117,15 +125,21 @@ impl Scene {
                     Some(at) if signal.id == events::warning::CALL => {
                         Some((1.0, listener.map_or(0., |l| l.own_bearing(at))))
                     }
-                    Some(at) if signal.id.starts_with("building.destroyed") => {
+                    Some(at)
+                        if signal.id.starts_with("building.destroyed")
+                            || signal.id == "impact.ram" =>
+                    {
                         listener.and_then(|l| l.collapse(at))
                     }
                     Some(at) => listener.and_then(|l| l.point(at)),
                 };
-                if let Some((gain, pan)) = mix {
+                if let Some((gain, pan)) = mix
+                    && !ranks.push(signal.id, gain, pan)
+                {
                     voices.shot(signal.id, gain, pan);
                 }
             }
+            ranks.sound(voices);
             if let Some(stats) = &mut stats {
                 let current: BTreeSet<_> =
                     self.events.loops.iter().map(|s| (s.id, s.source)).collect();
@@ -145,12 +159,14 @@ impl Scene {
             voices.shot(line, 1.0, 0.0);
         }
         if let Some(listener) = listener {
-            self.battlefield(listener, voices, view.paused, dt, stats);
+            self.battlefield(listener, voices, view, dt, stats);
             if score.has_ambience() && now >= self.next_terrain {
                 self.terrain = crate::terrain::terrain_mix(
                     view,
+                    &self.events.bells,
                     |at| listener.screen(at),
                     |p| listener.ground(p),
+                    |id| self.district.bustle(id, view.tick),
                 );
                 self.next_terrain = now + 0.25;
                 // Optional review trace. These are the seat-filtered targets,
@@ -158,7 +174,8 @@ impl Scene {
                 bevy::log::trace!(
                     target: "empire_audio::playback",
                     tick = view.tick,
-                    land = ?self.terrain,
+                    land = ?self.terrain.weights,
+                    town_pan = self.terrain.town_pan,
                     work = self.events.loops.len(),
                     fighters = self.events.own_fighters,
                     "soundscape"
@@ -167,7 +184,7 @@ impl Scene {
         } else {
             self.intensity = 0.0;
             self.beds.fill(false);
-            self.terrain = [0.0; 4];
+            self.terrain = Default::default();
             self.next_terrain = 0.0;
         }
         let mood = if view.player_view.is_none() {
@@ -187,18 +204,35 @@ impl Scene {
         &mut self,
         listener: Listener,
         voices: &mut Voices,
-        paused: bool,
+        view: &WorldView,
         dt: f32,
         mut stats: Option<&mut ControlWindow>,
     ) {
+        let paused = view.paused;
         if !paused {
+            if let Some((gain, pan)) = ranks::charging(view, listener) {
+                voices.effect_loop("formation.charge", 0, gain, pan);
+            }
             self.events.loops.sort_unstable_by(|a, b| {
                 let distance = |s: &Signal| s.at.map_or(f32::MAX, |at| listener.distance(at));
                 distance(a).total_cmp(&distance(b))
             });
             for signal in &self.events.loops {
                 if let Some((gain, pan)) = signal.at.and_then(|at| listener.point(at)) {
-                    voices.effect_loop(signal.id, signal.source, gain, pan);
+                    let bustle = self.district.bustle(signal.source, view.tick);
+                    let output = if view.city_entities.get(&signal.source).is_some_and(|c| {
+                        c.output == Some(empire_contracts::generated::WorkplaceOutput::Slowed)
+                    }) {
+                        0.55
+                    } else {
+                        1.
+                    };
+                    voices.effect_loop(
+                        signal.id,
+                        signal.source,
+                        gain * output * (0.35 + 0.65 * bustle),
+                        pan,
+                    );
                 }
             }
         }

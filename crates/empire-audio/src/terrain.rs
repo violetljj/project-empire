@@ -5,26 +5,35 @@ use empire_contracts::{
 };
 use empire_host::runner::WorldView;
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Landscape {
+    pub weights: [f32; 4],
+    pub town_pan: f32,
+}
+
 /// Orthographic camera coverage in tiles. Both projections use NDC on the screen
 /// and x/z in tile space on the ground. Caller refreshes at four Hz.
 pub(crate) fn terrain_mix(
     view: &WorldView,
+    bells: &crate::events::Bells,
     project: impl Fn(Vec2) -> Option<Vec2>,
     ground: impl Fn(Vec2) -> Option<Vec2>,
-) -> [f32; 4] {
+    bustle: impl Fn(u32) -> f32,
+) -> Landscape {
     let Some(seat) = view.player_view.as_deref() else {
-        return [0.0; 4];
+        return Landscape::default();
     };
     let (Some(a), Some(b), Some(c)) = (
         ground(Vec2::NEG_ONE),
         ground(Vec2::new(1.0, -1.0)),
         ground(Vec2::new(-1.0, 1.0)),
     ) else {
-        return [0.0; 4];
+        return Landscape::default();
     };
     let (across, down) = (b - a, c - a);
     let area = across.perp_dot(down).abs().max(1.0);
     let mut mix = [0.0f32; 4];
+    let mut town_x = 0.;
     let mut land = 0.0;
     for row in 0..6 {
         for column in 0..8 {
@@ -45,11 +54,10 @@ pub(crate) fn terrain_mix(
             }
         }
     }
-    let silent = seat.own_entities.iter().any(|e| e.town_bell_active)
-        || view.city_player.as_ref().is_some_and(|city| {
-            let n = &city.resident_counts;
-            n.working + n.hauling + n.idle == 0
-        });
+    let silent = view.city_player.as_ref().is_some_and(|city| {
+        let n = &city.resident_counts;
+        n.working + n.hauling + n.idle == 0
+    });
     // A fresh waybill is local evidence of a staffed counter, not a permanent
     // 'busy' flag. This window matches the street merchants' unloading cycle.
     let counters: std::collections::BTreeSet<_> = view
@@ -86,6 +94,7 @@ pub(crate) fn terrain_mix(
             let weight = if actor.owner_id == seat.player_id {
                 let city = view.city_entities.get(&actor.id);
                 if silent
+                    || bells.at(actor.x, actor.y)
                     || city.is_some_and(|c| {
                         c.stop_reason.is_some()
                             || c.output == Some(WorkplaceOutput::Stopped)
@@ -106,7 +115,12 @@ pub(crate) fn terrain_mix(
             } else {
                 0.4
             };
-            (3, ((w + 3) * (h + 3)) as f32 * weight)
+            let activity = if actor.owner_id == seat.player_id {
+                bustle(actor.id)
+            } else {
+                1.
+            };
+            (3, ((w + 3) * (h + 3)) as f32 * weight * activity)
         } else if def.tags.iter().any(|tag| tag == "tree") {
             (0, 6.0)
         } else {
@@ -120,8 +134,12 @@ pub(crate) fn terrain_mix(
             // quarter-second steps along the forest road or through the gate.
             let edge = ((1.0 - ndc.abs().max_element()) / 0.33).clamp(0.0, 1.0);
             mix[channel] += footprint * edge / area;
+            if channel == 3 {
+                town_x += 0.38 * ndc.x * footprint * edge / area;
+            }
         }
     }
+    let town_pan = town_x / mix[3].max(0.001);
     let cover = mix[0] + mix[3];
     let occupied = cover.min(land);
     if cover > 0.0 {
@@ -129,5 +147,8 @@ pub(crate) fn terrain_mix(
         mix[3] *= occupied / cover;
         mix[2] *= 1.0 - occupied / land.max(0.001);
     }
-    mix
+    Landscape {
+        weights: mix,
+        town_pan,
+    }
 }

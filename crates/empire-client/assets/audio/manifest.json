@@ -18,7 +18,8 @@
     "ambience": 4,
     "voice": 2,
     "speech": 1,
-    "formation": 2
+    "formation": 2,
+    "street": 2
   },
   "events": {
     "unit.hit": {
@@ -118,6 +119,32 @@
       "maxInstances": 1,
       "cooldownMs": 1160,
       "category": "work",
+      "authored": true
+    },
+    "street.lading": {
+      "variants": [
+        "sfx/caravan_lading.ogg"
+      ],
+      "volume": 0.58,
+      "pitchJitter": 0.045,
+      "bus": "ambience",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 720,
+      "category": "street",
+      "authored": true
+    },
+    "street.receipt": {
+      "variants": [
+        "sfx/caravan_receipt.ogg"
+      ],
+      "volume": 0.7,
+      "pitchJitter": 0.034,
+      "bus": "sfx",
+      "loop": false,
+      "maxInstances": 2,
+      "cooldownMs": 820,
+      "category": "street",
       "authored": true
     },
     "building.complete": {
@@ -960,6 +987,90 @@
       "loop": false,
       "maxInstances": 2,
       "cooldownMs": 820,
+      "category": "combat",
+      "authored": true
+    },
+    "weapon.handgonne": {
+      "variants": [
+        "sfx/handgonne_01.ogg",
+        "sfx/handgonne_02.ogg"
+      ],
+      "volume": 0.48,
+      "pitchJitter": 0.05,
+      "bus": "sfx",
+      "loop": false,
+      "maxInstances": 2,
+      "cooldownMs": 360,
+      "category": "combat",
+      "authored": true
+    },
+    "weapon.siphon": {
+      "variants": [
+        "sfx/siphon_01.ogg",
+        "sfx/siphon_02.ogg"
+      ],
+      "volume": 0.41,
+      "pitchJitter": 0.06,
+      "bus": "sfx",
+      "loop": false,
+      "maxInstances": 2,
+      "cooldownMs": 410,
+      "category": "combat",
+      "authored": true
+    },
+    "ship.founder": {
+      "variants": [
+        "sfx/founder_01.ogg",
+        "sfx/founder_02.ogg"
+      ],
+      "volume": 0.61,
+      "pitchJitter": 0.032,
+      "bus": "sfx",
+      "loop": false,
+      "maxInstances": 2,
+      "cooldownMs": 685,
+      "category": "combat",
+      "authored": true
+    },
+    "weapon.torsion": {
+      "variants": [
+        "sfx/torsion_01.ogg",
+        "sfx/torsion_02.ogg"
+      ],
+      "volume": 0.45,
+      "pitchJitter": 0.052,
+      "bus": "sfx",
+      "loop": false,
+      "maxInstances": 2,
+      "cooldownMs": 370,
+      "category": "combat",
+      "authored": true
+    },
+    "weapon.cast": {
+      "variants": [
+        "sfx/cast_01.ogg",
+        "sfx/cast_02.ogg"
+      ],
+      "volume": 0.32,
+      "pitchJitter": 0.07,
+      "bus": "sfx",
+      "loop": false,
+      "maxInstances": 2,
+      "cooldownMs": 218,
+      "category": "combat",
+      "authored": true
+    },
+    "impact.gunwale": {
+      "variants": [
+        "sfx/gunwale_01.ogg",
+        "sfx/gunwale_02.ogg"
+      ],
+      "volume": 0.54,
+      "pitchJitter": 0.039,
+      "bus": "sfx",
+      "loop": false,
+      "maxInstances": 2,
+      "cooldownMs": 450,
       "category": "combat",
       "authored": true
     },

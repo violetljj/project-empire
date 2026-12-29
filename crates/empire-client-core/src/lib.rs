@@ -1,6 +1,7 @@
 //! Bevy resources shared by the client host, renderer, input and HUD.
 mod battlefield;
 mod graphics;
+pub mod landings;
 mod lobby;
 pub mod order_echo;
 pub mod presentation;

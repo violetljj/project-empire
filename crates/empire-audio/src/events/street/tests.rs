@@ -2,6 +2,21 @@ use super::*;
 use empire_contracts::generated::{MarketReceipt, MarketReceiptBenefit};
 use std::sync::Arc;
 
+fn observe(a: &WorldView, b: &WorldView, cues: &mut Vec<Signal>) {
+    let mut bells = Bells::default();
+    bells.read(b);
+    super::observe(a, b, &bells, cues);
+}
+
+#[test]
+fn bells_do_not_shut_all_cities_at_once() {
+    let bells = Bells(vec![(1000, 1500), (49500, 41500)]);
+    assert!(bells.at(15000, 1500));
+    assert!(bells.at(49600, 41000));
+    assert!(!bells.at(15000, 1501));
+    assert!(!bells.at(25000, 25000));
+}
+
 #[test]
 fn same_shops_only_sound_on_arrival_and_new_receipts_while_open() {
     let (host, _) = empire_host::scenarios::spawn(
@@ -41,6 +56,24 @@ fn same_shops_only_sound_on_arrival_and_new_receipts_while_open() {
     );
     assert!(cues.iter().all(|p| p.source == market.id && p.at.is_some()));
 
+    cues.clear();
+    // Real settlements use the tick being executed, not the tick of
+    // the publication after it. Three credited houses still mean one desk.
+    let mut paid = b.clone();
+    let receipt = paid
+        .city_entities
+        .get_mut(&house)
+        .unwrap()
+        .market_receipt
+        .as_mut()
+        .unwrap();
+    receipt.tick = a.tick;
+    let receipt = receipt.clone();
+    for n in [8001, 8002] {
+        paid.city_entities.entry(n).or_default().market_receipt = Some(receipt.clone());
+    }
+    observe(&a, &paid, &mut cues);
+    assert_eq!(cues.iter().filter(|c| c.id == "street.receipt").count(), 1);
     cues.clear();
     let mut c = b.clone();
     c.tick += 1;

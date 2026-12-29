@@ -126,12 +126,14 @@ fn fits(category: usize, category_cap: usize, event: usize, event_cap: usize, re
 
 pub(crate) struct Voices {
     manifest: Manifest,
+    rows: playback::field::Rows,
     mixer: Option<Mixer>,
     active: Vec<Voice>,
     sequence: u64,
     random: u32,
     now: f64,
     duck: f32,
+    impact: f32,
     pub(crate) settings: empire_client_core::PlayerSettings,
     audition: Option<(&'static str, f64)>,
     last_mix: f64,
@@ -192,9 +194,11 @@ impl Voices {
         Self::from_manifest(root, manifest)
     }
 
-    fn from_manifest(root: &Path, manifest: Manifest) -> Self {
+    fn from_manifest(root: &Path, mut manifest: Manifest) -> Self {
         let (loader, loaded) = playback::cue_loader(root.into());
+        let rows = playback::field::Rows::prepare(&mut manifest);
         Self {
+            rows,
             limited: manifest
                 .category_caps
                 .keys()
@@ -207,6 +211,7 @@ impl Voices {
             random: 0x53de_a681,
             now: 0.,
             duck: 1.,
+            impact: 0.,
             settings: empire_client_core::PlayerSettings::default(),
             audition: None,
             last_mix: 0.,
@@ -246,6 +251,7 @@ impl Voices {
             event.next_variant = 0;
         }
         self.duck = 1.;
+        self.impact = 0.;
     }
 
     pub(crate) fn begin(&mut self, now: f64) {
@@ -303,6 +309,27 @@ impl Voices {
     }
 
     fn effect(&mut self, id: &str, source: Option<u32>, gain: f32, pan: f32) {
+        self.arrange(id, source, gain, pan, 1, 1.);
+    }
+
+    pub(crate) fn rank(&mut self, id: &str, gain: f32, pan: f32, count: usize, width: f32) {
+        let files = if self.settings.reduced_effects {
+            1
+        } else {
+            count
+        };
+        self.arrange(id, None, gain, pan, files, width);
+    }
+
+    fn arrange(
+        &mut self,
+        id: &str,
+        source: Option<u32>,
+        gain: f32,
+        pan: f32,
+        files: usize,
+        width: f32,
+    ) {
         let Some(event) = self.manifest.events.get(id) else {
             return;
         };
@@ -316,12 +343,40 @@ impl Voices {
             .get(category)
             .copied()
             .unwrap_or(0);
-        let count = self
+        let mut count = self
             .active
             .iter()
             .filter(|v| v.category == *category)
             .count();
         let same = self.active.iter().filter(|v| v.event == id).count();
+        // Reserve no idle slots. A witnessed event can reclaim the
+        // quietest bed in its own category, never a warning or cue in
+        // another category. Do not evict anything on a cooldown miss.
+        if count == cap
+            && same < event.max_instances
+            && self.now >= event.next_play
+            && let Some((index, _)) = self
+                .active
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| {
+                    v.category == *category
+                        && matches!(
+                            (id, v.event.as_str()),
+                            (
+                                "formation.charge_blocked" | "formation.charge",
+                                "formation.brace" | "formation.break"
+                            ) | (
+                                "street.receipt" | "street.lading",
+                                "street.axle" | "street.freight" | "street.passage"
+                            )
+                        )
+                })
+                .min_by(|(_, a), (_, b)| a.gain.total_cmp(&b.gain))
+        {
+            self.active.swap_remove(index);
+            count -= 1;
+        }
         if !fits(
             count,
             cap,
@@ -354,7 +409,8 @@ impl Voices {
             .events
             .get_mut(id)
             .expect("just selected this event");
-        let clip = event.samples[event.next_variant].clone();
+        let group = self.rows.select(id, event.next_variant, files);
+        let clip = group.unwrap_or(&event.samples[event.next_variant]).clone();
         event.next_variant = (event.next_variant + 1) % event.samples.len();
         event.next_play = self.now + f64::from(event.cooldown_ms) / 1000.;
         // Independent of sim RNG and replay state.
@@ -364,7 +420,26 @@ impl Voices {
         let pitch = 1. + (self.random as f32 / u32::MAX as f32 * 2. - 1.) * event.pitch_jitter;
         let pitch = pitch * street::pitch(id);
         let level = Arc::new(Level::default());
-        let sound = Playback::new(clip, level.clone(), pitch, event.looping, None, None);
+        let ride = source.is_some() && id == "formation.charge";
+        let mut sound = Playback::new(
+            clip,
+            level.clone(),
+            pitch,
+            event.looping || ride,
+            ride.then_some(playback::field::GALLOP_RESTART),
+            None,
+        );
+        if source.is_none()
+            && matches!(
+                event.category.as_str(),
+                "combat" | "formation" | "city" | "street"
+            )
+        {
+            sound.stage(gain, if group.is_some() { width } else { 1. });
+        }
+        if group.is_some() {
+            trace!(target: "empire_audio::playback", event = id, files, width, pan, "rank sounded");
+        }
         let voice = Voice {
             handle: self.sequence,
             event: id.to_owned(),
@@ -410,7 +485,9 @@ impl Voices {
         // CueDeck owns the score envelope. Alerts only suppress background effects here.
         let duck = if v.bus == "music" || v.foreground() {
             1.
-        } else if v.event.starts_with("building.destroyed") {
+        } else if v.event.starts_with("building.destroyed")
+            || matches!(v.event.as_str(), "formation.charge_blocked" | "impact.ram")
+        {
             // Retain the material tail under an alarm without making it louder
             // than the alarm or bringing offscreen/occluded sources into the mix.
             self.duck.max(0.66)
@@ -422,9 +499,17 @@ impl Voices {
         } else {
             1.
         };
+        // Let the mass of one decisive stroke read against the running
+        // battle. Alerts, orders, speech, music and work retain their levels.
+        let space = match v.event.as_str() {
+            "battle.light" | "battle.medium" | "battle.heavy" => 1. - 0.57 * self.impact,
+            "unit.hit" | "impact.blade" | "impact.arrow" => 1. - 0.29 * self.impact,
+            _ => 1.,
+        };
         v.gain
             * comfort
             * duck
+            * space
             * buses.get("master").copied().unwrap_or(1.)
             * buses.get(&v.bus).copied().unwrap_or(1.)
             * self.settings.gain(&v.bus)
@@ -518,6 +603,15 @@ impl Voices {
             v.gain = gain;
         }
     }
+    pub(crate) fn cue_pan(&mut self, handle: u64, pan: f32) {
+        if let Some(v) = self
+            .active
+            .iter_mut()
+            .find(|v| v.handle == handle && v.bus == "ambience")
+        {
+            v.pan = pan;
+        }
+    }
     pub(crate) fn stop_cue(&mut self, handle: u64) {
         if let Some(i) = self.active.iter().position(|v| v.handle == handle) {
             self.active.swap_remove(i);
@@ -534,6 +628,26 @@ impl Voices {
         let dt = (self.now - self.last_mix).max(0.) as f32;
         self.last_mix = self.now;
         self.duck += (target - self.duck) * (1. - (-dt / seconds).exp());
+        let impact = self
+            .active
+            .iter()
+            .filter(|v| {
+                matches!(
+                    v.event.as_str(),
+                    "formation.charge_blocked"
+                        | "weapon.cannon"
+                        | "ship.founder"
+                        | "impact.gunwale"
+                        | "impact.ram"
+                        | "impact.stone"
+                        | "building.destroyed"
+                        | "building.destroyed_stone"
+                )
+            })
+            .map(|v| (self.gain(v) * 3.7).min(1.))
+            .fold(0.0_f32, f32::max);
+        let rate = if impact > self.impact { 35. } else { 3.5 };
+        self.impact += (impact - self.impact) * (1. - (-dt * rate).exp());
         for v in &self.active {
             v.level.set(self.gain(v), v.pan);
         }

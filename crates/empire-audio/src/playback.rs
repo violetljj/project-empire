@@ -16,6 +16,8 @@ use rodio::{ChannelCount, Decoder, SampleRate, Source, mixer::MixerSource};
 mod capture;
 #[path = "playback/device.rs"]
 pub(super) mod device;
+#[path = "playback/field.rs"]
+pub(super) mod field;
 #[path = "playback/pages.rs"]
 mod pages;
 
@@ -224,6 +226,9 @@ pub(super) struct Playback {
     end: usize,
     restart: Option<usize>,
     supply: Option<pages::Supply>,
+    width: f32,
+    air: f32,
+    memory: [f32; 2],
 }
 
 impl Playback {
@@ -260,7 +265,17 @@ impl Playback {
             end,
             restart,
             supply: None,
+            width: 1.,
+            air: 1.,
+            memory: [0.; 2],
         }
+    }
+
+    // Short positional effects only. Farther transients lose their brittle
+    // edge first. Neither score pages, alarms nor moving loops are filtered.
+    pub(super) fn stage(&mut self, gain: f32, width: f32) {
+        self.width = width.clamp(0., 1.);
+        self.air = 0.24 + 0.76 * gain.clamp(0., 1.).sqrt();
     }
 
     pub(super) fn cue(
@@ -302,14 +317,19 @@ impl Iterator for Playback {
             .as_ref()
             .and_then(pages::Supply::current)
             .unwrap_or(&self.clip.samples);
-        let sample = data[self.frame * self.clip.channels + channel.min(self.clip.channels - 1)];
+        let base = self.frame * self.clip.channels;
+        let mut sample = f32::from(data[base + channel.min(self.clip.channels - 1)]);
+        if self.width < 1. && self.clip.channels == 2 {
+            let other = f32::from(data[base + 1 - channel]);
+            sample += (other - sample) * 0.5 * (1. - self.width);
+        }
+        if self.air < 1. {
+            self.memory[channel] += self.air * (sample - self.memory[channel]);
+            sample = self.memory[channel];
+        }
         self.frame += channel;
         self.right = !self.right;
-        Some(
-            f32::from(sample)
-                * (1. / 32768.)
-                * f32::from_bits(self.level.channels[channel].load(Relaxed)),
-        )
+        Some(sample * (1. / 32768.) * f32::from_bits(self.level.channels[channel].load(Relaxed)))
     }
 }
 

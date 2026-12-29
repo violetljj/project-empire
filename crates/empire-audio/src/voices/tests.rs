@@ -249,3 +249,84 @@ fn bursts_respect_all_voice_budgets_and_cooldown() {
     voices.reset();
     assert_eq!(voices.active_count(), 0);
 }
+
+#[test]
+fn two_wheel_cues_cannot_silence_loading_and_payment() {
+    let ids = [
+        "street.axle",
+        "street.freight",
+        "street.receipt",
+        "street.lading",
+    ];
+    let mut voices = Voices::from_manifest(
+        Path::new("."),
+        Manifest {
+            category_caps: [("street".into(), 2)].into(),
+            events: ids.map(|id| (id.into(), event("street", 1, 700))).into(),
+            ..Default::default()
+        },
+    );
+    let (mixer, _output) = rodio::mixer::mixer(
+        rodio::ChannelCount::new(2).unwrap(),
+        rodio::SampleRate::new(48000).unwrap(),
+    );
+    voices.mixer = Some(mixer);
+    voices.begin(1.);
+    voices.shot("street.axle", 0.25, 0.);
+    voices.shot("street.freight", 0.35, 0.);
+    voices.shot("street.receipt", 1., 0.);
+    voices.shot("street.receipt", 1., 0.);
+    assert_eq!(voices.active_count(), 2);
+    assert!(voices.active.iter().any(|v| v.event == "street.freight"));
+    voices.shot("street.lading", 0.8, 0.);
+    assert_eq!(voices.active_count(), 2);
+    assert!(voices.active.iter().any(|v| v.event == "street.receipt"));
+    assert!(voices.active.iter().any(|v| v.event == "street.lading"));
+}
+
+#[test]
+fn rank_and_charge_respect_caps_and_muted_impacts_cannot_dip_the_bed() {
+    let mut voices = Voices::from_manifest(
+        Path::new("."),
+        Manifest {
+            category_caps: [("combat".into(), 2), ("formation".into(), 2)].into(),
+            events: [
+                ("weapon.bow".into(), event("combat", 2, 180)),
+                ("formation.brace".into(), event("formation", 1, 0)),
+                ("formation.charge".into(), event("formation", 1, 0)),
+                ("formation.charge_blocked".into(), event("formation", 1, 0)),
+            ]
+            .into(),
+            ..Default::default()
+        },
+    );
+    let (mixer, _output) = rodio::mixer::mixer(
+        rodio::ChannelCount::new(2).unwrap(),
+        rodio::SampleRate::new(48000).unwrap(),
+    );
+    voices.mixer = Some(mixer);
+    voices.begin(1.);
+    voices.rank("weapon.bow", 0.83, 0., 4, 0.9);
+    voices.shot("weapon.bow", 1., 0.);
+    assert_eq!(voices.active_count(), 1);
+    assert_eq!(voices.limited["combat"], 1);
+    voices.shot("formation.brace", 1., 0.);
+    voices.effect_loop("formation.charge", 0, 1., 0.03);
+    assert_eq!(voices.active_count(), 3);
+    voices.end();
+    voices.begin(1.05);
+    voices.effect_loop("formation.charge", 0, 1., 0.4);
+    assert_eq!(voices.active[2].pan, 0.4);
+    voices.shot("formation.charge_blocked", 1., 0.);
+    voices.settings.effects = 0.;
+    voices.end();
+    assert_eq!(voices.impact, 0.);
+    assert_eq!(voices.active_count(), 3);
+    voices.begin(1.10);
+    voices.settings.effects = 1.;
+    voices.end();
+    assert_eq!(voices.active_count(), 2);
+    assert!(voices.impact > 0.5);
+    voices.reset();
+    assert_eq!(voices.impact, 0.);
+}

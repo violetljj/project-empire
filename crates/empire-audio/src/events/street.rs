@@ -8,6 +8,33 @@ use bevy::math::IVec2;
 use empire_host::input::placement::Site;
 use std::collections::BTreeSet;
 
+/// Same 14-tile catchment as the town centre's worker recall. Keep
+/// faraway counters and work active when only one district takes shelter.
+#[derive(Default)]
+pub(crate) struct Bells(Vec<(i32, i32)>);
+
+impl Bells {
+    pub fn read(&mut self, view: &WorldView) {
+        self.0.clear();
+        if let Some(seat) = &view.player_view {
+            self.0.extend(
+                seat.own_entities
+                    .iter()
+                    .filter(|e| e.town_bell_active)
+                    .map(|e| (e.x, e.y)),
+            );
+        }
+    }
+
+    pub fn at(&self, x: i32, y: i32) -> bool {
+        self.0.iter().any(|&(a, b)| {
+            let dx = a.abs_diff(x);
+            let dy = b.abs_diff(y);
+            dx <= 14_000 && dy <= 14_000 && dx * dx + dy * dy <= 196_000_000
+        })
+    }
+}
+
 struct Passage {
     id: u32,
     x: i32,
@@ -23,30 +50,53 @@ impl Passage {
     }
 }
 
-pub(super) fn observe(before: &WorldView, now: &WorldView, shots: &mut Vec<Signal>) {
+pub(super) fn observe(before: &WorldView, now: &WorldView, bells: &Bells, shots: &mut Vec<Signal>) {
     let (Some(last), Some(seat)) = (&before.player_view, &now.player_view) else {
         return;
     };
-    if last.player_id != seat.player_id || now.paused || now.tick <= before.tick {
+    if last.player_id != seat.player_id
+        || now.observing != before.observing
+        || now.paused
+        || now.tick <= before.tick
+    {
         return;
     }
-    let silent = seat.own_entities.iter().any(|e| e.town_bell_active);
     let mut desks = BTreeSet::new();
-    if !silent {
-        for house in now.city_entities.values() {
-            if let Some(receipt) = &house.market_receipt
-                && receipt.tick > before.tick
-                && receipt.tick <= now.tick
-                && receipt.advanced_ticks > 0
-            {
-                desks.insert(receipt.building_id);
-            }
+    // A caravan can pay out without a house requesting a market benefit.
+    // Count the desk once, regardless of how many households benefited.
+    for trip in &now.deliveries {
+        if (before.tick..now.tick).contains(&trip.tick) {
+            desks.insert(trip.home);
+        }
+    }
+    for (&id, house) in &now.city_entities {
+        // Settlement runs *inside* tick T and the next published
+        // boundary is T+1. Checking only (T,T+1] silenced real carts.
+        if let Some(receipt) = &house.market_receipt
+            && receipt.tick >= before.tick
+            && receipt.tick <= now.tick
+            && receipt.advanced_ticks > 0
+            && before
+                .city_entities
+                .get(&id)
+                .and_then(|prior| prior.market_receipt.as_ref())
+                .is_none_or(|r| r.tick != receipt.tick || r.building_id != receipt.building_id)
+        {
+            desks.insert(receipt.building_id);
         }
     }
     let mut arches = Vec::new();
     for a in &seat.own_entities {
         if !a.is_complete || a.hp <= 0 {
             continue;
+        }
+        if a.loaded_cart()
+            && let Ok(i) = last.own_entities.binary_search_by_key(&a.id, |e| e.id)
+            && !last.own_entities[i].loaded_cart()
+            && seat.is_visible(a.x.div_euclid(1000), a.y.div_euclid(1000))
+            && !bells.at(a.x, a.y)
+        {
+            shots.push(Signal::world("street.lading", a.id, a.x, a.y));
         }
         let Some(def) = seat.resolved_defs.get(&a.def_id) else {
             continue;
@@ -56,7 +106,8 @@ pub(super) fn observe(before: &WorldView, now: &WorldView, shots: &mut Vec<Signa
         {
             continue;
         }
-        if desks.contains(&a.id) {
+        let silent = bells.at(a.x, a.y);
+        if !silent && desks.contains(&a.id) {
             shots.push(Signal::world("street.receipt", a.id, a.x, a.y));
         }
         if def.tags.iter().any(|tag| tag == "town_center")

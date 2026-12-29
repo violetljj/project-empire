@@ -6,7 +6,6 @@ pub(super) fn install(manifest: &mut Manifest) {
     manifest.category_caps.entry("street".into()).or_insert(2);
     for (id, dry, volume, cooldown) in [
         ("street.passage", "building.beam", 0.36, 2800),
-        ("street.receipt", "building.complete", 0.43, 6400),
         ("street.shut", "building.frame", 0.53, 1500),
         ("street.open", "building.masonry", 0.48, 1500),
     ] {
@@ -26,7 +25,6 @@ pub(super) fn pitch(id: &str) -> f32 {
     match id {
         "ui.reject" => 0.65,
         "street.passage" => 0.72,
-        "street.receipt" => 1.34,
         "street.shut" => 0.73,
         "street.open" => 1.2,
         _ => 1.,

@@ -137,6 +137,7 @@ pub(crate) struct CueDeck {
     focus: f32,
     focus_hold: f32,
     ambience: [Option<Play>; 4],
+    town_pan: f32,
     weights: [f32; 4],
     has_ambience: bool,
 }
@@ -356,14 +357,27 @@ impl CueDeck {
         self.music_duck += (target - self.music_duck) * (1.0 - (-dt * response).exp());
     }
 
-    fn ambience(&mut self, voices: &mut Voices, dt: f32, civ: &str, terrain: [f32; 4]) {
+    fn ambience(
+        &mut self,
+        voices: &mut Voices,
+        dt: f32,
+        civ: &str,
+        terrain: crate::terrain::Landscape,
+    ) {
         // The quiet first phrase of the result can otherwise disappear
         // beneath wind and water. Use the terrain's existing 1.2 s envelope
         // on both edges, never the attack-warning compressor or a hard cut.
-        let bed = self.stinger.filter(|_| self.ending)
+        let bed = self
+            .stinger
+            .filter(|_| self.ending)
             .map_or(1., |play| voices.ending_bed(play.handle));
-        for (b, target) in terrain.into_iter().enumerate() {
-            self.weights[b] += (target * bed - self.weights[b]) * (1.0 - (-dt / 1.2).exp());
+        for (b, target) in terrain.weights.into_iter().enumerate() {
+            let fade = if b == 3 && target < self.weights[b] {
+                0.42
+            } else {
+                1.2
+            };
+            self.weights[b] += (target * bed - self.weights[b]) * (1.0 - (-dt / fade).exp());
             let gain = self.weights[b];
             if let Some(play) = self.ambience[b] {
                 if gain < 0.002 || !voices.cue_alive(play.handle) {
@@ -381,6 +395,10 @@ impl CueDeck {
                     self.start(voices, index, count == 1 && self.clips[index].looping, gain);
             }
         }
+        self.town_pan += (terrain.town_pan - self.town_pan) * (1. - (-dt / 0.36).exp());
+        if let Some(play) = self.ambience[3] {
+            voices.cue_pan(play.handle, self.town_pan);
+        }
     }
 
     pub(crate) fn update(
@@ -390,7 +408,7 @@ impl CueDeck {
         civ: &str,
         mood: Mood,
         accent: Option<Accent>,
-        terrain: [f32; 4],
+        terrain: crate::terrain::Landscape,
     ) {
         if self.clips.is_empty() {
             return;

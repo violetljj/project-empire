@@ -2,6 +2,7 @@
 //! deliberately left to its existing consumers.
 mod foley;
 mod street;
+pub(crate) use street::Bells;
 pub(crate) mod warning;
 
 use bevy::prelude::Vec2;
@@ -40,6 +41,7 @@ impl Signal {
 #[derive(Default)]
 pub(crate) struct EventFrame {
     pub shots: Vec<Signal>,
+    pub bells: Bells,
     /// Active sources, refreshed at each sampled boundary, including the opening view.
     pub loops: Vec<Signal>,
     pub fighters: Vec<Vec2>,
@@ -54,6 +56,7 @@ fn ground(x: i32, y: i32) -> Vec2 {
 
 pub(crate) fn derive(previous: &WorldView, current: &WorldView, frame: &mut EventFrame) {
     frame.shots.clear();
+    frame.bells.read(current);
     frame.loops.clear();
     frame.fighters.clear();
     frame.own_fighters = 0;
@@ -64,7 +67,7 @@ pub(crate) fn derive(previous: &WorldView, current: &WorldView, frame: &mut Even
     let mut contacts = foley::Contacts::default();
     if advanced {
         global_events(previous, current, frame);
-        street::observe(previous, current, &mut frame.shots);
+        street::observe(previous, current, &frame.bells, &mut frame.shots);
         contacts.observe(previous, current, &mut frame.shots);
     }
     // Both arrays are sorted by entity ID. A merge avoids rebuilding an index for moving armies.
@@ -136,7 +139,17 @@ fn actor_change(
     // Only witnessed unit deaths have a death tick. A retreat into fog or a garrison has none.
     if actor.death_tick.is_some() {
         if actor.death_tick != before.and_then(|b| b.death_tick) {
-            frame.shots.push(signal("unit.death"));
+            // The dying actor can already have left the living roster.
+            // Use the model still in the seat's death snapshot, not its
+            // last order, an area search or a hidden wreck.
+            let ship = view
+                .model_ids
+                .get(actor.model_index as usize)
+                .and_then(|id| view.player_view.as_ref()?.resolved_defs.get(id.as_str()))
+                .is_some_and(|def| def.tags.iter().any(|tag| tag == "ship"));
+            frame
+                .shots
+                .push(signal(if ship { "ship.founder" } else { "unit.death" }));
             frame.seat_battle |= seat == Some(actor.owner_id);
         }
         return;
@@ -294,23 +307,37 @@ fn global_events(previous: &WorldView, current: &WorldView, frame: &mut EventFra
         frame.shots.push(Signal::global("age.up", 0));
     }
     for group in &b.regiments {
+        let last = a
+            .regiments
+            .binary_search_by_key(&group.id, |r| r.id)
+            .ok()
+            .map(|i| &a.regiments[i]);
+        if last.is_some_and(|r| r.state == group.state) {
+            continue;
+        }
+        let witnessed = || {
+            a.player_id == b.player_id
+                && current.tick - previous.tick <= 4
+                && last.is_some_and(|r| {
+                    r.def_id == group.def_id
+                        && r.members.iter().any(|id| group.members.contains(id))
+                })
+        };
         let id = match group.state {
             RegimentState::Charging => "formation.charge",
             RegimentState::ChargeBlocked => "formation.charge_blocked",
+            // New sightings, or a different file emerging from the fog,
+            // are not the sound of a whole rank grounding or dropping pikes.
+            RegimentState::Braced if witnessed() => "formation.brace",
+            RegimentState::Routing if witnessed() => "formation.break",
             _ => continue,
         };
-        if !a
-            .regiments
-            .binary_search_by_key(&group.id, |r| r.id)
-            .is_ok_and(|i| a.regiments[i].state == group.state)
-        {
-            frame.shots.push(Signal::world(
-                id,
-                group.id as u32,
-                group.center.x,
-                group.center.y,
-            ));
-        }
+        frame.shots.push(Signal::world(
+            id,
+            group.id as u32,
+            group.center.x,
+            group.center.y,
+        ));
     }
     for offer in &b.incoming_offers {
         if !a.incoming_offers.iter().any(|old| old.id == offer.id) {
@@ -378,9 +405,6 @@ fn workplaces(view: &WorldView, frame: &mut EventFrame) {
     let Some(player) = view.player_view.as_deref() else {
         return;
     };
-    if player.own_entities.iter().any(|e| e.town_bell_active) {
-        return;
-    }
     for (id, city) in &view.city_entities {
         if city.stop_reason.is_some()
             || city.workers.as_ref().is_none_or(|w| w.assigned == 0)
@@ -395,7 +419,9 @@ fn workplaces(view: &WorldView, frame: &mut EventFrame) {
             continue;
         };
         let building = &player.own_entities[index];
-        if !player.is_visible(building.x.div_euclid(1000), building.y.div_euclid(1000)) {
+        if frame.bells.at(building.x, building.y)
+            || !player.is_visible(building.x.div_euclid(1000), building.y.div_euclid(1000))
+        {
             continue;
         }
         let sound = match building.def_id.as_str() {
@@ -410,7 +436,7 @@ fn workplaces(view: &WorldView, frame: &mut EventFrame) {
     }
     // Legacy gathering has an observable target; food alone cannot distinguish a sheep from berries.
     for worker in &player.own_entities {
-        if worker.action != EntityActionState::Gathering {
+        if worker.action != EntityActionState::Gathering || frame.bells.at(worker.x, worker.y) {
             continue;
         }
         let Some(target) = worker.gather_target_id else {
@@ -447,5 +473,7 @@ fn workplaces(view: &WorldView, frame: &mut EventFrame) {
     }
 }
 
+#[cfg(test)]
+mod field_tests;
 #[cfg(test)]
 mod tests;
