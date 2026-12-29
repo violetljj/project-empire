@@ -18,37 +18,37 @@ struct Daylight {
 fn hour(template: &str) -> Daylight {
     match template {
         // A pine valley at first light; cold reflected light in the
-        // shadows, a low honey-coloured edge on the east-facing roofs.
+        // shadows, a low honey-coloured edge on the south-facing roofs.
         "blackwood_pass" => Daylight {
-            sun: Vec3::new(49., 28., -30.),
-            direct: Color::srgb(1., 0.773, 0.535),
-            sky: Color::srgb(0.637, 0.769, 1.0),
+            sun: Vec3::new(-44., 33., 32.),
+            direct: Color::srgb(1., 0.698, 0.412),
+            sky: Color::srgb(0.721, 0.799, 0.96),
             haze: Color::srgb(1., 0.884, 0.758),
         },
         // The damp silver of two floodplains after a shower.
         "twin_river_crossings" => Daylight {
-            sun: Vec3::new(37., 41., -31.),
+            sun: Vec3::new(22., 42., -45.),
             direct: Color::srgb(1., 0.854, 0.723),
             sky: Color::srgb(0.625, 0.776, 0.963),
             haze: Color::srgb(0.829, 0.956, 0.96),
         },
         // Dry rock and clay, light bounced off the ochre escarpments.
         "golden_basin_highlands" => Daylight {
-            sun: Vec3::new(51., 34., 9.),
+            sun: Vec3::new(51., 34., 3.),
             direct: Color::srgb(1., 0.794, 0.563),
             sky: Color::srgb(0.684, 0.738, 0.928),
             haze: Color::srgb(1., 0.813, 0.59),
         },
         // Long grasses, high clear sun, short shadows.
         "grass_sea" => Daylight {
-            sun: Vec3::new(48., 46., -7.),
+            sun: Vec3::new(48., 46., -20.),
             direct: Color::srgb(1., 0.858, 0.647),
             sky: Color::srgb(0.651, 0.754, 0.989),
             haze: Color::srgb(1., 0.917, 0.777),
         },
         // Longwater and custom maps retain the reference afternoon.
         _ => Daylight {
-            sun: Vec3::new(51., 35., -13.),
+            sun: Vec3::new(40., 35., -37.),
             direct: Color::srgb(1., 0.815, 0.638),
             sky: Color::srgb(0.647, 0.774, 0.978),
             haze: Color::srgb(1., 0.86, 0.68),

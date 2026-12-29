@@ -65,18 +65,18 @@ fn look(preset: Preset) -> Look {
             sun_colour: Color::srgb(1.0, 0.815, 0.638),
             sun_lux: 32_600.0,
             ambient: Color::srgb(0.647, 0.774, 0.978),
-            ambient_brightness: 2830.0,
+            ambient_brightness: 3620.0,
             ground: Color::srgb(0.30, 0.36, 0.18),
             ground_roughness: 0.95,
-            ev100: 10.4,
-            mist_density: 0.0046,
+            ev100: 10.28,
+            mist_density: 0.0044,
             mist_colour: Color::srgb(1.0, 0.86, 0.68),
-            bloom: 0.026,
-            vignette: 0.135,
+            bloom: 0.062,
+            vignette: 0.145,
             grading: ColorGrading {
-                global: ColorGradingGlobal { post_saturation: 1.082, ..default() },
-                shadows: ColorGradingSection { saturation: 0.98, ..default() },
-                midtones: ColorGradingSection { contrast: 1.142, ..default() },
+                global: ColorGradingGlobal { post_saturation: 1.048, ..default() },
+                shadows: ColorGradingSection { saturation: 0.885, ..default() },
+                midtones: ColorGradingSection { contrast: 1.115, ..default() },
                 highlights: ColorGradingSection { gain: 0.975, saturation: 0.986, ..default() },
             },
             practicals: false,
@@ -290,7 +290,10 @@ fn stage(
         FogVolume {
             fog_color: l.mist_colour,
             density_factor: l.mist_density,
-            scattering_asymmetry: 0.75,
+            // The orthographic lens sees the sun nearly side-on. Scatter
+            // a little more across the low shafts without thickening
+            // the volume or increasing the number of shadow taps.
+            scattering_asymmetry: if preset.0 == Preset::GoldenHour { 0.555 } else { 0.75 },
             ..default()
         },
         Transform::from_xyz(0.0, 3.0, 0.0).with_scale(Vec3::new(150.0, 6.0, 150.0)),

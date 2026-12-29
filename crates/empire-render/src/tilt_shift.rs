@@ -28,7 +28,7 @@ impl Default for TiltShift {
     /// A narrow falloff, not a second blurred strip of terrain. Keep
     /// troops, branches and slate courses legible near the frame edges.
     fn default() -> Self {
-        Self { center: 0.50, band: 0.35, falloff: 0.24, max_radius: 2.2 }
+        Self { center: 0.50, band: 0.35, falloff: 0.225, max_radius: 3.6 }
     }
 }
 

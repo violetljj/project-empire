@@ -42,14 +42,18 @@ fn fragment(@builtin(position) at: vec4<f32>) -> Lit {
 
     var p = pbr_input_new();
     p.material = pbr_bindings::material;
-    let colour = textureLoad(colours, xy, 0);
-    p.flags = select(0u, MESH_FLAGS_SHADOW_RECEIVER_BIT, colour.a > 0.5);
-    p.material.base_color = vec4(colour.rgb, 1.0);
-    p.material.emissive = textureLoad(glow, xy, 0);
     p.world_position = vec4(world, 1.0);
     p.frag_coord = coord;
     p.is_orthographic = true;
     p.V = calculate_view(p.world_position, true);
+    if shade.x == 0.0 || shade.z == 0.0 {
+        let hidden = vec4(mix(DUSK, unlit, shade.z), 1.0);
+        return Lit(depth, main_pass_post_lighting_processing(p, hidden));
+    }
+    let colour = textureLoad(colours, xy, 0);
+    p.flags = select(0u, MESH_FLAGS_SHADOW_RECEIVER_BIT, colour.a > 0.5);
+    p.material.base_color = vec4(colour.rgb, 1.0);
+    p.material.emissive = textureLoad(glow, xy, 0);
     p.world_normal = textureLoad(normals, xy, 0).xyz * 2.0 - 1.0;
     p.N = normalize(p.world_normal);
 @if(SCREEN_SPACE_AMBIENT_OCCLUSION) {
@@ -61,7 +65,10 @@ fn fragment(@builtin(position) at: vec4<f32>) -> Lit {
 }
     let direct = apply_pbr_lighting(p);
     let lit = leaf_light(direct.rgb, colour.rgb, p.N, p.diffuse_occlusion.r);
-    let shown = mix(memory_light(lit, shade.w), airlight(lit, world, FOCUS), shade.y);
+    var shown = memory_light(lit, shade.w);
+    if shade.y > 0.0 {
+        shown = mix(shown, airlight(lit, world, FOCUS), shade.y);
+    }
     let rgb = mix(DUSK, mix(unlit, shown, shade.x), shade.z);
     return Lit(depth, main_pass_post_lighting_processing(p, vec4(rgb, direct.a)));
 }

@@ -42,7 +42,6 @@ fn fragment(@builtin(position) at: vec4<f32>) -> Lit {
     let world = position_ndc_to_world(frag_coord_to_ndc(coord));
     let field = textureSampleLevel(fog_map, fog_sampler, world.xz / terrain.map.xy, 0.0).rg;
     let shade = veil(field, world.xz, terrain.map.xy);
-    let values = textureLoad(detail, xy, 0);
     let dusk = overcast(world, terrain.map.xy, shade.x, fog_map, fog_sampler);
     var p = pbr_input_new();
     p.material = pbr_bindings::material;
@@ -59,7 +58,7 @@ fn fragment(@builtin(position) at: vec4<f32>) -> Lit {
     p.material.base_color = vec4(colour.rgb, 1.0);
     p.world_normal = prepass_normal(at, 0u);
     p.material.perceptual_roughness = colour.a;
-    p.diffuse_occlusion = vec3(values.x);
+    p.diffuse_occlusion = vec3(textureLoad(detail, xy, 0).r);
     p.N = normalize(textureLoad(normals, xy, 0).xyz * 2.0 - 1.0);
     var contact = 1.0;
 @if(SCREEN_SPACE_AMBIENT_OCCLUSION) {
@@ -74,7 +73,10 @@ fn fragment(@builtin(position) at: vec4<f32>) -> Lit {
 }
     p.material.metallic = 0.0;
     let direct = apply_pbr_lighting(p);
-    let shown = mix(memory_light(direct.rgb, shade.w), airlight(direct.rgb * contact, world, terrain.landscape.w), shade.y);
+    var shown = memory_light(direct.rgb, shade.w);
+    if shade.y > 0.0 {
+        shown = mix(shown, airlight(direct.rgb * contact, world, terrain.landscape.w), shade.y);
+    }
     let rgb = mix(DUSK, mix(dusk, shown, shade.x), shade.z);
     return Lit(depth, main_pass_post_lighting_processing(p, vec4(rgb, direct.a)));
 }

@@ -247,7 +247,7 @@ fn prepare(
     }
     let size = view.viewport.zw();
     if state.surface.as_ref().is_none_or(|s| s.size != size) {
-        state.surface = Some(Surface::new(&device, &cache, size));
+        state.surface = Some(Surface::new(&device, &cache, size, surface::GROUND_FORMATS));
         state.valid.store(false, Relaxed);
     }
     // DrawMesh can legitimately skip while GPU preprocessing is still

@@ -56,11 +56,17 @@ pub(super) fn shaders(app: &mut App) {
             .expect("static shader uuid");
     }
 }
-const FORMATS: [TextureFormat; 3] = [
+pub(super) const LEAF_FORMATS: [TextureFormat; 3] = [
     TextureFormat::Rgb10a2Unorm,
     TextureFormat::Rgba16Float,
     TextureFormat::Rgba16Float,
 ];
+
+// The last plane is RGBA emission for crowns, but only a single AO
+// component for ground. Preserve its fp16 precision without moving
+// three zero lanes through memory on every pan and relight.
+pub(super) const GROUND_FORMATS: [TextureFormat; 3] =
+    [LEAF_FORMATS[0], LEAF_FORMATS[1], TextureFormat::R16Float];
 
 fn layout() -> BindGroupLayoutDescriptor {
     let float = TextureSampleType::Float { filterable: false };
@@ -136,7 +142,12 @@ impl Surface {
         complete
     }
 
-    pub fn new(device: &RenderDevice, cache: &PipelineCache, size: UVec2) -> Self {
+    pub fn new(
+        device: &RenderDevice,
+        cache: &PipelineCache,
+        size: UVec2,
+        formats: [TextureFormat; 3],
+    ) -> Self {
         let texture = |format| {
             device
                 .create_texture(&TextureDescriptor {
@@ -156,7 +167,7 @@ impl Surface {
                 .create_view(&default())
         };
         let depth = texture(TextureFormat::Depth32Float);
-        let colours = FORMATS.map(texture);
+        let colours = formats.map(texture);
         let group = device.create_bind_group(
             "grove_surface",
             &cache.get_bind_group_layout(&layout()),
@@ -189,7 +200,7 @@ impl Pipelines {
             if !f.shader_defs.contains(&"NORMAL_PREPASS_OR_DEFERRED_PREPASS".into()) {
                 f.shader_defs.push("NORMAL_PREPASS_OR_DEFERRED_PREPASS".into());
             }
-            f.targets = FORMATS.map(|format| Some(format.into())).into();
+            f.targets = LEAF_FORMATS.map(|format| Some(format.into())).into();
             d.label = Some("grove_bake".into());
             cache.queue_render_pipeline(d)
         });
@@ -240,7 +251,7 @@ pub(super) fn ground_pipelines(cache: &PipelineCache, id: Id) -> (Id, Id) {
     let mut d = cache.get_render_pipeline_descriptor(id).clone();
     let f = d.fragment.as_mut().expect("terrain fragment");
     f.shader_defs.push("EMPIRE_TERRAIN_BAKE".into());
-    f.targets = FORMATS.map(|format| Some(format.into())).into();
+    f.targets = GROUND_FORMATS.map(|format| Some(format.into())).into();
     if let Some(depth) = &mut d.depth_stencil {
         depth.depth_write_enabled = Some(true);
         depth.depth_compare = Some(CompareFunction::GreaterEqual);

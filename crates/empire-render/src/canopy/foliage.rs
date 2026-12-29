@@ -129,7 +129,7 @@ impl Twig<'_> {
                     let arch = 4. * t * (1. - t);
                     let s = v - 0.17 * arch;
                     let rib = (t * 26. - s.abs() * 1.8 + s * 0.55).cos();
-                    let blade = arch.sqrt() * (0.55 + 0.71 * t) * (0.92 + 0.19 * rib);
+                    let blade = arch.sqrt() * (0.53 + 0.70 * t) * (0.91 + 0.24 * rib);
                     if s.abs() > blade {
                         continue;
                     }
@@ -140,7 +140,7 @@ impl Twig<'_> {
                     };
                     (
                         1.4,
-                        0.93 + 0.12 * t + 0.086 * s.signum() - 0.09 * s.abs() + vein,
+                        0.86 + 0.25 * t + 0.106 * s.signum() - 0.07 * s.abs() + vein,
                     )
                 } else {
                     (1.0 - 0.57 * t, 0.84 + 0.24 * t + 0.085 * v)
@@ -176,14 +176,16 @@ impl Twig<'_> {
             root = joint;
             let angle = 0.20 + t * 0.59 + self.jitter() * 0.24;
             let axis = Vec2::new(side * angle.cos(), angle.sin());
-            let spur = joint + axis * (42. - 15. * t + self.jitter() * 10.);
+            let spur = joint + axis * (57. - 23. * t + self.jitter() * 11.);
             self.stroke(joint, spur, 2.3, bark, false);
-            for (offset, dist) in [(-1.01, 0.68), (0.98, 0.76), (0., 0.96)] {
+            // Stagger the leaf pairs along a longer twig, leaving
+            // sky between the fingers instead of a solid green paddle.
+            for (offset, dist) in [(-1.18, 0.38), (1.06, 0.55), (-0.67, 0.81), (0.24, 0.96)] {
                 let p = joint.lerp(spur, dist);
                 let a = angle + offset + 0.17 * self.jitter();
-                let len = (57. + 12. * self.jitter()) * (1.07 - 0.19 * t);
+                let len = (49. + 11. * self.jitter()) * (1.07 - 0.20 * t);
                 let tip = p + Vec2::new(side * a.cos(), a.sin()) * len;
-                let shade = 0.88 + 0.21 * t + 0.17 * self.jitter();
+                let shade = 0.71 + 0.19 * t + 0.27 * dist + 0.16 * self.jitter();
                 blades.push((
                     p,
                     tip,
@@ -228,10 +230,10 @@ impl Twig<'_> {
                 let root = at.lerp(tip, f);
                 let sign = if j % 2 == 0 { 1. } else { -1. };
                 let angle = a + sign * (0.83 - 0.46 * f + 0.22 * self.jitter());
-                let length = 24. + 7. * self.jitter() - 7. * t;
+                let length = 26. + 8. * self.jitter() - 7. * t - 4. * f;
                 let needle = root + Vec2::new(hand * angle.cos(), angle.sin()) * length;
-                let pigment = bough * (0.95 + 0.17 * f + self.jitter() * 0.19);
-                self.stroke(root, needle, 3.2, pigment, false);
+                let pigment = bough * (0.85 + 0.36 * f + self.jitter() * 0.19);
+                self.stroke(root, needle, 2.83 - 0.44 * f, pigment, false);
             }
         }
     }

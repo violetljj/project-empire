@@ -31,9 +31,14 @@ fn airlight(rgb: vec3<f32>, world: vec3<f32>, focus: f32) -> vec3<f32> {
     // knee keeps a channel from switching abruptly on tinted materials.
     let fill = max(sky * view.exposure * 0.57, vec3(0.0001));
     let direct = rgb * rgb / (rgb + fill);
-    let shade = vec3(-0.46, -0.365, -0.21);
-    let light = rgb + direct * day * mix(shade, vec3(0.095, 0.067, 0.038), opening);
-    return mix(light, (sky + haze) * view.exposure, air);
+    let shade = vec3(-0.53, -0.419, -0.225);
+    let light = rgb + direct * day * mix(shade, vec3(0.19, 0.119, 0.054), opening);
+    // Distant eaves sit in cool air; dust over a break in the
+    // canopy takes the colour of the low sun. Leave the near plane
+    // clear and never send that warm component through the night.
+    let vapour = mix(vec3(1.0), vec3(0.38 + 1.17 * opening), day);
+    let horizon = sky * (1.0 - 0.22 * day) + haze * vapour;
+    return mix(light, horizon * view.exposure, air);
 }
 
 // Diffuse interreflection: cool, open faces see sky; the undersides
@@ -43,7 +48,7 @@ fn skylight(rgb: vec3<f32>, base: vec3<f32>, n: vec3<f32>, ao: f32) -> vec3<f32>
     let sky = lights.ambient_color.rgb;
     let earth = lights.directional_lights[0].color.rgb * vec3(0.042, 0.035, 0.023);
     let hemisphere = mix(earth, sky, saturate(0.53 + 0.47 * n.y));
-    let bounce = base * (sky * 0.035 + hemisphere * 0.22) * view.exposure;
+    let bounce = base * (sky * 0.056 + hemisphere * 0.28) * view.exposure;
     let return_light = bounce * (0.42 + 0.58 * ao);
     return rgb + return_light * return_light / (rgb + return_light + vec3(0.001)) * 0.79;
 }
@@ -95,7 +100,12 @@ fn leaf_light(rgb: vec3<f32>, base: vec3<f32>, n: vec3<f32>, ao: f32) -> vec3<f3
     // Blue spruce cores and lime tips share the live sun. Keep the
     // contribution green-selective: no new tint on russet or pink leaves.
     let green = smoothstep(0.003, 0.05, base.g - base.r);
-    let crown = mix(vec3(0.64, 0.86, 1.06), vec3(1.05, 1.10, 0.80), open);
+    let crown = mix(vec3(0.66, 0.88, 1.12), vec3(1.06, 1.03, 0.87), open);
     let needles = skylight(rgb, base, n, ao) * mix(vec3(1.0), crown, green);
-    return (needles + through * (0.004 + 0.057 * shoulder * shoulder) * open) * volume;
+    // A translucent yellow-green margin on exposed, young folds;
+    // vein colour stays on the twig in both cached and direct draws.
+    let rim = green * smoothstep(-0.24, 0.50, pigment) * open * shoulder;
+    let scatter = vec3(1.0) * (0.004 + 0.056 * shoulder * shoulder)
+        + vec3(0.17, 0.052, 0.007) * rim * rim;
+    return (needles + through * scatter * open) * volume;
 }

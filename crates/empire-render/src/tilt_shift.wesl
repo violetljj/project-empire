@@ -19,28 +19,33 @@ struct TiltShift {
 
 @group(0) @binding(2) var<uniform> settings: TiltShift;
 
-const TAPS: u32 = 24u;
-const GOLDEN_ANGLE: f32 = 2.39996323;
+// Two staggered rings. Paired taps have zero centroid, so a bright
+// roof edge does not move as the camera brings it through the focus band.
+const APERTURE: array<vec2<f32>, 6> = array(
+    vec2(0.40, 0.0), vec2(0.0, 0.40),
+    vec2(0.782, 0.324), vec2(0.324, 0.782),
+    vec2(-0.324, 0.782), vec2(-0.782, 0.324)
+);
 
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let centre = textureSample(screen_texture, texture_sampler, in.uv);
-    let distance = max(abs(in.uv.y - settings.center) - settings.band, 0.0);
-    let amount = smoothstep(0.0, 1.0, distance / max(settings.falloff, 0.0001));
+    let centre = textureSampleLevel(screen_texture, texture_sampler, in.uv, 0.0);
+    let height = abs(in.uv.y - settings.center);
+    // Slight field curvature near the corners. The whole central
+    // battlefield remains sharp, even right against a side of the view.
+    let side = in.uv.x * 2.0 - 1.0;
+    let distance = max(height - settings.band, 0.0) * (1.0 + 0.43 * side * side);
+    let amount = smoothstep(0.0, max(settings.falloff, 0.0001), distance);
     if amount <= 0.001 {
         return centre;
     }
     let texel = 1.0 / vec2<f32>(textureDimensions(screen_texture));
     let radius = amount * settings.max_radius;
-    // Golden-angle disc: even coverage from few taps, no visible ring pattern.
     var sum = centre.rgb;
-    var weight = 1.0;
-    for (var i = 1u; i < TAPS; i++) {
-        let r = sqrt(f32(i) / f32(TAPS)) * radius;
-        let a = f32(i) * GOLDEN_ANGLE;
-        let offset = vec2<f32>(cos(a), sin(a)) * r * texel;
-        sum += textureSample(screen_texture, texture_sampler, in.uv + offset).rgb;
-        weight += 1.0;
+    for (var i = 0u; i < 6u; i++) {
+        let offset = APERTURE[i] * radius * texel;
+        sum += textureSampleLevel(screen_texture, texture_sampler, in.uv + offset, 0.0).rgb
+             + textureSampleLevel(screen_texture, texture_sampler, in.uv - offset, 0.0).rgb;
     }
-    return vec4<f32>(sum / weight, centre.a);
+    return vec4<f32>(sum * (1.0 / 13.0), centre.a);
 }

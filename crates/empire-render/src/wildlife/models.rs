@@ -7,6 +7,7 @@ use std::{collections::HashMap, f32::consts::TAU};
 mod flight;
 mod mallard;
 mod residents;
+mod skin;
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 pub(super) enum Species {
@@ -43,7 +44,7 @@ impl Book {
                     }
                     Species::Perched => flight::rook(&mut rig, phase),
                     Species::Copper | Species::Blue => flight::butterfly(&mut rig, species, phase),
-                    Species::Hare => residents::hare(&mut rig, frame),
+                    Species::Hare => return meshes.add(residents::hare(frame)),
                     _ => return meshes.add(mallard::swim(species, frame)),
                 }
                 let mut mesh = rig.0.finish();

@@ -1,54 +1,16 @@
 //! A waterline hull, curved neck and crown lofted in one skin. Both sides
 //! of each feather patch share normals. The same 12 poses serve every pond.
+use super::skin::Skin;
 use super::{DARK, Species};
-use bevy::{
-    asset::RenderAssetUsages,
-    mesh::{Indices, PrimitiveTopology},
-    prelude::*,
-};
-use std::f32::consts::{PI, TAU};
+use bevy::prelude::*;
+use std::f32::consts::PI;
 
 const CREAM: Vec3 = Vec3::new(0.83, 0.715, 0.507);
 const INK: Vec3 = Vec3::new(0.013, 0.011, 0.009);
 const DOWN: Vec3 = Vec3::new(0.78, 0.476, 0.102);
 const UMBER: Vec3 = Vec3::new(0.104, 0.044, 0.013);
 
-#[derive(Default)]
-struct Skin {
-    p: Vec<[f32; 3]>,
-    c: Vec<[f32; 4]>,
-    triangles: Vec<u32>,
-}
-
 impl Skin {
-    // All rails close on the first vertex instead of a duplicated seam.
-    fn rings(&mut self, n: usize, rows: usize, f: impl Fn(usize, f32) -> (Vec3, Vec3)) {
-        let base = self.p.len();
-        for j in 0..rows {
-            for i in 0..n {
-                let (pt, col) = f(j, TAU * i as f32 / n as f32);
-                self.p.push(pt.to_array());
-                self.c.push(col.extend(1.).to_array());
-                if j > 0 {
-                    let a = base + (j - 1) * n + i;
-                    let b = base + (j - 1) * n + (i + 1) % n;
-                    self.triangles
-                        .extend([a, b, a + n, b, b + n, a + n].map(|k| k as u32));
-                }
-            }
-        }
-    }
-
-    fn oval(&mut self, at: Vec3, r: Vec3, turn: Quat, dye: Vec3, n: usize) {
-        let m = n / 2;
-        self.rings(n, m + 1, |i, a| {
-            let (s, c) = a.sin_cos();
-            let (y, w) = ((i as f32 / m as f32 - 0.5) * 3.10).sin_cos();
-            let u = turn * (r * Vec3::new(s * w, y, c * w));
-            (at + u, dye * (0.83 + 0.16 * y))
-        });
-    }
-
     fn wake(&mut self, size: f32, beat: f32) {
         // A dark meniscus against the breast, then two broken glints.
         // The outer wave fans away from the tail, never through the head.
@@ -294,13 +256,5 @@ pub(super) fn swim(kind: Species, frame: u8) -> Mesh {
         *v = v.map(|x| x * size);
     }
     skin.wake(size, glance + dip);
-    let mut mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::RENDER_WORLD,
-    );
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, skin.p);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, skin.c);
-    mesh.insert_indices(Indices::U32(skin.triangles));
-    mesh.compute_area_weighted_normals();
-    mesh
+    skin.finish()
 }

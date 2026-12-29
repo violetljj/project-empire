@@ -40,17 +40,32 @@ pub(super) fn make(species: &Crown, source: &Mesh) -> Vec<Mesh> {
             let mut mesh = source.clone();
             let phase = k as f32 * 2.4;
             let (a, b) = phase.sin_cos();
-            let cool = if fir {
-                Vec3::new(0.54, 0.82, 1.15)
-            } else {
-                Vec3::new(0.48, 0.81, 0.94)
-            };
-            let fresh = if fir {
-                Vec3::new(1.28, 1.23, 0.82)
-            } else {
-                Vec3::new(1.60, 1.22, 0.73)
+            // A flush belongs to a branch and a neighbouring cohort, not
+            // a per-pixel stain. Let a few sun-facing deciduous crowns turn
+            // amber. Retain blue-green needles and a cool understory.
+            let (cool, fresh, amber) = match species {
+                Crown::Pine => (
+                    Vec3::new(0.48, 0.79, 1.20),
+                    Vec3::new(1.10, 1.15, 0.87),
+                    Vec3::ZERO,
+                ),
+                Crown::Birch => (
+                    Vec3::new(0.57, 0.89, 0.96),
+                    Vec3::new(1.67, 1.21, 0.72),
+                    Vec3::new(3.26, 0.96, 0.34),
+                ),
+                _ => (
+                    Vec3::new(0.45, 0.77, 0.92),
+                    Vec3::new(1.41, 1.17, 0.69),
+                    Vec3::new(3.04, 0.84, 0.31),
+                ),
             };
             let tint = cool.lerp(fresh, k as f32 * 0.25);
+            let turn = match (fir, k) {
+                (false, 4) => 1.,
+                (false, 3) => 0.34,
+                _ => 0.,
+            };
             let mut xyz = Vec::with_capacity(points.len());
             let mut rgb = Vec::with_capacity(points.len());
             for (&point, &colour) in points.iter().zip(colours) {
@@ -79,8 +94,9 @@ pub(super) fn make(species: &Crown, source: &Mesh) -> Vec<Mesh> {
                 let core = (0.52 * r + 0.55 * h - 0.24).clamp(0., 1.);
                 let flush = (0.57 * branch + 0.27 * tier + 0.67 * h).clamp(0., 1.);
                 let light = (0.48 + 0.49 * core) * (0.78 + 0.51 * flush);
-                let edge = Vec3::new(1.28, 1.09, 0.79);
-                let pigment = tint.lerp(edge, 0.27 * flush * flush);
+                let edge = Vec3::new(1.43, 1.13, 0.82);
+                let young = tint.lerp(edge, 0.34 * flush * flush);
+                let pigment = young.lerp(amber, turn * (0.23 + 0.77 * flush));
                 rgb.push(
                     (Vec4::from(colour).truncate() * pigment * light)
                         .extend(colour[3])
