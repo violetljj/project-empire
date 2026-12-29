@@ -2,6 +2,7 @@
 // Discovery must never block or complete a connection request.
 import { createLink } from './lobby-link.js';
 import { mark, mountMarks } from './lobby-net-marks.js';
+import { createFriends } from './lobby-friends.js';
 import { createRoomView, host, ready, readyReset } from './lobby-room.js';
 
 export function createNetwork(options) {
@@ -18,6 +19,38 @@ export function createNetwork(options) {
   let mode = '', scope, pending = '', status, leaving;
   let hostSeat = 0, guestSeat = -1;
   const here = () => !!status?.room;
+  let invitee;
+  const idle = () => !pending && !leaving && !table.inert && !start.disabled;
+  const available = () => idle() && !here() && !$('public').disabled;
+  const hosting = () => idle() && here() && !!link.hostInvite;
+  const friends = createFriends({
+    live, available, hosting,
+    invite(id) {
+      if (hosting()) return friends.offer(id, link.hostInvite);
+      if (!enterPublic('create')) return;
+      invitee = id;
+      begin();
+      if (pending !== 'create') invitee = undefined;
+    },
+    join(invite) {
+      if (typeof invite === 'string' && enterPublic('join')) begin({ invite });
+    },
+  });
+
+  function enterPublic(kind) {
+    if (!available()) return false;
+    options.connect('public');
+    if (scope !== 'public') return false;
+    link.useQuick();
+    if (kind === 'join') guestSeat = -1;
+    select(kind);
+    return true;
+  }
+
+  function cancelInvites() {
+    invitee = undefined;
+    if (link.hostInvite) friends?.cancel();
+  }
 
   function message(text = '', warn = false) {
     note.textContent = text;
@@ -75,6 +108,7 @@ export function createNetwork(options) {
       link.quick ? '邀请朋友' : '创建房间';
     const waiting = { start: '正在开战', ready: '等待确认', leave: '正在退出', rules: '更新房规', seat: '更新席位' };
     primary.textContent = pending ? waiting[pending] ?? '正在连接' : label;
+    friends?.refresh();
   }
 
   function ask(action, data = {}) {
@@ -127,6 +161,7 @@ export function createNetwork(options) {
   }
 
   function returnHome() {
+    cancelInvites();
     page.hidden = $('net-controls').hidden = $('net-map').hidden = $('rendezvous').hidden = true;
     for (const action of ['solo', 'lan', 'public']) {
       $(action).setAttribute('aria-pressed', String(action === 'solo'));
@@ -160,6 +195,7 @@ export function createNetwork(options) {
       draw();
       $('net-leave').focus({ preventScroll: true });
     } else if (pending && !here() && pending !== 'leave') {
+      invitee = undefined;
       pending = '';
       ask('leave');
     } else if (pending) return;
@@ -189,8 +225,10 @@ export function createNetwork(options) {
     }
     if (pending === 'leave') return;
     if (reply.type === 'error') {
+      invitee = undefined;
       pending = '';
       if (reply.disconnected) {
+        cancelInvites();
         picker.close();
         const wasHere = here();
         status = leaving = null;
@@ -216,7 +254,9 @@ export function createNetwork(options) {
     if (first) {
       message();
       $('net-copy').focus({ preventScroll: true });
-      if (created) link.shareCreatedRoom();
+      if (created && invitee) friends?.offer(invitee, link.hostInvite);
+      else if (created) link.shareCreatedRoom();
+      invitee = undefined;
     }
     if (status.issue) message(status.issue, true);
     else if (previous && !ready(status) && !host(status)) message(readyReset(previous, status.room));

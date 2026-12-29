@@ -128,6 +128,10 @@ node tools/job-lock/cli.mjs run --resource sim --threads 1 --name grass-long -- 
 
 ### 联机与中继
 
+**可选的好友面板**：打包时用 `EMPIRE_FRIENDS_URL=wss://你的域名/mp/friends`（实际填写小写 ASCII 域名）或本机 `%LOCALAPPDATA%\ProjectEmpirePublisher\friends.txt` 单行配置；只在冻结后的大厅写入该地址和限定路径的 CSP。未配置不展示，同一频道保持地址稳定。属于大厅在线服务，不修改对局中继和直连设置。私钥不可导出，存在本机 WebView2 IndexedDB；常驻服务工作目录的 `friends.sqlite` 保存公钥指纹、好友号、昵称、好友关系与申请，不进发行包或版本库。只有互加后才能邀请，邀请只存内存，90 秒过期。当前同时在线上限 24，每人最多 64 位好友。
+
+**好友复验**：用 `node tools/job-lock/cli.mjs run --name friends-live --resource light -- uv run --script tools/desktop-playtest/friends.py --live --zip <已配置的便携包>`。创建两个隔离的临时身份，真实连接包内 WSS，验证互加、重载、婉拒、复用房间、接受、下线和删除。这里模拟了原生房间接口，不代替两个游戏进程互联。
+
 快捷邀请在「公网联机」页建房成功后复制一次；剪贴板读取只发生在点击「粘贴并加入」时。用 `node tools/job-lock/cli.mjs run --name friends-invite --resource light -- node tools/desktop-playtest/invitation.mjs` 跑实际大厅控件和模拟收发，覆盖重载、无关剪贴板内容和手动中继切换。它不开公网房，不能证明外网穿透。
 
 玩家操作见[和朋友联机](../README.md#和朋友联机)。桌面大厅启动的中继只服务本机房间，不提供静态文件。开发版从仓库运行 `node.exe --import tsx tools/mp-server/src/embedded.ts`；发行版随包携带 `relay/node.exe`、`server.cjs` 及许可。保留整个目录。退出或取消时由 stdin EOF 收尾；房主进程退出不是房主权限转移。
@@ -138,7 +142,7 @@ node tools/job-lock/cli.mjs run --resource sim --threads 1 --name grass-long -- 
 | 临时公网邀请 | 本地中继只监听回环。EM2 通过 [localhost.run](https://localhost.run/docs/security) 匿名 SSH，隔离用户配置和密钥，固定主机公钥；若已有指向回环地址且无凭据的 HTTP 代理（优先 `HTTPS_PROXY`，未设置时查 Windows 已启用的静态代理），仅把该 SSH 连接经它转发。EM1 通过 [Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)，按需校验并缓存固定版 cloudflared 到 `%LOCALAPPDATA%\ProjectEmpire\relay`，可用 `EMPIRE_CLOUDFLARED` 复用同一校验值的本机文件。两者均仅在房主主动创建时启动。邀请码含访客路径，不能进日志或截图。 |
 | 固定公网服务 | 在单个常驻中继前做 WSS 反向代理并保留 WebSocket Upgrade；同房连接及重连必须回到同一进程。对局在内存中，重启中继不能续局。开发或打包前设 `EMPIRE_PUBLIC_RELAY=wss://你的域名/mp`（或根路径），包内 `relay/public.txt` 仅含公开地址，不放密钥。双方使用同一预设才可只填 6 位码。没有预设则不展示该选项。 |
 
-**独立 Windows 中继**（不是嵌入式房主）。从源码根运行 `node tools/job-lock/cli.mjs run --name hosted --resource light -- node tools/mp-server/build-hosted.mjs <新的绝对路径.cjs>`。用已授权的管理通道把产物改名为 `relay.cjs`，和 [install-hosted.ps1](../tools/mp-server/install-hosted.ps1) 一起放在目标机 `%LOCALAPPDATA%\ProjectEmpireRelay`；核对两端 SHA-256，以该用户运行安装脚本并传 `-ExpectedHash <本地构建哈希>`。需 Node 22+。开机计划任务 ProjectEmpireRelay 以有限权限运行，绑定 127.0.0.1:8787，不提供静态内容。确认无对局后可用 `Stop-ScheduledTask -TaskName ProjectEmpireRelay` 停止；启动用 `Start-ScheduledTask`。首次安装拒绝覆盖已有任务。
+**独立 Windows 中继**（不是嵌入式房主）。从源码根运行 `node tools/job-lock/cli.mjs run --name hosted --resource light -- node tools/mp-server/build-hosted.mjs <新的绝对路径.cjs>`。用已授权的管理通道把产物改名为 `relay.cjs`，和 [install-hosted.ps1](../tools/mp-server/install-hosted.ps1) 一起放在目标机 `%LOCALAPPDATA%\ProjectEmpireRelay`；核对两端 SHA-256，以该用户运行安装脚本并传 `-ExpectedHash <本地构建哈希>`。需要带内置 SQLite 且支持 DatabaseSync.isOpen 的 Node（已验 Node 24.15）。开机计划任务 ProjectEmpireRelay 以有限权限运行，绑定 127.0.0.1:8787，不提供静态内容。确认无对局后可用 `Stop-ScheduledTask -TaskName ProjectEmpireRelay` 停止；启动用 `Start-ScheduledTask`。首次安装拒绝覆盖已有任务。
 
 只将已授权的 WSS 路径 `/mp` 映射到该回环服务。此服务面向桌面客户端，最多 40 个同时连接，无玩家账号或准入名单，知道入口者可尝试建房；不要公开管理入口。选用 Tailscale Funnel 时先查服务映射；本次副机独占 HTTPS 443 的 `/mp`，撤销前复核无其他服务共用，再在副机执行 `tailscale funnel --https=443 off`。不要用 MagicDNS 内网耗时代替公众体验。设置进程变量 `EMPIRE_TEST_URL` 为自有服务地址、`EMPIRE_TEST_EDGE` 为公网解析出的 IP（同网实测填 private），用 `node tools/job-lock/cli.mjs run --name relay-check --resource light -- uv run --script tools/mp-server/check_hosted.py` 验证 TLS、20 次往返、建房、加入、开战和掉线重连。此项是双协议客户端，不跑异地两台游戏的模拟。12 月 29 日副机经两个公网入口回连的中位往返分别为 341 / 328 ms，作为手动备用，不默认代替直连。
 

@@ -242,7 +242,7 @@ const picker = createPicker({ esc, choose: chooseNation });
 const loadFolio = installFolio({ current: () => state.civs[0], choose: chooseNation, closePicker: picker.close });
 
 const network = createNetwork({
-  submit: send, live: !!host, esc, levels: LEVELS, picker, mapPrint,
+  submit: send, live: !!host, esc, levels: LEVELS, picker, mapPrint, connect,
   maps: id => catalog.maps.find(m => m.id === id)?.displayName,
   guestLimit: () => maxSeats(catalog.maps),
   nations: () => catalog.civilizations,
@@ -365,7 +365,7 @@ function bind() {
   });
   document.addEventListener('keydown', e => {
     if (e.defaultPrevented || e.isComposing || e.target instanceof HTMLInputElement) return;
-    if ($('#chapters').open) return;
+    if ($('#chapters').open || $('#roster').open) return;
     if (e.key === 'Escape' && !e.repeat) {
       if (lesson.active) {
         switchLesson(false);

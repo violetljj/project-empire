@@ -10,10 +10,10 @@
 
 ~~~powershell
 # 在源码仓运行。用真实已验收 ZIP 路径、新目录、单调递增序号和本次说明替换以下示例。
-$zip = 'F:\ProjectEmpire-Releases\trial-002\zip\ProjectEmpire-0.1.0-win64.zip'
-$out = 'F:\ProjectEmpire-Releases\trial-002\release'
+$zip = 'F:\ProjectEmpire-Releases\trial-003\win64\ProjectEmpire-0.1.2-win64.zip'
+$out = 'F:\ProjectEmpire-Releases\trial-003\release'
 $cnb = 'F:\ProjectEmpire-Releases\trial-001\windows'
-pnpm desktop:launcher release --zip $zip --out $out --serial 2 --version 0.1.1 --notes "本次更新内容"
+pnpm desktop:launcher release --zip $zip --out $out --serial 3 --version 0.1.2 --notes "本次更新内容"
 # 到这里仍是离线操作。复核 source.txt、发行包与说明后，执行下面这行才会公开。
 pnpm desktop:launcher push --input $out --cnb-checkout $cnb
 ~~~
@@ -22,6 +22,17 @@ pnpm desktop:launcher push --input $out --cnb-checkout $cnb
 - 使用默认频道 oci.cnb.cool/project-empire-2026/windows/desktop。先上传变化的数据块并提交 v序号 标签，匿名取回清单验签后才切换 stable，再匿名核对。公开仓库的内容不限朋友访问。每次 release 都能生成启动器，但相同频道、协议和发布密钥下，更新游戏不必重发 EXE；只有启动器本身升级时才需替换公开发行页附件。
 - 首次 build / release 在 %LOCALAPPDATA%\ProjectEmpirePublisher 生成 P-256 发布密钥（signing.dpapi，仅本机当前用户可解密）和验签公钥（publisher.pub）。**保留原用户配置和密钥**，不要删除或改名，不要上传私钥。只复制 DPAPI 文件到另一账户不能恢复签名能力。丢失密钥后不能让旧启动器信任新密钥。
 - 首装与更新先下载、验签和解包到独立版本目录，校验通过才切换 current.json。未变包复用本地文件；断点粒度 8 MiB。磁盘需容纳新版本与下载缓存，更新还保留一个旧版本。切换前备份 %APPDATA%\ProjectEmpire\saves 到安装根下 backups；回退不覆盖存档，暂停自动安装刚退回的更新，后续更高序号可继续更新。修复需要联网。本机版本可用但联网失败时可离线启动。
+
+## 只更新大厅或 HUD
+
+无需重编游戏或把同一工作树的其他改动混进来。保留已验收的上版便携 ZIP，单独准备只含本轮变更的扁平 HTML / JS / CSS 目录。若替换大厅页面，先用 [好友配置](../../../docs/DEV_TOOLKIT.md#联机与中继) 的 `friend_config.configure` 处理该页面的副本；补丁工具不会读本机地址或注入配置。
+
+~~~powershell
+node tools/job-lock/cli.mjs run --name hud-patch --resource light --output $zip -- python -B tools/desktop-package/updates/hud_patch.py --zip $previousZip --out $zip --version 0.1.2 --hud-dir $overlay
+pnpm verify:release --smoke --temp-stage --zip $zip
+~~~
+
+工具验证原包文件摘要、模块依赖和资源引用，更新版本号、启动清单和来源记录，不更改原包。仅适合增加或覆盖文件；要删除或改动非 HUD 资源时，走完整打包流程。核对实际界面和操作后，按上节签名并发布。
 
 ## 验证
 

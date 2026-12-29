@@ -13,6 +13,24 @@ import release_support as release
 
 
 class PortableKit(unittest.TestCase):
+    def test_friends_pins_only_the_published_snapshot(self):
+        from friend_config import MARKER, POLICY
+        lobby = self.files["hud/lobby.html"]
+        data = f'<meta content="{POLICY}{MARKER}'.encode()
+        lobby.write_bytes(data)
+        url = "wss://relay.example.com/mp/friends"
+        for index, address in enumerate(("", url)):
+            files = self.files.copy()
+            with patch.dict("os.environ", EMPIRE_FRIENDS_URL=address):
+                package.freeze_hud(files, self.root / f"snapshot{index}")
+            frozen = files["hud/lobby.html"].read_bytes()
+            self.assertEqual(frozen.count(url.encode()), 2 if address else 0)
+            self.assertEqual(lobby.read_bytes(), data)
+        for index, bad in enumerate((url + "?key=value", url.replace("wss:", "ws:"),
+                                     url.replace("relay", "name@relay"), url + '" evil="')):
+            with patch.dict("os.environ", EMPIRE_FRIENDS_URL=bad), self.assertRaises(ValueError):
+                package.freeze_hud(self.files.copy(), self.root / f"invalid{index}")
+
     def test_webview_snapshot_survives_edits_but_rejects_torn_copy(self):
         original = self.files["hud/lobby.js"]
         before = original.read_bytes()

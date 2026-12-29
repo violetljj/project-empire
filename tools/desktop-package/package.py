@@ -349,6 +349,7 @@ def freeze_hud(inventory, folder):
     # The WebView tree stays editable during a long release. Follow imports, pack
     # and hash the very same bytes, not a later mix of pages and modules.
     from release_support import stamp
+    from friend_config import configure
     originals = {name: path for name, path in inventory.items() if name.startswith("hud/")}
     before = {name: stamp(path) for name, path in originals.items()}
     for name, source in originals.items():
@@ -360,6 +361,7 @@ def freeze_hud(inventory, folder):
     for name, path in originals.items():
         if stamp(path) != before[name] or inventory[name].stat().st_size != before[name][0]:
             raise ValueError(f"HUD changed during snapshot: {name}")
+    configure(folder / "hud/lobby.html")
 
 
 def inputs(root, *, release_bc=False, hud_snapshot=None):

@@ -177,7 +177,7 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
         code.value = selected.code;
         data.relay = selected.relay;
       }
-      data.code = code.value.trim();
+      data.code = route === 'quick' && selected?.invite ? selected.invite : code.value.trim();
       if (route === 'quick') {
         if (!invitation.test(data.code)) return invalid(code, '请粘贴以 EM1: 或 EM2: 开头的完整邀请码，不能只填 6 位房间码。');
       } else {
@@ -340,6 +340,11 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
       draw();
     },
     close, receive, details, updateRoom,
+    useQuick() {
+      if (route !== 'quick') choose('quick');
+      code.value = '';
+    },
+    get hostInvite() { return route === 'quick' && localOwner && invitation.test(key) ? key : ''; },
     get quick() { return route === 'quick'; },
     shareCreatedRoom() {
       if (route === 'quick' && localOwner && invitation.test(key))

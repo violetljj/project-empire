@@ -1,0 +1,90 @@
+/* Ink, aged gold and a cut shield echo the lobby's pennants. */
+#friends:not([hidden]) + #leave { margin-left: 0; }
+#friends[hidden], #friend-toast[hidden], #friend-count[hidden] { display: none; }
+#friend-count { color: var(--gold); font: 600 .95em var(--font-number); letter-spacing: 0; min-width: 1.35em; text-align: center; }
+#friend-count.request { color: var(--night); background: var(--gold); text-shadow: none; border-radius: 1em; }
+@media (max-width: 1110px) {
+  .modes:has(#friends:not([hidden])) { gap: 1.65vw; }
+  .modes:has(#friends:not([hidden])) .mode { letter-spacing: .05em; }
+}
+@media (max-width: 935px) {
+  .modes:has(#friends:not([hidden])) :is(.ensign, #explore svg, .quiet svg) { display: none; }
+  .modes:has(#friends:not([hidden])) .mode { font-size: 1.73vw; }
+}
+#roster, #friend-toast {
+  background: radial-gradient(ellipse at 88% 0%, #2b4557 0%, transparent 60%), #122637;
+  color: var(--ink); border: 1px solid #bf9e61;
+  box-shadow: inset 0 0 0 4px #142738, inset 0 0 0 5px #be9f5b45, 0 15px 65px #0008;
+  font: 450 var(--text)/1.55 var(--font-sans);
+}
+#roster {
+  width: clamp(490px, 37vw, 720px); max-width: 94vw; max-height: 92vh;
+  padding: 1.55em 2em; margin: auto; overflow: auto; scrollbar-width: thin;
+}
+#roster[open] { display: flex; flex-direction: column; gap: .86em; }
+#roster::backdrop { background: #07131ec4; backdrop-filter: blur(5px); }
+#roster > :not(#friend-list) { flex-shrink: 0; }
+#roster :is(header, form, .friend-row, .friend-account, .friend-number),
+#friend-inbox:not(:empty), #friend-toast:not([hidden]) { display: flex; align-items: center; gap: .9em; }
+#roster header { border-bottom: 1px solid var(--line); padding-bottom: .64em; }
+#friend-title { color: var(--cream); font: 640 1.7em/1.35 var(--font-display); letter-spacing: .16em; }
+#friend-status { margin-right: auto; color: var(--muted); font-size: var(--small); }
+#friend-status::before, #roster .friend-label small::before {
+  content: ''; display: inline-block; vertical-align: .13em; width: .5em; height: .5em;
+  background: #7b8d9b; margin-right: .5em; border-radius: 50%;
+}
+#friend-status.online::before, #roster .online small::before { background: #86deb0; box-shadow: 0 0 .5em #74e1ab77; }
+#roster button, #friend-toast button { color: var(--gold); min-height: 2.1em; white-space: nowrap; }
+#roster button:disabled, #friend-toast button:disabled { opacity: .46; }
+#roster button:enabled:hover, #friend-toast button:enabled:hover { color: var(--cream); }
+#roster #friend-close { font: 300 1.8em/1 var(--font-number); min-height: 1em; padding-inline: .25em; }
+#roster .friend-account { padding-block: .32em; gap: 1.3em; }
+.friend-account svg { width: 4.6em; color: var(--gold); }
+.friend-account > div { flex: 1; min-width: 0; }
+#roster input {
+  flex: 1; width: 0; border: 1px solid #9cbac855; padding: .48em .7em;
+  background: #081b2b88; color: var(--cream);
+}
+#roster input::placeholder { color: #a2b8c3; }
+#roster #friend-name { font-size: 1.18em; font-weight: 580; border-color: transparent; padding: .12em 0; background: none; }
+#roster #friend-name:focus { border-bottom-color: var(--gold); outline: none; }
+.friend-number { font-size: var(--small); color: var(--muted); }
+#friend-id { user-select: text; letter-spacing: .08em; color: var(--ink); font: 550 1.16em var(--font-number); }
+#friend-copy { margin-left: auto; font-size: var(--text); }
+#roster .friend-primary, #friend-toast .friend-primary {
+  padding: .48em 1.14em; color: #192837; font-weight: 650; letter-spacing: .07em;
+  background: linear-gradient(110deg, #e6bf82, #ffe5a8 64%, #e2b777); text-shadow: none;
+}
+#roster .friend-primary:enabled:hover, #friend-toast .friend-primary:enabled:hover { background: #fff0c3; color: #152537; }
+#roster #friend-note { min-height: 1.56em; color: var(--gold); margin: -.34em 0; font-size: var(--small); }
+#roster :is(#friend-note.warning, .friend-remove) { color: #ffb699; }
+#friend-list {
+  min-height: 6.2em; max-height: 41vh; overflow-y: auto; padding-right: .15em;
+  scrollbar-width: thin; scrollbar-color: var(--brass) transparent;
+}
+#friend-list h3 {
+  display: flex; align-items: center; gap: .8em; color: var(--cream);
+  font: 570 1.1em/1.6 var(--font-display); letter-spacing: .1em;
+}
+#friend-list h3::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, var(--brass), transparent); }
+#friend-list h3:not(:first-child) { margin-top: .65em; }
+#friend-list .friend-row { padding: .6em .1em; border-bottom: 1px solid var(--line); }
+#friend-list .friend-seal {
+  width: 2.24em; height: 2.46em; color: var(--gold); text-align: center;
+  background: linear-gradient(#40505b,#233645); font: 600 1.16em/2.4 var(--font-display);
+  clip-path: polygon(50% 0, 100% 12%, 96% 70%, 50% 100%, 4% 70%, 0 12%);
+}
+.friend-label, .friend-caller { flex: 1; min-width: 0; }
+.friend-label b, .friend-caller b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.friend-row small, .friend-caller small, .friend-hint, .friend-empty, #roster footer {
+  display: block; color: var(--muted); font-size: var(--small);
+}
+.friend-empty { padding: 1.3em 0; text-align: center; }
+#roster footer { border-top: 1px solid var(--line); padding-top: .8em; }
+#friend-inbox:empty { display: none; }
+#friend-inbox { background: #34536659; padding: .75em; border-left: 2px solid var(--gold); }
+#friend-toast {
+  position: fixed; z-index: 24; right: 3vw; top: 11vh; width: max-content;
+  max-width: min(38em, 94vw); padding: 1.3em 1.65em; overflow-wrap: anywhere;
+}
+#friend-toast .friend-caller { min-width: 18em; max-width: 22em; }
