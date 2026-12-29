@@ -9,6 +9,7 @@ export const mapOpenings = {
   golden_basin_highlands: '先占坡口再下盆地采金；撤路比金矿更要紧。',
   grass_sea: '伐木场靠城便于送木；草原开阔，留心敌骑绕后。',
   longwater_demesne: '沿河分城，或重兵守王桥；两线兼顾最怕断援。',
+  six_rivers: '六国各自为政。先夺两岸商埠，还是过内桥争会盟原？',
 };
 
 // Changing modes never edits the solo roster, map, level or seed draft.

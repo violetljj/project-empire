@@ -31,6 +31,7 @@ const DEMO = {
     { id: 'golden_basin_highlands', displayName: '金盆高地', question: '先下金盆占矿，还是扼住通往高地的山口？', sizes: [{ seats: 2, sizeTiles: 112 }, { seats: 4, sizeTiles: 128, teamSize: 2 }] },
     { id: 'grass_sea', displayName: '草海', question: '草海好纵马。先绕袭敌城，还是护住自家的工场？', sizes: [{ seats: 2, sizeTiles: 96 }, { seats: 4, sizeTiles: 128, teamSize: 2 }, { seats: 6, sizeTiles: 160, teamSize: 1, freeForAll: true }] },
     { id: 'longwater_demesne', displayName: '长川王畿', question: '沿河经营第二座城，还是把兵力都压在王桥？', sizes: [{ seats: 2, sizeTiles: 144 }] },
+    { id: 'six_rivers', displayName: '六川原', question: '六水分境。先抢两岸商埠，还是越过内桥争中原？', sizes: [{ seats: 6, sizeTiles: 160, teamSize: 1, freeForAll: true }] },
   ],
   civilizations: [
     ['aegis_kingdom', '圣盾王国'], ['steppe_khanate', '苍穹汗国'], ['xuanyao_dynasty', '玄曜皇朝'], ['frostwolf_jarldom', '霜狼公国'],
@@ -122,14 +123,15 @@ function showField(m) {
     }
   }
   const question = $('#map-question');
-  question.textContent = format.freeForAll
-    ? '六国各自为战，自由外交。与谁结盟，又向谁出兵？' : lesson.strategy?.(m) ?? m.question;
+  question.textContent = format.freeForAll && m.id !== 'six_rivers'
+    ? '六国各自为战，自由外交。与谁结盟，又向谁出兵？' : lesson.strategy(m);
 }
 
 function renderField() {
   previewField();
   const m = map();
-  $('#competitive .toggle-note').textContent = size().freeForAll
+  $('#competitive .toggle-note').textContent = m.id === 'six_rivers'
+    ? '六国资源按六十度旋转布置' : size().freeForAll
     ? '对角两国的资源点位与数量对称' : '各方资源点位与数量相同';
   $('.sizes').innerHTML = m.sizes.map(s => `
     <button type="button" class="size" role="radio" aria-checked="${s.seats === state.seats}" data-seats="${s.seats}"

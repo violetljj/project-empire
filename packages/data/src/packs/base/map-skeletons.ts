@@ -388,6 +388,74 @@ const LONGWATER_DEMESNE = MapSkeletonDefSchema.parse({
   ],
 });
 
+// One crown per watershed, clockwise from the north. The ford towns sit off the
+// outer road: claiming the next one means policing two banks, not just rushing
+// the centre. The inner wheel crosses the same rivers by stone bridge instead.
+const SIX_RIVERS = MapSkeletonDefSchema.parse({
+  id: 'six_rivers',
+  displayName: '六川原',
+  question: '六水分境。先抢两岸商埠，还是越过内桥争中原？',
+  biome: 'riverlands',
+  lightPreset: 'dawn',
+  sizes: [{ seats: 6, sizeTiles: 160, freeForAll: true }],
+  symmetry: { kind: 'rotate', order: 6 },
+  minSpawnPathTiles: 56,
+  forestCover: 23,
+  regions: [
+    {
+      // Keep an outer gold plot and its apron level in all six rotated copies.
+      id: 'march', kind: 'home', centre: { x: 0.5, y: 0.123 }, seatSlot: 0, radiusTiles: 18, exits: 3,
+      territoryNames: ['北辰原', '日出原', '青岚原', '朱明原', '落照原', '霜林原'],
+    },
+    {
+      id: 'quay', kind: 'clearing', centre: { x: 0.635, y: 0.189 }, radiusTiles: 10,
+      territoryNames: ['白芦渡', '东风埠', '鹭洲渡', '赤沙埠', '西津渡', '寒烟埠'],
+    },
+    { id: 'down', kind: 'hinterland', centre: { x: 0.465, y: 0.294 }, radiusTiles: 9 },
+    { id: 'council', kind: 'midfield', centre: { x: 0.5, y: 0.5 }, radiusTiles: 15, territoryNames: ['会盟原'] },
+  ],
+  lines: [
+    {
+      id: 'tributary', kind: 'river', widthTiles: 6,
+      points: [{ x: 0.55, y: 0.414 }, { x: 0.575, y: 0.361 }, { x: 0.631, y: 0.269 },
+        { x: 0.669, y: 0.221 }, { x: 0.692, y: 0.158 }, { x: 0.746, y: 0.075 }],
+      gaps: [{ at: 0.27, kind: 'bridge', widthTiles: 5 }, { at: 0.64, kind: 'ford', widthTiles: 8, slideTiles: 2 }],
+    },
+    {
+      id: 'post_road', kind: 'road', widthTiles: 3,
+      points: [{ x: 0.5, y: 0.158 }, { x: 0.487, y: 0.248 }, { x: 0.5, y: 0.272 }, { x: 0.5, y: 0.449 }],
+    },
+    {
+      id: 'circuit', kind: 'road', widthTiles: 3,
+      points: [{ x: 0.5, y: 0.272 }, { x: 0.554, y: 0.322 }, { x: 0.662, y: 0.322 }, { x: 0.697, y: 0.386 }],
+    },
+    {
+      id: 'towpath', kind: 'trail', widthTiles: 3,
+      points: [{ x: 0.53, y: 0.13 }, { x: 0.611, y: 0.218 }, { x: 0.628, y: 0.222 },
+        { x: 0.719, y: 0.177 }, { x: 0.786, y: 0.282 }],
+    },
+  ],
+  sites: [
+    { id: 'seat', kind: 'start', candidates: [{ x: 0.5, y: 0.123 }], seatSlot: 0 },
+    {
+      id: 'quay_market', kind: 'market', candidates: [{ x: 0.623, y: 0.166 }], radiusTiles: 4,
+      regionValue: 'neutral_city', contents: [{ defId: 'neutral_market', count: { min: 1, max: 1 } }],
+    },
+    {
+      id: 'alluvial_gold', kind: 'extra_gold', candidates: [{ x: 0.463, y: 0.435 }, { x: 0.484, y: 0.423 }],
+      radiusTiles: 3, regionValue: 'rich_mine', contents: [{ defId: 'rich_gold_mine', count: { min: 1, max: 1 } }],
+    },
+    {
+      id: 'hill_herd', kind: 'pasture', candidates: [{ x: 0.456, y: 0.293 }, { x: 0.54, y: 0.273 }],
+      radiusTiles: 3, contents: [{ defId: 'sheep', count: { min: 2, max: 4 } }],
+    },
+    {
+      id: 'oath_stone', kind: 'sacred_site', candidates: [{ x: 0.5, y: 0.5 }], radiusTiles: 0,
+      regionValue: 'sacred_site', contents: [{ defId: 'sacred_site', count: { min: 1, max: 1 } }],
+    },
+  ],
+});
+
 export const BASE_MAP_SKELETONS: MapSkeletonDef[] = [
-  BLACKWOOD_PASS, TWIN_RIVER_CROSSINGS, GOLDEN_BASIN_HIGHLANDS, GRASS_SEA, LONGWATER_DEMESNE,
+  BLACKWOOD_PASS, TWIN_RIVER_CROSSINGS, GOLDEN_BASIN_HIGHLANDS, GRASS_SEA, LONGWATER_DEMESNE, SIX_RIVERS,
 ];

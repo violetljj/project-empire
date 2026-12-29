@@ -19,6 +19,7 @@ fn scene<'a>(id: &'a str, template: &'a str) -> &'a str {
                 | "golden_basin_highlands"
                 | "grass_sea"
                 | "longwater_demesne"
+                | "six_rivers"
                 | "market_street"
                 | "oath_street"
                 | "border_war"
@@ -133,6 +134,7 @@ pub(super) fn unavailable() {
 #[test]
 fn only_fixed_scene_keys_are_visible() {
     assert_eq!(scene("secret-name", "blackwood_pass"), "blackwood_pass");
+    assert_eq!(scene("six_rivers", "unknown"), "six_rivers");
     assert_eq!(scene("JOIN-XXXX", "127.0.0.1"), "其他地图");
     assert_eq!(
         scene("hearthford_watch", "blackwood_pass"),

@@ -92,7 +92,13 @@ function collect(time) {
   for (const name of ['stances', 'formations']) {
     add('tactics/' + name, document.querySelector(`.order-pick[aria-controls="${name}"]`));
   }
-  add('city/list', document.querySelector('.city-register summary'));
+  add('lobby/rivers', document.querySelector('.atlas [data-map="six_rivers"]'));
+  add('quarters/open', document.querySelector('.city-quarters summary'));
+  for (const page of ['sites', 'scars', 'history']) {
+    add('quarters/' + page, document.querySelector(`.city-quarters[open] [data-page="${page}"]`));
+  }
+  add('quarters/site', document.querySelector('.city-quarters[open] .quarter-rows button'));
+  add('city/list', document.querySelector('.city-register:not(.city-quarters) summary'));
   add('city/last-site', document.querySelector('.city-register[open] section > button[data-street]:last-child'));
   add('book/study', document.querySelector('button[data-duty=study]'));
   for (const [name, query] of [

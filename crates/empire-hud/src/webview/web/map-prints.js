@@ -11,7 +11,7 @@ const motion = (name, marks) => `<g class="print-${name}">${marks}</g>`;
 
 function dawn(key, sky, veil, x, y) {
   // The ray fan stops within the halo. The sky gradients need separate
-  // fragment IDs because all five SVGs live in one HTML document.
+  // fragment IDs because the SVGs live in one HTML document.
   let rays = '';
   for (let i = 0; i < 17; i++) {
     const a = Math.PI * (i + 1) / 18;
@@ -187,6 +187,25 @@ function river() {
     motion('ripple',cut('M37 69H84L77 71H49ZM69 73H119L93 75ZM117 71L147 70L138 73H112ZM73 78H109L95 80Z',paper));
 }
 
+function council() {
+  const pennant = (x, y, s, silk) => place(x, y, s,
+    line('M0 2V-42', ink, 2.6) + line('M.7 0V-42', gold) +
+    cut('M0-41l2-4-2-3-2 3Z', ink) +
+    motion('flag', cut('M0-42c10-4 17 4 28 1l-6 6 6 6c-11 4-17-5-28-1Z', silk) +
+      line('M0-41c10-4 17 4 25 1M0-31c10-4 17 4 25 1', gold) +
+      cut('M7-41l3 5-3 4-3-4Z',paper)));
+  return dawn('council','#a6758a','#ffb77e',80,32) +
+    cut('M14 60L36 39L43 43L55 33L72 50L101 39L115 42L129 31L148 57Z',slate) +
+    cut('M10 64L41 53L91 56L139 49L153 64L80 69Z',steel) +
+    cut('M3 72L40 61L55 64L41 69L68 67L78 59L117 62L134 60L156 72L80 79Z') +
+    cut('M37 71L59 64L107 64L119 70L89 69L95 75H62L70 69Z',ochre) +
+    line('M29 69L59 62H108L134 69M66 67H92M61 70H96M56 73H101',paper,1.6) +
+    pennant(58,62,.55,ochre) + pennant(88,62,.55,'#155553') +
+    pennant(40,65,.81,clay) + pennant(103,65,.81,'#802b49') +
+    pennant(19,70,1.01,'#234376') + pennant(124,70,1.01,'#393d6c') +
+    motion('ripple',cut('M14 74H43L38 76ZM89 79L146 74L113 79ZM44 79H84L71 81Z',gold));
+}
+
 // A future catalogue entry should not imply the presence of a known landmark.
 function uncharted() {
   return dawn('plain','#6b8d9a','#ddc69f',75,32) + flights(90,27,.85) +
@@ -202,6 +221,7 @@ const cuts = {
   golden_basin_highlands: basin,
   grass_sea: steppe,
   longwater_demesne: river,
+  six_rivers: council,
 };
 
 export function mapPrint(id) {

@@ -33,6 +33,8 @@ mod gates;
 mod mixed;
 #[path = "map_routes/outpost.rs"]
 mod outpost;
+#[path = "map_routes/six_rivers.rs"]
+mod six_rivers;
 #[path = "map_routes/span.rs"]
 mod span;
 #[path = "map_routes/timber.rs"]
@@ -334,7 +336,7 @@ fn one_actual_opening_has_a_path_to_wood_gold_and_a_buildable_yard() {
 
 #[test]
 #[ignore = "full paired census plus held-out seeds; run with --nocapture"]
-fn nine_openings_both_seeds_and_all_grassland_civilizations() {
+fn all_openings_both_seeds_and_all_grassland_civilizations() {
     single_threaded(|| {
         let content = registry();
         let atlas = catalog(PACKAGED_CATALOG).unwrap();
@@ -389,7 +391,7 @@ fn nine_openings_both_seeds_and_all_grassland_civilizations() {
                 }
             }
         }
-        assert_eq!(sizes, 9);
+        assert_eq!((atlas.len(), sizes), (6, 11));
         assert!(failures.is_empty(), "{failures:?}");
     });
 }

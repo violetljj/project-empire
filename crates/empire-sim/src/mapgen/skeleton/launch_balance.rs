@@ -189,13 +189,18 @@ fn launch_map_balance() {
             map.sizes
                 .iter()
                 .filter(move |size| seats == 0 || size.seats == seats)
+                // Rotating two teams is not a valid trial for independent crowns.
+                .filter(move |size| super::default_team_size(map, size.seats) * 2 == size.seats)
                 .map(move |size| Batch {
                     map,
                     seats: size.seats,
                 })
         })
         .collect();
-    assert!(!batches.is_empty(), "no matching skeleton and seat count");
+    assert!(
+        !batches.is_empty(),
+        "no matching two-team skeleton and seat count"
+    );
     let count = batches.len() * games_per_batch;
     // Re-run specific unfinished legs at a longer horizon with the same roster and seed.
     let subset = env::var("EMPIRE_MAP_BALANCE_GAMES").ok();
