@@ -1,5 +1,3 @@
-import { engraving } from './engraving.js';
-import { facade } from './facades.js';
 import { ageOrder } from './court.js';
 import { hegemonyClocks } from './hegemony.js';
 import { ticksPerSecond } from './race-reading.js';
@@ -8,6 +6,7 @@ import { createExpedition } from './lesson-road.js';
 import { household, postFor, postStatus, selectedRoute } from './city-facts.js';
 import { marketPlan, siteImpact } from './city-streets.js';
 import { firstReturnTracker, hunterRecruitment } from './realm-start.js';
+import { lessonScene, miniature, siteProgress } from './first-light.js';
 
 // Resolve each signpost against the actual command desk. The player may
 // change tabs, select a building, or use a shortcut while the clock is paused.
@@ -79,11 +78,13 @@ export function fieldPlan(state, advice, cartStay = 0, homeKey = 'H') {
     target: 'hegemony-chip', open: 'victory', label: '查看倒计时' };
   const retreat = retreatPlan(state);
   if (retreat) return retreat;
-  if (ours && item.buildPermille != null) return {
-    title: '查看施工进度', text: '建筑完工后再选中它，就能管理生产或查看住户。',
-    note: '施工 ' + (item.buildPermille > 0 ? Math.min(99, Math.max(1, Math.round(item.buildPermille / 10))) : 0) + '%',
-    building: item.defId,
-  };
+  if (ours && item.buildPermille != null) {
+    const progress = item.buildPermille > 0 ? Math.min(99, Math.max(1, Math.round(item.buildPermille / 10))) : 0;
+    return {
+      title: '查看施工进度', text: '建筑完工后再选中它，就能管理生产或查看住户。',
+      note: '施工 ' + progress + '%', progress, sketch: 'work', building: item.defId,
+    };
+  }
   if (advice?.key === 'rebuild') return advice;
   if (ours && advice?.templeId != null && advice.templeId === item.entityId) return advice;
   const head = state.productionQueue?.[0];
@@ -106,7 +107,7 @@ export function fieldPlan(state, advice, cartStay = 0, homeKey = 'H') {
     note: 'Alt + 拖框优先选居民 · ' + homeKey + ' 回城',
   };
   if (state.actions.some(a => a.id === 'target/attack_move') && !state.selection.some(s => s.residentState)) return {
-    title: '调动军队', text: '右键空地移动，右键敌人攻击。按 A 再左键点地面，部队会沿途接敌。',
+    title: '调动军队', sketch: 'move', text: '右键空地移动，右键敌人攻击。按 A 再左键点地面，部队会沿途接敌。',
     note: 'Ctrl + 1 编队 · 双按 1 定位', open: 'victory', label: '查看霸业',
   };
   if (ours && item.kind === 'building' && state.actions.some(a => a.id.startsWith('exchange/'))) return {
@@ -133,28 +134,42 @@ export function createGuidance({ $, put, putHtml, send, session, city, hudIcon, 
   const box = $('field-guide'), help = $('help-guide'), body = $('guide-body');
   const guide = $('advisor-guide'), fold = $('guide-fold'), track = $('guide-track'), control = $('guide-switch');
   const focus = $('guide-focus'), age = $('guide-age'), victory = $('guide-victory');
-  victory.insertAdjacentHTML('afterend',
-    '<button type="button" id="guide-path" hidden></button><button type="button" id="guide-skip" hidden>跳过</button>');
   const branch = $('guide-path'), skip = $('guide-skip');
   const impact = document.createElement('p');
   impact.className = 'site-impact';
   impact.hidden = true;
   guide.append(impact);
-  const progress = document.createElement('span');
-  progress.className = 'guide-progress';
-  $('guide-title').after(progress);
+  const progress = body.querySelector('.guide-progress'), cost = body.querySelector('.guide-price');
+  const story = body.querySelector('.guide-miniature'), more = $('guide-more');
+  const forward = '<svg class="hud-svg" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M4 4L16 12L4 20ZM18 4H20V20H18Z"/></svg>';
+  function symbol(button, image, label) {
+    putHtml(button, image);
+    if (button.title === label) return;
+    button.title = label;
+    button.setAttribute('aria-label',label);
+  }
+  control.insertAdjacentHTML('afterbegin',hudIcon('advisor'));
+  symbol(more,hudIcon('helpBar'),'查看这一步');
+  symbol(age,hudIcon('ageUp'),'晋升');
+  symbol(victory,hudIcon('councilCrown'),'霸业');
+  let cut, detailKey, explain = false;
+  more.addEventListener('click', () => { explain = !explain; draw(); });
   const march = marchTracker(), expedition = createExpedition();
   const firstReturn = firstReturnTracker();
   let state, pending, lesson, tool, current, lit, marched, finished;
   const preference = 'empire.fieldGuide.enabled';
   let enabled = false, practiceGame = false;
-  try { enabled = localStorage.getItem(preference) === '1'; } catch { /* per-match only */ }
+  try {
+    const saved = localStorage.getItem(preference);
+    enabled = saved === '1';
+    control.toggleAttribute('data-intro', saved === null);
+  } catch { /* per-match only */ }
   const openers = { home: 'btn-center-tc', ledger: 'age-line', victory: 'hegemony-chip',
     alarm: 'btn-under-attack', deputy: 'deputy-chip', realm: 'realm-chip' };
-  track.innerHTML = '<i></i>'.repeat(7);
 
   function toggle(value) {
     enabled = value;
+    control.removeAttribute('data-intro');
     if (!practiceGame) {
       try { localStorage.setItem(preference, enabled ? '1' : '0'); } catch { /* storage unavailable */ }
     }
@@ -283,49 +298,97 @@ export function createGuidance({ $, put, putHtml, send, session, city, hudIcon, 
     const chapter = current.chapter;
     const stage = step ?? (chapter && current.part);
     const count = chapter ? 3 : 7;
-    const caption = chapter ?? (practice && !finished ? '隘口立城' : '局内引导');
-    put($('guide-caption'), body.hidden ? title : caption + (stage ? '　' + stage + ' / ' + count : ''));
+    const key = [chapter,current.branch,stage,title].join('/');
+    if (detailKey !== key) { detailKey = key; explain = false; }
+    put($('guide-caption'),stage ? stage + ' / ' + count : '');
+    put($('guide-title'),title);
+    $('guide-title').hidden = !body.hidden && !!current.trip && !explain;
+    fold.title = title;
+    more.setAttribute('aria-expanded',String(explain));
     if (body.hidden) return highlight(null);
     body.toggleAttribute('data-advance', open === 'chooser' || !!current.ageGoal);
     body.toggleAttribute('data-first-gain', !!current.firstGain);
     track.toggleAttribute('hidden', !stage);
-    const phase = [stage, count, current.done].join('/');
+    const sites = chapter ? [] : siteProgress(lesson);
+    const routeKey = chapter ? current.branch : 'opening';
+    const meter = current.meter ?? current.progress;
+    const phase = [routeKey, stage, current.done, meter, ...sites].join('/');
     if (stage && track.dataset.step !== phase) {
       track.dataset.step = phase;
+      if (track.dataset.route !== routeKey) {
+        track.dataset.route = routeKey;
+        putHtml(track, '<i></i>'.repeat(count));
+      }
       Array.from(track.children).forEach((bar, i) => {
-        bar.hidden = i >= count;
-        bar.className = current.done || i + 1 < stage ? 'done' : i + 1 === stage ? 'now' : '';
+        const complete = i < sites.length ? sites[i] === 100 : i + 1 < stage;
+        bar.className = current.done || complete ? 'done' : i + 1 === stage ? 'now' : '';
+        const percent = sites[i] ?? (i + 1 === stage ? meter : null);
+        const measuring = Number.isFinite(percent) && percent >= 0 && !complete && !current.done;
+        bar.toggleAttribute('data-work', measuring);
+        if (measuring) bar.style.setProperty('--built', percent + '%');
       });
     }
-    const art = building ? facade(building, state.civId, state.age)
-      : current.branch === 'trade' ? engraving('units', 'trade_cart')
-      : current.branch === 'flag' ? engraving('controls', current.part === 1 ? 'scout' : 'rally')
-      : '';
-    putHtml($('guide-mark'), art || hudIcon(step === 7 || current.done ? 'councilCrown' : step >= 5 || chapter ? 'swords' : 'advisor'));
-    put($('guide-title'), title);
+    const scene = lessonScene(current);
+    const trip = current.trip;
+    const nextCut = [scene, state.civId, state.age, building, trip?.resource, trip?.amount, trip?.bonusFood].join('/');
+    if (cut !== nextCut) {
+      cut = nextCut;
+      const image = miniature(scene, state.civId, state.age, building, trip);
+      story.hidden = !image;
+      putHtml(story, image);
+    }
+    if (scene === 'work' && story.dataset.progress !== String(current.progress)) {
+      story.dataset.progress = current.progress;
+      story.style.setProperty('--remaining', (100 - current.progress) + '%');
+    }
     const amount = Number.isFinite(current.progress);
     progress.hidden = !amount;
     if (amount) put(progress, current.progress + '%');
+    const price = ['food','wood','gold','stone'].filter(k => current.price?.[k] > 0 && Number.isFinite(current.price[k]));
+    cost.toggleAttribute('hidden', !price.length || amount);
+    if (!cost.hidden) {
+      const labels = { food: '粮食', wood: '木材', gold: '黄金', stone: '石材' };
+      putHtml(cost, price.map(k => '<span aria-label="' + labels[k] + ' ' + current.price[k] + '">' +
+        hudIcon(k) + current.price[k] + '</span>').join(''));
+    }
     const suggested = action ?? current.highlight;
     const { tile, label } = suggested ? route(suggested, state) : {};
     const button = target && ($(target) ?? $('res-' + target)?.closest('.resource'));
     highlight(tile ?? button);
     const verb = action?.kind === 'build' ? '点下方「' + action.label.replace(/^建造/, '') + '」。'
       : action?.kind === 'workplace' ? '点左下方金色标记，' + current.label + '。' : '';
-    const direct = label ? '先点下方「' + label + '」。' : tile ? verb : '';
-    put($('guide-direction'), direct + text);
+    const direct = label ? '先点下方「' + label + '」。' : tile && !scene ? verb : '';
+    const description = $('guide-direction');
+    // Pictures replace the paragraph. Details are a deliberate request,
+    // except for urgent warnings that require immediate action.
+    const urgent = !$('btn-under-attack').hidden || !!state.residentCounts?.sheltered;
+    description.hidden = !urgent && !explain;
+    if (!description.hidden) put(description, direct + text);
+    more.hidden = urgent || !(text || note);
+    const hint = explain ? '收起说明' : '查看这一步';
+    if (more.title !== hint) {
+      more.title = hint;
+      more.setAttribute('aria-label',hint);
+    }
+    if (!story.hidden && story.getAttribute('aria-label') !== text) story.setAttribute('aria-label',text);
     const extra = state.paused ? ($('speed-group').dataset.room === 'guest' ? '已暂停 · 等待房主继续' : '已暂停 · 按 ' + session.label('pause') + ' 继续')
       : [receipt, amount ? '' : note].filter(Boolean).join('　');
-    $('guide-why').toggleAttribute('hidden', !extra);
+    const priority = state.paused || receipt || tool?.issue || current.sketch === 'jam'
+      || (chapter && current.part === 2 && !state.settlement?.destination && current.branch === 'trade');
+    $('guide-why').hidden = !extra || !(explain || priority);
     if (extra) put($('guide-why'), extra);
     focus.toggleAttribute('hidden', !point && (!open || (open !== 'chooser' && ($(openers[open])?.hidden || $(openers[open])?.disabled))));
-    if (!focus.hidden) put(focus, current.label);
+    if (!focus.hidden) {
+      const glyph = point ? 'aim' : ({home:'home',victory:'councilCrown',chooser:'ageUp',ledger:'ageUp',realm:'realms'})[open] ?? 'signalPin';
+      symbol(focus,hudIcon(glyph),current.label ?? title);
+    }
     age.toggleAttribute('hidden', !!practice || open === 'ledger' || $('age-line').disabled);
     victory.toggleAttribute('hidden', !!practice || open === 'victory' || $('hegemony-chip').hidden);
     branch.toggleAttribute('hidden', !chapter);
-    if (chapter) put(branch, '改走' + current.other);
+    if (chapter) symbol(branch, hudIcon(current.branch === 'trade' ? 'rally' : 'caravan'), '改走' + current.other);
     skip.toggleAttribute('hidden', !practice);
-    if (practice) put(skip, current.done ? '完成' : chapter ? '跳过' : finished ? '结束练习' : '跳过立城');
+    if (practice) symbol(skip,current.done ? hudIcon('check') : forward,
+      current.done ? '完成' : chapter ? '跳过' : finished ? '结束练习' : '跳过立城');
   }
 
   return {
@@ -334,6 +397,7 @@ export function createGuidance({ $, put, putHtml, send, session, city, hudIcon, 
     refresh() { if (enabled) draw(); },
     render(next, reset) {
       if (reset) {
+        explain = false;
         finished = false;
         expedition.reset();
         if (state) tool = null;

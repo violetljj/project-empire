@@ -86,3 +86,45 @@
 .cmd-seg-btn:not([aria-pressed=true]):is(:hover,:focus-visible)::after {
   height: 1px; width: 18px; background: currentColor;
 }
+
+/* Keep the shared y=830 roofline and the entire hit box exactly where they
+   were. The shorthand is paint on the caption line, not a second control. */
+.site-short {
+  position: absolute; bottom: -23px; display: inline-flex; align-items: center;
+  justify-content: center; gap: 3px; white-space: nowrap;
+  color: var(--alert); font: 600 var(--fs-sm)/20px var(--font-number);
+  text-shadow: var(--shadow-fine); pointer-events: none;
+}
+.site-short .hud-svg { width: 15px; height: 15px; }
+.site-short:has(.hud-svg:nth-child(4)) .hud-svg { width: 11px; }
+.site-key { color: var(--gold); font-size: var(--fs-sm); margin-left: 6px; }
+.site-wheel { color: var(--muted); margin-left: 6px; white-space: nowrap; }
+.site-wheel svg { width: 22px; height: 18px; margin-right: 5px; vertical-align: -4px; }
+.site-meter {
+  display: grid; grid-template-columns: 24px 5.5ch minmax(40px, 1fr) 8.5ch;
+  align-items: center; text-align: left; gap: 6px; width: 258px;
+  line-height: 30px; margin-inline: auto; font-family: var(--font-number);
+  text-shadow: var(--shadow-fine);
+}
+.site-meter .hud-svg { width: 22px; height: 22px; }
+.site-meter i {
+  height: 6px; margin: 0 3px; box-shadow: 0 1px 3px var(--night);
+  background: linear-gradient(to right, var(--gold) var(--paid), transparent var(--paid)),
+    repeating-linear-gradient(115deg, var(--dim) 0 2px, rgb(var(--night-rgb) / .8) 2px 5px);
+}
+.site-meter span { justify-self: center; color: var(--gold); font-weight: 600; white-space: nowrap; }
+.site-meter.insufficient span, .site-meter.insufficient .hud-svg { color: var(--alert); }
+.site-meter + .tip-desc { margin-top: 4px; }
+.site-plan {
+  display: flex; justify-content: center; align-items: center; gap: 8px;
+  margin-block: 7px 3px; filter: var(--shadow-icon);
+}
+.site-plan svg { width: 46px; height: 46px; }
+#cmd-tooltip .site-plan kbd {
+  margin: 0; position: relative; width: 31px; padding-bottom: 6px;
+  background: linear-gradient(currentColor,currentColor) center calc(100% - 1px) / 100% 1px no-repeat;
+}
+.site-plan kbd::after {
+  content: ""; position: absolute; right: 0; bottom: -2px; width: 0; height: 0;
+  border-block: 4px solid transparent; border-left: 7px solid;
+}

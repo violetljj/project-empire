@@ -1,5 +1,5 @@
 import { workbench, productionDesk, paintQuote } from './duties.js';
-import { street } from './street.js';
+import { street, markShortage } from './street.js';
 import { tacticalShelf } from './tactics.js';
 import { guardNames, orderKey, reading, stanceSize, stances } from './field-reading.js';
 export { orderKey };
@@ -322,6 +322,7 @@ export function createOrders({ $, esc, commandIcon, subjectIcon, hudIcon, resour
     const counts = stances(reading.field.counts);
     items.forEach((a, i) => {
       const old = last.items[i], button = last.buttons[i];
+      if (a.kind === 'build') markShortage(button, a, state.resources, hudIcon);
       if (button.matches('.quote')) paintQuote(button, a, state.marketBid, pulse);
       else if (old && old.label !== a.label) {
         button.setAttribute('aria-label', a.label);

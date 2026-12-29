@@ -52,11 +52,11 @@ function flagOrder(state, lesson, r) {
   };
   const aim = locate(r, '定位旗位');
   if (r.capture.contested) return {
-    ...aim, part: 2, title: r.name + ' · 争夺中',
+    ...aim, part: 2, title: r.name + ' · 争夺中', sketch: 'contested',
     text: '两军争旗，进度暂停。先击退对方，再停兵。',
   };
   if (lesson?.treaty > 0) return {
-    ...aim, part: 2, title: '先侦察，再夺旗', text: '先探明附近地形，在旗旁集结。',
+    ...aim, part: 2, title: '先侦察，再夺旗', text: '先探明附近地形，在旗旁集结。', sketch: 'scout',
     note: '保护期内不计占领进度',
   };
   const ours = r.capture.playerId === state.playerId;
@@ -65,7 +65,7 @@ function flagOrder(state, lesson, r) {
   const note = ours ? '我方进度 ' + value + '% · ' + (present ? '保持驻军' : '军队离岗后进度会回落')
     : '在旗边停步才算驻守';
   return {
-    ...aim, part: 2, title: (ours ? '进驻' : '争取') + r.name,
+    ...aim, part: 2, title: (ours ? '进驻' : '争取') + r.name, meter: ours ? value : 0,
     text: ours && present ? '留下守军，别让全队追敌离旗。'
       : '右键点旗旁空地。进度不涨时，查看附近的守军和野兽。',
     note,
@@ -78,7 +78,7 @@ function homePlan(state, lesson) {
   if (!market) {
     const action = state.actions.find(a => a.id === 'build/market');
     if (action?.enabled) return {
-      ...back, part: 1, title: '开一条商街', action, building: 'market',
+      ...back, part: 1, title: '开一条商街', action, building: 'market', price: action.cost,
       text: '让车道朝向城外，给马车留出进出的路。',
     };
     if (state.age === 'dark') return {
@@ -94,7 +94,7 @@ function homePlan(state, lesson) {
   if (market.built < 100 || market.training != null) return {
     ...aim, title: market.built < 100 ? '商街施工中' : '市场正在训练',
     text: '等待时可先派兵寻找商驿。',
-    progress: market.training ?? market.built,
+    progress: market.training ?? market.built, sketch: market.built < 100 ? 'work' : 'market',
   };
   const train = state.actions.find(a => a.id === 'train/' + market.id + '/trade_cart');
   if (train && !train.enabled) {
@@ -105,7 +105,7 @@ function homePlan(state, lesson) {
     return { part: 1, note: '征募商车', ...blockedOrder(state, train, lesson.sites) };
   }
   return {
-    ...aim, title: '备一辆商车', action: train,
+    ...aim, title: '备一辆商车', action: train, sketch: 'market', price: train?.cost,
     text: train ? '在市场征募贸易马车，现货买卖不算跑商。' : '选中市场，查看商车费用。',
   };
 }
@@ -114,12 +114,12 @@ function marketAge(state, lesson) {
   const progress = state.mechanics?.ageProgress;
   const options = state.actions.filter(a => a.kind === 'advance_age');
   if (lesson.aging || state.productionQueue?.some(q => q.item.kind === 'age')) return {
-    title: '晋升中', text: '派小队探路，提前找到商驿。',
+    title: '晋升中', text: '派小队探路，提前找到商驿。', sketch: 'upgrade',
   };
   if (options.some(a => a.enabled)) return {
     title: '先晋升，再建市场', open: 'chooser', label: '查看晋升',
     text: options.length === 1 && !options[0].id.endsWith('/landmark')
-      ? '条件已满足。点「查看晋升」，再选「就地晋升」。'
+      ? '点「查看晋升」→「就地晋升」。'
       : '晋升条件已满足。查看路线、确认晋升，再给商路留出入口。',
   };
   const ledger = { title: '先晋升，再建市场', open: 'ledger', label: '查看晋升', target: 'age-line' };
@@ -127,7 +127,7 @@ function marketAge(state, lesson) {
     const pending = options[0];
     if (pending) return { ...ledger, text: state.orderNotes?.[pending.id] ?? '查看城镇中心的队列和晋升条件。' };
     return {
-      title: '先晋升，再建市场', open: 'home', label: '回城查看',
+      title: '先晋升，再建市场', open: 'home', label: '回城查看', sketch: 'upgrade',
       text: '进度已满。回城后左键选中城镇中心，查看晋升选项。',
     };
   }
@@ -138,7 +138,9 @@ function caravanOrder(state, lesson, cartStay) {
   const carts = state.settlement?.carts ?? [];
   if (!carts.length) return homePlan(state, lesson);
   const active = caravanPlan(state, cartStay);
-  if (active && (active.delayed || state.settlement.caravan.loaded)) return { ...active, part: 3 };
+  if (active && (active.delayed || state.settlement.caravan.loaded)) return {
+    ...active, part: 3, sketch: active.delayed ? 'jam' : 'return',
+  };
   const cart = (active && carts.find(c => c[0] === state.settlement.caravan.id))
     || carts.find(c => lesson.trading?.includes(c[0])) || carts[0];
   const aimed = jump(cart, '定位商车');
@@ -159,13 +161,15 @@ function caravanOrder(state, lesson, cartStay) {
       && state.selection[0].ownerId === state.playerId;
     return {
       ...(selected ? jump(station, '定位商驿') : aimed), part: 2, title: '派车上路',
+      sketch: selected ? 'dispatch' : 'choose-cart',
       text: selected ? '定位后，右键点商驿本身，别点旁边的路。'
-        : '单独选中贸易马车，右键点商驿。',
+        : '先定位，再左键单独选中贸易马车。',
       note: '回到市场才算收款',
     };
   }
   return {
     ...aimed, part: 3, title: guarded ? '护送商车回城' : '给商车配护卫',
+    sketch: guarded ? 'convoy' : 'escort',
     text: guarded ? '护卫已跟车。留兵守住沿路旗位。'
       : '选中军队，右键点商车护送。',
     note: guarded ? '' : '护路另需驻军守旗',
@@ -197,12 +201,13 @@ export function createExpedition() {
     if (branch === 'trade') {
       for (const id of lesson.escorts ?? []) watched.add(id);
       const paid = state.harvest?.lastTrip;
-      if (paid && paid.tick >= started) {
+      if (paid && paid.tick >= started && paid.tick <= state.tick && (paid.amount > 0 || paid.bonusFood > 0)) {
         const value = delivered(paid);
         const title = watched.has(paid.cart) ? '护送归来' : '商车归来';
+        const direction = paid.crossed ? '商路跨了区，沿途留兵守旗。' : '短途补库存，跨区通商才能争经济胜。';
         finished = {
-          title, text: '实收 ' + value + '。' + (paid.crossed
-            ? '商路跨了区，沿途留兵守旗。' : '这趟只补库存。经济称霸要跨区通商，沿路守旗。'),
+          title, text: '实收 ' + value + '。' + direction,
+          trip: {resource:paid.resource, amount:paid.amount, bonusFood:paid.bonusFood},
           ...inspect,
         };
       }
@@ -233,11 +238,12 @@ export function createExpedition() {
     if (trade) return { ...details, ...caravanOrder(state, lesson, cartStay) };
     const r = state.regions?.find(row => row.id === target);
     if (r?.capture && r.controllerPlayerId === state.playerId && !r.capture.contested) {
-      const remaining = HOLD_SECONDS - Math.floor((state.tick - since) / ticksPerSecond(state));
+      const observed = since == null ? 0 : Math.floor((state.tick - since) / ticksPerSecond(state));
       return {
         ...details, part: 3, title: '守住' + r.name, ...locate(r, '定位旗位'),
+        meter: Math.floor(100 * observed / HOLD_SECONDS),
         text: '让军队在旗边坚守。离岗、失去视野或再遇争夺都要重新计时。',
-        note: since == null ? '等待驻军到位' : '留兵观察 · 还需 ' + remaining + ' 秒',
+        note: since == null ? '等待驻军到位' : '留兵观察 · 还需 ' + (HOLD_SECONDS - observed) + ' 秒',
       };
     }
     return { ...details, ...flagOrder(state, lesson, r) };

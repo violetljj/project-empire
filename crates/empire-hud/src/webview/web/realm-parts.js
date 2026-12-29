@@ -4,7 +4,7 @@
 // In: m = state.mechanics, r = state.civMechanics (the civilisation's rules), names = state.names,
 //     places = state.places (entity id → [x, y] tiles). Rows that can jump carry data-jump="x,y".
 
-import { timeAt } from './race-reading.js';
+import { timeAt, ticksPerSecond } from './race-reading.js';
 
 export const fmt = n => String(Number(n ?? 0));
 export const clock = (ticks, state) => timeAt(ticks, state, true);
@@ -73,25 +73,24 @@ export function createParts({ esc, icon, names, frontage, context = () => null }
       }).join('');
       map = `<div class="rl-wardmap" style="--cols:${cols};--rows:${rows}">${cells}</div>`;
     }
-    const piece = (tag, key) => {
-      const label = building(tag);
-      // When inspecting a specific ward the heading already says 坊区.
-      // Keep the full build-menu name for direct hover and screen readers.
-      const caption = label.replace(/^坊区(?=.)/, '<span class="rl-prefix">坊区</span>');
-      return `<span role="img" aria-label="${label}" tabindex="0" data-tag="${esc(tag)}" data-piece="${key}">
-        ${frontage(tag)}<small aria-hidden="true">${caption}</small></span>`;
-    };
-    const legend = rule.combinations.map((c, i) => `<li><b>${esc(COMBO[c.id] ?? c.id)}</b>
-      <span class="rl-recipe">${c.requiredTags.map((t,j) => piece(t, i + '-' + j)).join('')}</span>
-      <em>${[c.gatherBonusBps && `采集 ${pct(c.gatherBonusBps)}`, c.productionBonusBps && `生产 ${pct(c.productionBonusBps)}`].filter(Boolean).join('，')}</em></li>`).join('');
+    const legend = rule.combinations.map((c, i) => {
+      const bonus = [c.gatherBonusBps && `采集 ${pct(c.gatherBonusBps)}`,
+        c.productionBonusBps && `生产 ${pct(c.productionBonusBps)}`].filter(Boolean).join('，');
+      const label = esc(COMBO[c.id] ?? c.id);
+      const recipe = c.requiredTags.map(building).join('、');
+      return `<li><button type="button" data-recipe="${i}" title="${recipe}">
+        <b>${label}</b><span class="rl-pips">${c.requiredTags.map(() => '<i></i>').join('')}</span>
+        <em>${bonus}</em></button></li>`;
+    }).join('');
     const officials = m.officials ?? [];
     const tax = officials.reduce((n, o) => n + o.taxCollected, 0);
     const levy = `官吏每 ${clock(rule.taxIntervalTicks, context())} 巡税，到场才收。每座 ${rule.taxPerBuilding} 金，每个完整组合另加 ${rule.taxPerCombination} 金`;
     const onDuty = officials.filter(o => o.targetEntityId != null).length;
     return `<section class="rl-sec${lead ? ' lead' : ''}">${list.length === 1 ? '' : head('坊区', `成坊 <b>${done}</b>/${list.length}`)}
       ${map || '<p class="rl-quiet">尚无坊区</p>'}
-      ${list.length ? `<p class="rl-tally"><span>墙、门、农田不计税</span><b data-ward-tally>${wardReadout(list.length === 1 ? list[0] : null, limit)}</b></p>` : ''}
-      <p class="rl-quiet sheet-rule">同一 ${size}×${size} 格内，每类只算一项。拆掉最后一座配套建筑就失去加成。</p>
+      <p class="rl-tally"><span>同坊 ${size} × ${size} 格</span><b data-ward-tally>${wardReadout(list.length === 1 ? list[0] : null, limit)}</b></p>
+      <p class="rl-quiet sheet-rule">墙、门、农田不计税。每类只算一项。拆掉最后一座配套建筑就失去加成。</p>
+      <div class="ward-plan"></div>
       <ul class="rl-legend">${legend}</ul>
       <p class="rl-levy"><span>${icon('units','ward_official')}${officials.length ? `有巡坊目标 <b>${onDuty}/${officials.length}</b>` : '暂无官吏'}</span>
         <span>现任已收 ${icon('controls','gold')}<b>${fmt(tax)}</b></span></p>
@@ -140,15 +139,14 @@ export function createParts({ esc, icon, names, frontage, context = () => null }
     if (!f) return '';
     const target = rule?.heroFameCost ?? 0;
     const hero = rule ? `<div class="rl-meter" style="--fill:${Math.min(1, f.balance / Math.max(1, target)).toFixed(3)}">
-      <span>召唤${name(rule.heroDefId)}</span><b>${f.balance >= target ? '名望已足' : `还差 ${fmt(target - f.balance)}`}</b></div>` : '';
+      <span>召唤${name(rule.heroDefId)} · ${fmt(target)}</span><b>${f.balance >= target ? '名望已足' : `还差 ${fmt(target - f.balance)}`}</b></div>` : '';
     const landing = m.landingCount != null ? stat('长船登陆', fmt(m.landingCount)) : '';
     const gain = rule?.raidCooldownTicks > 0 && rule.raidPoints > 0
       ? `同一处冷却 ${clock(rule.raidCooldownTicks, context())}，期满再打伤才计分，修好不重置。击杀敌军 +${fmt(rule.unitKillPoints)}，摧毁建筑 +${fmt(rule.buildingKillPoints)}，英雄击杀另加 ${fmt(rule.heroDeedPoints)}。`
       : '袭掠、击杀或完成英雄事迹可获得名望。';
     const surge = m.landingBuffs?.length ? `<p class="rl-line">${m.landingBuffs.length} 人正借登陆冲势</p>` : '';
     return `<section class="rl-sec${lead ? ' lead' : ''}">
-      <div class="rl-hero">${rule ? icon('units', rule.heroDefId) : ''}
-        <div>${head(`可用 <b>${fmt(f.balance)}</b>`, `累计 ${fmt(f.earned)}`)}${hero}</div></div>
+      ${hero || head(`可用 <b>${fmt(f.balance)}</b>`, `累计 ${fmt(f.earned)}`)}
       <p class="rl-foot sheet-rule">${gain}</p>
       <dl class="rl-stats${f.raidCount || f.heroDeeds || m.landingCount ? '' : ' sheet-rule'}">${stat('袭掠', fmt(f.raidCount))}${stat('英雄事迹', fmt(f.heroDeeds))}${landing}</dl>${surge}</section>`;
   }
@@ -179,7 +177,8 @@ export function createParts({ esc, icon, names, frontage, context = () => null }
       at += p.durationTicks;
       return arc(a0 + 1.5, a1 - 1.5, p.id === now.id);
     }).join('');
-    const angle = Math.floor(from / TICKS) * TICKS / total * 360;
+    const tps = ticksPerSecond(context());
+    const angle = Math.floor(from / tps) * tps / total * 360;
     const current = phases.find(p => p.id === now.id);
     const list = phases.map(p => `<li class="${p.id === now.id ? 'now' : ''}"><span>${PHASE[p.id] ?? esc(p.id)}</span>
         <b>×${(p.tributeDurationBps / 10000).toFixed(1)}</b></li>`).join('');
@@ -258,17 +257,17 @@ export function createParts({ esc, icon, names, frontage, context = () => null }
     const cargo = rails.reduce((n, x) => n + x.cargo, 0);
     const tone = (ok, all) => !all ? 'idle' : ok === all ? 'ok' : 'warn';
     const stations = [
-      ['mining_camp', '矿场', rails.length ? `在途 ${fmt(cargo)}` : '未接轨', tone(running, rails.length)],
-      ['timber_rail_depot', '木轨', rails.length ? `${running}/${rails.length} 运输` : '未铺设', tone(running, rails.length)],
-      ['bellows_foundry', '炉坊', c.foundries.length ? `${hot}/${c.foundries.length} 开炉` : '未建造', tone(hot, c.foundries.length)],
-      ['guild_armory', '军械坊', `甲械 ${fmt(c.arms)}`, c.arms > 0 ? 'ok' : 'idle']];
-    const line = stations.map(([id, label, figure, t]) =>
-      `<li data-tone="${t}">${frontage(id)}<span>${label}</span><b>${figure}</b></li>`).join('');
+      ['矿脉', rails.length ? `在途 ${fmt(cargo)}` : '未接轨', tone(running, rails.length)],
+      ['木轨', rails.length ? `${running}/${rails.length} 运输` : '未铺设', tone(running, rails.length)],
+      ['炉坊', c.foundries.length ? `${hot}/${c.foundries.length} 开炉` : '未建造', tone(hot, c.foundries.length)],
+      ['军械坊', `甲械 ${fmt(c.arms)}`, c.arms > 0 ? 'ok' : 'idle']];
+    const line = stations.map(([label, figure, t]) =>
+      `<li data-tone="${t}" aria-label="${label}，${figure}"><b>${figure}</b></li>`).join('');
     const furnaces = c.foundries.map(f => `<li><button type="button"${jump(places, f.entityId)}><span>炉坊</span>
       <em data-tone="${FOUNDRY[f.status]?.[1] ?? 'warn'}">${FOUNDRY[f.status]?.[0] ?? esc(f.status)}${f.connectedArmory ? '' : ' · 未连军械坊'}</em><b>矿 ${f.ore} · 械 ${f.arms}</b></button></li>`).join('');
     const tracks = rails.map(x => `<li><button type="button"${jump(places, x.buildingId)}><span>木轨</span>
       <em data-tone="${RAIL[x.status]?.[1] ?? 'warn'}">${RAIL[x.status]?.[0] ?? esc(x.status)}</em><b>载矿 ${x.cargo}</b></button></li>`).join('');
-    return `<section class="rl-sec${lead ? ' lead' : ''}">${head('冶炼')}
+    return `<section class="rl-sec${lead ? ' lead' : ''}">
       <ol class="rl-line-diagram">${line}</ol>
       <dl class="rl-stats${c.produced || c.delivered || c.spent || c.refitted ? '' : ' sheet-rule'}">${stat('出炉', fmt(c.produced))}${stat('入库', fmt(c.delivered))}${stat('耗用', fmt(c.spent))}${stat('换装', fmt(c.refitted))}</dl>
       ${furnaces || tracks ? `<ul class="rl-rows">${furnaces}${tracks}</ul>` : ''}

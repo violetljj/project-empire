@@ -1,0 +1,151 @@
+import { seal } from './heraldry.js';
+import { regalia } from './lobby-regalia.js';
+import { stageRealms } from './skyline.js';
+import { facade } from './facades.js';
+import { engraving } from './engraving.js';
+import { tableau } from './folio-games.js';
+import { stories } from './folio-stories.js';
+import { warrior } from './folio-warrior.js';
+
+const glyph = (id, civ) => facade(id, civ, 'feudal')
+  ?? engraving('units', id) ?? engraving('controls', id) ?? engraving('controls','rally');
+const pages = [['home','试玩'], ['sword','兵种'], ['rally','开局']];
+
+function itinerary(id, step) {
+  const stops = stories[id].path;
+  const points = [[634,528],[897,342],[1150,508],[1391,308]];
+  const scene = `<div class="folio-road"><svg viewBox="0 0 1600 900" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M634 528C710 542 801 341 897 342S1057 510 1150 508S1269 309 1391 308" stroke="#f9d290" stroke-dasharray="4 10" stroke-width="4" stroke-linecap="round" fill="none"/>
+    </svg>${stops.map(([key, name], i) => `<button type="button" data-stop="${i}" aria-pressed="${i === step}"
+      style="left:${points[i][0]/16}%;top:${points[i][1]/9}%">
+      <i>${glyph(key, id)}</i><span>${name}</span></button>`).join('')}
+    </div>`;
+  const note = `<h3>${stops[step][1]}</h3><p>${stops[step][2]}</p>
+    <div class="folio-count">${stops.map((_,i)=>`<i class="${i<=step?'filled':''}"></i>`).join('')}</div>
+    <button type="button" class="folio-try" data-next>${step===stops.length-1?'↺　回到起点':'下一步　→'}</button>`;
+  return {scene,note};
+}
+
+function hero(id) {
+  const [model, name, role, tip] = stories[id].unit;
+  const scene=`<div class="folio-figure" data-warrior="${model}" aria-hidden="true">${warrior(model)}</div>`;
+  const note=`<h3>${name}</h3>
+    <div class="folio-tally">${glyph(model,id)}${role}</div>
+    <div class="fy-controls">
+      <button class="fy-rule" type="button" aria-expanded="false" aria-controls="fy-tip"
+        title="战术建议" aria-label="战术建议">${engraving('controls','advisor')}</button>
+    </div>
+    <p id="fy-tip" hidden>${tip}</p>`;
+  return {scene,note};
+}
+
+export function installFolio({ current, choose, closePicker }) {
+  const dialog = document.querySelector('#folio');
+  const rail = dialog.querySelector('.folio-rail');
+  const title = dialog.querySelector('h2');
+  const page = dialog.querySelector('.folio-page');
+  const illustration = dialog.querySelector('.folio-scene');
+  const apply = dialog.querySelector('.folio-apply');
+  const entrance = document.querySelector('#explore');
+  const fromSeat = document.querySelector('#inspect-civ');
+  let setScene, index, leaf, trial, step, seat, nations=[];
+  function paint(next, focus = false, opening = false) {
+    leaf = next;
+    for (const button of dialog.querySelectorAll('.folio-leaves button')) {
+      button.setAttribute('aria-pressed', String(+button.dataset.leaf === leaf));
+    }
+    const {id} = nations[index];
+    setScene(leaf===1 ? 'unit:'+id : id, opening);
+    const { scene, note } = leaf === 0 ? tableau(id,trial) : leaf === 1 ? hero(id) : itinerary(id,step);
+    dialog.dataset.leafPage = leaf;
+    dialog.classList.toggle('folio-complete', trial && leaf===0);
+    illustration.innerHTML = scene;
+    page.innerHTML = note;
+    if (focus) (page.querySelector('.folio-try') ?? illustration.querySelector('.folio-site'))?.focus({preventScroll:true});
+  }
+  function select(i, opening = false) {
+    index = i;
+    trial = false;
+    step = 0;
+    const {id, displayName} = nations[i];
+    title.textContent = displayName;
+    dialog.querySelector('.folio-rise').textContent = stories[id].rise;
+    dialog.querySelector('.folio-seal').innerHTML = regalia(id)+seal(id,72);
+    apply.setAttribute('aria-label', '选用' + displayName);
+    for (const [j, b] of [...rail.children].entries()) {
+      b.setAttribute('aria-pressed', String(j === index));
+      b.tabIndex = j === index ? 0 : -1;
+    }
+    paint(leaf,false,opening);
+  }
+  function open(i, id) {
+    if (!nations.length || dialog.open || document.querySelector('#table').dataset.session) return;
+    seat = i;
+    leaf = 0;
+    setScene ??= stageRealms(dialog.querySelector('.theatre'));
+    select(Math.max(0,nations.findIndex(c=>c.id === id)), true);
+    dialog.showModal();
+    rail.children[index].focus({preventScroll:true});
+  }
+  entrance.addEventListener('click',()=>open(0,current()));
+  fromSeat.addEventListener('click',()=>open(+fromSeat.dataset.seat,
+    document.querySelector('#picker .previewing')?.dataset.civ));
+  dialog.querySelector('.folio-leaves').innerHTML = pages.map(([icon,text],i) =>
+    `<button type="button" data-leaf="${i}">${engraving('controls',icon)}${text}</button>`).join('');
+  dialog.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.matches('[data-nation]')) select(+b.dataset.nation);
+    if (b.matches('[data-leaf]')) paint(+b.dataset.leaf);
+    if (b.matches('[data-trial]')) { trial = !trial; paint(0, e.detail === 0); }
+    if (b.matches('.fy-rule')) {
+      const note = page.querySelector('#fy-tip');
+      note.hidden = !note.hidden;
+      b.setAttribute('aria-expanded', String(!note.hidden));
+    }
+    if (b.matches('[data-stop], [data-next]')) {
+      const advance = b.hasAttribute('data-next');
+      step = advance ? (step + 1) % stories[nations[index].id].path.length : +b.dataset.stop;
+      paint(2, advance);
+      if (!advance && !e.detail) illustration.querySelector('[aria-pressed=true]').focus();
+    }
+    if (b.matches('.folio-back')) dialog.close();
+    if (b === apply) {
+      const id = nations[index].id;
+      dialog.close();
+      if (fromSeat.closest('#picker:not([hidden])')) closePicker();
+      choose(seat,id);
+      document.querySelector(`[data-pick="${seat}"]`)?.focus({preventScroll:true});
+    }
+  });
+  dialog.addEventListener('close', () => { if (!dialog.open) { page.replaceChildren(); illustration.replaceChildren(); } });
+  dialog.addEventListener('keydown', e => {
+    e.stopPropagation(); // Escape dismisses just this page, not its underlying mode.
+    if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+    const step = { ArrowLeft:-1, ArrowRight:1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const row = e.target.closest('.folio-road, .folio-leaves');
+    if (row) {
+      const buttons=[...row.querySelectorAll('button')];
+      const next = buttons[(buttons.indexOf(e.target)+buttons.length+step)%buttons.length];
+      next.focus(); next.click();
+    } else {
+      select((index+nations.length+step)%nations.length);
+      rail.children[index].focus({preventScroll:true});
+    }
+  });
+  return catalog => {
+    if (dialog.open) dialog.close();
+    nations = catalog.civilizations.filter(c=>Object.hasOwn(stories, c.id));
+    entrance.hidden = fromSeat.hidden = !nations.length;
+    rail.replaceChildren(...nations.map(({id,displayName}, i) => {
+      const b = document.createElement('button');
+      b.type='button'; b.dataset.nation = i;
+      b.innerHTML = seal(id,58)+'<b></b>';
+      b.title = stories[id].motif;
+      b.querySelector('b').textContent = displayName;
+      return b;
+    }));
+  };
+}

@@ -4,6 +4,7 @@ import { mapPrint } from './map-prints.js';
 import { createNetwork } from './lobby-lan.js';
 import { maxSeats, roomDescription, sizeName } from './lobby-format.js';
 import { createPicker } from './lobby-picker.js';
+import { installFolio } from './lobby-folio.js';
 import { blades, compass, sortie } from './lobby-insignia.js';
 import { seal } from './heraldry.js';
 import { CIVS } from './skyline.js';
@@ -228,12 +229,15 @@ function render() {
   save();
 }
 
-const picker = createPicker({ esc, choose(i, id) {
+function chooseNation(i, id) {
   if (network.inRoom) return network.choose(i, id);
+  if (lesson.active) switchLesson(false);
   state.civs[i] = id;
   $(`.banner[data-seat="${i}"]`).outerHTML = banner(i);
   save();
-} });
+}
+const picker = createPicker({ esc, choose: chooseNation });
+const loadFolio = installFolio({ current: () => state.civs[0], choose: chooseNation, closePicker: picker.close });
 
 const network = createNetwork({
   submit: send, live: !!host, esc, levels: LEVELS, picker, mapPrint,
@@ -457,6 +461,7 @@ function load(data) {
   chapters.load(data.challenges);
   catalog = { maps: data.maps, civilizations: data.civilizations };
   lesson.load(catalog);
+  loadFolio(catalog);
   let saved = data.saved;
   if (!host) try { saved = JSON.parse(localStorage.getItem('empire.lobby') ?? 'null'); } catch { saved = null; }
   state = settle(saved);

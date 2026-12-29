@@ -211,10 +211,14 @@ def _delivery(game, sent, cart, market, station):
             break
     else:
         raise AssertionError("Trade route did not deliver")
-    message = game.ui(lambda f: "归来" in f["title"], "No completed objective")
+    paid = game.ui(lambda f: f.get("earned"), "No payment drawn on the trade route")
+    require(paid["earned"] == f'+{now["paid"]}' and not paid["direction"],
+            "Receipt must show the unloaded amount without an explanation")
+    game.screenshot("trade-paid")
+    game.press("guide-more")
+    message = game.ui(lambda f: "归来" in f["title"] and f["direction"], "No receipt details")
     require("跨了区" in message["direction"] and f'{now["paid"]}金' in message["direction"],
             "Guide did not acknowledge the paid crossing")
-    game.screenshot("trade-paid")
     game.press("guide-skip")
     game.ui(lambda f: "guide-path" not in f["at"] and "guide-skip" not in f["at"],
             "Trade objective did not exit")

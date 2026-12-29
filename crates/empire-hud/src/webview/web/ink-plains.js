@@ -60,7 +60,7 @@ function stubble(b, y, x0, x1, color, height) {
   }
 }
 
-export function steppe(b) {
+export function steppe(b, archer = false) {
   const { at, c, line, box, oval, poly, path, rand, glow, wash } = b;
   const ink = '#202736', red = '#8c3126', sun = '#e9b67b';
   const { pennant } = mason(b, ink, '', '', '', red);
@@ -74,7 +74,11 @@ export function steppe(b) {
   bank(b, -190, 231, 1004, 172, '#335269b8', '#f3d49e', -.05);
   bank(b, 298, 231, 660, 72, '#8e827978', '#ffdc9f', -.13);
   bank(b, 1003, 162, 839, 107, '#4d67729f', '#f1c086', -.19);
-  b.sun(746, 387, 58, '#fff1c0');
+  if (archer) {
+    glow(936,239,527,316,'#ffeebe','#ffdf955e','#ffbc7400');
+    b.sun(923,242,141,'#ffedb9');
+    path('M704 168L1023 137L940 154Z M740 298L987 265L1110 260L857 286Z','#ffdb9a81');
+  } else b.sun(746, 387, 58, '#fff1c0');
   ridge(b, [0,259, 321,320, 563,352, 659,379, 815,397, 978,359, 1140,366, 1242,317, 1321,341, 1555,217, 1600,239],
     '#84726a', .41, '#fbc182', 0, '#d9ae89');
   glow(743, 383, 277, 109, '#ffe59d', '#ffca7a00');
@@ -103,14 +107,16 @@ export function steppe(b) {
     const x = 486 + j * 34;
     horse(b, x, 477 + .08 * (x - 486), rand(.13, .22), '#574039', sun, red, j%2);
   }
-  horse(b, 1396, 506, .83, '#574039', sun, red, false);
-  horse(b, 858, 532, .61, '#513936', sun, '#943722', false);
-  horse(b, 1287, 543, 1.17, '#453739', sun, red, true);
+  if (!archer) {
+    horse(b, 1396, 506, .83, '#574039', sun, red, false);
+    horse(b, 858, 532, .61, '#513936', sun, '#943722', false);
+    horse(b, 1287, 543, 1.17, '#453739', sun, red, true);
+  }
   for (let i = 0; i < 39; i++) {
     const x = rand(682, 1530), y = rand(479, 565);
     glow(x, y, rand(63, 147), rand(16, 42), '#ffce8266', '#ffbd7500');
   }
-  horse(b, 1103, 571, 1.74, ink, sun, red, true, true);
+  if (!archer) horse(b, 1103, 571, 1.74, ink, sun, red, true, true);
   for (let i = 0; i < 130; i++) {
     const x = rand(967, 1492), y = rand(541, 577), w = rand(.45, 3.7);
     line(x, y, x + w, y - w * .48, i % 2 ? '#f8bc6f' : '#704737', 1.7);
@@ -126,7 +132,7 @@ export function steppe(b) {
   ridge(b, [0,374, 283,500, 542,609, 798,657, 1023,676, 1397,641, 1600,547], ink, .19);
   stubble(b, 647, 220, 660, ink, 100);
   stubble(b, 630, 1393, 1600, ink, 125);
-  at(791, 279, .81, () => {
+  at(archer ? 1446 : 791, archer ? 177 : 279, archer ? .53 : .81, () => {
     c.rotate(-.21);
     path('M-68 -21Q-21 -18 -7 -6L6 -9L29 -32L70 -40L56 -30L69 -30L54 -24L59 -21L37 -19L14 -1L30 9L13 13L1 3L-11 6L-16 1L-11 -1L-38 -9L-64 -5L-51 -11L-68 -12L-53 -15Z', '#41383b');
   });
@@ -134,7 +140,7 @@ export function steppe(b) {
 
 // 圣盾 · 晨祷。The lit road, the turning mill and the footbridge
 // lead to the gate, with only the watchtower breaking the sky.
-export function aegis(b) {
+export function aegis(b, portrait = false) {
   const { c, at, path, poly, box, line, oval, rand, glow, wash, grove } = b;
   const ink = '#182c40', roof = '#324457', rim = '#ffe3a4', wall = '#b29172', red = '#952d27';
   const { block, windows, pennant, keep, village, span } = mason(b, ink, wall, rim, roof, red);
@@ -249,9 +255,11 @@ export function aegis(b) {
   path('M0 516Q284 466 701 530L953 563Q600 604 626 884H0Z', wash(481, 643, '#e9b965', '#524234'));
   stubble(b, 535, 345, 717, '#8f693c', 33);
   path('M0 462Q357 597 784 555Q1076 552 1268 751L1141 808H0Z', wash(532, 666, '#b4874d', ink));
-  horse(b, 665, 577, .48, '#3d3940', rim, red, false);
-  horse(b, 739, 574, .56, '#3d3940', rim, red, true);
-  horse(b, 867, 578, .77, ink, '#f8c47e', red, false, true);
+  if (!portrait) {
+    horse(b, 665, 577, .48, '#3d3940', rim, red, false);
+    horse(b, 739, 574, .56, '#3d3940', rim, red, true);
+    horse(b, 867, 578, .77, ink, '#f8c47e', red, false, true);
+  }
   ridge(b, [0,314, 132,432, 442,515, 616,591, 822,583, 1000,617, 1217,641, 1447,551, 1600,479],
     '#132638', .29, ink, 0);
   stubble(b, 624, 415, 951, '#132638', 49);

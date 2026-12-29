@@ -2,6 +2,7 @@ import { seal } from './heraldry.js';
 import { regalia } from './lobby-regalia.js';
 import { facade } from './facades.js';
 import { engraving } from './engraving.js';
+import { miniature } from './first-light.js';
 
 export const mapOpenings = {
   blackwood_pass: '隘口之外，两翼牧场也能夺旗。小地图问号标出搜索方向。',
@@ -18,18 +19,36 @@ export function openingLesson() {
     civs: ['aegis_kingdom', 'xuanyao_dynasty'], difficulties: ['casual'] };
   const $ = selector => document.querySelector(selector);
   const button = $('#guided'), brief = $('#lesson-brief'), route = $('#lesson-route');
-  brief.querySelector('p:last-of-type').textContent = '开田立城，带守军走出黑林。先占旗位，还是护送商车？';
-  brief.querySelector('small').textContent = '左上角查看下一步。两段练习都可跳过，随时续战。';
   button.insertAdjacentHTML('afterbegin', engraving('controls', 'advisor'));
   const [kingdom] = settings.civs;
-  $('.lesson-arms').innerHTML = regalia(kingdom) + seal(kingdom, 84);
-  route.innerHTML = [
-    [facade('farm', kingdom, 'dark'), '开田'],
-    [facade('lumber_camp', kingdom, 'dark'), '伐木'],
-    [facade('house', kingdom, 'dark'), '安家'],
-    [facade('barracks', kingdom, 'dark'), '募兵'],
-    [engraving('controls', 'realms'), '出征'],
-  ].map(([art, label]) => '<li>' + art + '<span>' + label + '</span></li>').join('');
+  const crest = $('.lesson-arms');
+  crest.innerHTML = regalia(kingdom) + seal(kingdom, 84);
+  const preview = document.createElement('div');
+  preview.className = 'lesson-cut';
+  preview.hidden = true;
+  crest.after(preview);
+  const scenes = [
+    ['farm', '开田', '城边建田，居民会自动来种粮。'],
+    ['lumber_camp', '伐木', '靠城伐木，便于送回木材。'],
+    ['house', '安家', '建房提高人口上限，为招兵留位置。'],
+    ['barracks', '募兵', '选中兵营，就能训练第一队民兵。'],
+    ['move', '出征', '框选部队，右键地面让他们出发。'],
+  ];
+  route.innerHTML = scenes.map(([scene, label, tip],i) => {
+    const art = scene === 'move' ? engraving('controls','realms') : facade(scene,kingdom,'dark');
+    return `<li><button type="button" data-preview="${i}" title="${tip}" aria-pressed="false">${art}<span>${label}</span></button></li>`;
+  }).join('');
+  function showStep(active) {
+    for (const b of route.querySelectorAll('button')) b.setAttribute('aria-pressed',String(b === active));
+    const step = active && scenes[+active.dataset.preview];
+    crest.hidden = !!step;
+    preview.hidden = !step;
+    preview.innerHTML = step ? miniature(step[0],kingdom,'dark') : '';
+  }
+  route.addEventListener('click', e=>{
+    const b = e.target.closest('button');
+    if (b) showStep(b.getAttribute('aria-pressed') === 'true' ? null : b);
+  });
   return {
     settings,
     strategy(map) { return mapOpenings[map.id] ?? map.question; },
@@ -39,6 +58,7 @@ export function openingLesson() {
         || !settings.civs.every(id => civilizations.some(c => c.id === id));
     },
     show(active) {
+      if (!active) showStep(null);
       button.setAttribute('aria-pressed', String(active));
       $('#solo').setAttribute('aria-pressed', String(!active));
       brief.hidden = route.hidden = !active;

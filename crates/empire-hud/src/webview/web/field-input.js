@@ -1,5 +1,7 @@
 import { lastWatch } from './race-reading.js';
 import { binding, guardNames, placeStrip, reading, stances } from './field-reading.js';
+import { siteMark, subjectMark, setMark } from './field-filigree.js';
+import { districtGuide } from './field-halo.js';
 
 const TARGET = {
   deploy_line: '两点布阵', deploy_end: '两点布阵',
@@ -128,12 +130,18 @@ export function createFieldInput({ send, hudIcon, onLayout }) {
   const alarm = $('btn-under-attack');
   const crest = $('civ-crest-btn');
   const dock = $('command-panel');
+  const district = districtGuide($('hud'));
   const cue = document.createElement('div');
   cue.id = 'field-signal';
   cue.hidden = true;
   cue.setAttribute('role', 'status');
   const label = document.createElement('strong'), line = document.createElement('span');
-  cue.append(label, line);
+  const stamp = document.createElement('span');
+  const seal = document.createElement('span');
+  stamp.className = seal.className = 'field-imprint';
+  stamp.hidden = seal.hidden = true;
+  cue.append(label, stamp, line);
+  $('sel-title').parentElement.append(seal);
   $('forecast-slip').after(cue);
   const rescue = document.createElement('div');
   rescue.id = 'front-rescue';
@@ -171,11 +179,17 @@ export function createFieldInput({ send, hudIcon, onLayout }) {
   new MutationObserver(schedule).observe(dock, { subtree: true, attributeFilter: ['aria-expanded'] });
   const playing = () => state && !state.observing && !state.matchEnded && !state.defeated;
   function signal() {
+    district.select(state,placement);
     const cramped = reading.field.crossesBarrier || reading.field.blockedSlots;
     const echo = !cramped || flashed?.[2] ? flashed : null;
     const watch = playing() && !state.review && !placement?.building && lastWatch(state);
-    const data = playing() && (echo || intentions(reading.field, placement, !!steps)
+    let data = playing() && (echo || intentions(reading.field, placement, !!steps)
       || (watch && ['最后一队', watch, true]));
+    // Never cover a rejection, bottleneck or occupied doorway with a bonus.
+    const fit = playing() && !echo && !placement?.risk?.blocked && !placement?.risk?.narrow &&
+      !placement?.ore && siteMark(state,placement);
+    setMark(stamp,fit);
+    if (fit) data = [fit.label, data ? data.slice(0,2).join(' · ') : '',data?.[2]];
     cue.toggleAttribute('hidden', !data);
     if (data) {
       if (label.textContent !== data[0]) label.textContent = data[0];
@@ -268,6 +282,12 @@ export function createFieldInput({ send, hudIcon, onLayout }) {
   }
   return {
     receive(msg) {
+      if (msg?.type==='chart') return district.camera(msg.view);
+      if (msg?.type==='map') {
+        placement = undefined;
+        district.camera(null);
+        return;
+      }
       if (msg?.type === 'archive_loaded') {
         state = previous = selectedKey = receipt = pressed = placement = null;
         clearTimeout(steps);
@@ -297,6 +317,7 @@ export function createFieldInput({ send, hudIcon, onLayout }) {
     render(next) {
       if (state && state.tick > next.tick) { previous = null; flash(null); beat(null, {}); }
       state = next;
+      setMark(seal,playing() && subjectMark(next));
       const crisis = playing() && reading.field.crisis;
       const key = [next.selection?.length,next.selection?.[0]?.entityId,next.selection?.at(-1)?.entityId].join('/');
       if (selectedKey !== key) {

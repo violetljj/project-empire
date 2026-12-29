@@ -1,0 +1,40 @@
+.fy-panel { display:flex; gap:1.05vw; align-items:center; color:var(--gold) }
+#folio[data-leaf-page="0"] .folio-page { grid-template-rows:15vh 6.5vh 7vh }
+.fy-topic { display:grid; gap:1.35vh; justify-items:center; min-width:7.8vw }
+.fy-topic>div,.fy-topic>div>span { height:4.7vh; display:flex; align-items:center }
+.fy-topic svg { width:4.8vh; height:4.8vh; color:inherit }
+.fy-topic>div>svg { width:auto }
+.fy-topic>span { font-size:var(--text); color:var(--ink); letter-spacing:.06em }
+.fy-topic b { font:640 max(15px,min(1.45vw,2.35vh)) var(--font-display); color:var(--gold) }
+.fy-arrow { width:3.1vw; color:var(--brass); margin-bottom:3.1vh }
+.fy-herd svg { width:min(2.5vw,4.6vh); height:auto; margin:0 -.12vw }
+.fy-many,.fy-ward,.fy-controls,.fy-controls button,.fy-scale { display:flex; align-items:center }
+.fy-many,.fy-ward { gap:.35vw }
+.fy-scale { gap:.55em }
+.fy-scale i { display:flex; gap:2px; transform:skew(-13deg) }
+.fy-scale em { width:.74vw; height:2.25vh; border:1px solid #eac8878a }
+.fy-scale .fg { background:linear-gradient(#ffecb6,#d29944) }
+#folio:not(.folio-complete) :is(.fy-contract,.fy-ward > :last-child),
+.folio-complete .fy-herd svg:last-child { opacity:.25 }
+.fy-controls { gap:1em }
+.fy-controls button { font-size:var(--text); width:44px; justify-content:center; min-height:38px }
+.fy-rule { color:var(--dim) }
+.fy-rule svg { width:1.36em }
+.fy-rule[aria-expanded=true] { color:var(--gold) }
+.fy-controls .folio-try { min-width:0; padding:0; border:0; background:none }
+.fy-controls .folio-try::before,.fy-controls .folio-try::after { content:none }
+.folio-page #fy-tip { max-width:29vw; font-size:var(--text); letter-spacing:.04em }
+.folio-complete .fy-topic:last-child { animation:ft-earn .74s .52s both }
+/* Local motion on the grassland: let the rest of the flock keep grazing.
+   Reduced motion shows the final count without waiting for the crossing. */
+.st-graze { transform-origin:29px -40px; transform:rotate(32deg); animation:st-nibble 3.9s ease-in-out var(--pause,0s) infinite alternate }
+.st-banner { transform-origin:2px -122px; animation:st-wind 3s ease-in-out infinite alternate }
+.st-coals { animation:st-glow 1.55s infinite alternate }
+.st-lead { animation:st-drive 1.45s ease-in-out both }
+.st-lead .st-wool { animation:st-hop .24s 6 ease-in-out }
+@keyframes st-nibble { 20%,65% { transform:rotate(69deg) } 95%,100% { transform:rotate(0) } }
+@keyframes st-glow { from { opacity:.38 } }
+@keyframes st-wind { to { transform:skewY(-6deg) scaleX(.9) } }
+@keyframes st-drive { 0% { transform:translate(0,0) } 73% { opacity:1 } 100% { transform:translate(167px,-61px); opacity:0 } }
+@keyframes st-hop { 50% { transform:translateY(-6px) } }
+@media (prefers-reduced-motion:reduce) { .st-lead { display:none } }

@@ -15,13 +15,14 @@ import { closeSheet, openSheet, sheetHeading } from './sheets.js';
 import { fmt } from './realm-parts.js';
 import { raidAdvice } from './realm-start.js';
 import { ageName, oathName, era } from './court.js';
+import { paintVista, branchGifts } from './charter-vista.js';
 const SOURCE = {
   prosperity: ['繁荣度', 'var(--gold)'],
   plunder: ['劫掠', 'var(--alert)'],
   food: ['食物', 'var(--cool)'],
   gold: ['黄金', 'var(--gold)'],
   // The simulation scores lifetime fame, unspent patents and prestige separately.
-  fame: ['累计名望', 'var(--gold)'],
+  fame: ['计入晋升的名望', 'var(--gold)'],
   patent: ['可用专利', 'var(--ink)'],
   renown: ['威望', 'var(--gold)'],
   trade_scale: ['商贸规模', 'var(--success)'],
@@ -40,7 +41,7 @@ export function createMechanics({ esc, send, icon, onLayout, toast }) {
   const plunder = $('res-plunder'), herd = $('res-herd'), camps = $('res-camps');
   $('ico-herd').innerHTML = icon('buildings', 'ovoo_pasture');
   $('ico-camps').innerHTML = icon('units', 'trade_cart');
-  let state = null, lastPlunder = null;
+  let state = null;
 
   // ── Age progress ──────────────────────────────────────────────────────────────────────────────────
   const progress = () => state?.mechanics?.ageProgress;
@@ -63,8 +64,11 @@ export function createMechanics({ esc, send, icon, onLayout, toast }) {
     if (ageLine.title !== title) ageLine.title = title;
     if (!ledger.hidden) renderLedger();
   }
-  ledger.innerHTML = `<button type="button" data-close aria-label="收起时代进度">${engraving('controls','close')}</button><div></div>`;
-  const readings = ledger.querySelector('div');
+  ledger.innerHTML = `<button type="button" data-close aria-label="收起时代进度">${engraving('controls','close')}</button>
+    <div class="age-readings"></div><div class="age-journey"></div><div class="age-terms"></div>`;
+  const readings = ledger.querySelector('.age-readings');
+  const journey = ledger.querySelector('.age-journey'), terms = ledger.querySelector('.age-terms');
+  let previousReadings, previousTerms;
   ledger.querySelector('[data-close]').addEventListener('click', () => closeSheet(ledger, ageLine, toggleLedger));
   function renderLedger() {
     const p = progress();
@@ -83,13 +87,18 @@ export function createMechanics({ esc, send, icon, onLayout, toast }) {
     }).join('');
     const next = raid?.ledger ?? (ready ? '已可晋升，选中城镇中心选择方向。' : `还差 ${fmt(p.threshold - p.current)} 点，达标后在城镇中心晋升。`);
     const branch = state.mechanics.pendingAgeBranch;
-    const choice = branch?.choices?.length ? `<p class="age-ledger-branch">择一：${branch.choices.map(c => esc(oathName(state, c.id, c.displayName))).join(' ／ ')}</p>` : '';
+    const choice = branch?.choices?.length ? `<div class="age-ledger-branch">${branch.choices.map(c =>
+      `<div>${esc(oathName(state, c.id, c.displayName))}${branchGifts(state, p.targetAge, c.id, esc)}</div>`
+    ).join('<b>或</b>')}</div>` : '';
     const html = `<header><h2>迈向${esc(ageName(state, p.targetAge))}</h2>
         <p class="age-ledger-figure"><b>${fmt(p.current)}</b><span>/${fmt(p.threshold)}</span></p></header>
       <div class="age-ledger-bar" style="--goal:${(p.threshold / total * 100).toFixed(2)}%">${bar}</div>
-      <ul class="age-ledger-sources">${rows}</ul>${choice}
+      <ul class="age-ledger-sources">${rows}</ul>`;
+    const outcome = `${choice}
       <p class="age-ledger-foot${ready ? ' ready' : ''}">${esc(next)}</p>`;
-    if (ledger.dataset.html !== html) { ledger.dataset.html = html; readings.innerHTML = html; }
+    if (previousReadings !== html) { previousReadings = html; readings.innerHTML = html; }
+    paintVista(journey, state, 'age');
+    if (previousTerms !== outcome) { previousTerms = outcome; terms.innerHTML = outcome; }
   }
   function toggleLedger(open = ledger.hidden) {
     ledger.hidden = !open;
@@ -100,15 +109,20 @@ export function createMechanics({ esc, send, icon, onLayout, toast }) {
   ageLine.addEventListener('click', () => { if (progress()) toggleLedger(); });
 
   // ── The steppe's measures in the bar ──────────────────────────────────────────────────────────────
-  function renderMeasures() {
+  function renderMeasures(previous) {
     const m = state?.mechanics;
     const plunders = !!m && (m.plunderBalance > 0 || !!progress()?.sources.some(s => s.kind === 'plunder'));
     cell(plunder).toggleAttribute('hidden', !plunders);
     if (plunders) {
-      if (lastPlunder != null && m.plunderBalance > lastPlunder) gain(cell(plunder), m.plunderBalance - lastPlunder);
+      if (m.plunderBalance > previous?.plunderBalance) gain(cell(plunder), m.plunderBalance - previous.plunderBalance);
       if (plunder.textContent !== fmt(m.plunderBalance)) plunder.textContent = fmt(m.plunderBalance);
     }
-    lastPlunder = plunders ? m.plunderBalance : null;
+    // Fame earned toward an age and the balance spent on heroes are separate.
+    // Mark actual raids, even when spending in that same frame hides the gain.
+    if (m?.fame?.earned > previous?.fame?.earned) {
+      const raid = m.fame.raidCount > previous.fame.raidCount;
+      gain(cell($('res-fame')), m.fame.earned - previous.fame.earned, raid?'swords':'prestige');
+    }
     const pastures = m?.pastures ?? [];
     cell(herd).toggleAttribute('hidden', !pastures.length);
     if (pastures.length) {
@@ -125,10 +139,13 @@ export function createMechanics({ esc, send, icon, onLayout, toast }) {
     bar.toggleAttribute('hidden', !bar.querySelector('.measure:not(.realm,[hidden]), #realm-chip:not([hidden])'));
   }
   const cell = el => el.closest('.resource');
-  function gain(at, amount) {
+  function gain(at, amount, mark) {
+    at.querySelector('.plunder-gain')?.remove();
     const float = document.createElement('span');
     float.className = 'plunder-gain';
+    float.setAttribute('aria-hidden','true');
     float.textContent = `+${fmt(amount)}`;
+    if (mark) float.insertAdjacentHTML('afterbegin',engraving('controls',mark));
     at.append(float);
     float.addEventListener('animationend', () => float.remove());
     // With reduced motion there is no animation to end: the figure still leaves (audit 4 P2).
@@ -233,10 +250,13 @@ export function createMechanics({ esc, send, icon, onLayout, toast }) {
 
   return {
     network,
-    render(next) {
+    render(next, reset) {
+      const previous = !reset && !next.observing && !next.review && !next.matchEnded
+        && next.tick > state?.tick ? state.mechanics : null;
+      if (reset) $('mechanic-measures').querySelectorAll('.plunder-gain').forEach(node=>node.remove());
       state = next;
       renderAge();
-      renderMeasures();
+      renderMeasures(previous);
       renderDeputy();
     },
     open: { ledger: () => toggleLedger(true), deputy: () => toggleDeputy(true) },

@@ -32,10 +32,13 @@ export const oathName = (s, id, fallback) => {
 };
 export const ageOrder = (s, item) => oathName(s, item.branchId) ?? ageName(s, item.id);
 
-export function unlockNames(s, target, branch) {
-  const stage = s.civMechanics?.ageBranch?.transitions.find(t => t.targetAge === target);
+export function unlockEntities(s, target, branch) {
+  const stage = s.civMechanics?.ageBranch?.transitions?.find(t => t.targetAge === target);
   const choice = stage?.choices.find(c => c.id === branch);
-  return (choice?.unlockEntityDefIds ?? []).map(id => s.names?.[id]).filter(Boolean);
+  return (choice?.unlockEntityDefIds ?? []).filter(id => s.names?.[id]);
+}
+export function unlockNames(s, target, branch) {
+  return unlockEntities(s, target, branch).map(id => s.names[id]);
 }
 
 function updateSeal(id) {

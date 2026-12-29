@@ -37,7 +37,17 @@ const editions = {
 
 export function stageRealms(stage) {
   return landscape(stage, (b, id) => {
-    (editions[id] ?? voyage)(b);
+    const portrait = id.startsWith('unit:');
+    const nation = portrait ? id.slice(5) : id;
+    (editions[nation] ?? voyage)(b, portrait);
+    if (portrait && nation !== 'steppe_khanate') {
+      // A bank of haze separates the inked silhouette from the skyline.
+      const mist = nation === 'frostwolf_jarldom' ? '#c6dad0' : '#fad59c';
+      b.glow(1032,350,534,388,mist+'d0',mist+'80',mist+'00');
+      b.path('M418 702L761 631 821 624 795 617 918 609 1208 604 1190 610 1350 613 1600 573V900H418Z',
+        b.wash(601,704,'#23303a','#101c2a'));
+      b.path('M765 630L932 608 1297 605 1171 615 979 613Z M1178 623L1374 608 1318 617Z',mist+'66');
+    }
     b.box(0, 550, 1600, 350, b.wash(550, 828, '#0e192300', '#0d1a248f', '#0d1923'));
   });
 }

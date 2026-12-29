@@ -9,7 +9,8 @@ import { closeSheet, openSheet, rulesHeading, toggleRules } from './sheets.js';
 //     state.places ({ entityId: [x, y] } in tiles), state.names, state.civId.
 // Out: {type:'jump', x, y} in tiles.
 import { facade } from './facades.js';
-import { createParts, fmt, clock, wardReadout } from './realm-parts.js';
+import { createParts, fmt, clock, wardReadout, TAG } from './realm-parts.js';
+import { paintVista, recommendWard } from './charter-vista.js';
 import { firstGain } from './realm-start.js';
 
 // The lead mechanic names the chip and sets the sheet's opening line; the first one present wins.
@@ -18,7 +19,7 @@ const LEADS = [
   ['chain', '工坊', '用木轨连接矿脉与炉坊，消耗木材和矿石炼制甲械。'],
   ['solarPhase', '神殿', '献祭俘虏以加高神殿、晋升时代。日相影响献祭速度。'],
   ['mercenary', '商路', '市场相连成网，雇佣契约每轮更新。'],
-  ['fame', '名望', '袭掠、击杀和英雄事迹积累名望，可晋升时代或召唤英雄。'],
+  ['fame', '名望', '袭掠、击杀赚名望。晋升看累计，召唤英雄只花余额。'],
   ['subvert', '权谋', '用金币收买敌军或议和。军区就地征兵，城防随时代加固。'],
 ];
 const ORDER = ['wards', 'networks', 'chain', 'workshop', 'solar', 'temples', 'captives', 'mercenary', 'fame', 'veterans', 'subvert', 'districts'];
@@ -68,27 +69,43 @@ export function createRealm({ esc, send, icon, onLayout }) {
     return stalled + held;
   }
 
-  // Read the selected block against the recipes in place. Only the icons
-  // and their existing captions change, so the target cannot slip away.
-  function inspectWard(button) {
-    const list = state?.mechanics?.wards;
-    const ward = list?.[button?.dataset.ward];
-    const tally = sheet.querySelector('[data-ward-tally]');
-    if (tally) tally.textContent = wardReadout(ward ?? (list?.length === 1 ? list[0] : null), state?.settlement?.wardLimit);
-    for (const tile of sheet.querySelectorAll('[data-piece]')) {
-      if (!ward) { delete tile.dataset.stock; continue; }
-      const present = ward.combinations.some(c => c.matchedTags.includes(tile.dataset.tag));
-      tile.dataset.stock = present ? 'built' : 'missing';
+  // Moving from a map cell down to its plans must keep that cell inspected.
+  // Remember only the coordinates: the next snapshot can reorder the list.
+  let district, plan, preferred;
+  const cellKey = w => w.tileX + ',' + w.tileY;
+  function inspectWard(button, select) {
+    const rules = state.civMechanics.ward.combinations, list = state.mechanics.wards;
+    const at = list[button?.dataset.ward];
+    if (at) { district = cellKey(at); plan = preferred; }
+    const ward = list.find(w => cellKey(w) === district) ?? recommendWard(list)?.ward ?? list[0];
+    const combo = rules[button?.dataset.recipe] ?? rules.find(c => c.id === plan)
+      ?? (ward && recommendWard([ward])?.combo) ?? rules[0];
+    if (ward) district = cellKey(ward);
+    plan = combo?.id;
+    if (select && !at) preferred = plan;
+    sheet.querySelector('[data-ward-tally]').textContent = wardReadout(ward, state.settlement?.wardLimit);
+    for (const cell of sheet.querySelectorAll('[data-ward]')) {
+      cell.toggleAttribute('data-inspected', list[cell.dataset.ward] === ward);
     }
+    for (const button of sheet.querySelectorAll('[data-recipe]')) {
+      const rule = rules[button.dataset.recipe];
+      const have = ward?.combinations.find(c => c.id === rule.id)?.matchedTags ?? [];
+      const missing = rule.requiredTags.filter(t => !have.includes(t)).map(t => state.names?.[t] ?? TAG[t] ?? t);
+      const status = missing.length ? '缺' + missing.join('、') : '已成坊';
+      button.setAttribute('aria-pressed', String(rule.id === plan));
+      button.setAttribute('aria-label', button.textContent.trim() + '，' + status);
+      button.toggleAttribute('data-done', !missing.length);
+      button.querySelectorAll('i').forEach((pip, i) => {
+        pip.classList.toggle('on', have.includes(rule.requiredTags[i]));
+      });
+    }
+    const plate = sheet.querySelector('.ward-plan');
+    paintVista(plate, state, { ward, combo });
+    if (!plate.firstElementChild && combo) plate.textContent = combo.requiredTags.map(t => TAG[t] ?? t).join(' + ');
   }
-  for (const event of ['pointerover', 'focusin']) sheet.addEventListener(event, e => {
-    const button = e.target.closest('[data-ward]');
-    if (button && !button.contains(e.relatedTarget)) inspectWard(button);
-  });
-  for (const event of ['pointerout', 'focusout']) sheet.addEventListener(event, e => {
-    const button = e.target.closest('[data-ward]');
-    if (button && !button.contains(e.relatedTarget)) inspectWard(sheet.querySelector(
-      event === 'pointerout' ? '[data-ward]:focus-visible' : '[data-ward]:hover'));
+  for (const event of ['pointerover', 'focusin', 'click']) sheet.addEventListener(event, e => {
+    const button = e.target.closest('[data-ward], [data-recipe]');
+    if (button && !button.contains(e.relatedTarget)) inspectWard(button, event === 'click');
   });
 
   function renderSheet() {
@@ -101,31 +118,38 @@ export function createRealm({ esc, send, icon, onLayout }) {
     const body = guide + [first, ...ORDER.filter(k => k !== first)]
       .map(k => parts[k](m, r, places, k === first)).join('');
     if (sheet.dataset.title !== title) {
+      previous = undefined;
       sheet.dataset.title = title;
       sheet.innerHTML = `${rulesHeading(title)}
-        <div class="sheet-scroll"></div>`;
+        <div class="sheet-scroll"><div class="realm-vista"></div><div class="rl-readings"></div></div>`;
     }
     const scroll = sheet.querySelector('.sheet-scroll');
-    if (scroll.dataset.html === body || scroll.querySelector('button:active')) return;
+    const readings = scroll.querySelector('.rl-readings');
+    paintVista(scroll.querySelector('.realm-vista'), first === 'wards' ? null : state);
+    if (previous === body || scroll.querySelector('button:active')) return;
     const focus = scroll.querySelector(':focus');
     const target = focus?.dataset.jump;
     const ward = scroll.querySelector('.rl-wardmap');
     const corner = ward && [ward.scrollLeft, ward.scrollTop];
-    const piece = focus?.dataset.piece;
+    const recipe = focus?.dataset.recipe;
     const offset = scroll.scrollTop;
-    scroll.dataset.html = body;
-    scroll.innerHTML = body;
+    previous = body;
+    readings.innerHTML = body;
+    if (readings.querySelector('.ward-plan')) inspectWard();
     scroll.scrollTop = offset;
     if (corner) scroll.querySelector('.rl-wardmap')?.scrollTo(...corner);
     if (target) scroll.querySelector(`[data-jump="${target}"]`)?.focus({ preventScroll: true });
-    if (ward || scroll.querySelector('[data-ward]')) inspectWard(scroll.querySelector('[data-ward]:is(:hover,:focus-visible)'));
-    if (piece) scroll.querySelector(`[data-piece="${piece}"]`)?.focus({ preventScroll: true });
+    if (recipe) scroll.querySelector(`[data-recipe="${recipe}"]`)?.focus({ preventScroll: true });
   }
 
+  let previous;
   function toggle(open = sheet.hidden) {
     sheet.hidden = !open;
     chip.setAttribute('aria-expanded', String(open));
-    if (open) { renderSheet(); openSheet(sheet, chip); sheet.querySelector('.sheet-scroll').scrollTop = 0; }
+    if (open) {
+      previous = district = plan = preferred = undefined;
+      renderSheet(); openSheet(sheet, chip); sheet.querySelector('.sheet-scroll').scrollTop = 0;
+    }
     onLayout();
   }
   chip.addEventListener('click', () => toggle());

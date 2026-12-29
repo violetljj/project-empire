@@ -135,34 +135,26 @@
 .rl-pips { display: flex; gap: 2px; }
 .rl-pips i { width: 5px; height: 3px; background: var(--line); }
 .rl-pips i.on { background: currentColor; }
-.rl-legend li {
-  display: grid; grid-template-columns: 3.25em minmax(0, 1fr) 5.1em; gap: 6px;
-  align-items: center; padding-block: 9px 24px; font-size: var(--fs-md);
+#realm-sheet .rl-ward[data-inspected] {
+  background: radial-gradient(ellipse, rgb(var(--cool-rgb) / .3), transparent 80%);
 }
-.rl-legend :is(b, em) { white-space: nowrap; }
-.rl-legend b { font-weight: 520; }
-.rl-legend em { color: var(--gold); text-align: right; }
-.rl-recipe { display: flex; }
-.rl-recipe [data-piece] {
-  flex: 1; position: relative; display: grid; place-items: center; height: 40px;
-  color: var(--ink); cursor: help;
+.rl-ward[data-inspected]::before { --line: var(--cool); }
+#realm-sheet .rl-legend { display: flex; margin-block: 4px 12px; }
+.rl-legend li { flex: 1; }
+#realm-sheet .rl-legend [data-recipe] {
+  display: grid; place-items: center; width: 100%; padding: 5px 0 9px;
+  gap: 5px; cursor: pointer; color: var(--silver); font-size: var(--fs-md);
 }
-.rl-recipe [data-piece] + [data-piece]::before {
-  content: "+"; position: absolute; left: 0; translate: -50% 0; color: var(--silver);
+#realm-sheet .rl-legend [aria-pressed=true] {
+  background: linear-gradient(transparent, rgb(var(--cool-rgb) / .11));
+  border-bottom: 1px solid var(--cool); color: var(--cool); padding-bottom: 8px;
 }
-.rl-recipe .hud-svg { width: 40px; height: 38px; }
-.rl-recipe small {
-  position: absolute; top: 100%; color: var(--muted); font-size: var(--fs-md);
-  white-space: nowrap; pointer-events: none;
-}
-#realm-sheet:has([data-disclose][aria-expanded=false]) .rl-recipe:not(:hover, :focus-within) [data-piece]:not([data-stock]) small { visibility: hidden; }
-.rl-recipe [data-stock="built"], .rl-recipe [data-stock="built"] small { color: var(--gold); }
-.rl-recipe [data-stock="missing"] .hud-svg { opacity: .46; }
-.rl-recipe [data-stock="missing"] small::before { content: "缺"; margin-right: .18em; }
-.rl-recipe [data-stock] small { font-size: var(--fs-sm); }
-.rl-recipe [data-stock] .rl-prefix { display: none; }
-.rl-recipe [data-stock] { transition: color .12s; }
-.rl-recipe [data-piece]:is(:hover,:focus-visible), .rl-recipe [data-piece]:is(:hover,:focus-visible) small { color: var(--gold); }
+#realm-sheet .rl-legend [data-done] em { color: var(--gold); }
+#realm-sheet .rl-legend [data-recipe]:is(:hover, :focus-visible) b { color: var(--ink); }
+.rl-legend b { font-weight: 550; }
+.rl-legend .rl-pips i { width: 15px; height: 4px; }
+.rl-legend .rl-pips i.on { background: var(--gold); }
+.ward-plan { min-height: 112px; }
 .rl-chips { display: flex; flex-wrap: wrap; column-gap: 23px; }
 #realm-sheet .rl-chip { display: inline-flex; align-items: baseline; gap: 8px; min-height: 30px; padding: 4px 0; }
 
@@ -187,11 +179,6 @@
 .rl-quotes.refits .rl-cost:first-child { color: var(--gold); }
 
 /* Fame, the price of a summons and the relative size of each rank. */
-.rl-hero { display: flex; align-items: center; gap: 20px; }
-.rl-hero > div { flex: 1; }
-.rl-hero > .hud-svg { width: 68px; height: 68px; }
-.rl-hero .rl-head { margin-bottom: 0; }
-.rl-hero h3 b { font-size: var(--fs-xl); }
 .rl-meter { display: flex; justify-content: space-between; position: relative; padding-block: 10px 9px; }
 .rl-meter::after {
   content: ""; position: absolute; bottom: 0; left: 0; right: 0; height: 2px;
@@ -233,17 +220,49 @@
 /* A single rail, four stations. Only the station and its reading carry the warning. */
 .rl-line-diagram { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .rl-line-diagram li {
-  position: relative; display: grid; justify-items: center; align-content: start;
-  gap: 4px; padding-top: 6px; text-align: center;
+  text-align: center; text-wrap: balance;
 }
-.rl-line-diagram li:not(:last-child)::before {
-  content: ""; position: absolute; top: 25px; height: 1px;
-  left: calc(50% + 25px); width: calc(100% - 50px); background: var(--line);
-}
-.rl-line-diagram li:not(:last-child)::after {
-  content: ""; position: absolute; top: 23px; right: -3px; width: 5px; height: 5px;
-  background: var(--brass); transform: rotate(45deg);
-}
-.rl-line-diagram .hud-svg { width: 40px; height: 38px; color: var(--ink); }
-.rl-line-diagram span { color: var(--ink); margin-top: 4px; }
 .rl-line-diagram b { font-size: var(--fs-md); font-weight: 500; }
+
+/* One illustrated strip, mounted only on a requested explanation. The
+   engraved skyline sits behind the same rooflines and portraits as orders. */
+.charter-strip {
+  display: block; width: 100%; height: auto; max-height: 134px;
+  overflow: visible; pointer-events: none; fill: currentColor; fill-rule: evenodd;
+  filter: drop-shadow(0 1px 1px rgb(var(--night-rgb) / .78));
+  background: radial-gradient(ellipse 48% 42% at 49% 49%, var(--vista-sky, #3a748537), transparent);
+}
+.charter-strip:is([data-vista=tribute], [data-vista=works]) { --vista-sky: #f1804033; }
+.charter-strip:is([data-vista=steppe], [data-vista=gold], [data-vista=hearth]) { --vista-sky: #e6ab512c; }
+.charter-strip[data-vista=ward] { --vista-sky: #78bba025; }
+.charter-strip { --sigil-mid: color-mix(in srgb, currentColor 62%, transparent); }
+.charter-strip :is(.thread,.spark,.trail,.plot) { stroke: currentColor; fill: none; }
+.charter-strip .mist { color: var(--cool); opacity: .11; }
+.charter-strip .thread { color: var(--ink); opacity: .36; }
+.charter-strip .plot { opacity: .82; stroke-dasharray: 3 2; }
+.charter-strip .trail { color: var(--brass); opacity: .6; }
+.charter-strip .spark { color: var(--gold); stroke-width: 2; stroke-dasharray: 5 10; }
+.charter-strip .lit { color: var(--gold); }
+.charter-strip .cool { color: var(--cool); }
+.charter-strip .red { color: var(--danger); }
+.charter-strip .ivory { color: var(--ink); }
+.charter-strip .absent { color: var(--cool); opacity: .48; }
+.charter-strip text { font: 550 16px var(--font-number); text-anchor: middle; text-shadow: var(--shadow-text); }
+.realm-vista:has(.charter-strip) { margin-top: 10px; }
+#realm-brief-line .charter-strip { margin-block: 6px 12px; }
+.realm-brief[data-encounter] .charter-strip { max-height: 62px; }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduced"]) .charter-strip {
+    & .spark { animation: charter-current 1.6s linear infinite; }
+    & .haul, & .escort { animation: charter-haul 3s ease-in-out infinite; }
+    & .escort { animation-duration: 4s; }
+  }
+}
+@keyframes charter-current { to { stroke-dashoffset: -30; } }
+@keyframes charter-haul {
+  0% { opacity: .78; transform: translateX(-14px); }
+  8%, 88% { opacity: 1; }
+  96% { opacity: 0; transform: translateX(22px); }
+  97% { opacity: 0; transform: translateX(-14px); }
+  100% { opacity: .78; transform: translateX(-14px); }
+}

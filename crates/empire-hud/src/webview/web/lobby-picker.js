@@ -43,6 +43,7 @@ export function createPicker({ esc, choose }) {
 
   function open(index, who, current, nations, random = true) {
     seat = index;
+    panel.querySelector('#inspect-civ').dataset.seat = index;
     setScene ??= stageRealms(panel.querySelector('.theatre'));
     title.textContent = who;
     title.style.setProperty('--dye', `var(--team-${seat % 8})`);
@@ -85,7 +86,9 @@ export function createPicker({ esc, choose }) {
     timer = setTimeout(() => preview(item), 62);
   });
   grid.addEventListener('focusin', e => preview(e.target.closest('.pick')));
-  grid.addEventListener('pointerleave', () => preview(grid.querySelector('.pick:focus-visible') ?? chosen));
+  // Keep the inspected country on screen on the way to 玩法图解.
+  // The notch stays on the committed seat until the player explicitly chooses.
+  grid.addEventListener('pointerleave', () => clearTimeout(timer));
   closeButton.addEventListener('click', close);
   panel.addEventListener('click', e => {
     if (e.target === panel) return close();
@@ -99,7 +102,7 @@ export function createPicker({ esc, choose }) {
     if (e.isComposing) return;
     e.stopPropagation();
     if (e.key === 'Escape') { e.preventDefault(); close(); return; }
-    const controls = [...panel.querySelectorAll('button')];
+    const controls = [...panel.querySelectorAll('button')].filter(b=>b.getClientRects().length);
     const i = controls.indexOf(e.target);
     if (e.key === 'Tab') {
       e.preventDefault();

@@ -73,7 +73,7 @@ function smith(b, x, y) {
   });
 }
 
-export function ironforge(b) {
+export function ironforge(b, portrait = false) {
   const { at, c, path, poly, oval, glow, clip, line, box, rand, tree, wash } = b;
   const ink = '#142638', slate = '#273546', wood = '#31222b', coal = '#472b2b', edge = '#b36136';
   const { village, windows } = mason(b,ink,'#403542','#945646','#172437');
@@ -221,7 +221,7 @@ export function ironforge(b) {
   }
   path('M932 568L1600 552V707L936 677L874 608Z',wood);
   line(926,569,1600,553,edge,5); line(926,579,1600,563,'#985231',3);
-  smith(b,1244,562);
+  if (!portrait) smith(b,1244,562);
   for (const x of [1473,1490,1516,1561,1579]) {
     const u = rand(-19,23);
     line(x-u*.64,562,x+u,223,ink,4);

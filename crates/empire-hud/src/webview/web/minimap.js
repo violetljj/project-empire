@@ -11,6 +11,7 @@ import { createSurvey, surveyInk } from './survey.js';
 import { createSiteGuide } from './map-sites.js';
 import { createRoutes, ownerShape } from './map-routes.js';
 import { beaconPoint, drawBeacon } from './network-beacons.js';
+import { caravanTrace, plotCaravan, plotTrack } from './path-vista.js';
 
 const keep = new Path2D('M-5 -4h2v2h2v-3h2v3h2v-2h2v4l-1 1v3h-3v-3h-2v3h-3v-3l-1-1Z');
 const alarm = new Path2D('M-5 -6L-10 0L-5 6M5 -6L10 0L5 6');
@@ -55,6 +56,7 @@ export function createMinimap(canvas, send, onLayout = () => {}) {
   const compass = createCompass(canvas, draw, ink);
   const sites = createSiteGuide(canvas, ink);
   const routes = createRoutes(canvas, send, onLayout, ink, draw);
+  let trader;
   let contrast = false, routeKey = '', active = true;
   let fog = '';
   let map = null, survey = null;
@@ -133,10 +135,12 @@ export function createMinimap(canvas, send, onLayout = () => {}) {
     lastDirty = dirty;
     dirty = false;
     if (focus) sites.plot(ctx, regions, scale, fog, map.w);
+    plotTrack(ctx, ink, trader, scale, map, fog);
     drawSeats();
     drawCaptures();
     routes.sync(map, fog, regions, playerId, home());
     routes.plot(ctx, scale);
+    plotCaravan(ctx, ink, trader, scale, map, fog);
     compass.plot(ctx, scale);
     ctx.restore();
     if (view) drawView();
@@ -492,6 +496,7 @@ export function createMinimap(canvas, send, onLayout = () => {}) {
     release();
     compass.reset();
     routes.reset();
+    trader = undefined;
     dirty = true;
     draw();
   }
@@ -571,7 +576,7 @@ export function createMinimap(canvas, send, onLayout = () => {}) {
       if (dirty || changed) draw();
     },
     setPlayer(id) {
-      if (playerId !== id) { compass.reset(); assaults = []; overlayDirty = true; }
+      if (playerId !== id) { compass.reset(); assaults = []; trader = undefined; overlayDirty = true; }
       playerId = id;
     },
     sectors: compass.sectors,
@@ -589,6 +594,10 @@ export function createMinimap(canvas, send, onLayout = () => {}) {
           || p.capture?.tradeGuarded !== old.capture?.tradeGuarded;
       })) overlayDirty = true;
       if (compass.sync(map, regions, pins, state)) overlayDirty = true;
+      const cart = caravanTrace(trader, state);
+      if (cart?.trail !== trader?.trail || cart?.receipt !== trader?.receipt ||
+          cart?.x !== trader?.x || cart?.y !== trader?.y) overlayDirty = true;
+      trader = cart;
       regions = pins;
       if (survey?.setRegions(regions)) dirty = true;
       if (map && (dirty || overlayDirty)) draw();

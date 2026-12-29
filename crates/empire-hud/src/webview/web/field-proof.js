@@ -2,7 +2,7 @@
 // create clicks, change the model, see hidden troops, or read user text fields.
 const marks = [
   'guided', 'challenges', 'close-chapters', 'start', 'guide-focus', 'guide-path', 'guide-victory',
-  'guide-switch', 'guide-skip', 'guide-why', 'guide-direction',
+  'guide-switch', 'guide-skip', 'guide-why', 'guide-direction', 'guide-more', 'guide-earned',
   'hegemony-chip', 'hegemony-ledger', 'btn-hotkey-help', 'btn-settings', 'btn-menu',
   'match-end', 'match-end-title', 'match-end-reason', 'tech-index', 'map-register', 'field-guide',
   'guide-title', 'sortie', 'sortie-body', 'sortie-status', 'peace-draft', 'pact-advice',
@@ -175,6 +175,7 @@ function collect(time) {
       '已断开，不能控制对局': 'offline', '暂停回看': 'film', '已暂停，继续回看': 'replay',
     })[pause.getAttribute('aria-label')] : undefined,
     step: at['field-guide'] ? document.getElementById('guide-caption')?.textContent : '',
+    earned: at['guide-earned'] ? document.getElementById('guide-earned').textContent.slice(0,32) : '',
     reason: text('guide-why'), direction: text('guide-direction'),
     title: text('guide-title'), goal: text('sortie'), result: text('match-end-title'),
     chronicle: at['match-end-title'] ? {

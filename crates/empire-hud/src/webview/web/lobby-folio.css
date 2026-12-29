@@ -1,0 +1,136 @@
+/* The painting is the play surface. Keep the horizon, the actors and the
+   clickable seals on one artboard; no floating preview nested in the text. */
+#table[data-session] :is(#explore,#inspect-civ) { display:none }
+#explore svg { width:1.14em; color:var(--gold) }
+#inspect-civ { grid-area:1/1; justify-self:center; align-self:center; pointer-events:auto; padding:.55em 1em;
+  font-size:var(--text); color:var(--gold); letter-spacing:.13em }
+#inspect-civ:hover { color:white }
+#folio {
+  --sigil-mid:var(--brass); --folio-edge:5vw; --spine:31.6vw;
+  position:fixed; inset:0; margin:0; padding:0; border:0; width:100vw; height:100vh;
+  max-width:none; max-height:none; isolation:isolate; background:#0d1c2b; color:var(--ink); overflow:hidden;
+}
+#folio::backdrop { background:#0a1721 }
+#folio .theatre { z-index:-2; background:#142639 }
+#folio .theatre canvas { object-fit:fill }
+#folio .theatre::after { background:none }
+#folio[data-leaf-page="0"] .theatre canvas { left:25%; width:75%; height:75% }
+#folio::before {
+  position:absolute; content:""; inset:0; pointer-events:none;
+  background:
+    linear-gradient(180deg,#030c18c9,transparent 17%,transparent 65%,#081726ab 74%,#091a28 81%,#06111e),
+    linear-gradient(90deg,#081827 2%,#0b1e30 25.2%,#102236de 29%,#14283857 40%,transparent 50%);
+}
+#folio[data-leaf-page="2"] .theatre { filter:brightness(.68) saturate(.82) }
+.folio-scene { position:absolute; inset:0; z-index:-1; pointer-events:none }
+.folio-scene button { pointer-events:auto }
+.folio-scene>svg,.folio-road>svg,.folio-road { position:absolute; inset:0; width:100%; height:100%; overflow:hidden }
+.folio-road>svg { filter:drop-shadow(0 2px 3px #021325); animation:ft-travel 25s linear infinite }
+#folio header, #folio header button, .folio-leaves, .folio-leaves button,.folio-try,.folio-tally { display:flex; align-items:center }
+#folio header { position:absolute; inset:0 var(--folio-edge) auto; height:10.5vh; gap:1.55em; color:var(--cream); letter-spacing:.2em }
+#folio header button { gap:.65em; min-height:40px; letter-spacing:.08em; font-size:var(--text) }
+#folio header button svg { width:1.45em }
+#folio header .folio-apply {
+  margin-left:auto; color:#241e19; background:linear-gradient(110deg,#d0a764,#ffedae 49%,#d6ac6c); text-shadow:none;
+  padding:.62em 1.5em .62em 1.9em; font-family:var(--font-display); font-weight:700; font-size:max(15px,2.28vh);
+  clip-path:polygon(0 0,95% 0,100% 50%,95% 100%,0 100%,4% 50%);
+}
+#folio .folio-apply:hover { filter:brightness(1.15) }
+.folio-book { position:absolute; top:10.2vh; left:2.9vw; width:var(--spine); height:67vh;
+  display:grid; grid-template-rows:29vh 8vh 1fr; text-align:center }
+.folio-heading { display:grid; align-content:center; justify-items:center }
+.folio-seal { display:grid; width:min(18vw,23vh); color:var(--gold); align-items:center }
+.folio-seal svg { width:100%; height:auto; grid-area:1/1; justify-self:center; filter:drop-shadow(0 3px 4px #050b1ca8) }
+.folio-seal .court-seal { width:27.4%; color:var(--cream) }
+#folio-title { font:680 min(4vw,6.4vh)/1.35 var(--font-display); letter-spacing:.11em; white-space:nowrap;
+  margin:.45vh -.11em 0 0; color:var(--cream); text-shadow:0 3px 4px #0009 }
+.folio-rise { margin:.68vh 0 .12vh .18em; color:var(--gold); font-size:var(--text); letter-spacing:.19em }
+.folio-leaves { gap:2.25vw; justify-content:center; position:relative; align-self:center; height:6vh }
+.folio-leaves::after { position:absolute; content:""; inset:auto 0 0; height:1px; background:linear-gradient(90deg,transparent,#d2b580aa,transparent) }
+.folio-leaves button { gap:.38em; position:relative; height:100%; color:#dadad6;
+  font-size:clamp(13px,min(1.16vw,2.1vh),24px); letter-spacing:.075em }
+.folio-leaves svg,.folio-try svg { width:1.28em; height:1.28em }
+#folio[data-leaf-page="1"] .folio-page { grid-template-rows:7vh 5vh 7vh 6.5vh }
+#folio[data-leaf-page="1"] .fy-controls { gap:0 }
+#folio[data-leaf-page="1"] .fy-controls::before,#folio[data-leaf-page="1"] .fy-controls::after {
+  content:""; height:1px; width:4vw; background:linear-gradient(90deg,transparent,#c3a26a94)
+}
+#folio[data-leaf-page="1"] .fy-controls::after { transform:scaleX(-1) }
+#folio button:not(.folio-apply):is(:hover,:focus-visible,[aria-pressed=true]) { color:var(--gold) }
+.folio-leaves button[aria-pressed=true]::after { content:""; position:absolute; bottom:0; inset-inline:0; height:2px;
+  background:linear-gradient(90deg,transparent,#f4d28d 26% 74%,transparent) }
+.folio-leaves button[aria-pressed=true]::before { content:""; position:absolute; bottom:0; left:50%;
+  width:.53em; height:.53em; background:var(--gold); transform:translate(-50%,42%) rotate(45deg); box-shadow:0 0 10px #ffcc7599 }
+.folio-page { display:grid; grid-template-rows:5.5vh 7.4vh 7vh 8vh; justify-items:center; align-items:center; margin-top:1.7vh }
+.folio-page h3 { font:630 min(2.23vw,3.45vh)/1.4 var(--font-display); color:var(--cream); letter-spacing:.13em }
+.folio-page p { max-width:23.5vw; line-height:1.7; letter-spacing:.075em; color:var(--muted); text-wrap:balance;
+  font-size:clamp(14px,min(1.24vw,2.1vh),25px) }
+.folio-tally { font-size:var(--text); letter-spacing:.055em; gap:.65em; color:var(--muted) }
+.folio-tally svg { width:1.9em; height:1.9em; color:var(--gold) }
+.folio-tally b { font:620 min(1.55vw,2.7vh) var(--font-display); color:var(--cream) }
+.folio-tally span:not(.engraving) { font-weight:580; color:var(--gold); font-size:var(--text) }
+.folio-try { position:relative; min-width:13.4vw; padding:.5em 1.8em; gap:.6em; letter-spacing:.15em; justify-content:center;
+  font:650 max(15px,min(1.35vw,2.3vh)) var(--font-display); color:var(--gold);
+  background:linear-gradient(90deg,transparent,#c48e4838,transparent);
+  border-block:1px solid; border-image:linear-gradient(90deg,transparent,#d8ac63 32% 68%,transparent) 1 }
+.folio-try:hover { background:linear-gradient(90deg,transparent,#ca8d5359,transparent) }
+.folio-try::before,.folio-try::after { content:""; width:.39em; height:.39em; background:var(--brass); position:absolute; rotate:45deg }
+.folio-try::before { left:.5em } .folio-try::after { right:.5em }
+.folio-rail {
+  position:absolute; inset:auto var(--folio-edge) 2.8vh; height:17.5vh;
+  display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr);
+  border-top:1px solid #dbba796b; align-items:stretch;
+}
+.folio-rail button { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1.3vh; position:relative; padding-top:1.6vh }
+.folio-rail .court-seal { height:7.9vh; width:auto; --bright:currentColor; transition:transform .18s }
+.folio-rail b { font-size:clamp(13px,min(1.17vw,2.05vh),25px); letter-spacing:.055em; font-weight:600 }
+.folio-rail button[aria-pressed=true] { background:radial-gradient(ellipse at top,#c8933b34,transparent 69%) }
+.folio-rail button[aria-pressed=true]::before { content:""; width:1.15vh; height:1.15vh; position:absolute;
+  background:var(--gold); transform:translateY(-50%) rotate(45deg); top:0; box-shadow:0 0 12px #ffde9670 }
+.folio-rail button:is(:hover,[aria-pressed=true]) svg { transform:translateY(-.36vh) scale(1.08) }
+
+.folio-site,.folio-road button {
+  display:grid; justify-items:center; align-items:center; position:absolute; transform:translate(-50%,-50%);
+  color:var(--cream); --dial:min(6vw,9.8vh); width:calc(var(--dial)*1.36); height:calc(var(--dial)*1.36);
+}
+.folio-site { --dial:min(4.2vw,7vh) }
+.folio-site i,.folio-road button i {
+  display:grid; place-items:center; width:var(--dial); height:var(--dial); position:relative;
+  background:radial-gradient(circle at 44% 28%,#36465a,#0a1b30 72%);
+  border-radius:50%; border:1px solid var(--gold); outline:1px solid #eecf8fbd; outline-offset:3px;
+  box-shadow:0 4px 15px #0b071dba,0 0 0 4px #201d26bf; transition:transform .18s;
+}
+.folio-site i::after, .folio-road button[aria-pressed=true] i::after {
+  position:absolute; inset:-9px; border:1px solid #fff5be; content:""; border-radius:50%;
+  animation:ft-ring 2.3s ease-out infinite
+}
+.folio-site i::before,.folio-road button[aria-pressed=true] i::before { content:""; position:absolute; top:-13%;
+  width:17%; height:17%; transform:rotate(45deg); border:1px solid #fff4c6; background:#f9c465; box-shadow:0 0 9px #ffdb84 }
+.folio-site i svg,.folio-road button i svg { width:calc(var(--dial)*.55); height:calc(var(--dial)*.55) }
+.folio-site>span,.folio-road button>span { position:absolute; top:94%; white-space:nowrap; padding:.21em 1.27em .32em;
+  font:640 max(14px,min(1.33vw,2.26vh)) var(--font-display); color:var(--cream); letter-spacing:.13em;
+  text-shadow:0 1px 4px #000; background:linear-gradient(90deg,transparent,#071725e8 14% 86%,transparent) }
+.folio-site:hover i, .folio-road button:is([aria-pressed=true],:hover) i { transform:scale(1.12); background:radial-gradient(circle at 30% 20%,#85482b,#361b24); box-shadow:0 0 22px #ffdd68 }
+.folio-count { display:flex; gap:1.4em }
+.folio-count i { width:.54em; height:.54em; border:1px solid var(--brass); transform:rotate(45deg) }
+.folio-count .filled { background:var(--gold) }
+.folio-figure { position:absolute; width:min(54vw,71vh); left:65.5%; bottom:25.4vh; transform:translateX(-50%) }
+.folio-figure>svg { width:100%; height:auto; animation:ft-enter .38s both }
+.folio-figure[data-warrior="steppe_mangudai"] {
+  width:66.25vw; height:72.44vh; left:33.75vw; top:5.5vh; bottom:auto; transform:none;
+}
+.folio-figure[data-warrior="steppe_mangudai"]>svg { height:100% }
+@keyframes ft-earn { from { opacity:.3; transform:translateY(6px) } 65% { text-shadow:0 0 18px #f9bf6c; transform:scale(1.13) } }
+@keyframes ft-ring { from { transform:scale(.85) } to { transform:scale(1.54); opacity:0 } }
+@keyframes ft-enter { from { opacity:0; translate:3% 1% } }
+@keyframes ft-travel { to { stroke-dashoffset:-280 } }
+@media (max-width:1050px) {
+  .modes { gap:1.8vw }
+  .modes .mode { font-size:14px; letter-spacing:.06em }
+  .folio-leaves { gap:1vw }
+  .folio-leaves button { gap:.25em }
+  .folio-tally { gap:.4em }
+}
+@media (prefers-reduced-motion:reduce) {
+  #folio *, #folio *::after { animation:none!important; transition:none!important }
+}

@@ -39,10 +39,10 @@
 .advisor-toggle { max-width: 100%; }
 .advisor-toggle > :is(.hud-svg, i) { flex: none; }
 .advisor-toggle small { min-width: 0; line-height: 1.35; }
-#field-guide header, .guide-heading, .guide-links { display: flex; align-items: center; gap: 10px; }
+#field-guide header, .guide-links { display: flex; align-items: center; gap: 10px; }
 #field-guide header { justify-content: space-between; color: var(--gold); }
 #guide-fold {
-  max-width: calc(100% - 104px); gap: 8px; min-height: 32px; letter-spacing: .055em;
+  max-width: calc(100% - 80px); gap: 8px; min-height: 32px; letter-spacing: .055em;
   font: 550 var(--fs-md)/1.35 var(--font-number);
 }
 #guide-caption, .advisor-toggle small {
@@ -50,28 +50,28 @@
 }
 #guide-fold i { flex: none; width: 7px; height: 7px; border: solid; border-width: 1px 1px 0 0; rotate: -45deg; margin: 4px 4px 0 0; }
 #guide-fold[aria-expanded=false] i { rotate: 135deg; margin-top: -4px; }
-#guide-track { display: flex; gap: 6px; margin-block: 4px 10px; filter: var(--shadow-icon); }
-#guide-track i { height: 2px; flex: 1; background: var(--line); }
+#guide-switch .hud-svg { width:21px; height:21px; }
+#guide-caption { white-space:nowrap; }
+#guide-caption:empty { display:none; }
+#guide-track { display:flex; gap:6px; margin:4px 0; filter:var(--shadow-icon); pointer-events:none; }
+#guide-track i { position:relative; height:2px; flex:1; background:var(--line); }
 #guide-track .done { background: var(--brass); }
 #guide-track .now { background: var(--gold); box-shadow: 0 0 6px rgb(var(--gold-rgb) / .58); }
-#guide-mark { display: grid; place-items: center; color: var(--gold); width: 33px; height: 37px; filter: var(--shadow-icon); flex: none; }
-#guide-mark .frontage { width: 100%; height: auto; }
-#guide-mark .hud-svg { width: 29px; height: 29px; }
-#guide-title { font: 580 max(20px, var(--fs-lg))/1.38 var(--font-sans); letter-spacing: .04em; text-wrap: balance; }
+#guide-title { color:var(--ink); font:580 var(--fs-md)/1.35 var(--font-sans); text-align:start; white-space:normal; }
 .guide-progress {
-  margin-left: auto; color: var(--gold);
+  margin-right: 6px; color: var(--gold);
   font: 600 var(--fs-lg) var(--font-number); font-variant-numeric: tabular-nums;
 }
 #guide-direction {
   margin-block: 7px 4px; font: 475 max(16px, var(--fs-md))/1.56 var(--font-sans); text-wrap: pretty;
 }
 #guide-why { color: var(--muted); font-size: var(--fs-sm); line-height: 1.55; text-wrap: pretty; }
-.guide-links { margin-top: 7px; color: var(--gold); gap: 0 14px; flex-wrap: wrap; }
-.guide-links:not(:has(#guide-path[hidden])) { justify-content: space-between; }
-#guide-skip { color: var(--muted); }
-#guide-skip:last-child { margin-left: auto; }
-.guide-links button { min-height: 36px; gap: 9px; font-weight: 550; }
-#guide-focus::after { content: ""; width: 7px; height: 7px; rotate: 45deg; border: solid; border-width: 1px 1px 0 0; }
+.guide-links { color:var(--gold); gap:0 5px; flex-wrap:wrap; }
+.guide-links button { width:36px; height:36px; justify-content:center; }
+.guide-links .hud-svg { width:22px; height:22px; }
+#guide-more { margin-left:auto; color:var(--muted); }
+#guide-more[aria-expanded=true] { color:var(--gold); }
+#guide-skip { color:var(--ink); }
 #field-guide button:is(:hover,:focus-visible), #hotkey-help #help-guide:is(:hover,:focus-visible) { color: var(--bright); }
 #hotkey-help #help-guide {
   position: absolute; left: 0; width: auto; height: 42px;
@@ -105,3 +105,46 @@
   }
 }
 @keyframes guide-point { to { translate: 0 4px; } }
+
+/* One transparent line of signs. Construction fill follows the actual site. */
+.guide-miniature { height: 64px; margin: 3px 0; pointer-events: none; filter: var(--shadow-icon); }
+.guide-miniature > svg { height: 100%; width: 100%; display: block; }
+.guide-miniature svg { --sigil-mid: color-mix(in srgb, currentColor 62%, transparent); }
+.guide-miniature .tool-edge { color: var(--gold); }
+.dawn-built { clip-path: inset(var(--remaining) 0 0) fill-box; }
+.guide-miniature:not([hidden]) + #guide-direction { margin-block: 2px 3px; line-height: 1.42; }
+#guide-track [data-work] {
+  background: linear-gradient(to right, var(--gold) var(--built), var(--line) var(--built));
+}
+#guide-track [data-work].now { outline: 1px solid var(--brass); outline-offset: 1px; }
+.guide-price, .guide-price > span { display: flex; align-items: center; gap: 5px; }
+.guide-price { margin-right: 6px; gap: 11px; color: var(--gold); font: 600 17px var(--font-number); flex-wrap: wrap; }
+.guide-price .hud-svg, #guide-path .hud-svg { width: 20px; height: 20px; }
+#guide-switch[aria-checked=false] { color: var(--ink); }
+#guide-switch[aria-checked=false] i { color: var(--gold); }
+#guide-switch[data-intro][aria-checked=false] i { position: relative; }
+#hud #orders-dock .guide-target:is(.cmd-btn,.build-site):not([aria-disabled=true]) {
+  background-image: radial-gradient(ellipse, #ffcf724f, transparent 74%);
+}
+/* A cursor beside the real enabled order, never another hit area. */
+#hud #orders-dock .guide-target:is(.cmd-btn,.build-site):not([aria-disabled=true])::before {
+  content: ''; position: absolute; display: block; z-index: 3; pointer-events: none;
+  top: calc(100% - 3px); left: calc(50% + 3px); width: 23px; height: 29px;
+  rotate: 0deg; transform: none; background: var(--gold); scale: 1;
+  clip-path: polygon(0 0,100% 54%,63% 58%,88% 91%,65% 100%,40% 66%,14% 90%);
+}
+#hud #orders-dock .guide-target:is(.cmd-btn,.build-site):is(:hover,:focus-visible)::before { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduced"]) {
+    & #guide-switch[data-intro][aria-checked=false] i::before {
+      content: ""; position: absolute; inset: -1px; border: 1px solid currentColor;
+      border-radius: inherit; pointer-events: none; animation: dawn-hint 1.6s ease-out 3 forwards;
+    }
+    & #hud #orders-dock .guide-target:is(.cmd-btn,.build-site)::before {
+      animation: guide-point .55s ease-in-out alternate 8;
+    }
+  }
+}
+@keyframes dawn-hint { to { inset: -8px; opacity: 0; } }
+#hud.compact-height .guide-miniature { height: 50px; }
+#advisor-guide:has(.city-register[open]) .guide-miniature { display: none; }

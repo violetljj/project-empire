@@ -159,20 +159,33 @@ export function marketPlan(state, stay = 0) {
   };
 }
 
-function wardPreview(state, tool) {
+// The field drawing and the spoken guidance must refer to the same recipe.
+export function wardFit(state, tool) {
   const rule = state.civMechanics?.ward;
-  if (!rule || !tool.size || !tool.tags) return;
+  if (!rule || !tool.size || !tool.tags || !tool.point || tool.issue) return;
   const size = rule.gridSizeTiles;
   if (!(size > 0)) return;
   // The simulation assigns a building by its origin tile, not its centre.
   const [x, y] = tool.point.map((c, i) => Math.floor((c - tool.size[i] / 2) / size) * size);
   const district = state.mechanics?.wards?.find(w => w.tileX === x && w.tileY === y);
-  if (tool.tags.some(tag => ['wall', 'gate', 'farm'].includes(tag))) return '墙、门和农田不计坊税';
+  if (tool.tags.some(tag => ['wall', 'gate', 'farm'].includes(tag))) return {excluded:true};
+  let result;
   for (const recipe of rule.combinations) {
     const known = district?.combinations.find(c => c.id === recipe.id)?.matchedTags ?? [];
     const missing = recipe.requiredTags.filter(t => !known.includes(t));
     if (!missing.some(t => tool.tags.includes(t))) continue;
     const next = missing.filter(t => !tool.tags.includes(t));
+    if (!result || next.length < result.next.length) result = {recipe,known,next};
+  }
+  return result ?? {district};
+}
+
+function wardPreview(state, tool) {
+  const hit = wardFit(state,tool);
+  if (!hit) return;
+  if (hit.excluded) return '墙、门和农田不计坊税';
+  const {district, recipe, next} = hit;
+  if (recipe) {
     const label = COMBO[recipe.id] ?? '组合';
     return next.length ? label + '还需' + next.map(t => TAG[t] ?? '配套建筑').join('、') : '落成可凑齐' + label;
   }

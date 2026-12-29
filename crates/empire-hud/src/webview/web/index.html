@@ -209,24 +209,28 @@
       <section id="field-guide" aria-label="局内引导" hidden>
         <header>
           <button type="button" id="guide-fold" aria-expanded="true" aria-controls="guide-body">
-            <span id="guide-caption"></span><i></i>
+            <span id="guide-caption"></span><span id="guide-title" aria-live="polite"></span><i></i>
           </button>
         </header>
         <div id="guide-body">
           <div id="guide-track" aria-hidden="true"></div>
-          <div class="guide-heading"><span id="guide-mark"></span><h3 id="guide-title" aria-live="polite"></h3></div>
-          <p id="guide-direction"></p>
-          <p id="guide-why"></p>
+          <div class="guide-miniature" role="img" hidden></div>
+          <p id="guide-direction" hidden></p>
+          <p id="guide-why" hidden></p>
           <div class="guide-links">
+            <span class="guide-progress" hidden></span><span class="guide-price" hidden></span>
             <button type="button" id="guide-focus"></button>
-            <button type="button" id="guide-age">晋升</button>
-            <button type="button" id="guide-victory">霸业</button>
+            <button type="button" id="guide-age" hidden></button>
+            <button type="button" id="guide-victory" hidden></button>
+            <button type="button" id="guide-path" hidden></button>
+            <button type="button" id="guide-more" aria-expanded="false" aria-controls="guide-direction guide-why"></button>
+            <button type="button" id="guide-skip" hidden></button>
           </div>
         </div>
       </section>
       <div class="advisor-bar"><button class="advisor-toggle" type="button" aria-controls="advisor-detail" aria-expanded="false"></button></div>
       <button type="button" id="guide-switch" role="switch" aria-checked="false" aria-controls="field-guide"
-        aria-label="局内引导" title="根据选中目标和战况提示下一步（F1）" hidden>引导<i></i></button>
+        aria-label="局内引导" title="局内引导（F1）" hidden><i></i></button>
       <section id="advisor-detail" hidden><ul aria-label="当下建议" aria-live="polite"></ul></section>
     </aside>
 

@@ -58,7 +58,7 @@ function lamp(b, x, y, s) {
   });
 }
 
-export function crescent(b) {
+export function crescent(b, portrait = false) {
   const { at, rand, box, path, poly, line, wash, glow, oval } = b;
   const ink = '#23283d', wall = '#875352', rim = '#ffc981', roof = '#74464a', gold = '#ffe1a4';
   const { block, village, windows } = mason(b,ink,wall,rim,roof);
@@ -147,6 +147,7 @@ export function crescent(b) {
   path('M0 359Q395 416 688 550Q951 604 1239 531L1600 523V900H0Z',wash(523,690,'#6d3e42',ink));
   let lead;
   for (const [x,y,s,stride,person] of [[611,523,.36,0,0],[675,543,.49,1,1],[763,563,.67,0,0],[892,574,.91,1,1],[1039,567,.88,0,0]]) {
+    if (portrait && x > 675) break;
     camel(b,x,y,s,ink,'#ae4431',stride,person);
     if (lead) path(`M${x-75*s} ${y-95*s}Q${x-92*s} ${y-57*s} ${lead[0]} ${lead[1]}`,null,ink,1.5*s);
     lead = [x+37*s,y-67*s];

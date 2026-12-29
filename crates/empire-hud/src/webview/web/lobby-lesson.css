@@ -19,8 +19,6 @@
   font: 680 clamp(26px, 4.4vh, 56px)/1.3 var(--font-display); color: var(--cream);
   background: var(--rule) top / 100% 1px no-repeat, var(--rule) bottom / 100% 1px no-repeat;
 }
-#lesson-brief p, #lesson-brief small { line-height: 1.8; text-wrap: balance; }
-#lesson-brief small { color: var(--muted); font-size: var(--small); margin-top: 1.6vh; }
 #lesson-brief:not([hidden]) ~ .go .vanguard { max-width: 52%; }
 #lesson-route {
   grid-area: 3 / 1; display: flex; list-style: none; padding: 0; margin: 0 0 var(--baseline);
@@ -28,14 +26,20 @@
   background: linear-gradient(90deg, transparent, var(--brass) 18% 82%, transparent)
     center bottom 2.1em / 100% 1px no-repeat;
 }
-#lesson-route li { display: grid; justify-items: center; gap: 2em; position: relative; letter-spacing: .15em; }
+#lesson-route li { position:relative }
+#lesson-route button { display:grid; justify-items:center; gap:2em; letter-spacing:.15em; min-width:5vw }
+#lesson-route button > :first-child { width:clamp(36px,6.6vh,84px); color:var(--ink) }
+#lesson-route button:is(:hover,[aria-pressed=true]) > :first-child { color:var(--gold); filter:drop-shadow(0 0 7px #efb75088) }
+#lesson-route li:has([aria-pressed=true])::after { box-shadow:0 0 0 4px var(--silk),0 0 17px 4px var(--brass) }
+.lesson-cut { width:min(100%,50vh); --sigil-mid:var(--brass); padding-block:1.4vh }
+.lesson-cut svg { filter:drop-shadow(0 2px 2px #061a26) }
 #lesson-route li::after {
   content: ""; position: absolute; bottom: 2.1em; width: 8px; height: 8px;
   background: var(--gold); transform: translateY(50%) rotate(45deg); box-shadow: 0 0 0 4px var(--silk);
 }
-#lesson-route li > :first-child { width: clamp(36px, 6.6vh, 84px); color: var(--ink); }
-#lesson-route li:last-child > :first-child { width: clamp(30px, 5.6vh, 74px); }
+#lesson-route li::after { pointer-events:none }
+#lesson-route li:last-child button > :first-child { width:clamp(30px,5.6vh,74px) }
 @media (max-height: 600px) {
   .lesson-arms { width: 24vh; }
-  #lesson-brief p, #lesson-brief small { line-height: 1.5; }
+  #lesson-brief p { line-height: 1.5; }
 }

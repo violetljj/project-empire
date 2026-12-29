@@ -1,13 +1,44 @@
 // The engagement forecast (TASK-249 part 2, GDD §0.5): with own regiments selected and an enemy under
-// the cursor, the host sends `engagementForecast` and a small slip rises above the order dock — a
-// three-step scale (worse, even, better) with the verdict, who meets whom, and why. The WebView never
+// the cursor, the host sends `engagementForecast`. The same two figures always face inward;
+// the arrow between them shows which side has the edge, not a predicted casualty ratio. The WebView never
 // sees the battlefield cursor, so the slip sits by the dock, where the selection already lives.
 
 import { placeStrip, reading } from './field-reading.js';
 
 const ARCHETYPE_ZH = { spear: '枪兵', archer: '弓兵', light_cavalry: '轻骑', heavy_cavalry: '重骑' };
 const VERDICT_ZH = { advantage: '优势', even: '均势', disadvantage: '劣势' };
-const STEP = { disadvantage: 0, even: 1, advantage: 2 };
+
+// A braced pike and drawn bow have to differ at 36 px. The mounts
+// share their gait; the heavy rider adds a lance, barding and a closed helm.
+const horse = 'M13 23Q10 19 2 26Q4 20 13 19L30 19Q32 11 39 10L40 7L46 15L44 18L40 16L38 23L34 27L25 26L16 28L10 34L5 34ZM31 28L38 26L43 27L46 33H43L41 30H35L37 35H34ZM17 29L22 27L24 35H21Z';
+const figures = {
+  spear: `<path d="M11 13Q15 3 22 9L25 13ZM15 15H22L20 19L15 18ZM13 19L20 20L21 26L13 27L7 34H3L9 24ZM16 29L21 28L27 35H22Z"/>
+    <path class="fc-trim" d="M20 15L38 7L39 9L21 18ZM37 6L47 4L40 11ZM9 17L14 19L5 24Z"/>
+    <path d="M21 18L27 15L32 17L29 26L23 29Z"/><path class="fc-cut" d="M23 19L27 17L24 25Z"/>`,
+  archer: `<path d="M8 13L15 7L21 12L18 17L14 14L9 16ZM9 18L18 17L19 23L14 27L6 34H2L10 23L5 19ZM15 28L20 24L26 34H22Z"/>
+    <path d="M18 17L33 16L34 19L20 20ZM15 14H41L42 16H18ZM40 12L47 15L40 18Z"/>
+    <path class="fc-trim" d="M28 1Q46 14 27 32L32 22Q37 14 28 1ZM4 9L8 11L13 22L10 23Z"/>
+    <path d="M29 3L19 15L28 29" fill="none" stroke="currentColor" stroke-width="1.5"/>`,
+  light_cavalry: `<path d="${horse}M16 8L21 3L27 7ZM20 9H25L22 12L17 11ZM16 13L23 12L27 18H14ZM24 12L32 14V16L26 15Z"/>
+    <path class="fc-trim" d="M20 4L13 1L9 5L15 4L20 6ZM17 11L11 17H4ZM14 20H27L20 26Z"/>`,
+  heavy_cavalry: `<path d="${horse}M16 6L20 3L25 5V8H16ZM17 9H25L22 13H17ZM15 13L24 14L28 19H11Z"/>
+    <path class="fc-trim" d="M10 18L36 4L44 2L38 7L12 21ZM11 19L26 20L24 30L19 28L15 31L10 27ZM29 19L35 12L39 16L36 25L30 28Z"/>
+    <path class="fc-cut" d="M13 21L21 22L16 26ZM31 20L36 15L33 23Z"/>`,
+};
+const pressure = '<path d="M1 3H36L32 0L46 5L32 10L36 7H1L6 5ZM43 0L55 5L43 10L48 5Z"/>';
+const equal = '<path d="M0 4H16L14 1L25 5L14 9L16 6H0ZM56 4H40L42 1L31 5L42 9L40 6H56ZM27 0H29V10H27Z"/>';
+
+export function matchup(f) {
+  if (!f || !Object.hasOwn(VERDICT_ZH, f.verdict)
+      || !Object.hasOwn(figures, f.ourArchetype) || !Object.hasOwn(figures, f.theirArchetype)) return;
+  const flank = (type, ours) =>
+    `<span class="fc-flank ${ours ? 'fc-left' : 'fc-right'}" role="img" aria-label="${ours ? '我方' : '敌方'}${ARCHETYPE_ZH[type]}">
+      <svg viewBox="0 0 48 36" aria-hidden="true">${figures[type]}</svg>
+    </span>`;
+  return flank(f.ourArchetype, true) + `<strong class="fc-verdict">${VERDICT_ZH[f.verdict]}
+    <svg viewBox="0 0 56 10" aria-hidden="true">${f.verdict === 'even' ? equal : pressure}</svg>
+    </strong>` + flank(f.theirArchetype, false);
+}
 
 function condition(squad, side) {
   if (!squad) return;
@@ -83,8 +114,8 @@ export function createForecast({ esc, putHtml }) {
         return;
       }
       const unavailable = unableToCompare(f, state);
-      if (unavailable || !f || !Object.hasOwn(ARCHETYPE_ZH, f.ourArchetype) || !Object.hasOwn(ARCHETYPE_ZH, f.theirArchetype)
-          || !Object.hasOwn(STEP, f.verdict)) {
+      const pairArt = !mixed && !unavailable && matchup(f);
+      if (!pairArt) {
         // A chapter objective and a wavering banner take priority over
         // a non-result. A genuine forecast is still drawn in either case.
         if (state?.trial || reading.field.crisis) {
@@ -103,12 +134,9 @@ export function createForecast({ esc, putHtml }) {
         place();
         return;
       }
-      const us = ARCHETYPE_ZH[f.ourArchetype], them = ARCHETYPE_ZH[f.theirArchetype];
-      const meet = `${esc(us)} 对 ${esc(them)}`;
-      const steps = [0, 1, 2].map(i => `<i${i === STEP[f.verdict] ? ' class="on"' : ''}></i>`).join('');
-      putHtml(slip, `<span class="fc-scale" aria-hidden="true">${steps}</span>
-        <strong class="fc-verdict">${VERDICT_ZH[f.verdict] ?? ''}</strong>
-        <span class="fc-line"><span class="fc-meet">${meet}</span><span class="fc-why">${esc(reasonText(f, state))}</span></span>`);
+      const why = reasonText(f, state);
+      const hint = f.reason==='condition' || f.reason==='numbers' ? why.split(' · ')[1] : '';
+      putHtml(slip, pairArt + `<span class="fc-why" role="note" aria-label="${esc(why)}">${esc(hint || '')}</span>`);
       slip.dataset.verdict = f.verdict;
       const key = `${f.verdict}/${f.reason}/${f.ourArchetype}/${f.theirArchetype}`;
       if (key !== shown) { shown = key; slip.classList.remove('rise'); void slip.offsetWidth; slip.classList.add('rise'); }

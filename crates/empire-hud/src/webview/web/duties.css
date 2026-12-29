@@ -77,10 +77,30 @@
   justify-self: end; font-family: var(--font-number); color: var(--gold);
   font-weight: 600; font-variant-numeric: tabular-nums;
 }
-.quote small { font-size: var(--fs-sm); }
+.quote .hud-svg { width: 16px; height: 16px; color: var(--gold); }
+.quote[aria-disabled=true] .hud-svg { color: inherit; }
 .quote[aria-disabled=true] .quote-gold { color: inherit; }
 .quote:not([aria-disabled=true]):is(:hover, :focus-visible)::after,
 .shop-orders .cmd-btn:not([aria-disabled=true]):is(:hover, :focus-visible)::after {
   position: absolute; content: ""; height: 2px; inset: auto 22% 0;
   background: var(--gold); box-shadow: 0 1px 1px var(--night);
 }
+
+/* Each column stays over the same commodity, regardless of buy/sell side.
+   The upper row is one lot; only the lower row estimates the ending stock. */
+.barter, .barter-after {
+  display: grid; grid-template-columns: 1fr 66px 1fr; width: 298px;
+  align-items: center; justify-items: center; text-shadow: var(--shadow-fine);
+}
+.barter { font: 600 23px/42px var(--font-number); }
+.barter > svg { width: 58px; color: var(--gold); filter: var(--shadow-icon); }
+.barter.on-hold > svg { color: var(--danger); stroke-dasharray: 4 4; }
+.barter.on-hold > span:last-child { color: var(--dim); }
+.barter > span, .barter-after > span { display: flex; align-items: center; gap: 8px; }
+.barter .hud-svg { width: 31px; height: 31px; }
+.barter-after {
+  background: var(--hairline) top center / 100% 1px no-repeat;
+  line-height: 32px; font-weight: 600; color: var(--muted);
+}
+.barter-after .hud-svg { width: 18px; height: 18px; }
+.barter-after small { color: var(--gold); font-weight: 500; }

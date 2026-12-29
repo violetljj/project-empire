@@ -1,3 +1,5 @@
+import { engraving } from './engraving.js';
+
 // Organise only what the host offers. The same action id, queue, hotkey and
 // eligibility are used whether a command sits on a page or beside its tabs.
 export function workbench(actions, requested, canBuild) {
@@ -75,18 +77,28 @@ export function tradeReceipt(action, state, names, shortfall) {
   if (take == null || get == null) return '';
   const available = state.resources?.[source], saved = state.resources?.[target];
   if (available == null || saved == null) return '';
+  const cost = engraving('controls', source), goods = engraving('controls', target);
+  if (!cost || !goods || !names[source] || !names[target]) return '';
   const receipt = `${take} ${names[source]} 换 ${get} ${names[target]}`;
-  const result = action.enabled
-    ? `预计库存　${names[source]} ${available - take}　${names[target]} ${saved + get}`
-    : shortfall(action.cost) || '暂不可用';
-  return `<strong>${receipt}</strong><div class="tip-desc">${result}</div>`;
+  const blocked = !action.enabled || available < take;
+  const quote = `<div class="barter${blocked ? ' on-hold' : ''}" role="img" aria-label="${receipt}">
+    <span>${cost}${take}</span><svg viewBox="0 0 66 18" aria-hidden="true">
+      <path d="M0 9H51" stroke="currentColor" stroke-width="2"/>
+      <path d="M51 9L48 2L66 9L48 16Z" fill="currentColor"/></svg>
+    <span>${goods}${get}</span></div>`;
+  if (blocked) {
+    return quote + `<div class="tip-desc">${shortfall(action.cost) || '暂不可用'}</div>`;
+  }
+  const left = available - take, total = saved + get;
+  return quote + `<div class="barter-after" role="img" aria-label="预计库存　${names[source]} ${left}　${names[target]} ${total}">
+    <span>${cost}${left}</span><small>成交后</small><span>${goods}${total}</span></div>`;
 }
 
 function exchange(lots, icon, resources, esc) {
   function quote(a, verb) {
     if (!a) return '';
     return `<button type="button" class="cmd-btn quote" data-id="${esc(a.id)}">
-      <span>${verb}</span><strong class="quote-gold"></strong><small>金</small></button>`;
+      <span>${verb}</span><strong class="quote-gold"></strong>${icon('gold')}</button>`;
   }
   return `<div class="market-counter">${lots.map(({ resource, buy, sell }) => {
     const name = esc(resources[resource] ?? resource);

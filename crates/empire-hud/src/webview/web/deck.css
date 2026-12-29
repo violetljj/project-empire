@@ -166,3 +166,7 @@ body:has(#view-seat:not([hidden])) #deputy-chip { display: none; }
   content: ""; position: absolute; pointer-events: none; inset: auto 0 0;
   height: 114px; background: linear-gradient(transparent, rgb(var(--night-rgb) / .09) 55%, rgb(var(--night-rgb) / .21));
 }
+
+#cmd-tooltip:has(.barter, .site-meter)::before {
+  background: radial-gradient(ellipse closest-side, rgb(var(--night-rgb) / .82) 20%, rgb(var(--night-rgb) / .57) 48%, transparent);
+}

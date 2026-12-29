@@ -14,6 +14,38 @@ export function street(sites, state, esc, caption = '') {
   return `<div class="cityline" data-age="${esc(state.age)}" style="--sites:${sites.length}">${sites.map(lot).join('')}</div>`;
 }
 
+const goods = ['food', 'wood', 'gold', 'stone'];
+
+// One small mark below a missing roof. Leave other locks (e.g. builders)
+// unmarked. None of these hints can enable or dispatch the host's action.
+export function shortages(action, resources) {
+  if (action.enabled || !action.cost || !resources) return [];
+  return goods.filter(key => action.cost[key] > resources[key])
+    .map(key => [key, action.cost[key] - resources[key]]);
+}
+
+export function markShortage(button, action, resources, hudIcon) {
+  if (!button.parentElement.classList.contains('cityline')) return;
+  const missing = shortages(action, resources);
+  const key = missing.map(([k, n]) => k + n).join('/');
+  if ((button.dataset.shortage ?? '') === key) return;
+  const before = button.querySelector('.site-short');
+  if (!key) {
+    delete button.dataset.shortage;
+    before?.remove();
+    return;
+  }
+  button.dataset.shortage = key;
+  const mark = before ?? document.createElement('span');
+  mark.className = 'site-short';
+  mark.setAttribute('aria-hidden', 'true');
+  const [first, amount] = missing[0];
+  mark.innerHTML = missing.length > 1
+    ? missing.map(([k]) => hudIcon(k)).join('')
+    : hudIcon(first) + (amount < 1000 ? '差' + amount : '不足');
+  if (!before) button.append(mark);
+}
+
 // Quote against the same four stores and the same public threshold as
 // the ledger. An ally's race, a disabled action or a price we can't pay
 // must not make a harmless hover look like an imminent loss of progress.
@@ -22,7 +54,7 @@ export function reserveWarning(action, state, count = 1) {
   if (!goal || !action.enabled || !action.cost || state.matchEnded ||
       !state.hegemony.clocks?.some(c => c.relation === 'own' && c.economy > 0)) return '';
   let after = 0;
-  for (const key of ['food', 'wood', 'gold', 'stone']) {
+  for (const key of goods) {
     const have = Math.max(0, state.resources[key]);
     const price = (action.cost[key] ?? 0) * count;
     if (price > have) return '';
@@ -43,16 +75,44 @@ const siting = {
   rail_hammer: '贴炉坊共边加快锻造；不能代替军械坊。可练锤卫。',
 };
 
-// Read the same per-civilization plan as placement. Do not offer a
-// second entrance on a classic map or a compact-only scenario.
-export function planHint(action, state) {
+// Top-down impressions of the host's R cycle. In an arcade, only the
+// outer two rows of stalls are solid. The open road also admits enemies.
+function footprint(w, h, scale, turn, arcade) {
+  let tiles = '';
+  for (let x = 0; x < w; x++) {
+    if (arcade && x && x < w - 1) continue;
+    for (let y = 0; y < h; y++) tiles += `M${x*10+1} ${y*10+1}h8v8h-8Z`;
+  }
+  const lane = arcade ? `<path fill="var(--gold)" d="M-5 18V-10H-8L-4 -18L0 -10H-3V18Z"/>
+    <path fill="var(--danger)" d="M5 -18V10H8L4 18L0 10H3V-18Z"/>` : '';
+  return `<svg viewBox="0 0 ${scale} ${scale}" aria-hidden="true">
+    <g transform="translate(${scale/2} ${scale/2}) rotate(${turn})">
+      <path fill="currentColor" transform="translate(${-5*w} ${-5*h})" d="${tiles}"/>${lane}
+    </g></svg>`;
+}
+
+// No alternative plans on a classic map or a compact-only scenario.
+export function sitePlan(action, state, esc) {
   const tip = action.id.startsWith('build/') && siting[action.id.slice(6)];
-  if (tip) return tip;
+  if (tip) return `<div class="tip-desc">${esc(tip)}</div>`;
   const site = state.civMechanics?.buildingPlots?.find(p => action.id === 'build/' + p.buildingDefId);
   if (!site) return '';
-  if (site.arcadeWidth) return `R 切换跨街式 · 中间 ${site.arcadeWidth-2} 格敌我通行`;
-  return site.tilesX !== site.tilesY ? `${site.tilesX}×${site.tilesY} · R 转向` : '';
+  const { tilesX, tilesY, arcadeWidth } = site;
+  if (!arcadeWidth && tilesX === tilesY) return '';
+  const scale = Math.max(tilesX, tilesY, arcadeWidth ?? 0) * 10;
+  const original = footprint(tilesX, tilesY, scale, 0, false);
+  const next = angle => footprint(arcadeWidth ?? tilesX, tilesY, scale, angle, !!arcadeWidth);
+  const choices = [original, ...(arcadeWidth ? [next(0)] : []), next(90)];
+  const hint = arcadeWidth ? `跨街式 · 中间 ${arcadeWidth-2} 格敌我通行` : `${tilesX}×${tilesY} · 转向`;
+  return `<div class="site-plan">${choices.join('<kbd>R</kbd>')}</div><span class="tip-desc">${hint}</span>`;
 }
+
+const wheel = `<span class="site-wheel" role="img" aria-label="滚轮试算多座建筑的开销">
+  <svg viewBox="0 0 30 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7">
+    <rect x="1" y="1" width="16" height="22" rx="8"/>
+    <path d="M1 11H17M9 1V11M21 8L25 4L29 8M21 16L25 20L29 16"/>
+    <rect x="7" y="4" width="4" height="5" rx="2" fill="currentColor" stroke="none"/>
+  </svg>试算</span>`;
 
 // A wheel gesture quotes multiple placements. Never change the dispatched
 // action or write projected balances into the host's live stock figures.
@@ -80,7 +140,7 @@ export function createEstimate({ card, hudIcon, esc, refresh }) {
         continue;
       }
       const total = unit * count;
-      costs.push({ total, icon: hudIcon(key, 'hud-svg cost-glyph'), label: cell.getAttribute('aria-label') });
+      costs.push({ total, have: resources[key], icon: hudIcon(key, 'hud-svg cost-glyph'), label: cell.getAttribute('aria-label') });
       const remaining = resources[key] - total;
       // A single preview only calls out a shortfall. Show projected
       // balances when the player deliberately rolls up a larger order.
@@ -90,22 +150,23 @@ export function createEstimate({ card, hudIcon, esc, refresh }) {
       else if (cell.dataset.after !== label) cell.dataset.after = label;
       cell.classList.toggle('deficit', remaining < 0);
     }
-    // Equal prices share one number, e.g. the three resources for a wonder.
-    // Project deficits by the corresponding stores, not across the skyline.
-    const equal = costs.length > 1 && costs.every(c => c.total === costs[0].total);
-    const price = equal
-      ? `<span>${costs.map(c => c.icon).join('')} 各 ${costs[0].total}</span>`
-      : costs.map(c => `<span>${c.icon}${c.total}</span>`).join('');
-    const spoken = costs.map(c => c.label + ' ' + c.total).join('，');
+    const price = costs.map(({ icon, label, total, have }) => {
+      const missing = Math.max(0, total - have);
+      const fill = Math.min(100, Math.max(0, Math.floor(100 * have / total)));
+      const enough = missing ? '差 ' + missing : '✓';
+      const spoken = label + ' ' + total + (missing ? '，还差 ' + missing : '，充足');
+      return `<div class="site-meter${missing ? ' insufficient' : ''}" role="img" aria-label="${esc(spoken)}">
+        ${icon}<b>${total}</b><i style="--paid:${fill}%"></i><span>${enough}</span></div>`;
+    }).join('');
     const key = action.hotkey && action.enabled ? `<kbd>${esc(action.hotkey)}</kbd>` : '';
-    const status = !action.enabled && !short ? '暂不可建' : count > 1 ? '试算 × ' + count : key;
-    const plan = planHint(action, state);
+    const lock = !action.enabled && !short ? '暂不可建' : '';
+    const status = count > 1 ? (lock && lock + ' · ') + '试算 × ' + count : lock || key + (price ? wheel : '');
     // The radius refers to construction rights, not sight, harvest or military control.
     const grant = state.mechanics && state.civMechanics?.influence?.anchors.find(a => action.id === 'build/' + a.buildingDefId);
     const reach = grant ? `<span class="build-reach">完工后周围 ${grant.radiusTiles} 格可建</span>` : '';
-    return `<strong>${esc(action.label.replace(/^建造/, ''))}${reach}</strong>` +
-      `<div class="quote-cost" aria-label="${esc(spoken)}">${price}${status}</div>` +
-      (plan ? `<div class="tip-desc">${esc(plan)}</div>` : '') +
+    return `<strong>${esc(action.label.replace(/^建造/, ''))}</strong>` +
+      (status ? `<span class="site-key">${status}</span>` : '') + price + reach +
+      sitePlan(action, state, esc) +
       reserveWarning(action, state, count);
   }
   card.addEventListener('wheel', e => {

@@ -74,7 +74,7 @@ function drakkar(b, x, y, size, ochre) {
   });
 }
 
-export function frostwolf(b) {
+export function frostwolf(b, portrait = false) {
   const { at, box, line, poly, path, rand, glow, wash, tree } = b;
   const ink = '#0f2433', snow = '#bae2e1';
   const { windows } = mason(b, ink);
@@ -128,7 +128,7 @@ export function frostwolf(b) {
     }
   }
   drakkar(b, 691, 532, .32, '#813934');
-  drakkar(b, 968, 603, 1.09, '#983d31');
+  if (!portrait) drakkar(b, 968, 603, 1.09, '#983d31');
   birds(b, 589, 311, 5, .52, ink);
   ridge(b, [0,314, 168,337, 353,513, 549,570, 643,616, 889,723, 1151,721, 1474,578, 1600,542],
     '#0b1d2d', .39, ink, 48);

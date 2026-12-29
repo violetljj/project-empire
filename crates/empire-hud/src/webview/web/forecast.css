@@ -1,7 +1,7 @@
 /* JS tracks the height of the command dock. The wash must not intercept a command. */
 #forecast-slip:not([hidden]) {
   position: fixed; left: 50%; transform: translateX(-50%); z-index: 11; pointer-events: none;
-  display: flex; align-items: center; gap: 12px; padding: 8px 0;
+  display: flex; align-items: center; gap: 12px; padding: 6px 0;
   color: var(--ink); font: 500 var(--fs-md)/1.4 var(--font-sans); text-shadow: var(--shadow-text);
 }
 #forecast-slip::before {
@@ -19,11 +19,18 @@
   color: var(--ink); white-space: nowrap;
 }
 #forecast-slip[data-verdict="unknown"] .fc-why { flex: none; }
-.fc-scale { display: flex; gap: 5px; align-items: center; }
-.fc-scale i { width: 5px; height: 5px; transform: rotate(45deg); background: rgb(var(--muted-rgb) / .54); }
-.fc-scale i.on { transform: rotate(45deg) scale(1.35); background: currentColor; }
-.fc-verdict { font-size: var(--fs-lg); font-weight: 600; letter-spacing: .07em; white-space: nowrap; }
-.fc-line { display: inline-flex; gap: 13px; align-items: baseline; color: var(--ink); }
+.fc-flank { display:flex; align-items:center; color:var(--ink); }
+.fc-flank svg, .fc-verdict svg { fill: currentColor; filter: var(--shadow-icon); }
+.fc-flank svg { width: 50px; height: 38px; }
+.fc-trim { fill: var(--cool); }
+.fc-cut { fill: var(--night); }
+.fc-right .fc-trim { fill: var(--danger); }
+.fc-right svg, [data-verdict="disadvantage"] .fc-verdict svg { scale: -1 1; }
+.fc-verdict {
+  display: grid; justify-items: center; gap: 3px; white-space: nowrap;
+  font-size: var(--fs-lg); font-weight: 600; letter-spacing: .07em;
+}
+.fc-verdict svg { width: 58px; height: 11px; }
 .fc-why { color: var(--muted); font-size: var(--fs-sm); padding-left: 13px; border-left: 1px solid var(--line); }
 .fc-why:empty { display: none; }
 
@@ -42,6 +49,29 @@
   text-shadow: var(--shadow-text); white-space: nowrap;
 }
 #field-signal strong:empty { display: none; }
+#district-reach { position:absolute; inset:0; pointer-events:none; width:100%; height:100%; overflow:hidden }
+#hud:has(.field-sheet:not([hidden]), :is(#game-menu,#archive,#match-end):not([hidden])) > #district-reach { display:none }
+#field-signal:has(.field-imprint:not([hidden])) { align-items:center }
+#field-signal > span:empty { display:none }
+.field-imprint {
+  display:inline-flex; align-items:center; flex:none; gap:5px; color:var(--ink);
+  font-size:var(--fs-sm); white-space:nowrap; line-height:1.15; text-shadow:var(--shadow-text);
+}
+.field-imprint svg { width:24px; height:24px; stroke:currentColor; stroke-width:1.65; stroke-linecap:round;
+  stroke-linejoin:round; fill:none; filter:drop-shadow(0 1px 1.2px #041320) }
+.selection-heading .field-imprint { gap:4px; margin-left:auto }
+.selection-heading .field-imprint svg { width:21px; height:21px }
+.field-imprint small,.field-imprint b { font-weight:600 }
+.field-imprint .ff-new { color:var(--gold); fill:rgb(var(--gold-rgb) / .18) }
+.field-imprint .ff-gain { color:var(--gold) }
+/* A pictured combination takes the place of the same sentence in the margin. */
+#hud:has(#field-signal:not([hidden]) .field-imprint:not([hidden])) .site-impact { display:none }
+.field-imprint .ff-need { color:var(--danger) }
+.field-imprint .ff-thread { width:16px; stroke-width:1.8; color:var(--brass) }
+.field-imprint .ff-missing { color:var(--muted); opacity:.74; stroke-dasharray:2 3 }
+.field-imprint .ff-herd { display:flex; gap:2px }
+.ff-herd i { width:5px; height:10px; border:1px solid var(--brass); transform:skewX(-12deg) }
+.ff-herd .filled { background:var(--gold) }
 #field-signal strong { color: var(--gold); font-size: var(--fs-md); font-weight: 600; }
 #field-signal[data-risk] strong, #forecast-slip[data-verdict="unknown"] { color: var(--alert); }
 #field-signal::before, #front-rescue::before {
@@ -49,7 +79,7 @@
   background: var(--falloff); pointer-events: none;
 }
 #hud:has(.order-fan:not([hidden]), #cmd-tooltip:not([hidden], .hidden)) > #forecast-slip { display: none; }
-#forecast-slip:not([hidden]) + #field-signal { translate: -50% -42px; }
+#forecast-slip:not([hidden]) + #field-signal { translate: -50% -54px; }
 #hud:has(.order-fan:not([hidden])) > #field-signal { translate: -50% 0; }
 #hud:has(.order-fan:not([hidden])) > #field-signal:not([data-echo],[data-risk]),
 #forecast-slip:not([hidden]) + #field-signal:not([data-echo],[data-risk]),

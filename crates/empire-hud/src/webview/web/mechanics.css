@@ -45,7 +45,19 @@
   color: rgb(var(--ink-rgb) / 1); font: 600 var(--fs-md)/1.4 var(--font-number);
   font-variant-numeric: tabular-nums;
 }
-.age-ledger-branch { margin: 12px 0 0; color: var(--muted); }
+.age-ledger-branch { margin: 18px 0 0; color: var(--gold); display: flex; align-items: start; text-align: center; gap: 8px; }
+.age-ledger-branch > div { flex: 1; }
+.age-ledger-branch > b { color: var(--muted); font-weight: 450; }
+.age-journey .charter-strip { margin: 5px auto 0; width: 92%; }
+.age-unlocks { display: flex; align-items: center; justify-content: center; gap: 5px 14px; flex-wrap: wrap; font-size: var(--fs-md); }
+.age-unlocks i { font-style: normal; }
+.age-unlocks > span { display: inline-grid; justify-items: center; gap: 3px; }
+.age-unlocks > span .hud-svg, #age-ledger .age-unlocks .hud-svg { width: 35px; height: 34px; color: var(--ink); }
+#age-ledger .age-unlocks i { display: none; }
+#age-chooser .age-unlocks { justify-content: start; }
+.age-branch:has(.age-unlocks) .age-acts { padding-top: 6px; background: var(--hairline) top / 100% 1px no-repeat; }
+.age-branch .age-act { font-size: var(--fs-lg); font-weight: 600; gap: 9px; }
+.age-branch .age-act:not([aria-disabled])::after { content: ""; width: 7px; height: 7px; rotate: 45deg; border: solid currentColor; border-width: 1.5px 1.5px 0 0; }
 .age-ledger-foot {
   padding-top: 11px; margin: 13px 0 0; border-top: 1px solid var(--line);
   color: var(--muted); text-wrap: balance;
@@ -55,6 +67,7 @@
 .resource.measure strong small { color: var(--muted); font-size: inherit; }
 .resource[data-res-cell="herd"].full strong small { color: var(--gold); }
 .plunder-gain {
+  display:flex; align-items:center; gap:4px;
   position: absolute; left: 50%; top: 100%; transform: translateX(-50%);
   pointer-events: none; white-space: nowrap; color: var(--alert); text-shadow: var(--shadow-text);
   font: 600 var(--fs-sm)/1 var(--font-number); font-variant-numeric: tabular-nums;

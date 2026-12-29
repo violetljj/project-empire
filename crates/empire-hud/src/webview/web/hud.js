@@ -14,7 +14,8 @@ import { tradeReceipt } from './duties.js';
 import { createOrders, orderGlyph, orderEffect, orderKey } from './orders.js';
 import { createFieldInput } from './field-input.js';
 import { seal } from './heraldry.js';
-import { createCourt, civName, mountDial, ageName, era, ageOrder, oathName, unlockNames } from './court.js';
+import { createCourt, civName, mountDial, ageName, era, ageOrder, oathName } from './court.js';
+import { branchGifts } from './charter-vista.js';
 import { createIndex } from './index-book.js';
 import { createMinimap } from './minimap.js';
 import { coverRestore, restoreMap, uncover } from './archive-curtain.js';
@@ -460,10 +461,10 @@ function renderAgeChooser() {
     const landmark = ages.find(l => l.id === a.id + '/landmark');
     const branch = commandSubject(a).branch;
     const name = branch ? oathName(state, branch, a.label.split('・')[1] ?? a.label) : ageName(state, target);
-    const rewards = unlockNames(state, target, branch);
+    const rewards = branchGifts(state, target, branch, esc);
     const alternative = temple && !a.enabled ? altarQueue(state) : branchCost(state, target, branch, landmark);
     return `<section class="age-branch"><strong class="age-branch-name">${esc(name)}</strong>
-      ${rewards.length ? `<small class="age-unlocks">解锁　${esc(rewards.join('、'))}</small>` : ''}
+      ${rewards}
       ${alternative ? `<small class="age-cost-line">${esc(alternative)}</small>` : ''}
       <div class="age-acts">${action(a, temple ? '确认献贡' : '就地晋升')}${landmark ? action(landmark, landmark.label) : ''}</div></section>`;
   }).join('');
@@ -722,7 +723,7 @@ function render(next) {
   minimap.setRegions(state.regions, state);
   hegemony.render(state);
   diplomacy.render(state, reset && !state.matchEnded);
-  mechanics.render(state);
+  mechanics.render(state,reset);
   network.field(state);
   realm.render(state);
   guidance.render(state, reset);
