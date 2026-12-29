@@ -96,7 +96,7 @@ export function embassy({ sheet, esc, send, onLayout }) {
     const warning = find('.deadline');
     warning.hidden = r.defeated || !race || (race === races[0] && !!state.hegemony.targets);
     if (!warning.hidden) {
-      text(warning.querySelector('span'), race.route === 'economy' ? '距对方经济称霸' : '距对方领土称霸');
+      text(warning.querySelector('span'), race.route === 'battle' ? '距对方战场征服' : race.route === 'economy' ? '距对方经济称霸' : '距对方领土称霸');
       text(warning.querySelector('time'), clock(race.left));
     }
   }

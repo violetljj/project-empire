@@ -9,6 +9,17 @@ export function timeAt(ticks, state, remaining = false) {
   return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
+// The referee supplies the score and lead. Do not infer either from fogged flags.
+export function battleStanding(rule, report, held, total) {
+  const { troops = 0, buildings = 0, flags = 0, points = 0, leading } = report ?? {};
+  const need = rule.regionPermille * total;
+  const next = !troops ? '击溃敌方军队' : !buildings && !flags ? '夺敌旗或攻毁军事建筑'
+    : points < rule.target ? '还差 ' + (rule.target - points) + ' 战功'
+    : held < need ? '再夺 ' + province(need - held) + ' 区旗权'
+    : !leading ? '超过最强对手' : '守住领先';
+  return { points, next, record: `歼敌 ${troops} × ${rule.unit}　破营 ${buildings} × ${rule.building}　夺旗 ${flags} × ${rule.flag}` };
+}
+
 export function controlReport(state, s, active) {
   const { t, held, needRegions: need, bank, convened } = s;
   const r = state.raceReading;
@@ -82,7 +93,7 @@ export function directRange(range) {
 }
 
 export function counterFlag(state, row) {
-  if (row.route !== 'diplomacy' || row.relation !== 'enemy') return;
+  if (!['diplomacy', 'battle'].includes(row.route) || row.relation !== 'enemy') return;
   const candidates = (state.regions ?? []).filter(r => r.controllerPlayerId === row.playerId);
   const rank = r => (r.capture ? 0 : 4) + (r.ownerPlayerId === state.playerId ? 0 : 1);
   return candidates.sort((a,b) => rank(a) - rank(b) ||
@@ -137,7 +148,7 @@ export function underPeace(state, row) {
 export function raceCounter(state, row, leadFront) {
   if (row.relation !== 'enemy' || state.observing || state.review) return;
   if (underPeace(state, row)) return { verb: '和平中 · 警戒' };
-  if (row.route === 'diplomacy') {
+  if (row.route === 'diplomacy' || row.route === 'battle') {
     const r = counterFlag(state, row);
     if (!r) return { verb: '侦察旗位' };
     // The first right-hand alert already names this live flag. Keep the

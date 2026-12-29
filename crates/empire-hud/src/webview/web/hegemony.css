@@ -1,34 +1,88 @@
-/* The active races open above the goals. The three gauges use the same scale and ink. */
-.heg-route, .heg-clocks { padding: 14px 0; }
+/* The miniatures stay mounted when counters tick. Give the three roads
+   their own silhouette and ink, without adding another stack of panels. */
+#hegemony-ledger::before {
+  background: linear-gradient(to left, rgb(from var(--sheet-wash) r g b / .93),
+    rgb(from var(--sheet-wash) r g b / .88) 52%, rgb(from var(--sheet-wash) r g b / .76) 72%, transparent);
+}
+.heg-route {
+  display: grid; grid-template-columns: 24% minmax(0,1fr); align-items: center;
+  column-gap: 14px; padding-block: 10px;
+}
+.heg-route[data-route=battle] { --enamel: #ffaf78; }
+.heg-route[data-route=economy] { --enamel: #ffda80; }
+.heg-route[data-route=diplomacy] { --enamel: #95d4f7; }
+.heg-art { width: 100%; max-height: 100px; filter: drop-shadow(0 3px 3px #080d14aa); }
+.heg-route:has(.heg-frontier, .heg-interruption, .heg-warning) .heg-art,
+#hegemony-ledger:has([data-disclose][aria-expanded=true]) .heg-art { align-self: start; }
+.heg-clocks { padding: 12px 0; }
 #hegemony-ledger:has([data-disclose][aria-expanded=false]) .heg-clocks:has(.heg-quiet) { display: none; }
 .heg-route + .heg-route, .heg-clocks + .heg-route, .heg-route + .heg-clocks {
   background: var(--rule) top / 100% 1px no-repeat;
 }
-.heg-route-head, .heg-line {
-  display: flex; gap: 10px; align-items: baseline; justify-content: space-between;
+.heg-route-head, .heg-accounts, .heg-spoils {
+  display: flex; align-items: center; gap: 6px; justify-content: space-between;
 }
-.heg-route-head { margin-bottom: 10px; }
+.heg-route-head { color: var(--silver); margin-bottom: 9px; flex-wrap: wrap; }
+.heg-route-head h3 { color: var(--ink); font-size: 20px; font-weight: 600; letter-spacing: .075em; }
+.heg-mark { display: inline-flex; gap: 6px; align-items: center; color: var(--silver); cursor: help; }
+.heg-mark b { color: var(--ink); font-size: var(--fs-lg); font-weight: 600; white-space: nowrap; }
+.heg-mark i, .heg-quiet, .heg-guide, .heg-clocks li p, .heg-runner span {
+  color: var(--silver); font-size: var(--fs-md); font-weight: 420; font-style: normal; text-wrap: pretty;
+}
+.heg-mark b i { margin-left: 3px; text-wrap: nowrap; }
+.heg-mark .hud-svg { width: 24px; height: 24px; }
+.heg-mark .sandglass { width: 13px; height: 17px; color: var(--brass); }
 .heg-credit { color: var(--ink); font-weight: 550; margin-right: 2px; }
-.heg-route-head h3 { font-size: var(--fs-lg); font-weight: 550; letter-spacing: .06em; }
-.heg-route-head > span, .heg-line i, .heg-quiet, .heg-guide, .heg-clocks li p, .heg-runner span {
-  color: var(--silver); font-weight: 420; font-style: normal; text-wrap: pretty;
+.heg-mark:is([data-met=true],:hover,:focus-visible), .heg-mark:is(:hover,:focus-visible) b { color: var(--enamel); }
+.heg-to { width: 7px; height: 7px; rotate: 45deg; border: solid var(--brass); border-width: 1.5px 1.5px 0 0; }
+.heg-spoils [data-mark=points] b { font-size: 22px; color: var(--enamel); }
+.heg-blade, .heg-gauge { position: relative; display: block; height: 6px; background: rgb(var(--line-rgb) / .18); }
+.heg-blade { margin: 9px 0 4px 22px; background: none; }
+.heg-blade i { z-index: 1; }
+.heg-blade::before {
+  content: ""; position: absolute; left: -22px; width: 23px; height: 16px; top: -5px;
+  background: linear-gradient(#bc803e,#ffe9b1 40%,#c88b44 70%);
+  clip-path: polygon(0 50%,13% 19%,22% 37%,70% 37%,64% 0,89% 9%,100% 50%,89% 91%,64% 100%,70% 63%,22% 63%,13% 81%);
 }
-.heg-accounts { display: flex; align-items: end; gap: 26px; }
-.heg-accounts .heg-line { flex: 1; }
-.heg-line { flex-wrap: wrap; align-items: center; gap: 8px 4px; padding-block: 4px 9px; }
-.heg-line > span:not(.heg-cells, .heg-meter) {
-  display: inline-flex; align-items: center; gap: 8px; color: var(--silver);
+.heg-blade::after, .heg-blade i, .heg-gauge::before {
+  content: ""; position: absolute; inset: 0; background: linear-gradient(#ffecb4,var(--enamel) 48%,#a86a38 53%,var(--enamel));
+  clip-path: inset(0 calc(100% - var(--fill)*100%) 0 0);
 }
-.heg-line .hud-svg { width: 23px; height: 23px; color: var(--ink); }
-.heg-line b { font-weight: 550; font-size: var(--fs-lg); color: var(--ink); }
-.heg-line i { margin-left: 2px; font-size: var(--fs-md); }
-.heg-meter, .heg-cells { display: flex; width: 100%; gap: 3px; height: 3px; }
-.heg-meter, .heg-cells > i { position: relative; background: var(--line); }
-.heg-cells > i { flex: 1; margin: 0; }
-.heg-meter::before, .heg-cells > i::before {
-  content: ""; position: absolute; inset: 0; transform-origin: left; transform: scaleX(var(--fill)); background: var(--brass);
+.heg-blade::after, .heg-blade i {
+  mask-image: repeating-linear-gradient(90deg,black 0 calc(10% - 2px),transparent calc(10% - 2px) 10%);
 }
-.heg-cells em { position: absolute; width: 2px; top: -3px; bottom: -3px; background: var(--ink); }
+.heg-blade::after { --fill: 1; background: linear-gradient(#fffbdf50,#bcb8aa44 50%,#a79d8d33 50%); }
+.heg-accounts { gap: 18px; }
+.heg-accounts .heg-mark { display: grid; grid-template-columns: auto 1fr; gap: 7px; flex: 1; }
+.heg-accounts .hud-svg { color: var(--enamel); }
+.heg-gauge { grid-column: 1/-1; height: 4px; }
+.heg-watch { grid-column: 1/-1; }
+.heg-mark[data-mark=land] { width: 100%; gap: 14px; }
+.heg-standards { display: flex; flex: 1; height: 28px; position: relative; padding-bottom: 5px; }
+.heg-standards i, .heg-standards i::before {
+  clip-path: polygon(6% 1%,15% 1%,15% 7%,45% 2%,72% 13%,96% 9%,79% 31%,96% 55%,68% 59%,42% 49%,15% 53%,15% 99%,6% 99%);
+}
+.heg-standards i { flex: 1; margin-right: 1px; position: relative; background: rgb(var(--line-rgb) / .37); }
+.heg-standards i::before {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(90deg,var(--enamel) var(--share),transparent var(--share));
+}
+.heg-standards::after {
+  content: ""; position: absolute; bottom: -3px; left: var(--quota); width: 7px; height: 7px;
+  rotate: 45deg; translate: -50%; background: var(--gold); box-shadow: 0 0 5px #ecad5a66;
+}
+.heg-standards::before {
+  content: ""; position: absolute; inset: auto 0 0; height: 2px;
+  background: linear-gradient(90deg,var(--brass) var(--quota),var(--line) var(--quota));
+}
+.heg-cue { flex: none; background: var(--rule) top / 100% 1px no-repeat; padding: 10px 4px 4px; text-align: center; color: var(--gold); }
+.heg-cue:empty { display: none; }
+.heg-cue::before, .heg-cue::after { content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 12px 3px; background: var(--brass); rotate: 45deg; }
+.heg-cue[data-peek] { color: var(--ink); }
+.heg-route .heg-guide { font-size: var(--fs-md); }
+.heg-route .heg-frontier { line-height: 1.3; }
+#hegemony-ledger .heg-survey { gap: 6px; }
+.heg-route:has(.heg-art) .heg-watch:empty { display: none; }
 #hegemony-ledger .heg-guide { text-wrap: balance; margin-top: 5px; line-height: 1.45; }
 .heg-warning { color: var(--alert); margin-block: 5px; }
 #hegemony-ledger button:is([data-region],[data-cart],[data-scout]) {
@@ -39,9 +93,12 @@
   color: var(--gold); background: linear-gradient(90deg, transparent, rgb(var(--line-rgb) / .10), transparent);
 }
 #hegemony-ledger button:is([data-region],[data-cart],[data-scout]):is(:hover,:focus-visible) span { color: inherit; }
-.heg-frontier { display: flex; gap: 26px; margin-top: 4px; }
-#hegemony-ledger .heg-frontier button:is([data-region],[data-scout]) { flex: 1; flex-wrap: wrap; gap: 0 6px; }
+.heg-frontier { display: flex; gap: 14px; margin-top: 10px; align-items: center; }
+#hegemony-ledger .heg-frontier button:is([data-region],[data-scout]) { flex: 1; flex-wrap: wrap; gap: 0 5px; }
 .heg-frontier button span { white-space: nowrap; }
+.heg-survey .heg-mark { font-size: var(--fs-sm); }
+.heg-survey .hud-svg { width: 19px; height: 19px; color: var(--enamel); }
+#hegemony-ledger .heg-survey button[data-scout] { justify-content: center; color: var(--cool); white-space: nowrap; font-size: var(--fs-sm); }
 .heg-runner {
   display: grid; grid-template-columns: 34px minmax(0, 1fr) auto auto; align-items: center;
   column-gap: 12px; row-gap: 0; font-variant-numeric: tabular-nums;
@@ -50,6 +107,7 @@
 .heg-runner b { grid-column: 2; font-size: var(--fs-lg); font-weight: 540; letter-spacing: .035em; }
 .heg-runner time { grid-column: 4; font-size: 20px; font-weight: 600; text-align: right; }
 .heg-runner:has(time + span) :is(.court-seal, b) { grid-row: 1 / 3; }
+.heg-runner:has(time + span + time + span) :is(.court-seal, b) { grid-row: 1 / 4; }
 .heg-runner span {
   grid-column: 3; white-space: nowrap; display: inline-flex; gap: 7px; align-items: center;
 }
@@ -58,22 +116,6 @@
 .heg-clocks [data-tone=own] time { color: var(--gold); }
 .heg-clocks li p, .heg-clocks :is([data-region],[data-cart]) { padding-left: 46px; }
 .heg-clocks li + li { margin-top: 9px; }
-.heg-status {
-  display: flex; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap;
-  color: var(--silver); line-height: 1.5;
-}
-/* Both labels reserve the same space. Comparing the exact threshold
-   must never displace the map links under the pointer. */
-.heg-quota { display: inline-grid; cursor: help; }
-.heg-quota > span { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: .32em; }
-.heg-quota .hud-svg { width: 1.08em; height: 1.08em; color: var(--gold); }
-.heg-quota > :last-child { visibility: hidden; }
-.heg-route:has(.heg-line:hover) .heg-quota, .heg-quota:is(:hover,:focus-visible),
-#hegemony-ledger:has([data-disclose][aria-expanded=true]) .heg-quota {
-  & > :first-child { visibility: hidden; }
-  & > :last-child { visibility: visible; }
-}
-.heg-status b { font-weight: 500; color: var(--gold); }
 .heg-interruption { font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
 #hegemony-ledger .heg-watch button[data-staffed=false] span { color: var(--alert); }
 .heg-watch button + button { background: var(--hairline) top / 100% 1px no-repeat; }

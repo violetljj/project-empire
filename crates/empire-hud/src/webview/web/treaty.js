@@ -120,7 +120,7 @@ export function peaceReading(state, rival, lands) {
   const clock = state.hegemony?.clocks?.find(c => c.playerId === rival && c.relation === 'enemy');
   const { tps, truce } = treatyTime(state);
   const times = [];
-  for (const [key, label] of [['economy', '经济'], ['diplomacy', '控地']]) {
+  for (const [key, label] of [['battle', '战场征服'], ['economy', '经济'], ['diplomacy', '控地']]) {
     const left = clock?.[key];
     if (!Number.isFinite(left) || left < 0) continue;
     const s = Math.ceil(left / tps);

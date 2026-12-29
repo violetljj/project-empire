@@ -3,10 +3,12 @@ import { seatTitle } from './court.js';
 import { closeSheet, openSheet, rulesHeading, toggleRules } from './sheets.js';
 import { engraving } from './engraving.js';
 import { seal } from './heraldry.js';
+import { victoryArt } from './victory-art.js';
+import { account, bindCaption, duration, mark, spoils, standards } from './victory-marks.js';
 import { fmt } from './realm-parts.js';
-import { province as units, timeAt, ticksPerSecond, controlReport, guardPosts, tradeBreak, tradeAdvice, counterFlag, rallyRange, tradeLead, raceCounter, clockGroups, dialAction, directRange, trader, lastWatch, underPeace } from './race-reading.js';
+import { battleStanding, province as units, timeAt, ticksPerSecond, controlReport, guardPosts, tradeBreak, tradeAdvice, counterFlag, rallyRange, tradeLead, raceCounter, clockGroups, dialAction, directRange, trader, lastWatch, underPeace } from './race-reading.js';
 
-// Hegemony (TASK-256/259 HUD, main agent): the race to an economic or a diplomatic hegemony, made visible.
+// Public deadlines and private standing for the three timed victory routes.
 // A chip beside the crown fills two hairlines with this seat's standing; a banner under the bar names the
 // clock closest to running out (the browser client's #victory-countdown, ported); the chip or the banner
 // opens a ledger with the targets, the seat's standing and every running clock.
@@ -14,16 +16,16 @@ import { province as units, timeAt, ticksPerSecond, controlReport, guardPosts, t
 // In: state.hegemonyProgress = { economy: { guardedTradeRoutes, wealth, heldTicks }, diplomacy:
 //       { controlledRegionMilli?, controlledRegions, totalRegions, heldTicks? } } and state.hegemony = { canTrade?, targets: { routes, wealth,
 //       economyHold, regionPermille, diplomacyHold, leadDecay?, councilTick? }, clocks: [{ playerId, civ, relation: own|ally|enemy,
-//       economy?, diplomacy? }] }, clocks in ticks left. A map without hegemony sends neither.
+//       economy?, diplomacy?, battle? }] }, clocks in ticks left. A map without hegemony sends neither.
 
-const ROUTE = { economy: '经济称霸', diplomacy: '领土称霸' };
+const ROUTE = { battle: '战场征服', economy: '经济称霸', diplomacy: '领土称霸' };
 const WHO = { own: '我方', ally: '盟友', enemy: '敌方' };
 const leaderTitle = (state, row) =>
   seatTitle(state.diplomacy, row.playerId, row.civ || WHO[row.relation], WHO[row.relation]);
 const HINT = {
   own: '守住到期即胜。',
-  ally: '盟友到期，我方同胜。',
-  enemy: { economy: '袭扰其商路或压低其库存可以打断。', diplomacy: '夺回其控制的地区可以打断。' },
+  ally: '只有固定同队才能同胜，临时结盟不算。',
+  enemy: { battle: '夺旗追平，战场计时立即清零，战功保留。', economy: '袭扰其商路或压低其库存可以打断。', diplomacy: '夺回其控制的地区可以打断。' },
 };
 
 const share = (have, need) => (need > 0 ? Math.min(1, Math.max(0, have / need)) : 0);
@@ -40,11 +42,11 @@ export function hegemonyClocks(state) {
   const rows = [];
   if (state?.outcome) return rows;
   for (const c of state?.hegemony?.clocks ?? []) {
-    for (const route of ['economy', 'diplomacy']) {
+    for (const route of ['battle', 'economy', 'diplomacy']) {
       if (Number.isFinite(c[route])) rows.push({ ...c, route, left: c[route] });
     }
   }
-  return rows.sort((a, b) => a.left - b.left || a.playerId - b.playerId || Number(a.route === 'diplomacy') - Number(b.route === 'diplomacy'));
+  return rows.sort((a, b) => a.left - b.left || Number(b.route === 'battle') - Number(a.route === 'battle') || a.playerId - b.playerId || Number(a.route === 'diplomacy') - Number(b.route === 'diplomacy'));
 }
 
 export function createHegemony({ esc, send, onLayout, sectors = () => [] }) {
@@ -52,23 +54,31 @@ export function createHegemony({ esc, send, onLayout, sectors = () => [] }) {
   const chip = $('hegemony-chip'), banner = $('victory-countdown'), ledger = $('hegemony-ledger');
   ledger.insertAdjacentHTML('afterbegin', rulesHeading('霸业'));
   const content = ledger.querySelector('.sheet-scroll');
+  const caption = bindCaption(ledger);
+  for (const route of ledger.querySelectorAll('.heg-route')) {
+    route.insertAdjacentHTML('afterbegin', victoryArt[route.dataset.route]);
+  }
   // Keep a pressed map link alive as the treasury and clock tick independently.
   const section = selector => {
     const node = ledger.querySelector(selector);
+    const picture = node.querySelector('.heg-art');
+    const body = picture ? document.createElement('div') : node;
+    if (picture) node.append(body);
     let previous;
     return html => {
       if (html === previous) return;
       const key = node.querySelector(':focus')?.dataset;
       const focus = key?.cart != null ? `[data-cart="${key.cart}"]` : key?.region != null ? `[data-region="${key.region}"]`
-        : key?.scout != null ? `[data-scout="${key.scout}"]` : key?.quota != null ? '[data-quota]' : null;
+        : key?.scout != null ? `[data-scout="${key.scout}"]` : key?.mark ? `[data-mark="${key.mark}"]` : null;
       node.hidden = !html;
-      node.innerHTML = html;
+      body.innerHTML = html;
       previous = html;
       if (focus != null) node.querySelector(focus)?.focus({ preventScroll: true });
       return true;
     };
   };
   const economyRoute = ledger.querySelector('[data-route="economy"]');
+  const updateBattle = section('[data-route="battle"]');
   const updateBudget = section('.heg-budget');
   const updateWatch = section('.heg-watch');
   const updateDiplomacy = section('[data-route="diplomacy"]');
@@ -110,7 +120,8 @@ export function createHegemony({ esc, send, onLayout, sectors = () => [] }) {
     const tone = rows[0]?.relation ?? '';
     if (chip.dataset.tone !== tone) chip.dataset.tone = tone;
     const economy = s.noCaravan ? '无商车' : `经济 ${progress(s.economy)}%`;
-    const label = `霸业 · ${economy} · 控地 ${progress(s.diplomacy)}%`;
+    const army = s.t.battle ? ` · 战功 ${state.raceReading?.battle?.points ?? 0}/${s.t.battle.target}` : '';
+    const label = `霸业${army} · ${economy} · 控地 ${progress(s.diplomacy)}%`;
     if (chip.getAttribute('aria-label') !== label) chip.setAttribute('aria-label', label);
   }
 
@@ -172,7 +183,7 @@ export function createHegemony({ esc, send, onLayout, sectors = () => [] }) {
     const crest = realm?.civId ?? state.diplomacy?.rivals?.find(c => c.playerId === first.playerId)?.civId
       ?? (first.playerId === state.playerId ? state.civId : undefined);
     const who = leaderTitle(state, first);
-    const sameFront = first.route === 'diplomacy' && first.relation === 'enemy' && state.diplomacy
+    const sameFront = first.route !== 'economy' && first.relation === 'enemy' && state.diplomacy
       && !state.trial ? visibleFronts(state)[0] : undefined;
     const move = raceCounter(state, first, sameFront);
     const target = urgent && move?.name && counterFlag(state, first);
@@ -203,30 +214,21 @@ export function createHegemony({ esc, send, onLayout, sectors = () => [] }) {
 
   const caravan = engraving('units', 'trade_cart'), treasury = engraving('buildings', 'treasury_vault');
   const flag = engraving('controls', 'rally');
-  const meter = (icon, label, have, need) => `<div class="heg-line">
-      <span>${icon}${label}</span><b>${fmt(have)}<i>/${fmt(need)}</i></b>
-      <span class="heg-meter" style="--fill:${share(have, need).toFixed(3)}"></span></div>`;
-  // Each segment is one region. The tick can lie *inside* a segment.
-  const cells = (held, total, need, quota) => `<div class="heg-line">
-      <span title="占领地按实际权重折算">${flag}有效旗权 <b>${units(held)}<i>/${total} 区</i></b></span><span>门槛 <b>${quota / 10}%</b></span>
-      <span class="heg-cells">${Array.from({ length: total }, (_, i) =>
-        `<i style="--fill:${share(held - i * 1000, 1000)}">${need > i * 1000 && need <= (i + 1) * 1000
-          ? `<em style="left:${(need - i * 1000) / 10}%"></em>` : ''}</i>`).join('')}</span></div>`;
-
   function survey(total) {
     if (!total || state.trial || state.observing || state.review) return '';
     const known = state.regions?.length ?? 0;
     if (known >= total) return '';
     const flanks = sectors();
     const links = flanks.map(s =>
-      `<button type="button" data-scout="${s.id}">? ${s.label}<span>查看概位 ↗</span></button>`).join('');
-    return `<p class="heg-guide">已探明 ${known}/${total} 处旗位 · ${links ? '问号仅指搜索方向' : '派斥候探查迷雾'}</p>`
-      + (links ? `<div class="heg-frontier">${links}</div>` : '');
+      `<button type="button" data-scout="${s.id}" title="${esc(s.label)} · 仅定位搜索方向">${engraving('controls','compass')}${esc(s.label)} ↗</button>`).join('');
+    const explored = mark('known', `探明 ${known}/${total} 处旗位 · 派斥候探查迷雾`,
+      engraving('controls','vision') + `${known}/${total}`);
+    return `<div class="heg-frontier heg-survey">${explored}${links}</div>`;
   }
 
   function frontier(rows, linked) {
     const me = state.playerId;
-    const rival = rows.find(r => r.relation === 'enemy' && r.route === 'diplomacy')?.playerId;
+    const rival = rows.find(r => r.relation === 'enemy' && r.route !== 'economy')?.playerId;
     const links = (state.regions ?? []).flatMap((r, i) => {
       if (me == null || linked.has(r)) return [];
       if (openPoint(r)) {
@@ -279,8 +281,8 @@ export function createHegemony({ esc, send, onLayout, sectors = () => [] }) {
     const { t, gap } = s;
     const watching = state.observing || state.review;
     const route = (key, body, hold) => {
-      const counter = key === 'diplomacy' && t.leadDecay ? '累计 <time class="heg-credit"></time>/' : '维持 ';
-      return `<div class="heg-route-head"><h3>${ROUTE[key]}</h3><span>${counter}${clockOf(hold)}</span></div>${body}`;
+      const timer = duration(key, clockOf(hold), key === 'diplomacy' && t.leadDecay);
+      return `<div class="heg-route-head"><h3>${ROUTE[key]}</h3>${timer}</div>${body}`;
     };
     const queued = state.raceReading?.queueTicks > 0;
     const posts = guardPosts(state);
@@ -297,8 +299,8 @@ export function createHegemony({ esc, send, onLayout, sectors = () => [] }) {
       ? `<div class="heg-route-head"><h3>${ROUTE.economy}</h3><span>无商车</span></div>`
         + (watching ? '' : `<p class="heg-guide sheet-rule">${alternate}</p>`)
       : t.routes || t.wealth ? route('economy',
-      `<div class="heg-accounts">${t.routes ? meter(caravan, '受护商路', s.routes, t.routes) : ''}
-        ${t.wealth ? meter(treasury, '库存', s.wealth, t.wealth) : ''}</div>
+      `<div class="heg-accounts">${t.routes ? account('caravan', caravan, '受护商路', s.routes, t.routes) : ''}
+        ${t.wealth ? account('stock', treasury, '四种库存合计', s.wealth, t.wealth) : ''}</div>
        ${warning ? `<p class="heg-warning">${warning}</p>` : ''}${interruption ? `<p class="heg-interruption">${interruption}</p>` : ''}<p class="heg-guide sheet-rule">${guidance}</p>`,
       t.economyHold) : '';
     const advice = state.regions?.some(r => r.occupiedValuePermille != null && r.occupiedValuePermille < 1000)
@@ -324,13 +326,13 @@ export function createHegemony({ esc, send, onLayout, sectors = () => [] }) {
       const name = leaderTitle(state, r);
       const hints = new Set(group.map(race => race.relation === 'enemy' ? adviceFor(race) : HINT[race.relation]));
       const clocks = group.map(({route}) => {
-        const mark = route === 'diplomacy' ? flag : t.routes ? caravan : treasury;
-        return `<span>${mark}${ROUTE[route]}</span><time title="保持当前条件，最快称霸所需时间"></time>`;
+        const icon = route === 'battle' ? engraving('controls','swords') : route === 'diplomacy' ? flag : t.routes ? caravan : treasury;
+        return `<span>${icon}${ROUTE[route]}</span><time title="保持当前条件，最快称霸所需时间"></time>`;
       }).join('');
       return `<li data-tone="${r.relation}">
         <div class="heg-runner">${seal(civ, 34)}<b>${esc(name)}</b>${clocks}</div>
         ${watching ? '' : `<p class="sheet-rule">${[...hints].join('')}</p>`}
-        ${group.map(race => counter(race, linked, watching)).join('')}</li>`;
+        ${[...new Set(group.map(race => counter(race, linked, watching)))].join('')}</li>`;
     }).join('')}</ul>${cost ? `<p class="heg-warning">${esc(cost)}</p>` : ''}` : '<p class="heg-quiet sheet-rule">任一路线倒计时结束，即可称霸。</p>';
     const repair = posts.filter(p => !linked.has(state.regions[p.index])).map(p => {
       linked.add(state.regions[p.index]);
@@ -339,14 +341,17 @@ export function createHegemony({ esc, send, onLayout, sectors = () => [] }) {
     }).join('') + (state.raceReading?.unconfirmedPost && (gap || queued || s.routes >= t.routes)
       ? `<p class="heg-guide">部分路段失去视野${watching ? '。' : '，派斥候复查。'}</p>` : '');
     const { quota, status, met } = controlReport(state, s, active);
-    const shareMark = met
-      ? `<span class="heg-quota" data-quota tabindex="0" role="group" aria-label="${met}，${quota}">
-          <span>${engraving('controls', 'check')}${met}</span><span>${quota}</span></span>`
-      : `<span>${quota}</span>`;
-    const diplomacy = t.regionPermille ? route('diplomacy', cells(s.held, s.total, s.needRegions, t.regionPermille) +
-      `<p class="heg-status">${shareMark}<b>${status}</b></p>` +
-      `<p class="heg-guide sheet-rule">${control}${council ? '<br>' + council : ''}</p>` +
+    const diplomacy = t.regionPermille ? route('diplomacy', standards(s, status) +
+      `<p class="heg-guide sheet-rule">旗权 ${units(s.held)}/${s.total} 区 · ${t.regionPermille/10}% · ${met || quota}。${status}。${control}${council ? '<br>' + council : ''}</p>` +
       frontier(rows, linked) + survey(s.total), t.diplomacyHold) : '';
+    const rule = t.battle;
+    const battle = rule && battleStanding(rule, state.raceReading?.battle, s.held, s.total);
+    if (battle) {
+      updateBattle(route('battle',
+        spoils(rule, state.raceReading?.battle, s.held, s.total) +
+        `<p class="heg-guide sheet-rule">${battle.record}<br>旗权 ${units(s.held)}/${units(rule.regionPermille * s.total)} 区。须歼敌，并夺敌旗或攻毁已完工的军事、武装建筑（含城镇中心）。每面敌旗只计一次。追平或跌破旗权线重新计时。</p>`,
+        rule.holdTicks));
+    } else updateBattle('');
     economyRoute.hidden = !economy;
     updateBudget(economy);
     // A deposit between mouse-down and mouse-up must not remove the map link.
@@ -354,6 +359,9 @@ export function createHegemony({ esc, send, onLayout, sectors = () => [] }) {
     updateDiplomacy(diplomacy);
     const credit = ledger.querySelector('.heg-credit');
     if (credit && credit.textContent !== elapsed(s.bank)) credit.textContent = elapsed(s.bank);
+    const enemy = rows.find(row => row.relation === 'enemy');
+    caption(watching ? '' : enemy ? adviceFor(enemy) : gap ? adviceAtFlag
+      : battle?.next ?? (t.regionPermille ? status : guidance));
     // A ticking clock must not replace the reconnaissance button mid-click.
     if (updateClocks(running)) timers = ledger.querySelectorAll('.heg-clocks time');
     timers.forEach((node, i) => {

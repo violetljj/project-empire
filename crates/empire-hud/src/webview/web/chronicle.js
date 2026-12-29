@@ -15,6 +15,7 @@ const REASON = {
     challenge: '守住了风磨渡。',
     challenge_timeout: '对手未能在限时内完成目标。',
     conquest: '征服胜利',
+    battlefield_conquest: '战场征服 · 我方战功达标，并守住了旗权领先。',
     vassalage: '其余在场阵营已称臣。',
     surrender: '对方投降。',
     wonder: '我方奇观达成胜利条件。',
@@ -28,6 +29,7 @@ const REASON = {
     challenge: '对手完成了挑战。',
     challenge_timeout: '时间已到，挑战未完成。',
     conquest: '对方取得征服胜利。',
+    battlefield_conquest: '战场征服 · 对手战功达标，并守住了旗权领先。',
     vassalage: '我方成为藩属，胜利归宗主一方。',
     surrender: '我方投降。',
     wonder: '敌方奇观达成胜利条件。',
@@ -60,6 +62,11 @@ export function outcomeText(state) {
     && raceReading?.vassalMilli > 0 && state.hegemony?.clocks?.some(c =>
       c.playerId === state.playerId && c.diplomacy === 0)) {
     return `领土称霸 · 控地进度达标，藩属贡献了 ${raceReading.vassalMilli / 1000} 区旗权。`;
+  }
+  const battle = raceReading?.battle;
+  if (outcome.reason === 'battlefield_conquest' && outcome.result === 'victory' && battle &&
+    state.hegemony?.clocks?.some(c => c.playerId === state.playerId && c.battle === 0)) {
+    return `战场征服 · 歼敌 ${battle.troops}，破营 ${battle.buildings}，夺旗 ${battle.flags}。以 ${battle.points} 战功守住旗权领先。`;
   }
   const summary = REASON[outcome.result]?.[outcome.reason] ?? '本局已结束。';
   const control = state.hegemonyProgress?.diplomacy;

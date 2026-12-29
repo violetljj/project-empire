@@ -72,6 +72,9 @@ export function fieldPlan(state, advice, cartStay = 0, homeKey = 'H') {
   const item = state.selection.length === 1 && state.selection[0];
   const ours = item && item.ownerId === state.playerId;
   const race = hegemonyClocks(state).find(c => c.relation === 'enemy');
+  if (race?.route === 'battle') return { title: '打断战场征服',
+    text: '对方已凭战功和旗权进入倒计时。夺旗追平，或让对方跌破旗权线，计时就会清零。',
+    target: 'hegemony-chip', open: 'victory', label: '查看争夺点' };
   if (race) return { title: race.route === 'economy' ? '打断敌方商路' : '争回控制区',
     text: race.route === 'economy' ? '敌方经济称霸已开始计时。截击商车，或压低对方库存。'
       : '对手正累计控地时间。收复失地或夺旗，留下守军保住旗权。追平可让对手进度回退。',
