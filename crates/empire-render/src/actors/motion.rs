@@ -98,7 +98,7 @@ impl Actor {
             let following = e.activity == DesktopEntityActivity::Idle
                 && (kind.style.direct || mounted)
                 && delta.xz().length_squared() > (0.14 * frame.dt).powi(2);
-            let stepping = following || self.clip == kind.bake.params.gait
+            let stepping = following || self.clip == kind.bake.gait()
                 || ride::stride(kind, self.clip).is_some()
                 || e.activity == DesktopEntityActivity::Move;
             // Filter publication jitter up to and including the last partial stride.
@@ -200,6 +200,12 @@ impl Actor {
     ) {
         let mut response = self.momentum.output;
         response.grade = self.footing.grade;
+        if kind.bake.back.is_some() && e.carrying.is_some() {
+            // Counterbalance the pack at the hips, not by tipping the boots.
+            let weight = f32::from(e.load_percent) * 0.01;
+            response.pitch += 0.024 + 0.085 * weight;
+            response.sink += 0.008 * weight;
+        }
         if e.carrying.is_none() || kind.bake.find("gather").is_some() {
             self.momentum.counterweight(&mut response, e.carrying, frame.dt);
         }
@@ -221,12 +227,12 @@ impl Actor {
             .filter(|_| !self.dying && now_s < self.recoil_until)
             .or_else(|| frame.workstation(e).and_then(|(work, _)| kind.bake.find(work)))
             .or_else(|| regiment_clip(state, e.activity).and_then(|name| kind.bake.find(name)))
-            .unwrap_or_else(|| kind.bake.clip(unit_clip(activity_of(e), grazer, e.id)));
+            .unwrap_or_else(|| kind.bake.clip(unit_clip(e, grazer, &kind.bake)));
         // In autonomous combat, pursuit and crowd separation may move an
         // idle or braced unit without publishing a Move order. Use visible
         // travel, not the presence of an order. Never replace a strike.
         let riding = kind.bake.params.waist > 0.5;
-        let was_stepping = self.clip == kind.bake.params.gait || ride::stride(kind, self.clip).is_some();
+        let was_stepping = self.clip == kind.bake.gait() || ride::stride(kind, self.clip).is_some();
         let walk = kind.bake.find("walk");
         let clip = if (kind.style.direct || riding)
             && !blocked && now_s >= self.recoil_until
@@ -249,7 +255,7 @@ impl Actor {
         };
         // A path order can outlive actual motion at a congested gate. Let
         // the foot settle instead of balancing indefinitely on one leg.
-        let gait = kind.bake.params.gait;
+        let gait = kind.bake.gait();
         let clip = if (clip == gait || ride::stride(kind, clip).is_some())
             && distance < frame.dt * 0.025
         {
@@ -308,6 +314,8 @@ impl Actor {
         let walking = self.clip == gait || mounted_stride.is_some();
         if let Some(stride) = mounted_stride {
             self.feet.advance(distance, stride, frame.dt);
+        } else if walking && let Some(back) = &kind.bake.back {
+            self.feet.advance(distance, kind.figure_scale * back.travel, frame.dt);
         } else if walking && change {
             if kind.style.direct {
                 // Push off from near mid-stance rather than resuming a suspended kick.
@@ -321,7 +329,7 @@ impl Actor {
                 "stance {} {} {} {} {} {} {}", e.id, self.clip, self.feet.phase, response.brace,
                 response.offset.x, response.offset.y, walking);
         }
-        if change || walking || self.footing.changed || self.momentum.active() || self.momentum.reset {
+        if change || walking || kind.bake.back.is_some() || self.footing.changed || self.momentum.active() || self.momentum.reset {
             let age = (clock - self.start).rem_euclid(frame.wrap);
             parts.update(response, |tag| {
                 let updated = change
@@ -363,7 +371,20 @@ pub(super) fn clip_start(looping: bool, id: u32, now: f32) -> f32 {
 
 /// The clip for an actor: what the simulation says it is doing, except that half of any idle herd
 /// grazes, so a pasture is never a field of statues.
-pub(super) fn unit_clip(activity: DesktopEntityActivity, grazer: bool, id: u32) -> &'static str {
+pub(super) fn unit_clip(e: &EntityView, grazer: bool, bake: &vat::VatBake) -> &'static str {
+    use empire_contracts::generated::VillagerRole;
+    let activity = activity_of(e);
+    let id = e.id;
+    if activity == DesktopEntityActivity::Gather && !grazer {
+        let work = match e.work_role {
+            Some(VillagerRole::Lumberjack) => "gather",
+            Some(VillagerRole::StoneMiner | VillagerRole::GoldMiner) => "mine",
+            _ => "forage",
+        };
+        if bake.find(work).is_some() {
+            return work;
+        }
+    }
     if grazer && activity == DesktopEntityActivity::Idle && hash01(id, 7) < 0.5 {
         "gather"
     } else {
@@ -381,5 +402,41 @@ fn regiment_clip(
         (RegimentState::Braced, DesktopEntityActivity::Idle) => Some("brace"),
         (RegimentState::Charging, DesktopEntityActivity::Move) => Some("charge"),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod worker_tests {
+    use super::*;
+    use empire_contracts::generated::{ResourceType, VillagerRole};
+    use serde_json::json;
+
+    #[test]
+    fn tools_follow_current_work_not_last_cargo() {
+        let clips: Vec<_> = ["idle", "walk", "gather", "mine", "forage", "build"]
+            .map(|name| json!({"name":name,"firstFrame":0,"frameCount":2,"durationSeconds":1}))
+            .into();
+        let mut bake = vat::VatBake::read(&json!({
+            "clips":clips, "primitives":[], "bounds":{"min":[0,0,0],"max":[1,1,1]},
+            "frames":2, "fps":1, "atlas":{"width":1}
+        }).to_string()).unwrap();
+        let mut e = EntityView {
+            activity: DesktopEntityActivity::Gather,
+            work_role: Some(VillagerRole::Lumberjack),
+            ..default()
+        };
+        assert_eq!(unit_clip(&e, false, &bake), "gather");
+        e.carrying = Some(ResourceType::Wood);
+        e.work_role = Some(VillagerRole::GoldMiner);
+        assert_eq!(unit_clip(&e, false, &bake), "mine");
+        e.work_role = Some(VillagerRole::Farmer);
+        assert_eq!(unit_clip(&e, false, &bake), "forage");
+        e.activity = DesktopEntityActivity::Move;
+        assert_eq!(unit_clip(&e, false, &bake), "walk");
+        e.activity = DesktopEntityActivity::Build;
+        assert_eq!(unit_clip(&e, false, &bake), "build");
+        e.activity = DesktopEntityActivity::Gather;
+        bake.clip_names.truncate(3);
+        assert_eq!(unit_clip(&e, false, &bake), "gather");
     }
 }

@@ -74,7 +74,10 @@ struct Pair {
     previous: Response,
 }
 
+@if(!EMPIRE_MOUNT)
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var<storage, read> reactions: array<Pair>;
+@if(EMPIRE_MOUNT)
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var<storage, read> mounted_rows: array<Response>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> stride: Stride;
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> vat: VatParams;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var vat_positions: texture_2d<f32>;
@@ -117,22 +120,27 @@ fn position_at(id: u32, frame: u32) -> vec3<f32> {
     return position_texel(coord(id, frame));
 }
 
-fn read_texel(at: vec2<i32>) -> Pose {
+fn read_texel(at: vec2<i32>, position_only: bool) -> Pose {
     // Direct shadow casters share the full position path, including fittings
     // and contact corrections. No positions depend on the shading normal.
     @if(EMPIRE_SHADOW)
     return Pose(position_texel(at), vec3<f32>(0.0, 1.0, 0.0));
     @else
     {
+        @if(EMPIRE_MOUNT)
+        if position_only { return Pose(position_texel(at), vec3<f32>(0.0, 1.0, 0.0)); }
         let p = textureLoad(vat_positions, at, 0);
         let n = textureLoad(vat_normals, at, 0).xy;
+        @if(EMPIRE_MOUNT)
+        let uv = vec2(n.x, p.w);
+        @else
         let uv = vec2(n.x, select(n.y, p.w, vat.paired != 0u));
         return Pose(vat.position_min + p.xyz * vat.position_span, oct_decode(uv));
     }
 }
 
 fn read_frame(id: u32, frame: u32) -> Pose {
-    return read_texel(coord(id, frame));
+    return read_texel(coord(id, frame), false);
 }
 
 // Small fittings have no independent baked track. Reconstruct their
@@ -415,16 +423,18 @@ fn direct_coord(id: u32, frame: u32) -> vec2<i32> {
     return coord(id & 0xffffffu, frame);
 }
 
-fn interpolate_keys(vertex: Vertex, frame: u32, w: f32, curved: bool) -> Pose {
+fn interpolate_keys(vertex: Vertex, frame: u32, w: f32, curved: bool, position_only: bool) -> Pose {
     // All taps are in the same atlas column. No per-tap address division.
-    @if(EMPIRE_DIRECT && !EMPIRE_FORM)
+    @if(EMPIRE_MOUNT)
+    let at = vec2<i32>(i32(vertex.vat_id & 65535u), i32((vertex.vat_id >> 16u) + frame));
+    @if(EMPIRE_DIRECT && !EMPIRE_FORM && !EMPIRE_MOUNT)
     let at = direct_coord(vertex.vat_id, frame);
     @if(EMPIRE_DIRECT && !EMPIRE_FORM)
-    let a = read_texel(at);
+    let a = read_texel(at, position_only);
     @else
     let a = fitted_frame(vertex, frame);
     @if(EMPIRE_DIRECT && !EMPIRE_FORM)
-    let b = read_texel(at + vec2<i32>(0, 1));
+    let b = read_texel(at + vec2<i32>(0, 1), position_only);
     @else
     let b = fitted_frame(vertex, frame + 1u);
     var pose = mix_pose(a, b, w);
@@ -474,7 +484,7 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
     let frame = u32(clip.x) + left;
     let width = clamp(clip.z * vat.fps - f32(left), 0.0001, 1.0);
     let w = saturate((ticks - f32(left)) / width);
-    var pose = interpolate_keys(vertex, frame, w, vat.waist > 0.0 && index != vat.idle_clip && left > 0u && left + 2u < u32(clip.y));
+    var pose = interpolate_keys(vertex, frame, w, vat.waist > 0.0 && index != vat.idle_clip && left > 0u && left + 2u < u32(clip.y), false);
     @if(!EMPIRE_DIRECT)
     pose = grasp(pose, vertex.vat_id, frame, w, phase, action);
     // A fallen character no longer breathes, braces or drives equipment.
@@ -705,14 +715,36 @@ fn carried_pose(input: Pose, rest: vec3<f32>, m: Response, joint: u32) -> Pose {
 // Direct bakes share frame selection across colour, depth, silhouettes and
 // shadow cascades. Only the outgoing weight varies across a body.
 @if(EMPIRE_DIRECT)
-fn sampled_pose(vertex: Vertex, m: Response) -> Pose {
-    let pose = interpolate_keys(vertex, m.frame, m.weight, m.arc != 0u);
+fn sampled_pose(vertex: Vertex, m: Response, position_only: bool) -> Pose {
+    let pose = interpolate_keys(vertex, m.frame, m.weight, m.arc != 0u, position_only);
     let mode = m.mode & 7u;
     if mode == 0u { return pose; }
-    let source = interpolate_keys(vertex, m.old_frame, m.old_weight, m.old_arc != 0u);
+    let source = interpolate_keys(vertex, m.old_frame, m.old_weight, m.old_arc != 0u, position_only);
+    // Mounted keys only emit HORSE: load == 0.32 for guard atlas 5.
+    @if(EMPIRE_MOUNT)
+    return mix_pose(source, pose, smoothstep(0.0, 1.0, m.fade));
+    @else
     return transition(vertex, source, pose, m.fade, mode);
 }
 
+// Same pair layout, but load just the requested 96-byte row. The history
+// pass needs position only; keep its curved taps, skin and slope correction.
+@if(EMPIRE_MOUNT)
+fn mounted_pose(vertex: Vertex, tag: u32, rewind: f32) -> Pose {
+    let previous = rewind > 0.0 && vat.playback.x < 0.5;
+    let index = (tag >> 6u) & 0x3fffffu;
+    let motion = mounted_rows[2u * index + select(0u, 1u, previous)];
+    var pose = sampled_pose(vertex, motion, rewind > 0.0);
+    if (motion.mode & 8u) != 0u { return pose; }
+    if action_of(motion.tag & 7u) == 9u { return support(pose, motion.grade, true); }
+    if motion.palette_id != 0u {
+        pose = skin(vertex.position, vertex.normal, pose, vertex.gait_mask, motion.palette_id, previous);
+    }
+    if vertex.gait_mask.x == 1u { return support(pose, motion.grade, false); }
+    return pose;
+}
+
+@if(!EMPIRE_MOUNT)
 fn animated_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
     @if(!EMPIRE_DIRECT)
     if (tag >> 28u) != 11u {
@@ -725,7 +757,7 @@ fn animated_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
     // Only wall-clock clips need to step back in time.
     let dt = select(rewind, 0.0, vat.playback.x > 0.5);
     @if(EMPIRE_DIRECT)
-    var pose = sampled_pose(vertex, motion);
+    var pose = sampled_pose(vertex, motion, false);
     @else
     var pose = blend_pose(vertex, motion.tag, wall - dt, 0.0, motion.brace, motion.take);
     @if(EMPIRE_DIRECT)
@@ -787,6 +819,9 @@ fn striding_pose(input: Pose, vertex: Vertex, motion: Response) -> Pose {
 // expressed in the bind tangent plane, never a world-space direction.
 // Near a half turn the axis is ambiguous; ease back to the baked normal.
 fn sample_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
+    @if(EMPIRE_MOUNT)
+    var pose = mounted_pose(vertex, tag, rewind);
+    @else
     var pose = animated_pose(vertex, tag, wall, rewind);
     @if(VERTEX_COLORS && !EMPIRE_DIRECT) {
         if vertex.color.g > 1.5 && vat.waist > 0.0 {

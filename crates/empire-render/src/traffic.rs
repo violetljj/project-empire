@@ -15,17 +15,41 @@ pub(super) use dust::road_dust;
 #[derive(Component)]
 pub(super) struct BundleMotion;
 
-pub(super) struct Loads([Handle<Mesh>; 4]);
+mod packs;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Cargo {
+    pub resource: ResourceType,
+    pub tier: Option<usize>,
+}
+
+impl Cargo {
+    pub(super) fn visible(e: &empire_host::runner::EntityView, fitted: bool) -> Option<Self> {
+        if fitted && e.activity == DesktopEntityActivity::Death {
+            return None;
+        }
+        Some(Self {
+            resource: e.carrying?,
+            tier: fitted.then_some(match e.load_percent { 0..=33 => 0, 34..=66 => 1, _ => 2 }),
+        })
+    }
+}
+
+pub(super) struct Loads([Handle<Mesh>; 4], [[Handle<Mesh>; 4]; 3]);
 
 const ROPE: [f32; 3] = [0.42, 0.275, 0.115];
 const LASH: [f32; 3] = [0.108, 0.061, 0.030];
 
 impl Loads {
     pub(super) fn new(meshes: &mut Assets<Mesh>) -> Self {
-        Self([firewood(), creel(), ore(), blocks()].map(|kit| meshes.add(kit.finish())))
+        Self(
+            [firewood(), creel(), ore(), blocks()].map(|kit| meshes.add(kit.finish())),
+            [0.30, 0.65, 1.0].map(|fill| packs::meshes(fill).map(|kit| meshes.add(kit.finish()))),
+        )
     }
-    pub(super) fn mesh(&self, load: ResourceType) -> Handle<Mesh> {
-        self.0[match load {
+    pub(super) fn mesh(&self, load: Cargo) -> Handle<Mesh> {
+        let set = load.tier.map_or(&self.0, |tier| &self.1[tier]);
+        set[match load.resource {
             ResourceType::Wood => 0,
             ResourceType::Food => 1,
             ResourceType::Gold => 2,

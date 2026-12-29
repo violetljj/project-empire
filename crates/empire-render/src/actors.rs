@@ -24,7 +24,7 @@ use super::lab::{asset_root, Team, TEAM_COLOURS};
 use super::vat::{self, VatBake, VatMaterial, VatUnitKind};
 use empire_host::runner::{ActorLook, EntityView, RememberedView};
 use empire_client_core::BattlefieldMap;
-use empire_contracts::generated::{DesktopCampStatePhase, DesktopEntityActivity, RegimentState, ResourceType};
+use empire_contracts::generated::{DesktopCampStatePhase, DesktopEntityActivity, RegimentState};
 
 mod colours;
 mod wardrobe;
@@ -184,7 +184,7 @@ pub(super) struct Actor {
     clip: u32,
     start: f32,
     dying: bool,
-    load: Option<(ResourceType, Entity)>,
+    load: Option<(traffic::Cargo, Entity)>,
     /// Its regiment's charge was stopped last frame, and until when (app seconds) the recoil plays.
     blocked: bool,
     recoil_until: f32,
@@ -216,7 +216,14 @@ enum KindState {
 }
 
 #[derive(Resource, Default)]
-struct UnitLibrary(BTreeMap<String, KindState>);
+struct UnitLibrary(BTreeMap<String, KindState>, BTreeMap<String, [String; 2]>);
+
+impl UnitLibrary {
+    // Keep definition, selection and simulation identity independent of the casting.
+    fn cast<'a>(&'a self, name: &'a str, id: u32) -> &'a str {
+        self.1.get(name).map_or(name, |pair| &pair[(id & 1) as usize])
+    }
+}
 
 /// Stable 0..1 hash of an entity id, for variants, scale, rotation and animation phase.
 fn hash01(id: u32, salt: u32) -> f32 {
@@ -400,7 +407,25 @@ fn decide_look(field: &BattlefieldMap, def_id: &str, content: Option<&str>, owne
 
 /// A VAT unit look, its bake queued for loading the first time the kind is seen.
 fn unit_look(name: String, grazer: bool, library: &mut UnitLibrary, assets: &AssetServer) -> Look {
-    library.0.entry(name.clone()).or_insert_with(|| {
+    let pair = [format!("{name}_man"), format!("{name}_woman")];
+    if pair.iter().all(|n| v2_exists(&format!("vat/{n}/vat.json")) && v2_exists(&format!("models/v2/{n}.glb"))) {
+        for member in &pair {
+            queue_unit(member, library, assets);
+        }
+        if pair.iter().all(|n| !matches!(library.0.get(n), Some(KindState::Failed))) {
+            library.1.insert(name.clone(), pair);
+            return Look::Unit(name, grazer);
+        }
+    }
+    queue_unit(&name, library, assets);
+    Look::Unit(name, grazer)
+}
+
+fn queue_unit(name: &str, library: &mut UnitLibrary, assets: &AssetServer) {
+    library.0.entry(name.to_owned()).or_insert_with(|| {
+        if std::env::var_os("EMPIRE_VAT_TIMINGS").is_some() {
+            info!("EMPIRE_VAT_QUEUE name={name}");
+        }
         let bake = std::fs::read_to_string(asset_root().join(format!("vat/{name}/vat.json")))
             .map_err(|e| e.to_string())
             .and_then(|json| VatBake::read(&json));
@@ -411,7 +436,7 @@ fn unit_look(name: String, grazer: bool, library: &mut UnitLibrary, assets: &Ass
                 gltf: assets.load_builder().with_settings(|s: &mut bevy::gltf::GltfLoaderSettings| {
                     s.load_meshes = bevy::asset::RenderAssetUsages::MAIN_WORLD;
                 }).load(format!("models/v2/{name}.glb")),
-                textures: vat::pages::Atlas::request(assets, &name),
+                textures: vat::pages::Atlas::request(assets, name),
                 bake,
             },
             Err(error) => {
@@ -420,7 +445,6 @@ fn unit_look(name: String, grazer: bool, library: &mut UnitLibrary, assets: &Ass
             }
         }
     });
-    Look::Unit(name, grazer)
 }
 
 /// Finish any unit kind whose glTF and bake textures have arrived.
@@ -436,12 +460,15 @@ fn load_unit_kinds(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<VatMaterial>>,
 ) {
-    for (name, state) in &mut library.0 {
+    let UnitLibrary(kinds, casts) = &mut *library;
+    for (name, state) in kinds {
         let KindState::Loading { gltf: handle, textures, bake } = state else { continue };
         if upload.assets.load_state(handle.id()).is_failed() || textures.failed(&upload.assets, name) {
             // Reconsider the alias once. Do not queue the broken bake every frame.
             *state = KindState::Failed;
-            actors.looks.retain(|_, look| !matches!(look, Look::Unit(unit, _) if unit == name));
+            actors.looks.retain(|_, look| !matches!(look, Look::Unit(unit, _) if unit == name
+                || casts.get(unit).is_some_and(|pair| pair.contains(name))));
+            casts.retain(|_, pair| !pair.contains(name));
             continue;
         }
         let Some(gltf) = gltfs.get(&*handle) else { continue };
@@ -451,6 +478,10 @@ fn load_unit_kinds(
             Ok(kind) => {
                 textures.rekey(&kind, &mut meshes);
                 formation.register(name, &kind, gltf, &upload.primitives, &meshes);
+                vat::formation::localize_near(&kind, &mut meshes);
+                if std::env::var_os("EMPIRE_VAT_TIMINGS").is_some() {
+                    info!("EMPIRE_VAT_DRAWABLE name={name} paired={}", kind.bake.params.paired);
+                }
                 KindState::Ready(kind)
             }
             // Meshes or materials inside the glTF still loading: try again next frame.
@@ -652,16 +683,27 @@ fn sync_actors(
                 None => actors_kind(actors, &library, e),
             };
             let rig = kind.and_then(|(k, _)| match k {
-                KindState::Ready(k) if k.bake.params.gait != u32::MAX || k.bake.params.waist > 0.5 => Some(k),
+                KindState::Ready(k) if k.bake.gait() != u32::MAX || k.bake.params.waist > 0.5 => Some(k),
                 _ => None,
             });
             let distance = actor.place(&motion, &mut transform, translation, e, rig);
             actor.dying = e.activity == DesktopEntityActivity::Death;
-            if actor.load.map(|(kind, _)| kind) != e.carrying {
-                if let Some((_, load)) = actor.load.take() {
-                    commands.entity(load).despawn();
-                }
-                actor.load = e.carrying.map(|kind| (kind, feedback::spawn_load(&mut commands, &kit, entity, kind)));
+            let cargo = traffic::Cargo::visible(e, rig.is_some_and(|k| k.bake.back.is_some()));
+            if actor.load.map(|(kind, _)| kind) != cargo {
+                debug!(target: "empire_client::render::freight", "worker={} cargo={:?} fill={} activity={:?}",
+                    e.id, e.carrying, e.load_percent, e.activity);
+                actor.load = match (actor.load.take(), cargo) {
+                    (Some((_, child)), Some(next)) => {
+                        // Keep the same socket and transform through every tier.
+                        commands.entity(child).insert(Mesh3d(kit.loads.mesh(next)));
+                        Some((next, child))
+                    }
+                    (Some((_, child)), None) => {
+                        commands.entity(child).despawn();
+                        None
+                    }
+                    (None, next) => next.map(|kind| (kind, feedback::spawn_load(&mut commands, &kit, entity, kind))),
+                };
             }
             let Some((KindState::Ready(kind), grazer)) = kind else { continue };
             let state = e.regiment_id.and_then(|id| actors.epoch.regiments.get(&id).copied());
@@ -678,7 +720,11 @@ fn sync_actors(
                 let activity = if e.activity == DesktopEntityActivity::Move && actor.clip == kind.bake.params.idle_clip {
                     DesktopEntityActivity::Idle
                 } else { e.activity };
-                traffic::balance(&mut pose, load, activity, phase, motion.dt, pose_clock.response);
+                if let Some(back) = &kind.bake.back {
+                    *pose = back.follow(&kind.bake, pose_clock, phase, clock, time.wrap_period().as_secs_f32());
+                } else {
+                    traffic::balance(&mut pose, load.resource, activity, phase, motion.dt, pose_clock.response);
+                }
             }
             continue;
         }
@@ -848,17 +894,18 @@ fn sync_actors(
                 root.id()
             }
             Look::Unit(name, grazer) => {
-                let Some(KindState::Ready(kind)) = library.0.get(&name) else { continue }; // spawns once loaded
-                let clip_name = unit_clip(activity_of(e), grazer, e.id);
+                let name = library.cast(&name, e.id);
+                let Some(KindState::Ready(kind)) = library.0.get(name) else { continue }; // spawns once loaded
+                let clip_name = unit_clip(e, grazer, &kind.bake);
                 let clip = kind.bake.clip(clip_name);
                 let start = clip_start(kind.bake.clip_timing(clip).1, e.id, clock);
                 let at = interpolate(&mut actors.epoch, e, memory, None);
                 let unit = vat::spawn_actor(&mut commands, kind, Transform::from_translation(at).with_rotation(facing(e)), team.unwrap_or(0), clip_name, start, e.id);
-                if actors.first_seen.insert(name.clone()) {
+                if actors.first_seen.insert(name.to_owned()) {
                     // For review shots: where to point the camera to find each kind.
                     info!(target: "empire_client::render::actors", "actors: first {name} at {:.1}, {:.1}", at.x, at.z);
                 }
-                let load = e.carrying.map(|load| (load, feedback::spawn_load(&mut commands, &kit, unit, load)));
+                let load = traffic::Cargo::visible(e, kind.bake.back.is_some()).map(|load| (load, feedback::spawn_load(&mut commands, &kit, unit, load)));
                 let actor = Actor { unit: true, clip, start, dying: e.activity == DesktopEntityActivity::Death, load,
                     feet: vat::Footfalls::start(e.id), ..Actor::scenery() };
                 let mut mark = ActorMark::new(e, false, true, kind.bake.bounds.1.y * kind.figure_scale);
@@ -934,7 +981,7 @@ fn sync_actors(
 /// The VAT kind behind an entity, if it is a loaded unit, and whether it grazes.
 fn actors_kind<'a>(actors: &Actors, library: &'a UnitLibrary, e: &EntityView) -> Option<(&'a KindState, bool)> {
     match actors.looks.get(&look_key(e))? {
-        Look::Unit(name, grazer) => library.0.get(name).map(|kind| (kind, *grazer)),
+        Look::Unit(name, grazer) => library.0.get(library.cast(name, e.id)).map(|kind| (kind, *grazer)),
         _ => None,
     }
 }

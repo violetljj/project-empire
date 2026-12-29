@@ -18,6 +18,21 @@ mod pack;
 pub(super) use pack::group_faces;
 pub(super) use guard::pack_mask;
 
+/// Authored LOD1-3 indices refer to the original vertex order. Only after
+/// registration has read all three can the close mesh stream in draw order.
+pub(crate) fn localize_near(kind: &VatUnitKind, meshes: &mut Assets<Mesh>) {
+    if kind.bake.params.paired == 0 || kind.bake.params.guard_atlas == 0
+        || std::env::var("EMPIRE_LAB_ORIGINAL_STREAM").as_deref() == Ok("1")
+    {
+        return;
+    }
+    for (handle, _) in &kind.parts {
+        if let Some(mesh) = meshes.get_mut_untracked(handle) {
+            pack::first_use(mesh);
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 pub(crate) struct Formation {
     guard: guard::Tiers,

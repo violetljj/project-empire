@@ -20,6 +20,7 @@ use bevy::shader::{ShaderRef, load_shader_library};
 mod live;
 mod carving;
 mod clock;
+mod sockets;
 mod contour;
 mod grasp;
 pub(crate) mod formation;
@@ -108,18 +109,20 @@ pub struct VatExtension {
     pub(crate) tip_set: f32,
     // A FieldWorker uses the complete bake too, without a guard material.
     direct: bool,
+    mounted: bool,
     behind: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct VatPass {
     behind: bool,
+    mounted: bool,
     direct: bool,
 }
 
 impl From<&VatExtension> for VatPass {
     fn from(ext: &VatExtension) -> Self {
-        Self { behind: ext.behind, direct: ext.direct }
+        Self { behind: ext.behind, direct: ext.direct, mounted: ext.mounted }
     }
 }
 
@@ -186,6 +189,9 @@ impl MaterialExtension for VatExtension {
         // into every colour, depth and shadow variant for these figures.
         if key.bind_group_data.direct {
             descriptor.vertex.shader_defs.push("EMPIRE_DIRECT".into());
+            if key.bind_group_data.mounted && !layout.0.contains(sculpt::FORM) {
+                descriptor.vertex.shader_defs.push("EMPIRE_MOUNT".into());
+            }
             if shadow_depth(key.mesh_key) && std::env::var("EMPIRE_SHADOW_POSE").as_deref() != Ok("off") {
                 descriptor.vertex.shader_defs.push("EMPIRE_SHADOW".into());
             }
@@ -201,6 +207,7 @@ impl MaterialExtension for VatExtension {
 pub struct VatBake {
     pub params: VatParams,
     pub clip_names: Vec<String>,
+    pub(crate) back: Option<sockets::Back>,
     // Presentation only. The visual family is shared across all cultural skins.
     strike: u32,
     guide: Option<&'static score::Guide>,
@@ -264,6 +271,7 @@ impl VatBake {
             civil_step: matches!(v["assetId"].as_str(),
                 Some("v2_ward_official_east_asia" | "v2_hospitaller_standard_east_asia")),
             strike: clock::strike_style(v["assetId"].as_str().unwrap_or_default()),
+            back: sockets::Back::read(&v, &clip_names, &clips)?,
             clip_names,
             primitives,
             bounds: (min, max),
@@ -597,7 +605,7 @@ pub fn build_unit_kind(
     let mut extension = VatExtension {
         params, positions: textures.0, normals: textures.1, joints: live::BUFFER,
         stride: stride::Stride::new(style, elbows), reactions: response::BUFFER, tip_set,
-        direct: direct_guard || direct_worker || plain_bake, behind: false,
+        direct: direct_guard || direct_worker || plain_bake, mounted: false, behind: false,
     };
     // Every part keeps its own material (body, heraldry decal, equipment); parts sharing one share it.
     // The eight civilian models have a named asset root, even where the mesh
@@ -626,6 +634,17 @@ pub fn build_unit_kind(
         let Some(mut vat) = vat_mesh(source, offset, team_mask) else { return Err(Box::new(bake)) };
         if let Some(fit) = fit {
             fit.skin(&mut vat);
+            // Only validated single-primitive saddle masks may omit the
+            // pedestrian inverse-bind chains. New/foreign rigs fall back.
+            if fit == live::Fit::Knight && params.waist > 0.5 && params.paired != 0
+                && let Some(VertexAttributeValues::Uint8x4(masks)) = vat.attribute(stride::MASK)
+                && masks.iter().all(|m| !matches!(m[0], 4..=6 | 10..=12))
+            {
+                extension.mounted = std::env::var("EMPIRE_LAB_GENERIC_MOUNT").as_deref() != Ok("1");
+                if std::env::var_os("EMPIRE_VAT_TIMINGS").is_some() {
+                    info!(target:"empire_client::render::diagnostics","EMPIRE_MOUNT_PIPELINE specialized={} vertices={}",extension.mounted,masks.len());
+                }
+            }
         }
         if let Some(masks) = rig.take() {
             if let Some(skin) = gltf.skins.first().and_then(|h| skins.get(h))
@@ -649,7 +668,8 @@ pub fn build_unit_kind(
             && id.and_then(|id| gltf_materials.get(id)).is_some_and(|m| m.alpha_mode == AlphaMode::Opaque)
             && std::env::var("EMPIRE_CAMERA_POSE").as_deref() != Ok("off")
         {
-            formation::group_faces(&mut vat);
+            let fans = extension.mounted && std::env::var("EMPIRE_LAB_RING_ORDER").as_deref() != Ok("1");
+            formation::group_faces(&mut vat, fans);
         }
         if direct_guard && team_mask && gltf.skins.is_empty() {
             formation::pack_mask(&mut vat);

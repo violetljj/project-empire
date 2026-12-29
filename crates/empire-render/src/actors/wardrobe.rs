@@ -32,6 +32,7 @@ pub(super) fn retire(
     }
     let before = library.0.len();
     library.0.retain(|key, _| keep(&needed, key));
+    library.1.retain(|key, _| needed.contains(key.as_str()));
     if before == library.0.len() {
         return;
     }

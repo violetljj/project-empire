@@ -203,6 +203,7 @@ mod tests {
             strike: 1,
             guide: None,
             civil_step: false,
+            back: None,
             clip_names: vec!["idle".into(), "walk".into(), "death".into()],
             primitives: Vec::new(),
             bounds: (Vec3::ZERO, Vec3::ONE),

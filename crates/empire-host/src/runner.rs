@@ -12,7 +12,7 @@ use empire_contracts::{
         AgeDef, CivilizationDef, DesktopCampState, DesktopDelegation, DesktopEntityActivity,
         DesktopHudMechanics, DesktopHudNotice, DesktopHudSaveSlot, HegemonyProgress, MarketPrices,
         ProjectileRenderState, RegionView, ResourceBundle, ResourceType, SimCommand, SimEvent,
-        TechDef, Vec2i,
+        TechDef, Vec2i, VillagerRole,
     },
     map::MapDocument,
 };
@@ -77,6 +77,10 @@ pub struct EntityView {
     pub hp_permille: i32,
     pub build_permille: Option<i32>,
     pub carrying: Option<ResourceType>,
+    /// Visible work is independent of the last cargo (including the first swing).
+    pub work_role: Option<VillagerRole>,
+    /// Fraction of the worker's capacity, in percent, for pack silhouettes.
+    pub load_percent: u8,
     /// Simulation tick at which the death event was emitted.
     pub death_tick: Option<u32>,
 }
@@ -98,6 +102,8 @@ impl Default for EntityView {
             hp_permille: 1_000,
             build_permille: None,
             carrying: None,
+            work_role: None,
+            load_percent: 0,
             death_tick: None,
         }
     }

@@ -93,6 +93,10 @@ pub(super) fn project(entity: &Entity, definition: &EntityDef, model_index: u32)
         hp_permille: permille(entity.hp, entity.max_hp),
         build_permille: construction_progress(entity, definition),
         carrying,
+        work_role: entity.villager_role,
+        load_percent: definition.gatherer.as_ref().map_or(0, |g| {
+            (entity.carry_amount.saturating_mul(100) / g.carry_capacity.max(1)).clamp(0, 100) as u8
+        }),
         death_tick: None,
         look: ActorLook::Plain,
     }

@@ -81,9 +81,15 @@ fn skin(position: vec3<f32>, normal: vec3<f32>, base: Pose, weights: vec4<u32>, 
     // vertices on the animated VAT surface, never on a bind-pose leg.
     let a = palette[start + (weights.x & 15u)];
     if weights.x >= 32u { return pleat(position, start, weights, base, a); }
+    // On saddle rigs rows 4–6 and 10–12 are only used by pleat above.
+    @if(!EMPIRE_MOUNT)
     let legs = (weights.x >= 4u && weights.x <= 6u) || (weights.x >= 10u && weights.x <= 12u);
+    @if(EMPIRE_MOUNT)
+    let blend = a.influence;
+    @else
     let blend = a.influence * select(1.0, f32(weights.w) / 255.0, legs);
     var shift = vec3<f32>(0.0);
+    @if(!EMPIRE_MOUNT)
     if legs && weights.w != 0u {
         let side = select(0u, 1u, weights.x >= 10u);
         shift = sole_shift(start, side) * (f32(weights.w) / 255.0) * palette[start + 1u].influence;
@@ -91,7 +97,13 @@ fn skin(position: vec3<f32>, normal: vec3<f32>, base: Pose, weights: vec4<u32>, 
     if blend <= 0.0 { return Pose(base.position + shift, base.normal); }
     // Feet and knees use inverse bind transforms. The torso corrects
     // the authored layer so weapon contacts and cloth motion survive.
+    @if(EMPIRE_MOUNT)
+    let p = base.position;
+    @else
     let p = select(base.position, position, legs);
+    @if(EMPIRE_MOUNT)
+    let n = base.normal;
+    @else
     let n = select(base.normal, normal, legs);
     var at = turn(a.rotation, p) + a.offset;
     var up = turn(a.rotation, n);

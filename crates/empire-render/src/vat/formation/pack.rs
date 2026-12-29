@@ -1,11 +1,12 @@
 //! Group adjacent triangles once per kind so camera and light passes can
-//! reuse transformed vertices. Only distant tiers compact vertex streams;
-//! never renumber the animation track IDs they contain.
+//! reuse transformed vertices. Compact vertex streams without ever
+//! renumbering the animation track IDs they contain.
 use bevy::mesh::{Indices, Mesh, VertexAttributeValues as V};
+mod cache;
 
 /// LOD0 is also the vertex source for the authored lower tiers. Bring
 /// neighbouring faces together without renumbering or dropping any vertices.
-pub(in crate::vat) fn group_faces(mesh: &mut Mesh) {
+pub(in crate::vat) fn group_faces(mesh: &mut Mesh, mounted: bool) {
     if mesh.primitive_topology() != bevy::mesh::PrimitiveTopology::TriangleList {
         return;
     }
@@ -17,7 +18,7 @@ pub(in crate::vat) fn group_faces(mesh: &mut Mesh) {
     if list.iter().any(|&i| i >= count) {
         return;
     }
-    let grouped = adjacent(&list, count);
+    let grouped = adjacent(&list, count, mounted);
     // Each index came from this same buffer, so it fits its original width.
     match indices {
         Indices::U16(buf) => buf.iter_mut().zip(grouped).for_each(|(i, v)| *i = v as u16),
@@ -35,6 +36,22 @@ pub(super) fn referenced(mesh: &mut Mesh) {
 /// skin, morph targets or compressed positions (see vat_mesh). Do not
 /// clone all near vertices and faces just to throw most of them away.
 pub(super) fn gathered(mesh: &Mesh, indices: &Indices) -> Option<Mesh> {
+    remapped(mesh, indices, true)
+}
+
+/// Walk the existing near draw exactly once; never change winding, face
+/// order, seam membership or animation identifiers. Far LODs already do
+/// this while gathering their vertices from the original near attributes.
+pub(super) fn first_use(mesh: &mut Mesh) {
+    if let Some(compact) = mesh
+        .indices()
+        .and_then(|indices| remapped(mesh, indices, false))
+    {
+        *mesh = compact;
+    }
+}
+
+fn remapped(mesh: &Mesh, indices: &Indices, regroup: bool) -> Option<Mesh> {
     let count = mesh.count_vertices();
     if count > 65536 || indices.is_empty() || mesh.attributes().any(|(_, v)| v.len() != count) {
         return None;
@@ -46,11 +63,12 @@ pub(super) fn gathered(mesh: &Mesh, indices: &Indices) -> Option<Mesh> {
     let mut remap = vec![None; count];
     let mut order = Vec::with_capacity(count);
     let mut compact = Vec::with_capacity(indices.len());
-    let grouped = if mesh.primitive_topology() == bevy::mesh::PrimitiveTopology::TriangleList {
-        adjacent(&list, count)
-    } else {
-        list
-    };
+    let grouped =
+        if regroup && mesh.primitive_topology() == bevy::mesh::PrimitiveTopology::TriangleList {
+            adjacent(&list, count, false)
+        } else {
+            list
+        };
     for i in grouped {
         let index = remap[i].get_or_insert_with(|| {
             let next = order.len() as u16;
@@ -84,7 +102,7 @@ pub(super) fn gathered(mesh: &Mesh, indices: &Indices) -> Option<Mesh> {
 // expensive animated vertex within a GPU batch. No sorting by position:
 // a coincident seam with a different normal or VAT track is a separate
 // vertex. Build the incidence list once in flat storage, not per vertex.
-fn adjacent(list: &[usize], count: usize) -> Vec<usize> {
+fn adjacent(list: &[usize], count: usize, mounted: bool) -> Vec<usize> {
     let (faces, tail) = list.as_chunks::<3>();
     if !tail.is_empty() || faces.len() < 32 {
         return list.to_vec();
@@ -106,6 +124,9 @@ fn adjacent(list: &[usize], count: usize) -> Vec<usize> {
         }
     }
 
+    if mounted {
+        return cache::fans(faces, &start, &incident);
+    }
     let mut used = vec![false; faces.len()];
     let mut queued = vec![false; count];
     let mut queue = std::collections::VecDeque::new();
@@ -142,16 +163,53 @@ mod tests {
     use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology};
 
     #[test]
+    fn close_stream_keeps_exact_triangle_and_seam_order() {
+        let list: Vec<u32> = (0u32..26)
+            .flat_map(|i| [54, i + 1, i, 55, 27 + i, 28 + i])
+            .collect();
+        let ids: Vec<u32> = (0u32..56).map(|i| 0xa100_0000 | (i / 2)).collect();
+        let mut mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        )
+        .with_inserted_attribute(ATTRIBUTE_VAT_ID, ids.clone())
+        .with_inserted_attribute(
+            Mesh::ATTRIBUTE_UV_0,
+            (0..56).map(|i| [i as f32, 0.]).collect::<Vec<_>>(),
+        )
+        .with_inserted_indices(Indices::U32(list.clone()));
+        first_use(&mut mesh);
+        let Some(V::Uint32(new_ids)) = mesh.attribute(ATTRIBUTE_VAT_ID) else {
+            panic!()
+        };
+        let Some(V::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else {
+            panic!()
+        };
+        let Some(Indices::U16(indices)) = mesh.indices() else {
+            panic!()
+        };
+        assert_eq!(indices.len(), list.len());
+        assert_eq!(indices[..6], [0, 1, 2, 3, 4, 5]);
+        for (&i, &source) in indices.iter().zip(&list) {
+            assert_eq!(new_ids[i as usize], ids[source as usize]);
+            assert_eq!(uv[i as usize], [source as f32, 0.]);
+        }
+    }
+
+    #[test]
     fn close_faces_reuse_vertices_without_changing_lod_source() {
         // Two interleaved fans, with the second outside the u16 range.
-        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-            .with_inserted_attribute(ATTRIBUTE_VAT_ID, (0..65562u32).collect::<Vec<_>>());
+        let mut mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        )
+        .with_inserted_attribute(ATTRIBUTE_VAT_ID, (0..65562u32).collect::<Vec<_>>());
         let mut list = Vec::new();
         for i in 1..=24 {
             list.extend([0, i, i + 1, 65536, 65536 + i, 65537 + i]);
         }
         mesh.insert_indices(Indices::U32(list.clone()));
-        group_faces(&mut mesh);
+        group_faces(&mut mesh, true);
         let Some(Indices::U32(grouped)) = mesh.indices() else {
             panic!("expected original index width");
         };
@@ -171,7 +229,7 @@ mod tests {
             list.extend([0, i + 1, i + 2, 32, i + 34, i + 33]);
         }
         list.extend([0, 1, 2, 0, 1, 1]);
-        let grouped = adjacent(&list, 64);
+        let grouped = adjacent(&list, 64, false);
         assert!(grouped[..26 * 3].iter().all(|&i| i < 32));
         let sorted = |v: &[usize]| {
             let mut tris = v.as_chunks::<3>().0.to_vec();

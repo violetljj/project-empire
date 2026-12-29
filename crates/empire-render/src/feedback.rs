@@ -7,7 +7,6 @@
 //! darkens them with the ground like any other scenery.
 use bevy::camera::primitives::Aabb;
 use bevy::prelude::*;
-use empire_contracts::generated::ResourceType;
 
 use super::actors::ActorMark;
 use super::battlefield::settlement::Plot;
@@ -21,7 +20,7 @@ use scaffold::{Lift, rig};
 /// Shared meshes and materials for scaffolds, foundations and carried loads.
 #[derive(Resource)]
 pub(super) struct FeedbackKit {
-    loads: super::traffic::Loads,
+    pub(super) loads: super::traffic::Loads,
     scaffold: Handle<StandardMaterial>,
 }
 
@@ -231,9 +230,11 @@ pub(super) fn raise_buildings(
 // Carried loads
 
 /// The load a unit carries back to a drop-off, as a child of the unit (models face +Z, ~0.82 tall).
-pub(super) fn spawn_load(commands: &mut Commands, kit: &FeedbackKit, unit: Entity, load: ResourceType) -> Entity {
+pub(super) fn spawn_load(commands: &mut Commands, kit: &FeedbackKit, unit: Entity, load: super::traffic::Cargo) -> Entity {
     commands.spawn((
         Mesh3d(kit.loads.mesh(load)), MeshMaterial3d(kit.scaffold.clone()),
+        // The authored socket is first available when both child queries resolve.
+        if load.tier.is_some() { Transform::from_scale(Vec3::ZERO) } else { Transform::default() },
         super::traffic::BundleMotion, ChildOf(unit),
     )).id()
 }
