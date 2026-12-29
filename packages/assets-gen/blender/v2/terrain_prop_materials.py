@@ -67,22 +67,6 @@ def stone(name, key, *, color=(1, 1, 1), roughness=.88, bands=False):
                 image_texture(name + " relief", normal, color=False))
 
 
-def mineral(name, color, roughness, metal):
-    size = 256
-    raw = scanned("terrain_dry_rock", "basecolor", size, size)
-    rgb = raw.copy()
-    u, v = uv_grid(size)
-    light = raw[..., :3] @ np.asarray((.2126, .7152, .0722))
-    grit = .40*light + .095*np.sin(41*u+25*v) + .058*np.cos(119*u-89*v) + .031*np.cos(229*u+167*v)
-    fill = np.clip((grit-.057)/.20,.08,.96)[..., None]
-    flecks = np.asarray(color)*(0.78 + .53*light[..., None] + .16*np.sin(61*u+31*v)[..., None])
-    rgb[..., :3] = np.clip((1-fill)*raw[..., :3]*.85 + fill*flecks,0,1)
-    surface = plain(name, (1, 1, 1), roughness, metal)
-    surface.use_backface_culling = True
-    normal = scanned("terrain_dry_rock", "normal", 256, 256)
-    return maps(surface, image_texture(name + " flecked ore", rgb), image_texture(name + " vein relief", normal, color=False))
-
-
 def exposed_ledge():
     name = "Natural rock and dry dust on the cliff crest"
     size = 256

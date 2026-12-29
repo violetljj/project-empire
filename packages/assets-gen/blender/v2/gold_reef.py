@@ -1,312 +1,181 @@
-"""Exposed gold reefs. Each wall is a solid through-section of slate,
-brecciated quartz and metal, with a remnant of the lode on the return face.
-"""
+"""Slate cut by quartz and native gold. The small upland traces are not mines."""
 
-from math import cos, sin, tau
-from random import Random
-
+import bmesh
+from mathutils import Vector
 import numpy as np
 
-from foliage import image_texture
-from mesh import UV_SURFACE, mesh, plain
-from material_library import channels
-from nature_ore import country_rock
+from nature_ore import Strata, clamp, mix, outcrop
+from stone_quarry import PLATE, SPALL, TOOTH, WEDGE, Quarry
 
 
-def inclusion(metal):
-    """Flakes on a fresh gold break or the weathered quartz around it."""
-    size = 256
-    rng = np.random.default_rng(681)
-    x, y = np.meshgrid(*(np.fft.fftfreq(size)*size,)*2)
-
-    def field(scale, streak):
-        spectrum = np.exp(-(x*x + (y+streak*x)**2)/scale**2)
-        r = np.fft.ifft2(np.fft.fft2(rng.normal(size=x.shape))*spectrum).real
-        return (r-r.mean())/r.std()
-
-    grain, fleck = field(19, -.8), field(71, .49)
-    sheets = field(6, .9)+.39*grain+.13*fleck
-    crack = np.exp(-np.abs(sheets+.25)*16)
-    oxide = np.clip(.96+.34*grain+.27*fleck+.24*sheets, .26, 1.)
-    if metal:
-        surface = plain("Native gold - broken faces", (1., .68, .12))
-        base = (.996, .73, .196)
-        value = .82 + .18*oxide + .062*grain + .054*fleck - .33*crack
-        rough = .35 + .16*(1.-oxide) + .06*fleck
-        sheen = .37+.28*oxide-.19*crack
-    else:
-        surface = plain("Milky quartz - weathered margins", (.65, .55, .37))
-        base = (.83, .762, .59)
-        value = .67 + .19*oxide + .12*sheets + .12*fleck - .32*crack
-        rough = .62 + .13*grain + .07*fleck
-        sheen = .14*oxide
-
-    tree = surface.node_tree
-    sockets = tree.nodes.get("Principled BSDF").inputs
-
-    def texture(label, rgb, color=False):
-        data = np.ones((size, size, 4), np.float32)
-        data[..., :3] = np.clip(rgb, 0., 1.)
-        node = tree.nodes.new("ShaderNodeTexImage")
-        node.image = image_texture(surface.name + label, data, color=color)
-        return node.outputs["Color"]
-
-    # A rusty rind grades into milky quartz, rather than outlining the gold
-    # with a band of white paint.
-    face = np.clip(1.14 + 1.46*sheets + .73*fleck, 0., 1.)
-    rind = (.53, .302, .088) if metal else (.59, .357, .171)
-    cover = .82+.18*face if metal else .17+.83*face
-    rgb = value[..., None]*(cover[...,None]*base + (1.-cover[...,None])*rind)
-    tree.links.new(texture(" pigment", rgb, True), sockets["Base Color"])
-    orm = np.stack((np.ones_like(rough), rough, sheen), -1)
-    _, r, m = channels(tree, texture(" lustre", orm))
-    tree.links.new(r, sockets["Roughness"])
-    tree.links.new(m, sockets["Metallic"])
-    relief = .072*grain+.048*fleck-.167*crack
-    bump = np.ones((*grain.shape, 3))
-    for axis in range(2):
-        bump[..., 1-axis] = .5+.5*(np.roll(relief, 1, axis)-np.roll(relief, -1, axis))
-    decode = tree.nodes.new("ShaderNodeNormalMap")
-    tree.links.new(texture(" fissures", bump), decode.inputs["Color"])
-    tree.links.new(decode.outputs["Normal"], sockets["Normal"])
-    return surface
+STRIKE = (.33, .874, .425)
 
 
-# Profiles of the shear wall in strike / elevation coordinates.
-RIDGE = ((-1., 0.), (-.93, .31), (-.70, .48), (-.58, .75), (-.30, .93), (-.14, .90),
-         (.07, 1.), (.25, .98), (.44, .74), (.42, .59), (.81, .44), (.98, .22), (1., 0.))
-FANG = ((-1., 0.), (-.91, .27), (-.61, .52), (-.66, .7), (-.48, .93), (-.24, 1.),
-        (-.13, .94), (.22, .71), (.29, .5), (.68, .29), (.91, .21), (1., 0.))
-SHELF = ((-1., 0.), (-.99, .39), (-.71, .61), (-.71, .78), (-.43, .87), (.03, .86),
-         (.25, .98), (.65, 1.), (.83, .85), (.8, .58), (1., .21), (1., 0.))
+def fault(x, y, z, rock, rich):
+    crackle = .083*rock.grain + .025*rock.dust
+    origin = STRIKE[0]*x + STRIKE[1]*y + STRIKE[2]*z - (.105 if rich else .119)
+    offset = .069*rock.field(5, 5) + .032*rock.field(12, 16) + .126*crackle
+    return origin + offset, offset, crackle
 
 
-class Reef:
-    def __init__(self, seed):
-        self.rng = Random(seed)
-        self.fault = Random(seed+121)
-        self.breaks = Random(seed-213)
-        self.points, self.faces, self.layers = [], [], []
+def incise(data, rich):
+    """Carve the quartz lip into the rock instead of adding gold pyramids."""
+    edit = bmesh.new()
+    edit.from_mesh(data)
+    normal = Vector(STRIKE)
+    try:
+        for reach in (-.113, -.046, .018, .081):
+            point = normal * (((.105 if rich else .119) + reach)/normal.length_squared)
+            bmesh.ops.bisect_plane(edit, geom=[*edit.verts, *edit.edges, *edit.faces],
+                                   plane_co=point, plane_no=normal, dist=.001)
+        edit.normal_update()
+        verts = [v for v in edit.verts if v.co.z > .085]
+        x, y, z = np.array([v.co[:] for v in verts]).T
+        rock = Strata(x, y, z, 1133 if rich else 701)
+        d, _, _ = fault(x, y, z, rock, rich)
+        rim = np.exp(-np.square((np.abs(d)-.082)/.036))
+        trough = np.exp(-np.square(d/.063))
+        # The harder quartz has resisted erosion in the ledge's crest.
+        inclusion = (.027*clamp(.34+1.52*rock.field(18,11)))*trough
+        slip = (.014*rim - .048*trough + inclusion) * clamp(.92 + .52*rock.cloud)
+        lengths = [min(e.calc_length() for e in v.link_edges) for v in verts]
+        for v, delta, length in zip(verts, slip, lengths, strict=True):
+            v.co += v.normal*float(np.clip(delta, -.37*length, .37*length))
+        edit.to_mesh(data)
+    finally:
+        edit.free()
+    data.update()
 
-    def point(self, p):
-        self.points.append(p)
-        return len(self.points)-1
 
-    def face(self, corners, layer=0):
-        self.faces.append(tuple(corners))
-        self.layers.append(layer)
+def lode(x, y, z, rich, trace):
+    rock = Strata(x, y, z, 1133 if rich else 701)
+    cloud, grit, mica = rock.cloud, rock.dust, rock.freckle
+    # A tilted shear cuts through the stock, not through its UV charts.
+    # Rock on both banks records the same narrow vein. A second, shallower
+    # shear rejoins it on the lip where the lower block has slipped.
+    d, offset, crackle = fault(x, y, z, rock, rich)
+    fork = .612*x - .31*y + .695*z - .274 + .76*offset + .036*cloud
+    stringer = .475*z + .178*x - .373*y - .12 - .51*offset + .036*rock.grain
+    aperture = clamp(.41 + .894*rock.field(9, 6) + .12*grit + .25*rock.grain)
+    broken = clamp(.59 + .915*rock.field(6, 7) + .69*crackle)
+    width = (.019 if rich else .016) + (.073 if rich else .065)*aperture
+    if trace:
+        # Minor veins on a scenic outcrop should not offer a second target.
+        width *= .328
+    opposing = -.526*x + .579*y + .40*z + .067 + .72*offset
+    distance = np.minimum(np.abs(d)-width, np.abs(fork)-width*(.289+.59*broken))
+    if rich:
+        distance = np.minimum(distance, np.abs(opposing)-width*(.5+aperture*.47))
+    hair = np.exp(-np.square(stringer/(.008+.014*aperture)))
+    crystal = clamp(.61 - distance*109. + .657*grit + .793*rock.grain + .64*mica)
+    halo = clamp(.927 - distance*20. + .51*rock.grain + .282*mica)
+    # The metal pinches out in one shear, then breaks through the quartz
+    # skin in heavier pods alongside it. Keep both cuts in the same frame.
+    oxide = rock.field(18, 11)
+    spots = clamp((.745*rock.grain + .337*grit + .248*mica-.15)*4.) * halo
+    exposed = clamp(.649 + .668*broken + .31*grit + .17*mica + .961*oxide)
+    metal = crystal*exposed + .912*spots + .951*hair*broken
+    metal = clamp(metal) * clamp((z-.021)*10.+.16*cloud)
+    if trace:
+        metal *= .706
+    # The smoky foot oxidises to a reddish rim before the quartz turns pale.
+    milky = clamp(halo*(.684 + .344*grit + .195*aperture) + .437*hair)
+    stain = np.exp(-np.square((distance-.031)/.068)) * clamp(.41+.445*cloud+.515*rock.grain)
+    parallel = rock.seam(rock.warp, .143, .0087) * clamp(.824-.452*rock.grain)
+    split = rock.seam(.712*rock.v+.534*rock.s+.202*rock.warp + .22*offset, .26, .0073)
+    bevel = rock.seam(rock.warp-.015, .143, .0064) * clamp(.49-.645*cloud)
+    slate = rock.field(11, 22)
+    fissure = clamp(.812*parallel+.937*split*(.69+.244*slate))
+    tone = 1. + .126*cloud + .149*slate + .176*rock.grain + .128*grit + .092*mica - .701*fissure + .31*bevel
+    core = mix((.196,.236,.296), (.405,.438,.473), clamp(.53 + .685*cloud + .259*slate))
+    if trace:
+        core = mix(core, (.662,.513,.392), .654+.372*cloud)
+    core = mix(core, (.547,.316,.146), .872*stain)
+    core = mix(core, (.838,.812,.715), milky*.837) * tone[:, None]
+    # Pinches and scabbed edges weather to ochre rather than vivid yellow.
+    polish = clamp(.613 + .548*aperture + .354*slate + .431*grit + .341*mica - .589*fissure)
+    nugget = mix((.531,.256,.051), (1.,.788,.289), polish)
+    nugget *= (1. + .105*grit + .149*mica)[:, None]
+    footing = clamp((.166 - z)*4.7 + .201*cloud)
+    pigment = mix(mix(core, nugget, metal), (.303,.242,.194), footing*.68)
+    rough = .797 - .391*metal - .111*milky + .096*slate + .133*grit + .077*mica
+    shine = metal * (.346 + .317*polish)
+    relief = .084*mica + .117*grit + .157*rock.grain + .126*slate - .54*fissure
+    relief += (.25+.186*oxide)*metal + .129*milky - .241*stain + .132*bevel
+    return pigment, np.clip(rough, .265, .977), shine, relief
 
-    def wall(self, at, size, yaw, profile, dip, grade, buried):
-        """Split a wall along its full arch. Shoulders recede towards the
-        centre fault; the lens swells into the gap, then pinches out."""
-        jitter = self.rng.uniform
-        c, s = cos(yaw), sin(yaw)
-        length, width, height = size
-        phase = jitter(-3., 3.)
 
-        def world(x, y, z):
-            u = (x + z*dip)*length
-            v = (y + .17*z)*width
-            return (at[0]+c*u-s*v, at[1]+s*u+c*v, height*z)
+def scarp(reef):
+    # Three displaced ledges exposing both a high leaf of gold and its
+    # continuation across a steep shoulder facing the mining approach.
+    reef.slab(PLATE, (-.055,.018,0.), (.751,.573,.283), -.08, (-.11,.214), split=.482)
+    reef.slab(TOOTH, (-.238,.142,.045), (.472,.363,.661), -.402, (-.305,.416),
+              lean=(-.253,.227), split=.487)
+    reef.slab(PLATE, (-.247,.105,.608), (.459,.325,.189), -.38, (-.365,.463),
+              lean=(-.093,.092), inclined=True)
+    reef.slab(SPALL, (.174,.219,.091), (.323,.298,.497), -.62, (-.229,.15),
+              lean=(.058,.214), split=.371)
+    reef.slab(WEDGE, (.383,-.087,.034), (.284,.279,.535), .292, (-.409,.394),
+              lean=(.174,-.06))
+    reef.slab(PLATE, (.019,-.246,.004), (.436,.297,.417), -.335, (-.338,.447),
+              lean=(-.324,.204), split=.577)
+    reef.slab(TOOTH, (-.265,-.295,.218), (.33,.159,.12), -.306, (-.28,.396),
+              lean=(.15,-.04), inclined=True)
+    reef.slab(SPALL, (-.612,-.066,.014), (.19,.309,.347), -.445, (.277,.234),
+              lean=(-.14,-.12))
+    reef.slab(PLATE, (-.146,.40,.03), (.39,.235,.516), -.431, (-.361,-.183),
+              lean=(-.326,.142))
+    reef.slab(WEDGE, (.427,.284,.007), (.262,.252,.322), .167, (-.064,.317))
+    reef.slab(TOOTH, (.321,-.401,.009), (.357,.163,.241), -.144, (-.248,.457))
+    reef.slab(SPALL, (-.281,-.428,.003), (.246,.179,.157), -.46, (-.032,.423))
 
-        sections = []
-        for i, (u, h) in enumerate(profile):
-            x = u+jitter(-.038, .038)
-            z = h*jitter(.94, 1.04)
-            offset = .19*sin(phase+i*1.47)+jitter(-.075, .075)
-            opening = grade*(.83+.31*cos(phase+1.22*i)+jitter(-.21, .24))
-            if i in buried or i+1 in buried:
-                opening *= .54
-            width_here = (1.-z*.24)*jitter(.93, 1.05)
-            sections.append((x, z, offset, min(.54, opening), width_here))
 
-        # A strip has a distinct recess across the dip of the lode.
-        # Material 0 = slate, 1 = native gold, 2 = altered quartz.
-        lip = {}
-        previous = None
-        for band, radius, layer in ((-5,.57,0), (-4,.81,0), (-3,.98,0), (-2,.96,0),
-                                    (-1,.95,2), (0,1.,1), (1,.94,1), (2,.99,2),
-                                    (3,1.,0), (4,.82,0), (5,.57,0)):
-            row = []
-            for i, (x, z, offset, opening, thick) in enumerate(sections):
-                n = abs(band)
-                t = (0., opening*.66, opening, .59, .89, 1.11)[n]
-                if n == 1:
-                    t *= jitter(.53, 1.38)
-                elif n >= 3:
-                    t *= jitter(.94, 1.09)
-                v = (offset+(-t if band < 0 else t))*thick
-                r = radius+jitter(-.052, .036)
-                row.append(self.point(world(x*r, v, z*r)))
-            lip[band] = row
-            if previous:
-                for i, index in enumerate(row):
-                    # Oxidised gaps interrupt the lens. A few fresh angular
-                    # fragments below remain exposed through the overburden.
-                    exposed = i != 0 and i not in buried
-                    self.face((previous[i-1], previous[i], index, row[i-1]), layer if exposed else 0)
-            if abs(band) == 5:
-                tip = self.point(world(.05, (1.2 if band > 0 else -1.2), .185))
-                for i, index in enumerate(row):
-                    self.face((row[i-1], index, tip))
-            previous = row
-
-        # Secondary enrichment is local, never a stripe of equal-sized beads.
-        # Anchor every fragment in the wall, even at the broken shoulders.
-        pick = self.fault
-        for k in range(2, len(profile)-1, 3):
-            i = pick.choice((k,k+1))
-            if i >= len(profile)-1:
-                i -= 1
-            a = np.array(self.points[lip[0][i-1]])
-            b = np.array(self.points[lip[0][i+1]])
-            u = b-a
-            u /= np.linalg.norm(u)
-            v = np.array([-s, c, .06])
-            w = np.cross(u,v)
-            w /= np.linalg.norm(w)
-            v = np.cross(w,u)
-            weight = pick.uniform(.76, 1.35)
-            face = pick.choice((-1, 1))
-            extent = min(.18, .059 + width*grade*.70)*weight
-            for j, edge in enumerate((face, 0, -face, face*2)):
-                scale = extent*(.80, .68, .52, .36)[j]
-                if j > 1 and pick.random() > .73:
-                    continue
-                o = np.array(self.points[lip[edge][i]])-w*(.12*scale)
-                self.crust(o,u,v,w,scale,2 if j == 2 and pick.random() < .56 else 1)
-
-        self.spurs(lip, len(profile), width)
-
-    def spurs(self, lip, count, width):
-        # A pocket cuts obliquely down either cheek. The ore is exposed
-        # on one plane; a smaller continuation is still in quartz.
-        for side in (-1, 1):
-            k = self.breaks.randint(3, count-5)
-            step = self.breaks.choice((-1,1))
-            for band, i, weight, layer in ((2,k,.95,1),(3,k+step,1.22,1),(4,k+step,.62,2)):
-                row = lip[side*band]
-                center = np.array(self.points[row[i]])
-                u = np.subtract(self.points[row[i+1]], self.points[row[i-1]])
-                v = np.subtract(self.points[lip[band*side+1][i]], self.points[lip[band*side-1][i]])
-                n = np.cross(u,v)
-                n /= np.linalg.norm(n)
-                u /= np.linalg.norm(u)
-                v = np.cross(n,u)
-                size = width*.28*weight
-                self.crust(center-.17*size*n, u, v, n, size, layer, step*side)
-
-    def crust(self, center, u, v, w, size, layer, bias_axis=0):
-        # Short weathered plates nucleate in the cavities opened by the fault.
-        jitter = self.breaks.uniform if bias_axis else self.fault.uniform
-        tilt = bias_axis*.96 if bias_axis else jitter(-1.,1.)
-        along = (u*cos(tilt)+v*sin(tilt))*(1.31 if bias_axis else 1.)
-        across = (v*cos(tilt)-u*sin(tilt))*(.69 if bias_axis else 1.)
-        n = 5
-        profile = []
-        for i in range(n):
-            a = (i+jitter(-.14, .16))*tau/n
-            profile.append((cos(a)*jitter(.73,1.28), sin(a)*jitter(.68,1.1), jitter(.62,1.16)))
-        delta, bias = jitter(.44,.85), jitter(-.33,.31)
-        last = None
-        for z, rim in ((-.61,.70), (.14,1.), (.82,.67)):
-            row = []
-            for x, y, h in profile:
-                p = along*(x*rim+bias*z) + across*(.81*y*rim) + w*(delta*z*h)
-                x0, y0, z0 = center+size*p
-                row.append(self.point((x0,y0,max(0.,z0))))
-            if last:
-                for i, p in enumerate(row):
-                    self.face((last[i-1], last[i], p, row[i-1]), layer)
-            else:
-                self.face(reversed(row), 0)
-            last = row
-        self.face(last, layer)
-
-    def shard(self, center, size, yaw):
-        """A joint block, fractured along the dip of the parent lode."""
-        jitter = self.rng.uniform
-        c, s = cos(yaw), sin(yaw)
-        n = 6 if size[0] > .145 else 5
-        profile = []
-        for i in range(n):
-            a = (i + jitter(-.19, .16))*tau/n
-            profile.append((cos(a)*jitter(.74, 1.15), sin(a)*jitter(.76, 1.19), jitter(.73, 1.09)))
-        last = None
-        for h, radius in ((0., .80), (.42, 1.), (.91, .69)):
-            row = []
-            for x, y, b in profile:
-                r = radius*jitter(.91, 1.09)
-                u, v, z = size[0]*(x*r+.14*h), size[1]*y*r, size[2]*h*b
-                row.append(self.point((center[0]+u*c-v*s, center[1]+u*s+v*c,
-                                       max(0., center[2]+z))))
-            if last:
-                for i, p in enumerate(row):
-                    self.face((last[i-1], last[i], p, row[i-1]))
-            else:
-                self.face(reversed(row))
-            last = row
-        self.face(row)
-
-    def apron(self):
-        # Loose chips gather below the low shelves, not in a regular ring.
-        jitter = self.rng.uniform
-        for yaw, count in ((.46,3), (2.15,6), (3.44,4), (4.85,3), (5.61,5)):
-            for i in range(count):
-                a = yaw+jitter(-.31,.26)
-                r = jitter(.8,.96)+.024*i
-                w = jitter(.072,.117)*(1.-.13*i)
-                self.shard((.92*cos(a)*r, .67*sin(a)*r, 0), (w, w*.77, w*1.09), a-.23)
-
-    def finish(self):
-        obj = mesh("Slate, quartz and gold", self.points, self.faces, country_rock(), auto_uv=False)
-        obj.data.materials.append(inclusion(True))
-        obj.data.materials.append(inclusion(False))
-        uv = obj.data.uv_layers.new(name=UV_SURFACE)
-        for face, layer in zip(obj.data.polygons, self.layers, strict=True):
-            face.material_index = layer
-            a, b, c = (abs(k) for k in face.normal)
-            scale = 1.68 if layer else 1.12
-            for k in face.loop_indices:
-                x, y, z = obj.data.vertices[obj.data.loops[k].vertex_index].co
-                u, v = (x,y) if c >= max(a,b) else ((x,z) if b >= a else (y,z))
-                uv.data[k].uv = (u*scale+.04, v*scale+.15)
-        obj.data.update()
+def shear(reef):
+    # A broken arch; the high fork leans away from the exposed central pocket.
+    reef.slab(PLATE, (-.063,.034,.0), (.731,.602,.319), -.17, (-.132,.147), split=.611)
+    reef.slab(PLATE, (-.314,.086,.096), (.323,.367,.748), -.242, (.332,.189),
+              lean=(-.384,.21), split=.371)
+    reef.slab(SPALL, (-.409,.133,.749), (.331,.249,.191), -.34, (.487,.226), inclined=True)
+    reef.slab(WEDGE, (.254,.237,.126), (.386,.263,.646), .413, (.32,.24),
+              lean=(.313,-.186), split=.532)
+    reef.slab(TOOTH, (.117,-.29,.045), (.389,.224,.524), .057, (.35,.31),
+              lean=(-.041,-.016), split=.461)
+    reef.slab(PLATE, (.168,-.252,.538), (.336,.236,.123), .079, (.412,.324), inclined=True)
+    reef.slab(WEDGE, (-.316,-.219,.043), (.247,.279,.336), -.038, (.326,.368), lean=(.34,-.272))
+    reef.slab(SPALL, (.544,-.022,.057), (.212,.248,.423), .21, (-.116,.267), split=.425)
+    reef.slab(PLATE, (-.102,.438,.0), (.478,.207,.418), .38, (.141,.043))
+    reef.slab(WEDGE, (-.62,-.185,.014), (.206,.29,.485), -.49, (.226,.401))
+    reef.slab(TOOTH, (-.481,.401,.0), (.264,.184,.41), .286, (.144,-.39))
+    reef.slab(SPALL, (.096,-.465,.017), (.26,.152,.259), -.086, (.348,.142))
 
 
 def gold_deposit(rich=False):
-    """An oblique ridge with a low return; the rich deposit is a fork with
-    opposing dips and an exposed central pocket, not a scaled-up ridge.
-    The last argument on each wall names the buried intervals of its profile.
-    """
-    reef = Reef(641 if rich else 621)
-    if rich:
-        reef.wall((-.31, .25), (.414, .315, 1.01), .51, FANG, -.52, .52, (2, 8))
-        reef.wall((.35, .095), (.439, .35, .88), .68, SHELF, .39, .57, (4, 10, 11))
-        reef.wall((-.26, -.27), (.43, .257, .47), -.68, RIDGE, -.16, .56, (1, 2, 9))
-        reef.wall((.21, -.31), (.42, .3, .72), 1.03, FANG, -.41, .62, (3, 10))
-        reef.wall((.03, .39), (.34, .24, .42), -.48, SHELF, .03, .49, (1, 6, 7))
-    else:
-        reef.wall((-.13, .17), (.65, .38, .98), -.47, RIDGE, .09, .43, (1, 4, 8, 9))
-        reef.wall((.31, -.22), (.37, .26, .56), .33, SHELF, .45, .43, (2, 3, 6, 11))
-        reef.wall((-.29, -.24), (.42, .29, .44), -.48, FANG, .07, .33, (1, 3, 7, 8))
-        reef.wall((.30, .31), (.45, .20, .41), -.82, SHELF, .29, .36, (2, 5, 6, 9))
-    reef.shard((-.57,-.15,0), (.24,.16,.29), -.71)
-    reef.shard((.63,.06,0), (.19,.17,.26), -.33)
-    reef.shard((-.08,-.42,0), (.28,.21,.19), -.23)
-    if rich:
-        reef.shard((-.67, .33,0), (.21,.24,.43), -.37)
-        reef.shard((.49,-.43,0), (.28,.16,.26), -.25)
-        reef.shard((.48, .44,0), (.24,.20,.33), .94)
-        reef.shard((-.47,-.35,0), (.19,.18,.28), .92)
-        reef.shard((-.57,-.27,0), (.29,.12,.34), .46)
-    else:
-        reef.shard((-.38,.42,0), (.35,.14,.44), -.34)
-        reef.shard((-.43,.41,0), (.23,.19,.61), -.38)
-        reef.shard((-.22,.44,0), (.31,.11,.34), -.23)
-        reef.shard((-.11,.51,0), (.23,.15,.22), -.43)
-        reef.shard((-.49,.54,0), (.17,.16,.16), .06)
-        reef.shard((.47,-.43,0), (.27,.17,.26), -.47)
-        reef.shard((-.69,.17,0), (.21,.23,.29), -.77)
-    reef.apron()
-    reef.finish()
+    reef = Quarry(1889 if rich else 1723)
+    (shear if rich else scarp)(reef)
+    # Descending fans of scree, dislodged beneath the two main breaks.
+    reef.slab(SPALL, (.609,-.278,0.), (.233,.153,.174), -.37, (-.38,.331), fine=True)
+    reef.slab(WEDGE, (-.57,-.345,0.), (.17,.113,.216), -.608, (.339,.253), fine=True)
+    reef.slab(TOOTH, (.653,.218,0.), (.206,.199,.161), .182, (-.14,.169), fine=True)
+    reef.debris([(-.661,-.393,.217,5), (.197,-.564,.129,3), (.642,-.411,-.63,5),
+                 (.545,.397,.61,3), (-.381,.59,-.37,3),(-.796,.236,1.18,3)])
+    return outcrop("Native gold in forked quartz" if rich else "Native gold in greywacke",
+                   reef, lambda x,y,z: lode(x,y,z,rich,False), 768, lambda data: incise(data, rich))
+
+
+def upland_vein(variant):
+    ledge = Quarry(2447+139*variant, compact=True)
+    height = (.64,.911,.762)[variant]
+    direction = (-.191,.526,-.577)[variant]
+    width = (.64,.471,.561)[variant]
+    ledge.slab((PLATE,WEDGE,TOOTH)[variant], (-.111,.035,.0), (width,.448,height*.88),
+               direction, (.127,.248), split=.45, lean=(.16,-.133))
+    ledge.slab(WEDGE, ((.08,-.14,.017)[variant],.1,height*.622), (width*.81,.35,height*.27),
+               direction+.16, (-.271 if variant == 1 else .131,.233),
+               inclined=True, lean=(-.161,.034))
+    ledge.slab(SPALL, (.414,-.187,.0), (.309,.272,height*(.491,.539,.693)[variant]),
+               direction-.23, (.217,.35), split=.522, lean=(-.161,.026))
+    ledge.slab(WEDGE, (-.488,-.148,.002), (.24,.184,.311), direction+.29, (.412,.291), fine=True)
+    ledge.slab(SPALL, (-.101,.38,.007), (.315,.177,.231), direction-.181, (.197,-.132), fine=True)
+    ledge.debris([(-.668,-.312,-.358,2),(.295,-.467,.228,2),(.681,.214,.15,2)])
+    return outcrop("Minor quartz stringers in ferruginous rock", ledge,
+                   lambda x,y,z: lode(x,y,z,False,True), 384)

@@ -4,7 +4,8 @@ from math import cos, hypot, pi, sin, sqrt, tau
 from random import Random
 
 from mesh import UV_SURFACE
-from terrain_prop_materials import exposed_ledge, mineral, shore, stone
+from gold_reef import upland_vein
+from terrain_prop_materials import exposed_ledge, shore, stone
 from terrain_prop_mesh import part
 
 
@@ -46,63 +47,9 @@ def pebble_shore(variant):
              bleached if (i+variant)%4 == 0 else waterworn, corners=5, smooth=True)
 
 
-def lode_body(rng, center, dimensions, variant, surfaces):
-    sx,sy,h = dimensions
-    u,v = center
-    sides, levels = 14, 9
-    turn = (0,.40,-.24)[variant]
-    points = []
-    for level, span in enumerate((.74,.99,1,.94,.91,.90,.80,.60,.36)):
-        for j in range(sides):
-            a = tau*j/sides
-            fracture = .14*sin(a*3+.9*variant) + .082*cos(5*a-.83)
-            lode = .49 + .145*sin(a+variant*.9) + .066*sin(3*a-variant*.4)
-            width = .013 + .042*(.5+.5*cos(a*2 + .4*variant))**1.65
-            fork = min(.800, lode + width + .026 + .10*(.5+.5*cos(a*2+.33*variant))**2)
-            z = (0, .125, min(.24,lode-width-.032), lode-width, lode,
-                 lode+width*.70, fork, .86, .99)[level]
-            if level in (1,2,6,7,8):
-                z += rng.uniform(-.058,.056)
-            r = span*(1+fracture + rng.uniform(-.055,.055))
-            x = sx*(cos(a)*r + (.11+.08*variant)*z)
-            y = sy*(sin(a)*r - .12*z)
-            points.append((u+x*cos(turn)-y*sin(turn), v+x*sin(turn)+y*cos(turn), h*z))
-    faces, materials = [], []
-    seam = ((8,9,11,12,13), (0,1,9,10,12,13), (7,8,9,11,12,0))[variant]
-    for row in range(levels-1):
-        for i in range(sides):
-            a, b = row*sides+i, row*sides+(i+1)%sides
-            faces.extend(((a,b,b+sides),(a,b+sides,a+sides)))
-            if row in (3,4) and i in seam:
-                materials.extend((1,2) if (i+row)%3 else (2,1))
-            elif row == 5 and i in (seam[-2],seam[-1]):
-                materials.extend((0,2))
-            else:
-                materials.extend((0,0))
-    faces.extend((tuple(range(sides-1,-1,-1)),tuple(range((levels-1)*sides,levels*sides))))
-    materials += [0,0]
-    rock = part("Fractured bedrock with continuous mineral band", points, faces, surfaces[0])
-    for surface in surfaces[1:]:
-        rock.data.materials.append(surface)
-    for face, index in zip(rock.data.polygons, materials, strict=True):
-        face.material_index = index
-
-
 def gold_vein_outcrop(variant):
-    rng = Random(40429 + 721*variant)
-    host = stone("Iron stained highland bedrock", "terrain_dry_rock", color=(1.01,.97,.89))
-    quartz = stone("Weathered bright fracture", "stone_limestone", color=(.87,.83,.70), roughness=.81)
-    clean = mineral("Fine native gold in the fracture", (.76,.52,.175), .45, .46)
-    rind = mineral("Dull oxidized mineral edge", (.62,.50,.27), .65, .29)
-    dimensions = ((.69,.48,.67),(.52,.46,.93),(.61,.56,.78))[variant]
-    center = ((-.07,0),(.02,-.032),(-.10,.09))[variant]
-    lode_body(rng, center, dimensions, variant, (host,clean,rind))
-    for i in range(5 + 2*variant):
-        a = i*2.39996 + .65*variant
-        x, y = .69*cos(a), .51*sin(a)
-        scale = rng.uniform(.115,.222)
-        chip("Small broken bedrock at the base", rng, (x,y), (scale,scale*.69,scale*rng.uniform(.48,1.)),
-             quartz if i%3 == 1 else host)
+    """Paler host and a thin subsidiary stringer, never an ore target."""
+    upland_vein(variant)
 
 
 # Shared seam section. Depth is the signed lateral offset in the direction of

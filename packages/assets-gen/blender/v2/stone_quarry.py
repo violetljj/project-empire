@@ -6,8 +6,8 @@ No view-specific fronts: an instance can be rotated to any heading on a map.
 from math import cos, sin
 from random import Random
 
-from mesh import UV_SURFACE, mesh
-from stone_quarry_grain import QuarryGrain
+from nature_ore import outcrop
+from stone_quarry_grain import carbonate
 
 
 # Fault lines in plan, in the stone's local axes. The hollows in the long
@@ -18,15 +18,16 @@ TOOTH = ((-.96,-.38),(-.52,-.69),(-.36,-.98),(.61,-.75),(.86,-.49),(.9,.12),
          (.49,.48),(.22,1.),(-.72,.78),(-.93,.32))
 SPALL = ((-1.,-.28),(-.42,-.83),(.66,-.73),(1.,.08),(.53,.83),(-.47,.77),(-.94,.42))
 WEDGE = ((-.96,-.52),(-.21,-.76),(.52,-.97),(1.,-.46),(.83,.37),(.08,1.),(-.8,.57))
+FLAKE = ((-.87,-.52),(.345,-.9),(.99,-.14),(.46,.81),(-.71,.63))
 
 
 class Quarry:
-    def __init__(self, rich):
-        self.rich = rich
-        self.rng = Random(864 if rich else 1039)
+    def __init__(self, seed, *, compact=False):
+        self.rng = Random(seed)
         self.points = []
         self.faces = []
-        self.shale = set()
+        self.edges = Random(seed+301)
+        self.compact = compact
 
     def ring(self, points, below):
         first = len(self.points)
@@ -40,30 +41,53 @@ class Quarry:
         return row
 
     def slab(self, shape, center, size, angle, tilt, *, lean=(0., 0.), split=0., fine=False,
-             chips=1., inclined=False, shale=False):
+             chips=1., inclined=False):
         """Extrude a cracked footprint around a broad cleavage plane.
 
         Grounded blocks start flat; on the loose plates both faces share
         the inclination. The smaller chips omit the thin bedding seams.
         """
-        start = len(self.points)
         rng = self.rng.uniform
         x, y, z = center
         rx, ry, height = size
         c, s = cos(angle), sin(angle)
         # The opposing ledges on either side of a dark seam aren't parallel.
         # The undercut emerges on one side and dies into the opposite cliff.
-        if fine:
-            bands = [(0., .91), (.61, 1.), (.896, .898), (1., .72)]
+        if fine and rx < .1:
+            bands = [(0., .89), (.57, 1.), (1., .73)]
+        elif fine:
+            bands = [(0., .91), (.57, 1.), (.91, .901), (1., .754)]
+        elif self.compact:
+            # Several of these small outcrops flank a single playable
+            # deposit. Keep the main bedding joint but omit edge fillets.
+            bands = [(0., .842 if inclined else 1.042)]
+            if split:
+                bands.extend([(split-.064, .953), (split, .801), (split+.056, .98)])
+            bands.extend([(.859, .951), (1., .812)])
         elif inclined:
-            bands = [(0., .79), (.17, .89), (.58, 1.), (.84, .97), (1., .81)]
+            bands = [(0., .77), (.17, .965), (.52, 1.), (.889, .979), (.948, .938), (1., .872)]
         else:
             bands = [(0., 1.02), (.22, 1.)]
             if split:
-                bands.extend([(split-.076, .98), (split, .84), (split+.079, .969)])
-            bands.extend([(.79, .923), (.918, .927), (1., .833)])
+                bands.extend([(split-.056, .984), (split, .789), (split+.058, .98)])
+            bands.extend([(.776, .953), (.916, .943), (.969, .885), (1., .831)])
         shoulder = [(a+rng(-.062,.062)*chips, b+rng(-.062,.062)*chips,
-                     rng(.81,1.13), rng(-.039,.039)*chips, rng(-.124,.085)) for a, b in shape]
+                     rng(.81,1.13), rng(-.033,.033)*chips, rng(-.127,.039)) for a, b in shape]
+        # Chamfer only the long corners. Paired points follow the same
+        # bedding slip so the new edge reflects a continuous thin highlight.
+        if not fine and not self.compact and max(rx, ry) > .171:
+            cut = []
+            for i, p in enumerate(shoulder):
+                left, right = shoulder[i-1], shoulder[(i+1) % len(shoulder)]
+                nearest = min(((q[0]-p[0])*rx)**2+((q[1]-p[1])*ry)**2 for q in (left, right))
+                if nearest < .0064 or self.edges.random() < .211:
+                    cut.append(p)
+                    continue
+                shift = self.edges.uniform(.012, .036) / nearest**.5
+                for q in (left, right):
+                    t = shift*self.edges.uniform(.58, .78)
+                    cut.append(tuple(a+(b-a)*t for a,b in zip(p, q, strict=True)))
+            shoulder = cut
         previous = None
         for index, (t, radius) in enumerate(bands):
             row = []
@@ -73,33 +97,31 @@ class Quarry:
                 if lip:
                     r += recess*chips
                 elif index:
-                    r += rng(-.048,.052)*chips
+                    r += rng(-.020,.026)*chips
                 if split and t == split:
                     r += .057*sin(4*a+b)
                 u, v = (a*r+lean[0]*t)*rx, (b*r+lean[1]*t)*ry
                 cut = tilt[0]*u + tilt[1]*v
                 # Give the upper face a wide, unbroken plane, leaving chipping
                 # at the rim. Wear is deeper immediately below the top.
-                f = t if not index else t + displace*.72*weather
+                f = t if not index else t + displace*(.21 if lip else .61)*weather
                 if not lip and index:
-                    f += rng(-.025,.018)*chips
+                    f += rng(-.012,.011)*chips
                 level = height*f+cut if inclined else max(.02, height+cut)*f
-                row.append((x+c*u-s*v, y+s*u+c*v, z+level))
+                row.append((x+c*u-s*v, y+s*u+c*v, max(0., z+level)))
             previous = self.ring(row,previous)
         self.faces.append(tuple(previous))
-        if shale:
-            self.shale.update(range(start,len(self.points)))
 
     def debris(self, groups):
         # A few overlapping chips around the low sides, not a radial wreath.
         for x, y, direction, count in groups:
-            for i in range(count):
-                t = self.rng.uniform(-.085,.085)
-                width = self.rng.uniform(.036,.086)
-                dx = self.rng.uniform(-.046,.048)
+            for _ in range(count):
+                t = self.rng.uniform(-.117,.117)
+                width = self.rng.uniform(.034,.097)
+                dx = self.rng.uniform(-.057,.062)
                 x0 = x+t*cos(direction)-dx*sin(direction)
                 y0 = y+t*sin(direction)+dx*cos(direction)
-                self.slab(SPALL if i%2 else WEDGE, (x0,y0,0.),
+                self.slab(FLAKE, (x0,y0,0.),
                           (width,width*self.rng.uniform(.44,.89),width*self.rng.uniform(.39,.78)),
                           direction+self.rng.uniform(-1.,1.), (.29,-.086), fine=True)
 
@@ -107,22 +129,22 @@ class Quarry:
         # A dark foot supports the weathering fronts of two displaced beds.
         self.slab(PLATE, (-.02,.019,0), (.605,.478,.168), -.19, (-.044,.094), lean=(-.02,.11))
         self.slab(TOOTH, (-.171,.116,.019), (.377,.317,.437), -.24, (-.174,.256),
-                  lean=(-.088,.081), split=.583, shale=True)
+                  lean=(-.088,.081), split=.583)
         self.slab(PLATE, (.26,.169,.017), (.298,.256,.34), -.36, (-.29,.187),
-                  lean=(-.163,.104), split=.49, shale=True)
+                  lean=(-.163,.104), split=.49)
         # Bedding planes breaking free: the upper strata jut out past their supports.
-        self.slab(WEDGE, (-.211,.034,.269), (.411,.344,.102), -.241, (-.245,.266),
+        self.slab(WEDGE, (-.211,.034,.269), (.438,.369,.102), -.241, (-.245,.266),
                   lean=(-.037,.092), inclined=True)
-        self.slab(PLATE, (-.142,.121,.423), (.448,.31,.131), -.38, (-.221,.329),
+        self.slab(PLATE, (-.142,.121,.413), (.472,.355,.117), -.38, (-.221,.329),
                   lean=(-.125,-.051), inclined=True)
-        self.slab(TOOTH, (-.24,.211,.528), (.257,.203,.125), -.313, (-.136,.17),
+        self.slab(TOOTH, (-.266,.213,.513), (.322,.195,.113), -.346, (-.169,.224),
                   lean=(.0,.135), inclined=True)
         self.slab(WEDGE, (.383,.168,.222), (.224,.268,.209), -.517, (-.287,.272),
                   lean=(.064,.057), inclined=True)
         self.slab(PLATE, (-.195,-.285,.0), (.292,.172,.208), -.322, (-.102,.166),
-                  lean=(-.084,.073), split=.55, shale=True)
+                  lean=(-.084,.073), split=.55)
         # Fallen flakes lean against the scarp, exposing their broad top faces.
-        self.slab(TOOTH, (-.243,-.295,.149), (.32,.196,.064), -.226, (-.07,.194), inclined=True)
+        self.slab(TOOTH, (-.243,-.303,.149), (.359,.223,.069), -.226, (-.07,.194), inclined=True)
         self.slab(WEDGE, (.183,-.355,0), (.231,.188,.118), .464, (.019,.395), lean=(.054,.153))
         self.slab(SPALL, (-.365,.309,0), (.218,.176,.226), -.52, (-.218,-.341))
         self.slab(SPALL, (.136,.358,0), (.21,.152,.233), -.294, (.008,-.64))
@@ -132,8 +154,8 @@ class Quarry:
                   lean=(-.07,.27), inclined=True)
         self.slab(SPALL, (-.408,.266,.088), (.177,.202,.112), .43, (.296,-.022),
                   lean=(-.12,-.19), inclined=True)
-        self.debris([(-.37,-.434,.17,3), (.345,-.36,.76,6), (.489,.287,1.91,4),
-                     (.011,.44,.58,5),(-.546,.176,-1.18,4)])
+        self.debris([(-.428,-.431,.17,3), (.362,-.419,.76,5), (.524,.313,1.91,4),
+                     (.013,.472,.58,4),(-.584,.189,-1.18,4)])
 
     def marble(self):
         # A single massive pale exposure with a through cleft. The front lip
@@ -152,47 +174,19 @@ class Quarry:
                   lean=(-.106,-.167), split=.46)
         self.slab(TOOTH, (-.407,.254,0.), (.228,.218,.312), -.256, (.094,-.39),
                   lean=(-.064,-.21), split=.58)
-        self.slab(SPALL, (-.236,.025,.179), (.243,.191,.374), -.254, (-.29,.332),
-                  lean=(-.479,.46), chips=.79)
+        self.slab(SPALL, (-.296,.042,.161), (.294,.181,.39), -.274, (-.38,.312),
+                  lean=(-.339,.47), chips=.79)
         self.slab(SPALL, (.397,-.246,.0), (.158,.143,.11), .243, (-.132,.17), fine=True)
         self.slab(WEDGE, (.144,.452,.0), (.207,.148,.134), .17, (.003,-.394))
-        self.debris([(-.37,-.385,.33,4), (.368,-.31,.42,3), (.511,.219,-.89,4),
-                     (-.237,.39,.98,4),(-.494,.049,1.61,4)])
-
-    def uv(self, p, n, index):
-        x, y, z = p
-        if self.rich:
-            # One projection through the marble: its thick veins must turn
-            # over broken corners without jumps between individual faces.
-            return .54*x-.36*y-.36*z+.62, .226*x+.64*y+.369*z+.096
-
-        # Hold the sediment height through the sides of a bed. Project the
-        # new break from above instead of smearing it across a raked plane.
-        a, b, c = map(abs, n)
-        if c >= max(a, b):
-            u, v = .457*x+.113*y+.615, .719*y-.241*x+.44
-        else:
-            u = (.535*y if a > b else .464*x)+.615
-            v = .126*x-.131*y+.796*z+.14
-        # A narrow lane of the same texture carries the softer shale.
-        return (.222*u-.022 if index in self.shale else u), v
-
-    def finish(self):
-        title = "Royal marble cleft" if self.rich else "Outcropping limestone beds"
-        surface = QuarryGrain(253 if self.rich else 502).surface(self.rich)
-        obj = mesh(title, self.points, self.faces, surface, auto_uv=False)
-        uv = obj.data.uv_layers.new(name=UV_SURFACE)
-        for face in obj.data.polygons:
-            for k in face.loop_indices:
-                i = obj.data.loops[k].vertex_index
-                uv.data[k].uv = self.uv(obj.data.vertices[i].co, face.normal, i)
-        obj.data.update()
+        self.debris([(-.391,-.418,.33,4), (.406,-.374,.42,3), (.558,.249,-.89,4),
+                     (-.267,.441,.98,4),(-.547,.053,1.61,3)])
 
 
 def stone_deposit(rich=False):
-    bed = Quarry(rich)
+    bed = Quarry(864 if rich else 1039)
     if rich:
         bed.marble()
     else:
         bed.ledges()
-    bed.finish()
+    return outcrop("Royal marble cleft" if rich else "Outcropping limestone beds",
+                   bed, lambda x,y,z: carbonate(x,y,z,rich), 640)
