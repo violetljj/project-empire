@@ -358,6 +358,22 @@ fn open_blackwood(registry: &[u8]) -> io::Result<Probe> {
     Probe::new(EngineRunner::new(engine, viewer))
 }
 
+/// Drive an unattended desktop skirmish with the same roster, chart and AI as the client.
+pub fn desktop_observer(registry: &[u8], settings: &SkeletonMatch) -> io::Result<EngineRunner> {
+    let (registry, mut config) = skeleton_match::opening_with_ruleset(
+        registry,
+        PACKAGED_CATALOG,
+        settings,
+        Some(RulesetId::DesktopV1),
+    )?;
+    skeleton_match::chart_opening(&mut config);
+    let (engine, viewer) = match_files::create_engine(registry, config)?;
+    if engine.world().config.players.iter().any(|seat| !seat.is_ai) {
+        return Err(io::Error::other("set EMPIRE_OBSERVE=1 for all-AI play"));
+    }
+    Ok(EngineRunner::new(engine, viewer))
+}
+
 pub fn direct_opening_hash(registry: &[u8]) -> io::Result<u32> {
     let settings = SkeletonMatch::from_env()?;
     let ruleset = skeleton_match::skirmish_ruleset(env::var("EMPIRE_RULESET").as_deref())?;

@@ -116,6 +116,15 @@ node tools/job-lock/cli.mjs run --name apply-update --resource light --output $r
 - `regiment_clash` 与 `regiment_recovery`：前者展示枪阵迎冲与无掩护弓手承伤，后者在河两岸复现相同的弓手、后置枪阵和轻骑，只在南岸多发一次移动命令（第 86 步，推荐镜头 `EMPIRE_LAB_FOCUS=23.3,25.6`、`EMPIRE_LAB_ZOOM=13.5`）。宿主测试另测第 102 步才撤、无掩护时才撤两组对照。以上场景验证表现和因果，不计入对局胜率。
 - 比较 AI 时，固定地图、难度、版本和种子，每一对都换边。报告不同胜法、席位、未决与首个异常，别拿 8 局冒烟结果当八国平衡。重放用固定指令带查检查点和终局；自主决策换版后胜负改变不等于确定性失败。
 
+### 草海六国长局
+
+从仓库根目录运行，输出选一个未用过的目录。每个游戏分钟记录模拟耗时、含宿主视图的总耗时、人口、外交事件与哈希。用相同版本和种子另跑一局核对哈希；未终局时可取第 12、20、25 分钟或末分钟的存档，按记录中的 `camera` 在 [实机评审](../tools/desktop-review/README.md) 中复测。模拟余量不等于渲染帧率。
+
+```powershell
+node tools/job-lock/cli.mjs run --resource compile --name grass-build -- cargo build --locked --release -p empire-host --example grass_six --jobs 8
+node tools/job-lock/cli.mjs run --resource sim --threads 1 --name grass-long -- pwsh -NoProfile -Command '$env:EMPIRE_OBSERVE="1"; & .\target\release\examples\grass_six.exe tmp/grass-long 1000 30; exit $LASTEXITCODE'
+```
+
 ### 联机与中继
 
 玩家操作见[和朋友联机](../README.md#和朋友联机)。桌面大厅启动的中继只服务本机房间，不提供静态文件。开发版从仓库运行 `node.exe --import tsx tools/mp-server/src/embedded.ts`；发行版随包携带 `relay/node.exe`、`server.cjs` 及许可。保留整个目录。退出或取消时由 stdin EOF 收尾；房主进程退出不是房主权限转移。
@@ -128,6 +137,7 @@ node tools/job-lock/cli.mjs run --name apply-update --resource light --output $r
 
 **联机复验**（[版本与兼容边界](./ARCHITECTURE.md#桌面联机与存档的版本边界)）：
 
+- 草海六国：`node crates/empire-host/examples/grass_link/run.mjs` 启动本机中继与六个 Rust 客户端，核对六支胜利队、三对同盟、盟友标记隔离、第六席掉线恢复、解盟与宣战，并逐回合比对世界哈希。只测回环，不代替跨机与异地。
 - `pnpm lan:check --portable`（长版加 `--long`）使用打包中继和本机两个进程。同一局先断真实 WebRTC 直连、切到中继，再切断并接回回环 WebSocket。记录切换前后各段的生效回合与命令耗时，不能仅凭最后世界一致认定恢复正常。此项不能替代外网双机。
 - 保持 `EMPIRE_LAN_RELAY` 未设置，运行 `node tools/lan-check/cli.mjs`，自带编译与模拟队列。黑林 #1000 双端分队、下令与重连、同席冲突、托管与收回。加 `--long` 跑共管 20 分钟；另跑 `--escort`，三端检查同席护车请求、对方收不到标记、护送复运及实际卸货。
 - 先构建调试客户端，再用 `node tools/job-lock/cli.mjs run --name lan-gui --resource gpu -- python -B tools/lan-check/native.py`。两个真实本机窗口在独立测试配置下走回环服务；实点信号、定位、静音与收回，切断副手连接后验证重连发令和相同回合世界。操作样本由脚本驱动，不是异地网络或两名真人。
