@@ -7,11 +7,20 @@ const shortCode = /^[A-Z0-9]{6}$/;
 const invitation = /^(?:EM1:[A-Z0-9]{6}:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?|EM2:[A-Z0-9]{6}:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.app)?):[0-9a-fA-F]{32}$/;
 const transports = { prefer: '优先直连', direct: 'P2P 直连', relay: '中继转发' };
 
-export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, message }) {
+export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, message, refresh }) {
   const code = $('net-code'), relay = $('net-relay'), service = $('net-service');
   const routes = $('net-routes'), results = $('net-results'), nearby = $('nearby');
   const contact = $('net-contact'), fallback = $('net-clipboard');
   const direct = $('net-direct');
+  const advanced = document.createElement('button'), paste = document.createElement('button');
+  advanced.type = paste.type = 'button';
+  advanced.id = 'net-advanced';
+  advanced.setAttribute('aria-controls', 'net-routes net-tunnel');
+  routes.parentElement.before(advanced);
+  paste.id = 'net-paste';
+  paste.textContent = '粘贴并加入';
+  code.parentElement.after(paste);
+  let expanded = false, reading = 0;
   const preferDirect = () => direct.getAttribute('aria-checked') === 'true';
   let channel, route, mode, active, pending, poll, publicAvailable, rooms;
   let key, localOwner, copyTimer, originalLabel;
@@ -39,6 +48,11 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
 
   function draw() {
     const joining = mode === 'join', quick = route === 'quick', local = channel === 'lan';
+    advanced.hidden = !quick;
+    advanced.setAttribute('aria-expanded', String(expanded));
+    advanced.textContent = expanded ? '收起连接设置' : '连接设置';
+    routes.parentElement.hidden = quick && !expanded;
+    paste.hidden = !joining || !quick;
     const choices = local ? [['lan', '自动发现']] : [['quick', '临时邀请']];
     if (!local && publicAvailable) choices.push(['public', '短码服务']);
     choices.push(['manual', '自定义中继']);
@@ -51,12 +65,12 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
     $('net-address').hidden = route !== 'manual';
     direct.hidden = !quick;
     $('net-direct-note').textContent = preferDirect() ? '会与对方交换 IP 地址' : '仅转发，不与对方交换 IP';
-    $('net-tunnel').hidden = joining || !quick;
+    $('net-tunnel').hidden = joining || !quick || !expanded;
     $('net-code-label').textContent = quick ? '邀请码' : '房间码';
     code.placeholder = quick ? '粘贴完整邀请码' : '6 位房间码';
     code.classList.toggle('long', quick);
     $('net-destination').textContent = local ? '局域网' : '公网联机';
-    $('net-title').textContent = quick ? '受邀出征' : route === 'lan' ? '附近的战局' : '凭码会合';
+    $('net-title').textContent = quick ? '加入朋友' : route === 'lan' ? '附近的战局' : '凭码会合';
     $('net-caption').textContent = quick ? inviteHint() : route === 'lan'
       ? '点选同一网络中的房间，或输入房间码。' : '请与房主使用相同的中继服务。';
     service.textContent = quick ? tunnelNote(joining)
@@ -75,7 +89,7 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
   }
 
   function inviteHint() {
-    return invitation.test(code.value) ? '受邀加入房间 ' + code.value.split(':')[1] : '粘贴朋友发来的完整邀请码。';
+    return invitation.test(code.value) ? '受邀加入房间 ' + code.value.split(':')[1] : '复制朋友发来的邀请，再点「粘贴并加入」。';
   }
 
   function tunnelNote(joining) {
@@ -86,10 +100,11 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
     }
     const setup = provider === 'cloudflare' ? 'Cloudflare 转发首次下载约 56 MB。'
       : '转发使用 Windows OpenSSH，沿用已有的本地 HTTP 代理。';
-    return connection + setup + '房主离开即结束，邀请码只发给朋友。';
+    return '建房后自动复制邀请，请私发给朋友。房主离开即结束。' + connection + setup;
   }
 
   function choose(next) {
+    reading++;
     if (route === 'quick' && next !== 'quick') {
       if (!shortCode.test(code.value.toUpperCase())) {
         inviteDraft = code.value;
@@ -103,7 +118,7 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
     message();
     code.removeAttribute('aria-invalid');
     relay.removeAttribute('aria-invalid');
-    draw();
+    refresh();
   }
   function receive(reply) {
     if (!channel || active || pending) return;
@@ -187,17 +202,22 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
     contact.hidden = !note && !addresses.length;
   }
 
-  async function copy(value, label) {
+  async function copy(value, label, automatic = false) {
     clearTimeout(copyTimer);
     originalLabel?.();
     fallback.hidden = true;
     const normal = label === $('net-copy-hint') ? (route === 'quick' ? '复制邀请码' : '复制') : '复制地址';
     try {
       await navigator.clipboard.writeText(value);
-      if (!active) return;
+      if (!active || (automatic && value !== key)) return;
       label.textContent = '已复制';
+      if (automatic) $('net-contact-note').textContent = '邀请已复制，去微信或聊天窗口粘贴给朋友。';
     } catch {
-      if (!active) return;
+      if (!active || (automatic && value !== key)) return;
+      if (automatic) {
+        $('net-contact-note').textContent = '点上方「复制邀请码」，再私发给朋友。';
+        return;
+      }
       fallback.classList.toggle('long', route === 'quick');
       fallback.hidden = false;
       fallback.value = value;
@@ -209,6 +229,24 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
     copyTimer = setTimeout(originalLabel, 2000);
   }
 
+  advanced.addEventListener('click', () => {
+    expanded = !expanded;
+    draw();
+  });
+  // Only read on an explicit gesture. Never show, transmit or persist unrelated clipboard text.
+  paste.addEventListener('click', async () => {
+    if (!live || active || pending || mode !== 'join' || route !== 'quick') return;
+    const request = ++reading;
+    let value;
+    try { value = (await navigator.clipboard.readText()).trim(); }
+    catch { /* WebView2 can deny reads; manual paste still works. */ }
+    if (request !== reading || active || pending || mode !== 'join' || route !== 'quick') return;
+    if (!value || !invitation.test(value))
+      return invalid(code, '请复制朋友发来的完整邀请，也可以在这里按 Ctrl+V 粘贴后加入。');
+    code.value = value;
+    code.dispatchEvent(new Event('input', { bubbles: true }));
+    join();
+  });
   routes.addEventListener('click', e => {
     const button = e.target.closest('[data-route]');
     if (!button) return;
@@ -222,6 +260,7 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
   $('net-providers').addEventListener('click', e => {
     const button = e.target.closest('[data-provider]');
     if (!button) return;
+    expanded = true;
     provider = button.dataset.provider;
     for (const el of $('net-providers').children) {
       el.setAttribute('aria-checked', String(el === button));
@@ -232,6 +271,7 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
     button.focus();
   });
   code.addEventListener('input', () => {
+    reading++;
     code.value = code.value.replace(/\s/g, '');
     if (channel === 'public') {
       if (route !== 'quick' && /^EM[12]:/.test(code.value)) choose('quick');
@@ -252,6 +292,8 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
   fallback.addEventListener('blur', () => { fallback.hidden = true; fallback.value = ''; });
 
   function close() {
+    reading++;
+    expanded = false;
     clearInterval(poll);
     clearTimeout(copyTimer);
     channel = rooms = poll = key = originalLabel = undefined;
@@ -280,12 +322,18 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
       if (scope === 'public') discover();
     },
     draw(kind, inRoom, waiting) {
+      if (mode !== kind || inRoom || waiting) reading++;
       mode = kind;
       active = inRoom;
       pending = waiting;
       draw();
     },
     close, receive, details, updateRoom,
+    get quick() { return route === 'quick'; },
+    shareCreatedRoom() {
+      if (route === 'quick' && localOwner && invitation.test(key))
+        copy(key, $('net-copy-hint'), true);
+    },
     version: help.receive, clearHelp: help.clear,
     retry() { help.choices(route, provider, mode === 'create'); },
     get owner() { return localOwner; },

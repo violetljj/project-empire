@@ -11,7 +11,7 @@ export function createNetwork(options) {
   const user = $('net-name'), seats = $('net-seats');
   const primary = start.querySelector('span');
   const tabs = [...page.querySelectorAll('[data-network]')];
-  const link = createLink({ ...options, join: begin, invalid, message });
+  const link = createLink({ ...options, join: begin, invalid, message, refresh: draw });
   const view = createRoomView({ ...options, ask });
   let mode = '', scope, pending = '', status, leaving;
   let hostSeat = 0, guestSeat = -1;
@@ -68,7 +68,8 @@ export function createNetwork(options) {
     for (const el of table.querySelectorAll('.terms,.sizes,.atlas')) el.inert = !!pending || active || joining;
     $('net-leave').disabled = !!pending;
     start.disabled = !!pending || !!leaving;
-    const label = active ? view.draw(status, pending) : joining ? '加入房间' : '创建房间';
+    const label = active ? view.draw(status, pending) : joining ? '加入房间' :
+      link.quick ? '邀请朋友' : '创建房间';
     const waiting = { start: '正在开战', ready: '等待确认', leave: '正在退出', rules: '更新房规', seat: '更新席位' };
     primary.textContent = pending ? waiting[pending] ?? '正在连接' : label;
   }
@@ -202,6 +203,7 @@ export function createNetwork(options) {
     }
     if (reply.type !== 'room') return;
     const first = !here();
+    const created = first && pending === 'create';
     const previous = !first && ready(status) && pending !== 'ready' && status.room;
     if (pending !== 'start') pending = '';
     status = reply.status;
@@ -211,6 +213,7 @@ export function createNetwork(options) {
     if (first) {
       message();
       $('net-copy').focus({ preventScroll: true });
+      if (created) link.shareCreatedRoom();
     }
     if (status.issue) message(status.issue, true);
     else if (previous && !ready(status) && !host(status)) message(readyReset(previous, status.room));

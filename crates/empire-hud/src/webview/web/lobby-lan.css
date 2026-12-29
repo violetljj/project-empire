@@ -68,6 +68,17 @@
 #net-code:not(.long) { letter-spacing: .18em; text-transform: uppercase; }
 #net-code.long:not(:placeholder-shown), #net-clipboard.long { -webkit-text-security: disc; }
 #net-direct[aria-checked=true] small { color: var(--gold); }
+#net-advanced, #net-paste {
+  display: block; margin-left: auto; min-height: 34px; color: var(--gold);
+  font-size: var(--small); letter-spacing: .06em;
+}
+#net-advanced::after { content: ' ＋'; }
+#net-advanced[aria-expanded=true]::after { content: ' −'; }
+#net-paste {
+  width: 100%; margin: .8vh 0; padding-block: .55em;
+  background: rgb(220 184 122 / .1); border: 1px solid var(--line); font-size: var(--text);
+}
+#net-paste:is(:hover,:focus-visible) { background: rgb(220 184 122 / .2); }
 /* The invitation notice must be readable before committing to a public room. */
 #enlist:has(#net-tunnel:not([hidden])) {
   --row: clamp(30px, 5.2vh, 78px);

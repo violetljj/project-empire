@@ -9,6 +9,7 @@ import type { LockstepTurnBundle, ServerNetMessage } from '../../../packages/con
 interface ServerOptions {
   turnTimeoutMs?: number;
   staticDir?: string;
+  admit?: (req: IncomingMessage) => boolean;
   embedded?: {
     ownerPath: string;
     admit(req: IncomingMessage): boolean;
@@ -20,7 +21,7 @@ interface ServerOptions {
 }
 
 export function createMpServer(options: number | ServerOptions = {}) {
-  const { turnTimeoutMs, staticDir, embedded } = typeof options === 'number' ? { turnTimeoutMs: options } : options;
+  const { turnTimeoutMs, staticDir, embedded, admit } = typeof options === 'number' ? { turnTimeoutMs: options } : options;
   const rooms = new RoomManager(turnTimeoutMs);
   function attach(peer: WebSocketPeer, path: string): PeerHandlers {
     let version = 0;
@@ -67,7 +68,7 @@ export function createMpServer(options: number | ServerOptions = {}) {
       return embedded.signal.accept(peer, direct => attach(direct, '/'));
     }
     return attach(peer, path);
-  }, { staticDir, admit: embedded?.admit });
+  }, { staticDir, admit: embedded?.admit ?? admit });
   return {
     lobbyRooms: () => rooms.lobbyRooms(),
     listen(port = 8787, host = '0.0.0.0'): Promise<number> {
