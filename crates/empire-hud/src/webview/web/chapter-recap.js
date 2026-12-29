@@ -1,4 +1,5 @@
 import { timeAt } from './race-reading.js';
+import { engraving } from './engraving.js';
 
 // Escort time accumulates. Watch time resets at a lost post. Use the host's
 // record of the active chapter, not the (bounded and filtered) highlights list.
@@ -48,7 +49,10 @@ export function chapterPanel(stats, ledger, writeTotals, putHtml, onLayout) {
     nav.hidden = !data;
     if (!data) general = false;
     flip.hidden = !current.summary;
-    flip.textContent = general ? '本章战绩' : '常规统计';
+    const label = general ? '本章战绩' : '常规统计';
+    flip.setAttribute('aria-label', label);
+    flip.dataset.ink = label;
+    flip.innerHTML = engraving('controls', general ? 'techTab' : 'scroll');
     if (data) text.textContent = data.hint || '';
     ledger.classList.toggle('chapter-scores', Boolean(data && !general));
     if (general || !data) {

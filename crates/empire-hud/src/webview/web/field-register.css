@@ -128,6 +128,10 @@
 .prosperity .store-note { top: 100%; left: -54px; padding: 16px 0; }
 #daily-basis { font-size: var(--fs-md); }
 #daily-city { margin-top: 5px; font-weight: 600; }
+#daily-work { display: flex; gap: 7px 13px; flex-wrap: wrap; max-width: 26em; margin-block: 4px; }
+#daily-work > span { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: var(--fs-sm); }
+#daily-work .hud-svg { width: 18px; height: 18px; color: var(--brass); }
+#daily-work b { font-size: var(--fs-md); color: var(--ink); }
 #hud:has(.prosperity:is(:hover,:focus-visible)) #advisor-guide { display: none; }
 .citizens:has(#mechanic-measures:not([hidden])) .population { align-self: start; height: 30px; margin-top: 5px; }
 #mechanic-measures { display: flex; align-items: center; position: absolute; top: 33px; height: 25px; left: 0; gap: 6px; }

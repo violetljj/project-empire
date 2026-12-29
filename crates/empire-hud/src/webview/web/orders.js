@@ -8,6 +8,7 @@ const PAGES = [
   ['eco', '经济', '经济建筑'], ['tech', '技艺', '工艺、学术与宗教建筑'], ['mil', '军事', '军事训练建筑'],
   ['def', '城防', '城防工事'], ['civ', '特色', '本国特色建筑'],
 ];
+const pageGlyph = { eco:'ecoTab', tech:'techTab', mil:'swords', def:'garrison', civ:'councilCrown' };
 const GROUP = { train: 0, draft: 0, research: 1, advance_age: 2 };
 const field = {
   'relief/wood': ['wood', '应急购木', '城镇中心按当前市价买入 100 木。仅在失去伐木场后可用一次，买入后仍需选址重建。'],
@@ -144,7 +145,7 @@ export function createOrders({ $, esc, commandIcon, subjectIcon, hudIcon, resour
       const lead = inBuild ? '<button type="button" class="return-desk" data-return-desk>返回</button>'
         : '<span class="street-title" aria-hidden="true">建造</span>';
       tabs.innerHTML = lead + sections.map(([id, label, tip]) => `<button type="button" class="cmd-seg-btn"
-        data-build-page="${id}" data-note="${tip}" data-detail="B 切换分类">${label}</button>`).join('');
+        data-build-page="${id}" aria-label="${label} · ${tip}" data-note="${tip}" data-detail="B 切换分类">${hudIcon(pageGlyph[id])}<span>${label}</span></button>`).join('');
       tabs.dataset.active = '';
     }
     if (tabs.dataset.active === page) return;

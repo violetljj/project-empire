@@ -1,6 +1,7 @@
 import { sheetHeading } from './sheets.js';
 // One bilateral audience. Numbers and preview text change independently;
 // a simulation tick cannot take an order out from under a pressed pointer.
+import { medal } from './field-icons.js';
 import { seal } from './heraldry.js';
 import { engraving } from './engraving.js';
 import { civName, seatTitle } from './court.js';
@@ -11,6 +12,8 @@ import { allianceReading, treatyTime, draftPeace, exchange, peaceReading, treaty
 const relation = { war: '交战中', peace: '和平共处', ally: '同盟', vassal: '我方藩属', overlord: '我方宗主' };
 const types = { core_resource: '核心资源', strategic_pass: '要冲', rich_mine: '富矿',
   trade_chokepoint: '商路关口', neutral_city: '中立名城', sacred_site: '圣地' };
+const goods = { core_resource: 'wood', strategic_pass: 'garrison', rich_mine: 'gold',
+  trade_chokepoint: 'caravan', neutral_city: 'lobby', sacred_site: 'ministry' };
 const terms = {
   peace: ['议和', 'laurel'], vassal: ['要求称臣', 'regent'], demand: ['劝降', 'scroll'],
   yield: ['我方投降', 'lowerFlag'], declare: ['宣战', 'swords'],
@@ -48,8 +51,8 @@ export function embassy({ sheet, esc, send, onLayout }) {
       <div id="peace-draft" hidden></div>
     </section>
     <section class="region-list">
-      <header><h3>地区</h3><i></i><button data-filter="focus" type="button">焦点</button>
-        <button data-filter="all" type="button">全部</button></header>
+      <header><h3>地区</h3><i></i><button data-filter="focus" data-ink="焦点地区" type="button">${icon('aim')}<b></b></button>
+        <button data-filter="all" data-ink="全部已知地区" type="button">${icon('realms')}<b></b></button></header>
       <ul></ul>
     </section>`;
   const nav = find('nav'), audience = find('.audience'), orders = find('.realm-terms');
@@ -58,39 +61,49 @@ export function embassy({ sheet, esc, send, onLayout }) {
   const seatName = id => id === state.playerId ? '本国'
     : seatTitle(state.diplomacy, id, '无主');
 
-  function delegation({ playerId, civId, civ, defeated }, mirror) {
-    const home = playerId === state.playerId;
-    const side = home ? '本国' : mirror ? seatName(playerId) : '对方';
-    return `<tr>
-      <th scope="row" aria-label="${side}：${esc(civ)}">
-        <span>${seal(civId, 52)}${esc(civ)}${mirror ? `<small>${side}</small>` : ''}</span>
-      </th>
-      <td data-score="power"></td>
-      <td data-score="weariness"><span></span>${defeated ? '' : '<small>/100</small>'}</td>
-    </tr>`;
+  function delegation({ playerId, civId, civ }, mirror) {
+    const side = playerId === state.playerId ? '本国' : mirror ? seatName(playerId) : '对方';
+    return `<div class="legate" aria-label="${esc(side)}：${esc(civ)}">
+      ${seal(civId, 48)}<b>${esc(civ)}</b>${mirror ? `<small>${esc(side)}</small>` : ''}
+    </div>`;
   }
+
+  function balance(key, mark, label, note) {
+    const score = `<span data-score="${key}"><b></b><em></em></span>`;
+    return `<div class="power-scale ${key}" role="group" aria-label="${label}" tabindex="0"
+      data-key="${key}" data-ink="${note}" aria-description="${note}">${score}${icon(mark)}${score}</div>`;
+  }
+
   function audienceFor(r) {
     const d = state.diplomacy;
     const status = r.defeated ? '已覆灭' : relation[r.relation] ?? '';
-    const mark = r.defeated ? '' : icon(r.relation === 'war' ? 'swords' : 'laurel');
+    const badge = r.defeated ? icon('lowerFlag') : medal(({ war: 'army', ally: 'banner',
+      vassal: 'castle', overlord: 'crown' })[r.relation] ?? 'peace');
     const home = { playerId: state.playerId, civId: state.civId, civ: civName(state) || '本国' };
     const mirror = seatName(r.playerId) !== r.civ;
-    update(audience, `<table class="delegation" aria-label="两国对照">
-        <thead><tr><th scope="col" aria-label="国家，${status}"><span class="relation">${mark}${status}</span></th><th scope="col">国力</th>
-          <th scope="col" class="fatigue" tabindex="0" data-key="fatigue" aria-description="${wearinessRule}">厌战度</th>
-        </tr></thead>
-        <tbody>
-          ${delegation(home, mirror)}
-          ${delegation(r, mirror)}
-        </tbody>
-      </table>
+    update(audience, `<div class="delegation" role="group" aria-label="两国对照">
+        ${delegation(home, mirror)}
+        <div class="relation">${badge}<b>${status}</b></div>
+        ${delegation(r, mirror)}
+      </div>
+      ${balance('power', 'regent', '国力', '国力对比 · 左为本国，右为对方')}
+      ${balance('weariness', 'breach', '厌战度', wearinessRule)}
       <p class="deadline" hidden><span></span> <time></time></p>`);
-    const [ownPower, theirPower] = audience.querySelectorAll('[data-score="power"]');
-    const [ours, theirs] = audience.querySelectorAll('[data-score="weariness"] span');
-    text(ownPower, fmt(d.power));
-    text(theirPower, r.defeated ? '—' : fmt(r.power));
-    text(ours, fmt(d.weariness));
-    text(theirs, r.defeated ? '—' : fmt(r.weariness));
+    const draw = (key, ours, theirs, scale) => {
+      const label = key === 'power' ? '国力' : '厌战度';
+      audience.querySelectorAll(`[data-score="${key}"]`).forEach((el, i) => {
+        const value = i ? theirs : ours;
+        const n = i && r.defeated ? '—' : fmt(value);
+        text(el.querySelector('b'), n);
+        const pct = i && r.defeated || !scale ? 0 : Math.max(0, Math.min(100, value * 100 / scale));
+        el.style.setProperty('--value', pct.toFixed(1) + '%');
+        el.toggleAttribute('data-drained', key === 'weariness' && pct > 60);
+        const description = (i ? '对方' : '本国') + label + ' ' + n;
+        if (el.getAttribute('aria-label') !== description) el.setAttribute('aria-label', description);
+      });
+    };
+    draw('power', d.power, r.power, Math.max(d.power, r.defeated ? 0 : r.power));
+    draw('weariness', d.weariness, r.weariness, 100);
     // The first race already has the central alarm. Only surface a different opponent's here.
     const race = danger(visit);
     const warning = find('.deadline');
@@ -130,10 +143,14 @@ export function embassy({ sheet, esc, send, onLayout }) {
           <button type="button" data-withdraw data-key="${id}">${icon('close')}取消</button>`;
       }
       const grave = key === 'declare' || key === 'yield';
-      return `<button type="button" data-verb="${key}" data-key="${id}" aria-describedby="pact-advice"
-        ${grave ? 'data-confirm' : pact || key === 'peace' ? 'data-review' : 'data-id'}="${id}" aria-disabled="${!a.enabled}">${icon(mark)}<span>${label}</span></button>`;
+      const badge = { peace: 'peace', vassal: 'crown', demand: 'scroll' }[key];
+      return `<button type="button" data-verb="${key}" data-key="${id}" aria-label="${esc(label)}" data-ink="${esc(label)}" aria-describedby="pact-advice"
+        ${grave ? 'data-confirm' : pact || key === 'peace' ? 'data-review' : 'data-id'}="${id}" aria-disabled="${!a.enabled}">${badge ? medal(badge) : icon(mark)}${grave ? `<span>${key === 'yield' ? '投降' : '宣战'}</span>` : ''}</button>`;
     });
-    update(orders, choices.join(''));
+    const selected = confirm?.split('/').at(-1);
+    const name = selected === alliance.verb ? alliance.label : terms[selected]?.[0];
+    const review = confirm && name ? `<div class="pact-review">${seal(r.civId, 34)}<b>${esc(seatName(r.playerId))}</b>${esc(name)}</div>` : '';
+    update(orders, review + choices.join(''));
     orders.hidden = !choices.length;
     draft.hidden = !confirm?.endsWith('/peace');
     if (!draft.hidden) {
@@ -150,7 +167,8 @@ export function embassy({ sheet, esc, send, onLayout }) {
       const { intro, races, change } = peaceReading(state, r.playerId, lands);
       const clocks = races.length ? `<b>${esc(intro)}</b><span>${esc(races.join('　'))}</span>` : '';
       const warning = clocks || change ? `<small class="peace-risk">${clocks}${esc(change)}</small>` : '';
-      update(draft, treatyRows(o, lands, esc, true) + warning);
+      const seal = `<div class="truce-duration">${medal('peace')}<b>停战 ${esc(treatyTime(state).duration)}</b><span>期间不得宣战</span></div>`;
+      update(draft, seal + treatyRows(o, lands, esc, true) + warning);
     } else draftSignature = null;
     preview();
   }
@@ -160,7 +178,7 @@ export function embassy({ sheet, esc, send, onLayout }) {
     if (!r || sheet.hidden) return;
     // Use the same, fixed line for pointers and keys. A stationary mouse
     // over a different order must not override a keyboard preview.
-    const target = keyboard ? find(':focus-visible') : find('button:hover, .fatigue:hover, [data-score="weariness"]:hover');
+    const target = keyboard ? find(':focus-visible') : find('button:hover, .power-scale.weariness:hover');
     const sel = orders.contains(target) ? target : null;
     const other = target?.dataset.visit && d.rivals.find(c => c.playerId === Number(target.dataset.visit));
     const key = confirm?.split('/').at(-1) ?? sel?.dataset.verb;
@@ -176,8 +194,8 @@ export function embassy({ sheet, esc, send, onLayout }) {
     const overture = !r.defeated && action(`terms/${visit}/${alliance.verb}`)?.enabled && alliance.notice;
     let line = '', tone = '';
     if (confirm?.endsWith('/peace')) {
-      line = `致${seatName(r.playerId)} · 停战 ${duration} · 以目前所见为准`;
-    } else if (!confirm && target?.matches('.fatigue, [data-score="weariness"]')) {
+      line = '仅列目前所见，递交时以实际旗权为准';
+    } else if (!confirm && target?.matches('.power-scale.weariness')) {
       line = wearinessRule;
     } else if (!confirm && other) {
       line = `${other.civ}${seatName(other.playerId) === other.civ ? '' : ' · ' + seatName(other.playerId)} · ${other.defeated ? '已覆灭' : relation[other.relation]}`;
@@ -225,7 +243,8 @@ export function embassy({ sheet, esc, send, onLayout }) {
     const held = g.controllerPlayerId ?? g.ownerPlayerId;
     const occ = !!g.capture && occupied(g);
     const cap = active(g) ? g.capture : null;
-    const values = [...new Set((g.values ?? []).map(v => types[v.kind]).filter(Boolean))].join('、');
+    const kinds = [...new Set((g.values ?? []).map(v => v.kind).filter(k => Object.hasOwn(goods, k)))];
+    const values = kinds.map(k => types[k]).join('、');
     const owner = held == null ? '无主' : seatName(held);
     const action = cap?.contested ? '争夺' : cap?.playerId === g.ownerPlayerId ? '收回' : '夺旗';
     const taking = !cap ? '' : cap.progressPermille > 0 ? `${action} ${Math.max(1, Math.floor(cap.progressPermille / 10))}%` : '争夺中';
@@ -235,10 +254,10 @@ export function embassy({ sheet, esc, send, onLayout }) {
     const help = occ ? `${status}，${note}，撤军后归还原主` : status;
     const label = [g.name, values, help].filter(Boolean).join('，');
     return `<li><button type="button" data-key="${esc(g.id)}" data-jump="${g.captureTile.x},${g.captureTile.y}"
-      data-kind="${!g.capture ? 'old' : cap ? 'taking' : high ? 'own' : 'other'}" aria-label="定位${esc(label)}"
+      data-kind="${!g.capture ? 'old' : cap ? 'taking' : high ? 'own' : 'other'}" data-ink="${esc(label)}" aria-label="定位${esc(label)}"
       style="--seat:${seat(held)};--title:${seat(occ ? g.ownerPlayerId : held)}">
       ${icon('pennon')}<span class="region-name">${esc(g.name)}</span>
-      <span class="region-note">${esc(values)}</span><span class="region-owner">${esc(status)}</span>
+      <span class="region-note">${kinds.map(k => icon(goods[k])).join('')}</span><span class="region-owner">${esc(status)}</span>
       ${note ? `<span class="region-reading">${esc(note)}</span>` : ''}${icon('locate')}</button></li>`;
   }
   function territory() {
@@ -252,7 +271,10 @@ export function embassy({ sheet, esc, send, onLayout }) {
       b.hidden = focus && !busy.length;
       const active = b.dataset.filter === current;
       if (b.getAttribute('aria-pressed') !== String(active)) b.setAttribute('aria-pressed', String(active));
-      text(b, (focus ? '焦点 ' : '全部 ') + (focus ? busy.length : all.length));
+      const n = String(focus ? busy.length : all.length);
+      text(b.querySelector('b'), n);
+      const label = b.dataset.ink + ' ' + n;
+      if (b.getAttribute('aria-label') !== label) b.setAttribute('aria-label', label);
     }
     update(rows, (current === 'focus' ? busy : all).map(land).join(''));
   }
@@ -281,7 +303,7 @@ export function embassy({ sheet, esc, send, onLayout }) {
       const invite = !c.defeated && c.theirAlly && !c.ourAlly && action(`terms/${c.playerId}/ally`)?.enabled;
       const title = (same ? c.civ + ' · ' + name : name) + (invite ? ' · 愿意结盟' : '');
       return `<button type="button" data-visit="${c.playerId}" data-key="${c.playerId}" ${invite ? 'data-invite' : ''}
-        aria-label="${esc(title)}" aria-pressed="${c === r}">${seal(c.civId,24)}${seat}</button>`;
+        data-ink="${esc(title)}" aria-label="${esc(title)}" aria-pressed="${c === r}">${seal(c.civId,24)}${seat}</button>`;
     }).join(''));
     audience.hidden = !r;
     orders.parentElement.hidden = !r || readOnly();

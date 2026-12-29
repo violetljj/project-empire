@@ -1,3 +1,6 @@
+import { engraving } from './engraving.js';
+const signals = {flag:'rally',convoy:'caravan',wood:'wood',economy:'gold',ack:'check'};
+const glyph = key => engraving('controls',key);
 // These phrases are routed by the relay, never entered into the simulation tape.
 // If diplomacy can change, only co-rulers are safe recipients.
 const phrases = {
@@ -21,10 +24,10 @@ export function anchor(view, size) {
 export function createTeamControls({ sheet, chip, send, esc, onLayout, clock }) {
   const root = sheet.querySelector('.net-team');
   root.innerHTML = `<header><h3></h3>
-      <button type="button" class="net-mute" aria-pressed="false">静音</button></header>
+      <button type="button" class="net-mute" aria-pressed="false" aria-label="队内信号静音" data-ink="静音">${glyph('soundOn')}</button></header>
     <p class="net-scope"></p>
     <div class="net-phrases">${Object.entries(phrases).map(([kind, name]) =>
-      `<button type="button" data-signal="${kind}">${name}</button>`).join('')}</div>
+      `<button type="button" data-signal="${kind}" data-ink="${name}" aria-label="${name}">${glyph(signals[kind])}</button>`).join('')}</div>
     <p class="net-echo" role="status"></p><ol class="net-markers"></ol>
     <button type="button" class="net-revoke" hidden>收回共管</button>
     <div class="net-confirm" hidden>
@@ -130,7 +133,8 @@ export function createTeamControls({ sheet, chip, send, esc, onLayout, clock }) 
   mute.addEventListener('click', () => {
     muted = !muted;
     mute.setAttribute('aria-pressed', String(muted));
-    mute.textContent = muted ? '已静音' : '静音';
+    mute.innerHTML = glyph(muted ? 'soundOff' : 'soundOn');
+    mute.dataset.ink = muted ? '恢复信号声音' : '静音';
   });
   root.addEventListener('click', event => {
     const target = event.target.closest('button');

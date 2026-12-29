@@ -1,5 +1,7 @@
 // A local, read-only projection. The book and command glances share this seat’s research index.
 // Preview prices are base costs; only command-card orders carry the current effective price.
+import { medal } from './field-icons.js';
+import { sandglass } from './ford-art.js';
 import { civName, ageName, era } from './court.js';
 import { nextResearch } from './city-tech.js';
 import { ticksPerSecond, timeAt } from './race-reading.js';
@@ -31,10 +33,28 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, l
   const nav = sheet.querySelector('nav'), list = sheet.querySelector('.book-list');
   const page = sheet.querySelector('article'), seat = sheet.querySelector('.book-seat');
   const filter = sheet.querySelector('[data-book-site]'), menu = sheet.querySelector('#book-facilities');
-  sheet.querySelector('h2').insertAdjacentHTML('afterbegin', hudIcon('techTab'));
+  sheet.querySelector('h2').insertAdjacentHTML('afterbegin', medal('book'));
+  const refresh = sheet.querySelector('[data-book-refresh]');
+  refresh.innerHTML = hudIcon('patrol');
+  refresh.removeAttribute('title');
+  for (const [button, label] of [[refresh, '更新研究记录'], [sheet.querySelector('[data-book-close]'), '收起科技图志']]) {
+    button.dataset.ink = label;
+    button.setAttribute('aria-label', label);
+  }
+  const siteArt = name => {
+    if (name === '已掌握') return hudIcon('check');
+    const id = Object.keys(data?.facilities ?? {}).find(k => data.facilities[k].name === name);
+    return id ? subjectIcon('building', id) : hudIcon('lobby');
+  };
+  const setSite = name => {
+    filter.innerHTML = siteArt(name) + esc(name || '全部建筑');
+    filter.dataset.ink = name ? '筛选研发建筑：' + name : '按研发建筑筛选';
+    filter.setAttribute('aria-label', filter.dataset.ink);
+  };
   sheet.querySelector('[data-book-close]').innerHTML = hudIcon('close');
   const query = sheet.querySelector('#book-query'), clear = sheet.querySelector('[data-book-clear]');
   clear.innerHTML = hudIcon('close');
+  clear.dataset.ink = '清空查找';
   let original;
   // Narrow the same catalogue as the facility filter. Clearing a glance
   // restores the pinned item, chapter and scroll; following a link commits it.
@@ -185,7 +205,7 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, l
     facilities();
     filter.disabled = query.disabled = true;
     clear.hidden = true;
-    filter.textContent = '全部建筑';
+    setSite('');
     nav.replaceChildren();
     page.replaceChildren();
     list.textContent = message;
@@ -234,7 +254,7 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, l
   }
   const reference = id => {
     const t = records.get(id);
-    return t ? `<button type="button" data-leaf="${esc(id)}">${esc(t.displayName)}${completed.has(id) ? ' ✓' : ' ›'}</button>` : '本国未收录';
+    return t ? `<button type="button" data-leaf="${esc(id)}">${subjectIcon('tech',id)}${esc(t.displayName)}${completed.has(id) ? ' ✓' : ' ›'}</button>` : '本国未收录';
   };
   function detail(t, leaf = page) {
     if (!t) { leaf.replaceChildren(); return; }
@@ -247,7 +267,7 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, l
     const tags = [t.sites.map(esc).join('、'), t.unique && '本国专属', stamp].filter(Boolean);
     const next = nextResearch(t, { data, records, pending, completed, state, ages });
     const path = next.path.length > 1 ? '<div>先看　' + next.path.slice(1).reverse().map(reference).join(' ') + '</div>' : '';
-    const point = next.point ? `<button type="button" data-study-site="${next.point.join(',')}">${esc(next.label)} ›</button>` : '';
+    const point = next.point ? `<button type="button" data-study-site="${esc(next.point.join(','))}">${hudIcon('signalPin')}${esc(next.label)}</button>` : '';
     const result = completed.has(t.id) ? '' : `<section class="book-next">${path}${esc(next.text)}${point}</section>`;
     const replacement = t.replaces ? '<div>研发后　' + t.replaces.map(esc).join(' → ') + '</div>' : '';
     const roster = (data.replacements ?? []).map(pair => '<div>本国替换　' + pair.map(esc).join(' → ') + '</div>').join('');
@@ -256,7 +276,11 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, l
         <h3>${esc(t.displayName)}</h3>${tags.length ? '<small>' + tags.join(' · ') + '</small>' : ''}
       </div></div>
       ${result}
-      <div class="book-price"><small>基础花费</small>${costHtml(t.cost, t.cost) || '无需资源'}<span>用时 ${time} 秒</span></div>
+      <div class="book-price">
+        <small data-ink="基础花费，实际价格以指令为准">${hudIcon('carry')}基价</small>
+        ${costHtml(t.cost, t.cost) || '无需资源'}
+        <span data-ink="研究用时" aria-label="研究用时 ${time} 秒">${sandglass}${time} 秒</span>
+      </div>
       <p>${esc(t.description)}</p>
       ${links(path ? '其他前置科技' : '前置科技', t.requiresTechIds.filter(id => !next.path.slice(1).includes(id)))}
       ${links('后续科技', leads.map(o => o.id))}
@@ -282,7 +306,7 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, l
       groups.get(place).push(t);
     }
     return Array.from(groups, ([place, techs]) => `<div class="book-group">
-      <div class="book-site">${esc(place)}</div><div class="book-entries">${techs.map(entry).join('')}</div></div>`).join('');
+      <div class="book-site">${siteArt(place)}${esc(place)}</div><div class="book-entries">${techs.map(entry).join('')}</div></div>`).join('');
   }
   function show(scroll = false) {
     unpeek();
@@ -293,11 +317,11 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, l
     if (!grouped[ages.indexOf(chapter)]?.length && grouped.some(set => set.length)) {
       chapter = ages[grouped.findIndex(set => set.length)];
     }
-    filter.textContent = site || '全部建筑';
+    setSite(site);
     filter.disabled = query.disabled = false;
     clear.hidden = !query.value;
     const sites = [...new Set(data.techs.flatMap(t => t.sites))].sort((a,b) => a.localeCompare(b,'zh-CN'));
-    menu.innerHTML = ['', ...sites].map(s => `<button type="button" data-site="${esc(s)}" aria-pressed="${s === site}">${esc(s || '全部建筑')}</button>`).join('');
+    menu.innerHTML = ['', ...sites].map(s => `<button type="button" data-site="${esc(s)}" aria-pressed="${s === site}">${siteArt(s)}${esc(s || '全部建筑')}</button>`).join('');
     const rows = grouped[ages.indexOf(chapter)] ?? [];
     const current = rows.find(t => t.id === selected) ?? rows[0];
     selected = current?.id;
@@ -307,9 +331,9 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, l
       const title = ageName(state, age);
       const caption = count ? `已掌握 ${n}/${count}` : words.length ? '无匹配' : '暂无科技';
       const label = `${era(age)} · ${title} · ${caption}`;
-      return `<button type="button" data-chapter="${age}" aria-label="${esc(label)}" aria-pressed="${chapter === age}"${count ? '' : ' disabled'}>
-        ${esc(title)} <small>${count ? `${n}/${count}` : '—'}</small>
-        <span class="book-note">${esc(era(age))} · ${caption}</span></button>`;
+      return `<button type="button" data-chapter="${esc(age)}" data-ink="${esc(label)}" aria-label="${esc(label)}" aria-pressed="${chapter === age}"${count ? '' : ' disabled'}>
+        ${subjectIcon('age', age)}${esc(title)} <small>${count ? `${n}/${count}` : '—'}</small>
+        <span class="book-tally" aria-hidden="true" style="--learned:${count ? 100*n/count : 0}%"></span></button>`;
     }).join('');
     list.innerHTML = (site ? `<div class="book-entries">${rows.map(entry).join('')}</div>` : register(rows))
       || (words.length ? '<p class="book-missing" role="status">找不到匹配的科技。</p>' : '本时代没有可查阅的科技。');
@@ -409,7 +433,7 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, l
       const sought = seeking && records.get(seeking);
       if (seeking && !sought) return note('本国图志没有这项研究。');
       if (sought) { selected = sought.id; chapter = sought.age; seeking = null; }
-      seat.textContent = [civName(state), '记录于 ' + timeAt(msg.tick, state)].filter(Boolean).join('  ·  ');
+      seat.innerHTML = esc(civName(state)) + '<span data-ink="记录时刻">' + sandglass + esc(timeAt(msg.tick, state)) + '</span>';
       show(!!sought);
     },
     shortcut(action) {

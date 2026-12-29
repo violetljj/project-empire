@@ -1,6 +1,14 @@
 // A film replays the external orders against the original seat's saved fog
 // and controllers. Never project an enemy's orders or a free-camera omniscient view.
 import { engraving } from './engraving.js';
+import { medal } from './field-icons.js';
+
+const stamps = {
+  chapter: 'book', home: 'homes', age: 'crown', attack: 'army', defended: 'castle', loss: 'ruin',
+  interrupted: 'market', trade: 'market', enemyTrade: 'market', cart: 'market',
+  accord: 'peace', deed: 'scroll', escortPaused: 'banner', escortResumed: 'army',
+  lost: 'banner', gained: 'banner', lead: 'banner', receded: 'banner', enemyLead: 'banner',
+};
 
 export function transportTitle(meta, position) {
   if (meta.invalidFilm) return '校验失败';
@@ -22,7 +30,8 @@ export function createFilm({ root, esc, send, onLayout, time, rate }) {
   transport.setAttribute('aria-label', '回看与练习控制');
   transport.hidden = true;
   transport.innerHTML = '<strong></strong>' +
-    '<button type="button" data-film="play"></button><button type="button" data-film="branch">从这里练习</button>' +
+    '<button type="button" data-film="play"></button>' +
+    '<button type="button" data-film="branch" aria-label="从这里练习" data-ink="从这里练习">' + engraving('controls', 'techTab') + '</button>' +
     '<button type="button" data-film="undo">返回原局</button>';
   root.after(transport);
 
@@ -73,9 +82,9 @@ export function createFilm({ root, esc, send, onLayout, time, rate }) {
     const quick = [broken, lost, escort].filter(Boolean);
     const rows = [...quick, ...moments.filter(row => !quick.includes(row))];
     const control = (action, label, event) => {
-      const mark = action === 'view' ? 'vision' : 'patrol';
-      const title = event ? ` aria-label="${label}：${esc(event.title)}" title="${label}"` : '';
-      return `<button type="button" data-clip="${action}"${title}>${event ? engraving('controls', mark) : label}</button>`;
+      const mark = action === 'view' ? 'vision' : 'techTab';
+      const title = event ? `${label}：${esc(event.title)}` : label;
+      return `<button type="button" data-clip="${action}" aria-label="${title}" data-ink="${label}">${engraving('controls', mark)}</button>`;
     };
     const span = Math.max(1, info.endTick - info.startTick);
     const cues = quick.map(e => `<i style="left:${(e.tick - info.startTick) * 100 / span}%"></i>`).join('');
@@ -89,7 +98,8 @@ export function createFilm({ root, esc, send, onLayout, time, rate }) {
       (rows.length ? '<span>看现场</span><span>事前练习</span>' : '') + '</div>' +
       '<ol class="film-steps">' + rows.map((row, index) => {
         const pin = row === broken ? '首次断商' : row === lost ? '末次丢旗' : row === escort ? '首次中断' : '';
-        return '<li data-event="' + index + '"><time>' + time(row.tick) + '</time>' +
+        const art = medal(Object.hasOwn(stamps, row.kind) ? stamps[row.kind] : 'scroll');
+        return '<li data-event="' + index + '"><time>' + time(row.tick) + '</time>' + art +
           '<div>' + (pin ? '<b>' + pin + '</b>' : '') + '<span>' + esc(row.title) + '</span></div>' +
           control('view', '看现场', row) + control('practice', '事前练习', row) + '</li>';
       }).join('') + '</ol>' + (!rows.length ? '<p class="film-empty">暂无关键事件</p>' : '') +
@@ -137,13 +147,15 @@ export function createFilm({ root, esc, send, onLayout, time, rate }) {
     const finished = !!(meta.invalidFilm || position?.outcome || (meta.review && position?.tick >= meta.recent?.endTick));
     const control = position?.paused ? (meta.practice ? '继续' : '播放') : '暂停';
     const heading = transport.querySelector('strong'), play = bar('play');
-    const resized = changed || heading.textContent !== label || play.textContent !== control
+    const resized = changed || heading.textContent !== label || play.dataset.ink !== control
       || play.hidden !== finished || bar('branch').hidden !== (!meta.review || finished) || bar('undo').hidden === !!meta.canUndo;
     if (!resized) return;
     heading.textContent = label;
     transport.toggleAttribute('data-failure', !!meta.invalidFilm);
     play.hidden = finished;
-    play.textContent = control;
+    play.dataset.ink = control;
+    play.setAttribute('aria-label', control);
+    play.innerHTML = engraving('controls', position?.paused ? 'resume' : 'pause');
     bar('branch').hidden = !meta.review || finished;
     bar('undo').hidden = !meta.canUndo;
     onLayout();

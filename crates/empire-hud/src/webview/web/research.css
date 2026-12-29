@@ -1,7 +1,6 @@
 /* 科技图志 · a field register and a single illustrated leaf. Only the
    register is a hit region. The wash extends into the open map margins. */
 #tech-index {
-  --silver: color-mix(in oklab, var(--muted) 72%, var(--dim));
   position: absolute; inset: 106px 6% 52px; z-index: 36; isolation: isolate;
   display: grid; grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
   pointer-events: auto; color: var(--ink);
@@ -12,8 +11,8 @@
   content: ""; position: absolute; inset: -106px -7% -52px; z-index: -1; pointer-events: none;
   background:
     radial-gradient(ellipse at 74% 49%, rgb(from var(--sheet-wash) r g b / .26), transparent 55%),
-    linear-gradient(90deg, rgb(from var(--sheet-wash) r g b / .76),
-      rgb(from var(--sheet-wash) r g b / .84) 18% 54%, rgb(from var(--sheet-wash) r g b / .88) 76%, rgb(from var(--sheet-wash) r g b / .72)),
+    linear-gradient(90deg, rgb(from var(--sheet-wash) r g b / .84),
+      rgb(from var(--sheet-wash) r g b / .9) 18% 54%, rgb(from var(--sheet-wash) r g b / .94) 76%, rgb(from var(--sheet-wash) r g b / .82)),
     linear-gradient(180deg, rgb(var(--night-rgb) / .36) 12%, transparent 33% 74%, rgb(var(--night-rgb) / .21));
   mask-image: linear-gradient(transparent, var(--ink) 104px);
 }
@@ -33,13 +32,19 @@
 
 /* The date sits beside the title; the filter and close targets never move. */
 #tech-index header {
-  display: flex; align-items: center; gap: 18px; padding-bottom: 15px;
+  display: flex; align-items: center; gap: 12px; padding-bottom: 7px;
 }
 #tech-index h2 {
   display: flex; align-items: center; gap: 12px;
   font: 600 var(--fs-xl)/1.35 var(--font-sans); letter-spacing: .12em;
 }
-#tech-index h2 .hud-svg { width: 27px; height: 27px; }
+#tech-index h2 .field-medal { width: 52px; height: 52px; }
+#tech-index :is(.book-seat > span, .book-price > small, .book-price > span:last-child, .book-links button, .book-next button) {
+  display: inline-flex; align-items: center; gap: 6px;
+}
+#tech-index .sandglass { width: 13px; height: 17px; flex: none; color: var(--brass); }
+#tech-index :is(.book-links, .book-next, .book-price small, [data-book-refresh]) .hud-svg { width: 20px; height: 20px; }
+#tech-index :is(.book-site, nav, #book-facilities, [data-book-site]) .hud-svg { width: 28px; height: 28px; flex: none; }
 #tech-index .book-seat {
   display: flex; align-items: center; gap: 20px; flex: 1; color: var(--silver);
 }
@@ -86,7 +91,7 @@
     linear-gradient(110deg, rgb(var(--dim-rgb) / .08), transparent 70%), rgb(from var(--sheet-wash) r g b / .98);
   box-shadow: 0 8px 30px rgb(var(--night-rgb) / .4);
 }
-#tech-index #book-facilities button { justify-content: start; padding: 8px 14px; color: var(--muted); }
+#tech-index #book-facilities button { justify-content: start; padding: 8px 0 8px 12px; gap: 8px; color: var(--muted); }
 #tech-index #book-facilities button:is(:hover, :focus-visible) {
   color: var(--bright); background: linear-gradient(90deg, rgb(var(--ink-rgb) / .10), transparent);
 }
@@ -105,21 +110,18 @@
       center bottom / 100% 4px no-repeat;
 }
 #tech-index nav button {
-  display: flex; justify-content: center; align-items: baseline; gap: 12px;
+  display: flex; justify-content: center; align-items: center; gap: 10px;
   padding: 10px 8px 20px; color: var(--muted);
   font: 500 var(--fs-lg)/1.5 var(--font-sans); letter-spacing: .06em;
 }
-#tech-index nav small, #tech-index .book-note {
+#tech-index nav small {
   font-family: var(--font-number); font-weight: 450;
   letter-spacing: 0; font-variant-numeric: tabular-nums;
 }
-#tech-index .book-note {
-  position: absolute; left: 50%; top: calc(100% + 1px); z-index: 1;
-  transform: translateX(-50%); pointer-events: none; visibility: hidden;
-  color: var(--ink); font-size: var(--fs-md); padding: 4px 16px; white-space: nowrap;
-  background: linear-gradient(90deg, transparent, var(--sheet-wash) 10% 90%, transparent);
+#tech-index .book-tally {
+  position: absolute; inset: auto 12% 8px; height: 3px; pointer-events: none;
+  background: linear-gradient(90deg, var(--gold) var(--learned), #ffffff26 var(--learned));
 }
-#tech-index nav button:is(:hover,:focus-visible) .book-note { visibility: visible; }
 #tech-index nav small { font-size: var(--fs-md); color: var(--silver); }
 #tech-index nav button[aria-pressed=true] small { color: var(--ink); }
 #tech-index nav [aria-pressed=true]:enabled { color: var(--gold); font-weight: 600; }
@@ -144,14 +146,14 @@
   align-items: start; padding-block: 6px;
 }
 #tech-index .book-site {
-  display: flex; align-items: center; gap: 12px; min-height: 50px;
+  display: flex; align-items: center; gap: 7px; min-height: 50px;
   font-weight: 500; color: var(--silver); letter-spacing: .06em;
 }
 #tech-index .book-site::after {
   content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--line), transparent);
 }
 #tech-index .book-entries {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px 14px;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(155px, 100%), 1fr)); gap: 2px 14px;
 }
 #tech-index .book-entries button {
   display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: center;
@@ -177,7 +179,7 @@
   color: var(--muted); border-radius: 50%; background: var(--sheet-wash); pointer-events: none;
 }
 #tech-index :is([data-mark="已掌握"], [data-status="已掌握"]) { color: var(--ink); }
-#tech-index :is([data-mark="队列中"], [data-status="队列中"]) { color: var(--cool); }
+#tech-index :is([data-mark="队列中"], [data-status="队列中"]) { color: var(--gold); }
 #tech-index [data-mark="本国专属"] { color: var(--gold); }
 #tech-index :is([data-status="条件未满足"], [data-status="缺前置"]) { color: var(--alert); }
 #tech-index :is([data-mark="互斥"], [data-status="互斥"]) { color: var(--danger); }
@@ -197,7 +199,7 @@
 #hud [data-id^="research/"][aria-disabled=true] { cursor: help; }
 #tech-index .book-next {
   margin-top: 16px; padding-inline-start: 13px; border-inline-start: 2px solid var(--brass);
-  color: var(--cool); font-size: var(--fs-md); line-height: 1.6; text-wrap: pretty;
+  color: var(--silver); font-size: var(--fs-md); line-height: 1.6; text-wrap: pretty;
 }
 #tech-index .book-next button { min-height: 28px; color: var(--gold); font-weight: 550; }
 #tech-index .book-next button:is(:hover,:focus-visible) { color: var(--bright); text-decoration: underline; }
@@ -240,7 +242,7 @@
 #tech-index .cost-item .hud-svg { width: 19px; height: 19px; }
 #tech-index .book-links {
   min-height: 34px;
-  display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 16px;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 0 16px;
 }
 #tech-index :is(.book-price, .book-links) small { white-space: nowrap; }
 #tech-index .book-links small { min-width: 4.25em; line-height: 34px; }

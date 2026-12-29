@@ -16,14 +16,16 @@ import { sheetHeading } from './sheets.js';
 import { timeAt } from './race-reading.js';
 import { createFieldNews } from './field-news.js';
 import { lexicon } from './lexicon.js';
+import { medal } from './field-icons.js';
+import { engraving } from './engraving.js';
 
 // What the desktop keys do today. Mirrors crates/empire-input/src/hotkeys.generated.rs.
 const HELP = [
   ['选择与编队', [
     ['左键 / 拖框', '点选目标 / 框选优先选军队'],
-    ['Alt + 拖框', '优先选居民'],
-    ['Ctrl + 拖框', '混选军队与居民'],
-    ['Ctrl + Alt + 拖框', '只选军队'],
+    ['Alt + 拖框', [['idle','优先选居民']]],
+    ['Ctrl + 拖框', [['mixedRanks','军民混选']]],
+    ['Ctrl + Alt + 拖框', [['swords','只选军队']]],
     ['双击', '选中屏幕内同类目标'],
     ['Ctrl + 1–9', '建立编队'],
     ['Shift + 1–9', '加入编队'],
@@ -34,16 +36,16 @@ const HELP = [
     ['Tab', '依次优先：旋转、轮选、遇袭'],
   ]],
   ['指挥与建造', [
-    ['右键', '移动、攻击或采集'],
+    ['右键', [['move','移动'],['sword','攻击'],['carry','采集']]],
     ['Shift + 右键', '追加下一道指令'],
     ['右键拖动', '拉线布阵，反拖换面'],
-    ['A / D', '攻击移动 / 坚守或恢复追击'],
+    ['A / D', [['attackMove','攻击移动'],['guard','坚守或恢复追击']]],
     ['右键 / Esc', '取消攻击移动或对地攻击'],
-    ['Q / W / E', '方阵 / 散阵 / 包抄阵'],
-    [':patrol / :stop', '巡逻 / 停止'],
-    ['G / V / U', '避难或集结 / 敲钟 / 卸下驻军'],
+    ['Q / W / E', [['formationBox','方阵'],['formationStaggered','散阵'],['formationFlank','包抄阵']]],
+    [':patrol / :stop', [['patrol','巡逻'],['stop','停止']]],
+    ['G / V / U', [['garrison','避难或集结'],['bell','敲钟'],['unload','卸下驻军']]],
     ['B', '切换建造分类'],
-    ['Z / X / C', '城建：房屋 / 农田 / 粮仓'],
+    ['Z / X / C', [['house','房屋','buildings'],['farm','农田','buildings'],['granary','粮仓','buildings']]],
     ['R', '转向建筑 / 切换跨街式'],
     ['Delete', '遣散或拆除，再按确认'],
     ['国徽 / T', '科技图志；T 优先对地攻击'],
@@ -54,9 +56,9 @@ const HELP = [
     [':focus_selection / :focus_town', '定位所选目标 / 城镇中心'],
     ['舆图左键', '移动镜头'],
     ['舆图右键', '调动部队'],
-    [':jump_to_attack', '定位遇袭处，连按轮换'],
-    [':return_camera', '回上个镜头'],
-    [':pause', '暂停或继续'],
+    [':jump_to_attack', [['aim','定位遇袭处，连按轮换']]],
+    [':return_camera', [['pivot','回上个镜头']]],
+    [':pause', [['pause','暂停或继续']]],
     ['[ / ]', '减速 / 加速'],
     ['Ctrl + S / Ctrl + L', '打开存档 / 读档'],
     ['F5', '快速存档'],
@@ -216,10 +218,16 @@ export function createSession({ hudIcon, esc, send, live, onLayout, home, markFr
   closeKey.classList.add('help-close');
   closeKey.setAttribute('aria-label', '关闭帮助（F1）');
   help.querySelector('h2').id = 'hotkey-help-title';
+  // Pair common commands with the same silhouettes as their in-game buttons.
+  function explain(what) {
+    if (typeof what === 'string') return esc(what);
+    return what.map(([id, label, set = 'controls']) =>
+      `<span class="help-mark">${engraving(set,id)}${esc(label)}</span>`).join(' ');
+  }
   function renderHelp() {
     keys.innerHTML = HELP.map(([title, items], i) => `<section>
-      <h3>${hudIcon(['formationBox', 'swords', 'compass'][i])}${title}</h3><dl>${items.filter(showBinding).map(([keys, what]) => `<div><dt>${keys.split(' / ').map(k =>
-        `<kbd>${esc(k.startsWith(':') ? pages.label(k.slice(1)) : k)}</kbd>`).join('<span class="help-or">/</span>')}</dt><dd>${esc(what)}</dd></div>`).join('')}</dl></section>`).join('');
+      <h3>${medal(['banner', 'army', 'castle'][i])}${title}</h3><dl>${items.filter(showBinding).map(([keys, what]) => `<div><dt>${keys.split(' / ').map(k =>
+        `<kbd>${esc(k.startsWith(':') ? pages.label(k.slice(1)) : k)}</kbd>`).join('<span class="help-or">/</span>')}</dt><dd>${explain(what)}</dd></div>`).join('')}</dl></section>`).join('');
   }
   renderHelp();
   let helpReturn;

@@ -9,6 +9,7 @@
 import { seal } from './heraldry.js';
 import { sprig } from './sheets.js';
 import { engraving } from './engraving.js';
+import { medal } from './field-icons.js';
 import { createFilm } from './archive-review.js';
 
 import { ticksPerSecond } from './race-reading.js';
@@ -49,7 +50,7 @@ export function createArchive({ esc, send, onLayout, onClose }) {
         <ul class="archive-list" aria-label="存档"></ul>
         <footer class="archive-foot"><span class="archive-count"></span>
           <span class="archive-preview" aria-hidden="true"></span><span class="archive-receipt" role="status"></span>
-          <button type="button" class="archive-close">关闭<kbd>Esc</kbd></button></footer>
+          <button type="button" class="archive-close" aria-label="关闭" data-ink="关闭">${engraving('controls','close')}<kbd>Esc</kbd></button></footer>
       </div>
     </div>`;
   const $ = sel => root.querySelector(sel);
@@ -107,14 +108,16 @@ export function createArchive({ esc, send, onLayout, onClose }) {
     const confirm = asking?.slot === save.slot ? asking.verb : null;
     const unread = failedReads.has(save.slot) && failedReads.get(save.slot) === save.savedAt;
     const protectedSlot = archive.review || (archive.practice && kind !== 'practice');
+    const action = (verb, label, icon, cls = '') => `<button type="button" class="${cls}" data-ask="${verb}"
+      data-slot="${slot}" aria-label="${label}" data-ink="${label}">${engraving('controls', icon)}</button>`;
     const actions = confirm ? `<button type="button" class="archive-go${['load', 'practice'].includes(confirm) ? '' : ' grave'}"
             data-do="${confirm}" data-slot="${slot}" aria-describedby="archive-question">${prompts[confirm][0]}</button>
           <button type="button" data-do="cancel">取消</button>`
-      : kind === 'return' ? `<button type="button" data-ask="undo" data-slot="${slot}">返回</button>`
-      : `<button type="button" class="archive-go" data-ask="load" data-slot="${slot}">读取</button>`
-        + (mode === 'load' && kind !== 'practice' ? `<button type="button" data-ask="practice" data-slot="${slot}">练习</button>` : '')
-        + (mode === 'save' && kind === 'manual' && !protectedSlot ? `<button type="button" data-ask="overwrite" data-slot="${slot}">覆盖</button>` : '')
-        + (protectedSlot ? '' : `<button type="button" class="quiet" data-ask="delete" data-slot="${slot}">删除</button>`);
+      : kind === 'return' ? action('undo', '返回', 'patrol')
+      : action('load', '读取', 'resume', 'archive-go')
+        + (mode === 'load' && kind !== 'practice' ? action('practice', '练习', 'techTab') : '')
+        + (mode === 'save' && kind === 'manual' && !protectedSlot ? action('overwrite', '覆盖', 'unload') : '')
+        + (protectedSlot ? '' : action('delete', '删除', 'discard', 'quiet'));
     // Automatic slots share a name. Lead with the map so the matches can be told apart.
     const manual = ['manual', 'practice', 'return'].includes(kind), date = new Date(save.savedAt);
     const map = save.mapName ?? '';
@@ -156,7 +159,7 @@ export function createArchive({ esc, send, onLayout, onClose }) {
       return;
     }
     const rows = [...saves].sort((a, b) => b.savedAt - a.savedAt);
-    status.innerHTML = rows.length ? '' : `${engraving('controls', 'techTab')}<strong>还没有存档</strong>
+    status.innerHTML = rows.length ? '' : `${medal('book')}<strong>还没有存档</strong>
       ${mode === 'save' ? '' : '<span>在战场按 F5 快速存档。</span>'}`;
     let columns = '<span>对局时长</span><span>保存时间</span><span>操作</span>';
     list.innerHTML = GROUPS.map(([group, title]) => {
@@ -164,7 +167,8 @@ export function createArchive({ esc, send, onLayout, onClose }) {
       if (!mine.length) return '';
       const groupTitle = group !== 'kept' ? title : mine.every(s => s.autosave) ? '自动存档'
         : mine.every(s => !s.autosave) ? '快速存档' : title;
-      const header = `<li class="archive-group"><h3>${groupTitle}</h3>${columns}</li>`;
+      const mark = { return: 'patrol', manual: 'scroll', kept: 'unload', practice: 'techTab', bad: 'breach' }[group];
+      const header = `<li class="archive-group"><h3>${engraving('controls', mark)}${groupTitle}</h3>${columns}</li>`;
       columns = '';
       return header + mine.map(row).join('');
     }).join('');

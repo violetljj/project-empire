@@ -3,13 +3,14 @@
 import { district, homeBenefits, movement } from './city-streets.js';
 import { ticksPerSecond } from './race-reading.js';
 import { camera, postFor, recoveryTracker, reopeningTracker } from './city-facts.js';
+import { medal } from './field-icons.js';
 
 export function createRegister(guide, { hudIcon, esc, put, putHtml, send }) {
   const panel = document.createElement('details');
   panel.className = 'city-register';
   panel.name = 'city-disclosure';
   panel.hidden = true;
-  panel.innerHTML = '<summary>' + hudIcon('home') + '<span></span></summary><section></section>';
+  panel.innerHTML = '<summary data-ink="居民名册 · 点击条目定位">' + hudIcon('home') + '<span></span></summary><section></section>';
   guide.append(panel);
   const heading = panel.firstElementChild, body = panel.lastElementChild;
   const track = recoveryTracker(), reopen = reopeningTracker();
@@ -24,13 +25,16 @@ export function createRegister(guide, { hudIcon, esc, put, putHtml, send }) {
     if (jump) send({ type: 'jump', x: jump[0], y: jump[1] });
   });
 
-  function link(name, id, point, label = '') {
+  function link(name, id, point, label = '', art = 'work', detail = '') {
     const key = String(id);
     targets.set(key, point);
-    return `<button type="button" data-street="${esc(key)}"><span>${esc(name)}</span>${label ? '<em>' + esc(label) + '</em>' : ''}</button>`;
+    const desc = ['定位' + name, label, detail].filter(Boolean).join(' · ');
+    return `<button type="button" data-street="${esc(key)}" aria-label="${esc(desc)}" data-ink="${esc(desc)}">${medal(art)}<span>${esc(name)}</span>${label ? '<em>' + esc(label) + '</em>' : ''}</button>`;
   }
-  function stop(name, site, label) {
-    return link(name, site[0], camera(site.slice(1)), label);
+  function stop(name, site, label, detail) {
+    const art = state.settlement.destination?.[0] === site[0] ? 'market'
+      : postFor(state, site[0]) ? 'work' : 'homes';
+    return link(name, site[0], camera(site.slice(1)), label, art, detail);
   }
 
   function draw() {
@@ -46,29 +50,28 @@ export function createRegister(guide, { hudIcon, esc, put, putHtml, send }) {
         }
         const post = task.key === 'shelter' && postFor(state, task.id);
         lines.push(post?.crew?.sheltered
-          ? link(post.name, task.id, task.point, post.crew.sheltered + ' 人避难')
-          : link(task.title, task.id, task.point, task.label));
+          ? link(post.name, task.id, task.point, post.crew.sheltered + ' 人避难', 'ruin', task.text)
+          : link(task.title, task.id, task.point, task.label, 'hammer', task.text));
         if (!task.key) lines.push('<p>' + esc(task.text) + '</p>');
       }
     }
     if (back.length) {
       lines.push('<h4>工场复工</h4>');
       for (const job of back) {
-        const status = job.crew?.hauling ? '正在运货' : '已复工';
-        lines.push(link(job.name, job.id, camera(job.at), status + ' · 配员 ' + job.assigned + '/' + job.slots));
+        const status = job.crew?.hauling ? '运货' : '复工';
+        lines.push(link(job.name, job.id, camera(job.at), status + ' · ' + job.assigned + '/' + job.slots));
       }
     }
     if (move) {
       if (recovering.length || back.length) lines.push('<h4>' + esc(move.title) + '</h4>');
-      lines.push('<p>' + esc(move.text) + '</p>');
-      lines.push('<div>' + move.links.map(([name, site]) => stop(name, site)).join('') + '</div>');
+      lines.push('<div>' + move.links.map(([name, site]) => stop(name, site, '', move.text)).join('') + '</div>');
     }
     if (resident) {
       const post = resident.job && postFor(state, resident.job[0]);
       const links = [];
       if (resident.home) links.push(stop(district(board, resident.home) + '住处', resident.home));
       if (post) links.push(stop(post.name, resident.job));
-      if (links.length) lines.push('<h4>这名居民</h4><div>' + links.join('') + '</div>');
+      if (links.length) lines.push('<div>' + links.join('') + '</div>');
     }
     if (market) {
       const tick = openedAt.get(market[0]);
@@ -76,12 +79,11 @@ export function createRegister(guide, { hudIcon, esc, put, putHtml, send }) {
       const when = tick == null ? '' : ' · ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') + ' 开市';
       if (when || recovering.length || back.length || move) lines.push('<h4>' + esc((district(board, market) || '市街') + when) + '</h4>');
       if (benefits.length) {
-        lines.push('<p>最近记录 · 推进计时，不直接发钱。</p>');
-        benefits.forEach((r, i) => lines.push(stop('住户 ' + (i + 1), r.site, r.summary)));
-      } else lines.push('<p>暂无沿街住户受益记录。现货调剂库存，不算商路回款。</p>');
+        benefits.forEach((r, i) => lines.push(stop('住户 ' + (i + 1), r.site, r.summary, '回款推进计时，不直接发钱')));
+      } else lines.push('<p>暂无沿街回款 · 现货不计</p>');
       const station = board.destination;
       if (station) lines.push(stop('定位商驿', station, '选商车，右键商驿'));
-      else lines.push('<p>先派军队探明去商驿的道路。</p>');
+      else lines.push('<p>先派兵侦察商驿</p>');
     }
     putHtml(body, lines.join(''));
   }
@@ -129,7 +131,7 @@ export function createRegister(guide, { hudIcon, esc, put, putHtml, send }) {
       const restored = back.length === 1 && !issue ? back[0].name + '已复工' : back.length + ' 处复工';
       const caption = [recovery, back.length && restored].filter(Boolean).join(' · ') ||
         (move ? move.title : market ? (district(board, market) || '市场') + (benefits.length ? ' · 沿街明细' : ' · 商路')
-        : resident?.home || resident?.job ? '查看住处与工场' : '');
+        : resident?.home || resident?.job ? '居民名册' : '');
       panel.toggleAttribute('hidden', !caption);
       if (!caption) { panel.open = false; return; }
       put(heading.lastElementChild, caption);

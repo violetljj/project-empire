@@ -1,32 +1,41 @@
 /* Bilateral comparison, terms of engagement, and contested lands.
    The letter and province list can both be read without losing the battle. */
 #realms-chip[data-pending] > .hud-svg { color: var(--gold); }
-.audience { flex: none; position: relative; margin: 10px 4px 0; }
-.delegation { width: 100%; table-layout: fixed; border-spacing: 0; text-align: right; }
-.delegation :is(th,td) { padding: 0; vertical-align: middle; white-space: nowrap; }
-.delegation th { font-weight: 500; text-align: inherit; }
-.delegation th:first-child { width: 43%; text-align: left; }
-.delegation th:last-child { width: 33%; }
-.delegation thead th { height: 36px; color: var(--muted); font-weight: 450; letter-spacing: .09em; }
-/* Center each caption over the usual run of digits; the units below never move. */
-.delegation thead th:nth-child(2) { padding-right: 11px; }
-.delegation .fatigue { padding-right: 8px; }
-.delegation .relation { display: flex; align-items: center; gap: 12px; padding-left: 16px; color: var(--gold); }
-.delegation .relation .hud-svg { width: 19px; height: 19px; }
-.delegation tbody { color: var(--ink); }
-.delegation tbody th span {
-  display: flex; align-items: center; gap: 12px; height: 64px;
-  font-size: 20px; font-weight: 540; letter-spacing: .065em;
+#realms-sheet, #terms-card {
+  --ink: #f8f8f8; --muted: #c6c6c6; --night: #191919; --night-rgb: 25 25 25;
+  --silver: #c6c6c6; --gold: #ebcb88; --ivory: var(--ink); color: var(--ink);
 }
-.delegation tbody tr:first-child { background: var(--hairline) top / 100% 1px no-repeat; }
-.delegation .court-seal { flex: none; filter: var(--shadow-icon); }
-.delegation td { font-size: 20px; font-weight: 600; letter-spacing: .02em; }
-.delegation small { margin-left: 3px; font-size: var(--fs-md); font-weight: 400; color: var(--silver); letter-spacing: 0; }
-.delegation th span:has(small) {
-  display: grid; grid-template-columns: 52px 1fr; grid-template-rows: 1fr 1fr; row-gap: 0;
+.audience { flex: none; margin: 6px 4px 0; }
+.delegation {
+  display: grid; grid-template-columns: 1fr 28% 1fr; align-items: start; margin-bottom: 5px;
+  text-align: center; line-height: 1.28;
 }
-.delegation th span:has(small) .court-seal { grid-row: 1 / 3; }
-.delegation th small { margin-left: 0; align-self: start; letter-spacing: .065em; }
+.legate, .relation { display: grid; justify-items: center; gap: 3px; }
+.legate { --bright: var(--ink); }
+.legate:first-child { --bright: var(--gold); }
+.legate b { font-size: var(--fs-lg); letter-spacing: .055em; font-weight: 580; }
+.legate small { color: var(--silver); }
+.delegation :is(.court-seal,.field-medal) { filter: var(--shadow-icon); }
+.relation { color: var(--gold); font-size: var(--fs-sm); align-items: center; }
+.relation :is(.field-medal,.hud-svg) { width: 50px; height: 50px; }
+.power-scale {
+  display: grid; grid-template-columns: 1fr 20px 1fr; gap: 9px; align-items: center;
+  min-height: 27px; cursor: help; font-size: var(--fs-md);
+}
+.power-scale .hud-svg { width: 20px; height: 20px; color: var(--silver); }
+.power-scale:is(:hover,:focus-visible) .hud-svg { color: var(--gold); }
+.power-scale span { display: flex; align-items: center; gap: 8px; --tone: var(--gold); }
+.power-scale span:last-child { flex-direction: row-reverse; --tone: var(--silver); }
+.power-scale span[data-drained] { --tone: var(--danger); color: var(--danger); }
+.power-scale b { font-weight: 590; min-width: 3ch; }
+.power-scale span:last-child b { text-align: right; }
+.power-scale em {
+  flex: 1; height: 5px; position: relative;
+  background: linear-gradient(to right, var(--tone) var(--value), #fff3 0);
+  mask-image: repeating-linear-gradient(90deg,#000 0 calc(10% - 2px),transparent calc(10% - 2px) 10%);
+}
+.power-scale span:first-child em { scale: -1 1; }
+.weariness em::after { content: ""; position: absolute; inset: 0 auto 0 60%; width: 2px; background: #fff9; }
 .sheet-heading [data-visit] b {
   position: absolute; bottom: 2px; right: 1px; color: var(--ink);
   font-size: max(14px, var(--fs-sm)); line-height: 1.15; text-shadow: var(--shadow-fine);
@@ -35,64 +44,58 @@
   content: ""; position: absolute; right: 2px; top: 1px; width: 6px; height: 6px;
   background: var(--gold); rotate: 45deg; box-shadow: 0 0 4px var(--night);
 }
-.delegation :is(.fatigue, [data-score="weariness"]) { cursor: help; }
-.delegation:has([data-score="weariness"]:hover) .fatigue,
-.delegation .fatigue:is(:hover,:focus-visible) { color: var(--gold); }
-.deadline { text-align: right; line-height: 32px; color: var(--silver); }
-.deadline time { margin-left: 6px; font-size: var(--fs-lg); font-weight: 600; color: var(--danger); }
-.pact { flex: none; margin-top: 8px; position: relative; }
+.deadline { text-align: center; line-height: 26px; color: var(--silver); }
+.deadline time { margin-left: 6px; font-weight: 640; color: var(--danger); }
+.pact { flex: none; margin-top: 6px; position: relative; }
 .realm-terms {
-  display: flex; align-items: center; justify-content: space-around;
+  display: flex; justify-content: space-around; align-items: center; position: relative;
   background: var(--rule) center top / 100% 1px no-repeat;
 }
 .realm-terms button {
-  flex-direction: column; gap: 6px; position: relative;
-  height: 86px; min-width: 108px; white-space: nowrap;
-  font-size: max(16px, var(--fs-md)); font-weight: 500; letter-spacing: .08em;
+  flex: 1; gap: 7px; position: relative; height: 54px; white-space: nowrap;
+  font-size: var(--fs-md); font-weight: 530;
 }
-.realm-terms .hud-svg { width: 30px; height: 30px; }
-.realm-terms button:not([data-confirm]):is(:hover,:focus-visible):not([aria-disabled=true])::after {
+.realm-terms [data-verb] { flex-direction: column; gap: 1px; height: 62px; font-size: var(--fs-sm); }
+.realm-terms .hud-svg { width: 23px; height: 23px; }
+.realm-terms [data-verb] .field-medal { width: 43px; height: 43px; filter: var(--shadow-icon); }
+.realm-terms [data-review] .hud-svg { width: 34px; height: 34px; }
+.realm-terms button:is(:hover,:focus-visible):not([aria-disabled=true])::after {
   content: ""; position: absolute; inset: auto 20% 0; height: 2px; background: var(--gold);
 }
-.realm-terms [data-confirm] {
-  position: absolute; right: 0; bottom: 0; flex-direction: row; height: 48px; gap: 8px;
-  min-width: 98px; font-size: var(--fs-md); font-weight: 450; letter-spacing: .04em;
+.realm-terms button:is(:hover,:focus-visible):not([aria-disabled=true]) { filter: brightness(1.25); }
+/* Never put a binding signature under the previous pointer position. */
+.realm-terms:has([data-withdraw]) { padding-top: 63px; }
+.pact-review {
+  position: absolute; inset: 0 0 auto; height: 62px; display: flex; align-items: center;
+  justify-content: center; gap: 10px; color: var(--gold);
+  background: var(--rule) center bottom / 100% 1px no-repeat;
 }
-.realm-terms [data-confirm] .hud-svg { width: 19px; height: 19px; }
-/* Returning fire and surrendering can both be legal. Reserve the lower
-   corner for surrender; the declaration stays on the main action line. */
-.realm-terms:has([data-verb="yield"]) [data-verb="declare"] {
-  position: static; flex-direction: column; height: 86px; font-size: max(16px,var(--fs-md));
-}
-.realm-terms:has([data-verb="yield"]) [data-verb="declare"] .hud-svg { width: 30px; height: 30px; }
-.realm-terms:has(:nth-child(5)) [data-verb]:not([data-verb="yield"]) {
-  flex: 1; min-width: 0; font-size: 16px; letter-spacing: .02em;
-}
-.realm-terms button:active:not([aria-disabled=true]) .hud-svg { opacity: .72; }
-.realm-terms .grave, .realm-terms [data-verb="yield"] { color: var(--danger); }
-.realm-terms [data-confirm]:is(:hover,:focus-visible) { color: var(--ink); }
-.realm-terms [aria-disabled="true"] { opacity: .56; color: var(--silver); }
+.pact-review b { color: var(--ink); font-weight: 600; }
+.terms-text { display: flex; align-items: center; justify-content: center; gap: 9px; }
+.terms-text .field-medal { width: 32px; height: 32px; flex: none; }
+.realm-terms .grave, .realm-terms [data-confirm] { color: var(--danger); }
+.realm-terms [aria-disabled="true"] { opacity: .49; color: var(--silver); }
 #pact-advice {
-  display: flex; align-items: center; min-height: 48px; padding-left: 5px;
-  color: var(--silver); font-weight: 420; line-height: 22px; text-wrap: balance;
+  display: flex; align-items: center; justify-content: center; min-height: 38px;
+  color: var(--silver); font-size: var(--fs-sm); line-height: 19px; text-wrap: balance; text-align: center;
 }
-.realm-terms:has([data-confirm]) + #pact-advice { margin-right: 110px; }
 #pact-advice.risk { color: var(--gold); }
 #pact-advice.grave { color: var(--danger); }
-.region-list { min-height: 0; display: flex; flex-direction: column; margin-top: 15px; }
+.region-list { min-height: 0; display: flex; flex-direction: column; margin-top: 5px; }
 .region-list header { height: 36px; flex: none; margin-bottom: 3px; }
 .region-list h3 { font-size: var(--fs-lg); font-weight: 560; letter-spacing: .12em; }
 .region-list [data-filter] {
-  height: 34px; padding-inline: 3px; font-size: var(--fs-md);
+  height: 34px; gap: 6px; padding-inline: 5px; font-size: var(--fs-md);
   color: var(--muted); line-height: 1.4;
 }
+.region-list [data-filter] .hud-svg { width: 17px; height: 17px; }
 .region-list [data-filter]:is(:hover,:focus-visible,[aria-pressed=true]) { color: var(--gold); }
 .region-list [data-filter][aria-pressed=true] { box-shadow: inset 0 -2px var(--brass); }
 .region-list ul { overflow: hidden auto; overscroll-behavior: contain; }
 .region-list li + li { background: var(--hairline) center top / 100% 1px no-repeat; }
 .region-list [data-jump] {
   display: grid; width: 100%; grid-template-columns: 24px minmax(108px, 30%) minmax(0, 1fr) fit-content(40%) 17px;
-  min-height: 46px; padding-block: 4px; column-gap: 6px; align-items: center; text-align: left; position: relative;
+  min-height: 38px; padding-block: 4px; column-gap: 6px; align-items: center; text-align: left; position: relative;
 }
 .region-list .region-name {
   min-width: 0; font-size: max(17px, var(--fs-md)); font-weight: 520; letter-spacing: .04em;
@@ -113,7 +116,8 @@
 /* Both readings contribute to row height. Peeking at a long occupation
    report must not shift the target under the pointer. */
 .region-list [data-jump] > * { grid-row: 1; }
-.region-note { grid-column: 3; }
+.region-note { grid-column: 3; display: flex; align-items: center; gap: 6px; }
+.region-list [data-jump] .region-note .hud-svg { width: 17px; height: 17px; color: var(--silver); }
 .region-owner { grid-column: 4; text-wrap: balance; text-align: right; }
 .region-reading { grid-column: 3/5; visibility: hidden; text-wrap: balance; }
 .region-list [data-jump]:is(:hover,:focus-visible) .region-reading { visibility: visible; }
@@ -123,7 +127,18 @@
   display: block; color: var(--alert); margin-block: 6px; text-wrap: pretty; font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
 }
+.truce-duration { display: flex; align-items: center; justify-content: center; gap: 10px; padding-bottom: 6px; }
+.truce-duration b { font-weight: 590; color: var(--gold); }
+.truce-duration span { font-size: var(--fs-sm); color: var(--silver); }
+.truce-duration .field-medal { width: 36px; height: 36px; }
 .terms-stakes { padding-block: 5px; }
+.terms-stakes dt { display: inline-flex; align-items: center; gap: 5px; }
+.terms-stakes dt .hud-svg { width: 18px; height: 18px; }
+.terms-stakes [data-flow="in"] dt { color: var(--gold); }
+.terms-stakes [data-flow="out"] dt { color: var(--ink); }
+.terms-stakes [data-flow] dt::before { font-size: 1.15em; font-weight: 660; }
+.terms-stakes [data-flow="in"] dt::before { content: "+"; }
+.terms-stakes [data-flow="out"] dt::before { content: "−"; }
 .terms-stakes > div { display: grid; grid-template-columns: 74px 1fr; align-items: baseline; gap: 8px; }
 .terms-stakes dt { font-size: var(--fs-sm); color: var(--muted); }
 .terms-stakes dd { display: flex; gap: 0 17px; flex-wrap: wrap; }
@@ -131,7 +146,7 @@
 .stake i { color: var(--muted); font-style: normal; font-size: var(--fs-sm); margin-left: 6px; }
 .stakes-gain { margin-top: 3px; color: var(--gold); font-size: var(--fs-sm); }
 .terms-stakes [data-stake="gain"] dt, .realm-terms .send-peace { color: var(--gold); }
-.terms-stakes [data-stake="loss"] dt { color: var(--cool); }
+
 .terms-stakes [data-stake="unknown"] dt { color: var(--alert); }
 .terms-stakes dd { min-width: 0; }
 .terms-stakes .stake { white-space: normal; overflow-wrap: anywhere; }
@@ -142,7 +157,7 @@
 #realms-sheet:has(#peace-draft:not([hidden])) :is(.realm-terms, #pact-advice) { flex: none; }
 #peace-draft { min-height: 0; overflow-y: auto; padding: 0 5px 5px; }
 #peace-draft .terms-stakes > div {
-  grid-template-columns: 5.3em minmax(0, 1fr); padding-block: 8px; gap: 16px;
+  grid-template-columns: 7em minmax(0, 1fr); padding-block: 8px; gap: 16px;
   background: var(--hairline) top / 100% 1px no-repeat;
 }
 #peace-draft dt { letter-spacing: .065em; }
@@ -166,8 +181,8 @@
 #terms-card:not(:has(details[open])) { --folio: 320px; }
 #terms-card::before {
   content: ""; position: absolute; inset: -55px -83px -54px; pointer-events: none; z-index: -1;
-  background: radial-gradient(ellipse closest-side, rgb(var(--night-rgb) / .61) 21%,
-    rgb(var(--night-rgb) / .42) 54%, transparent);
+  background: radial-gradient(ellipse closest-side, rgb(var(--night-rgb) / .92) 21%,
+    rgb(var(--night-rgb) / .74) 54%, transparent);
 }
 #terms-card:not(:has(details[open]))::before { opacity: .6; }
 .terms-seal {
@@ -189,6 +204,7 @@ details[open] .terms-seal::after { rotate: 225deg; margin-block: 4px 0; }
 }
 .terms-seal .realm-crest { filter: var(--shadow-icon); }
 #terms-card-title { font-weight: 600; font-size: max(22px, 1.18em); letter-spacing: .075em; text-wrap: balance; }
+.terms-seal .hud-svg { width: 18px; height: 18px; flex: none; color: var(--gold); }
 .terms-seal time {
   color: var(--gold); font-weight: 570; font-size: var(--fs-lg); white-space: nowrap;
   margin-left: 11px; min-width: 3em; text-align: right;

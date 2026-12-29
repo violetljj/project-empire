@@ -157,7 +157,10 @@ export function treatyRows(o, lands, esc, preview = false) {
     if (!values.length) return;
     const swap = key === 'loss' && lands.gain.length && !preview ? engraving('controls', 'trade', 'swap') : '';
     const list = values.map(s => `<span class="stake">${esc(s)}</span>`).join('');
-    rows.push(`<div data-stake="${key}"><dt>${swap}${name}</dt><dd>${list}</dd></div>`);
+    const flow = key === 'tribute' ? o.theyYield ? 'in' : 'out' : { gain: 'in', loss: 'out' }[key];
+    const mark = { tribute: 'gold', gain: 'rally', loss: 'rally', unknown: 'vision', held: 'shield' }[key];
+    const icon = engraving('controls', mark).replace(/\s+/g, ' ');
+    rows.push(`<div data-stake="${key}"${flow ? ` data-flow="${flow}"` : ''}><dt>${swap}${icon}${name}</dt><dd>${list}</dd></div>`);
   };
   row('我方获得', lands.gain, 'gain');
   if (!preview && lands.held) row('未列入和约', lands.held, 'held');

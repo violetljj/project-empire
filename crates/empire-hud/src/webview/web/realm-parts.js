@@ -5,13 +5,18 @@
 //     places = state.places (entity id → [x, y] tiles). Rows that can jump carry data-jump="x,y".
 
 import { timeAt, ticksPerSecond } from './race-reading.js';
+import { medal } from './field-icons.js';
 
 export const fmt = n => String(Number(n ?? 0));
 export const clock = (ticks, state) => timeAt(ticks, state, true);
 export const elapsed = (ticks, state) => timeAt(ticks, state);
 const pct = bps => `${bps > 0 ? '+' : ''}${Math.round(bps / 100)}%`;
 const RES = { food: '食', wood: '木', gold: '金', stone: '石' };
-const bundle = b => Object.entries(b ?? {}).filter(([, v]) => v > 0).map(([k, v]) => `${RES[k] ?? k} ${fmt(v)}`).join(' · ');
+const measures = {
+  袭掠: 'swords', 英雄事迹: 'laurel', 长船登陆: 'ford',
+  擒获: 'aim', 献上: 'ageUp', 被救走: 'retreat', 换物资: 'trade', 劳役: 'idle',
+  倒戈: 'lowerFlag', 停战: 'cease', 出炉: 'rebuild', 入库: 'unload', 耗用: 'sword', 换装: 'shield',
+};
 
 export const TAG = { house: '房屋', market: '市场', barracks: '兵营', ward_workshop: '坊区作坊', ward_drill: '校场', ward_arsenal: '坊区武库', ward_drum: '巡坊鼓楼' };
 export const COMBO = { artisan_quarter: '匠作坊', garrison_quarter: '营坊', drum_watch: '巡鼓坊' };
@@ -34,10 +39,11 @@ export function wardReadout(ward, limit) {
 export function createParts({ esc, icon, names, frontage, context = () => null }) {
   const name = id => esc(names()[id] ?? id);
   const jump = (places, id) => { const p = places?.[id]; return p ? ` data-jump="${p[0].toFixed(1)},${p[1].toFixed(1)}"` : ' disabled'; };
-  const head = (title, aside = '') => `<header class="rl-head"><h3>${title}</h3>${aside ? `<span>${aside}</span>` : ''}</header>`;
+  const head = (title, aside = '', art) => `<header class="rl-head${art ? ' illustrated' : ''}">${art ? medal(art) : ''}<h3>${title}</h3>${aside ? `<span>${aside}</span>` : ''}</header>`;
+  const mark = (id, label, value, focusable = false) => `<span class="rl-mark"${focusable ? ' tabindex="0"' : ''} aria-label="${label} ${value}" data-ink="${label}">${icon('controls',id)}<strong>${value}</strong></span>`;
   const cost = b => Object.entries(b ?? {}).filter(([, n]) => n > 0).map(([id, n]) =>
-    `<span class="rl-cost" aria-label="${esc(RES[id] ?? id)} ${fmt(n)}">${icon('controls',id)}${fmt(n)}</span>`).join('');
-  const stat = (label, value) => `<div><dt>${label}</dt><dd>${value}</dd></div>`;
+    `<span class="rl-cost" data-ink="${esc(RES[id] ?? id)}" aria-label="${esc(RES[id] ?? id)} ${fmt(n)}">${icon('controls',id)}${fmt(n)}</span>`).join('');
+  const stat = (label, value) => `<div data-ink="${label}" tabindex="0"><dt aria-label="${label}">${icon('controls',measures[label])}<span class="sheet-rule">${label}</span></dt><dd>${value}</dd></div>`;
 
   // ── 玄曜: the ward map, each 12-tile block a cell laid out where it stands ─────────────────────────
   function wards(m, r, places, lead) {
@@ -60,7 +66,7 @@ export function createParts({ esc, icon, names, frontage, context = () => null }
       const ward = list[0];
       const centre = `${ward.tileX + size / 2},${ward.tileY + size / 2}`;
       map = `<button type="button" class="rl-single" data-ward="0" data-jump="${centre}" aria-label="${describe(ward)}">
-        <span>坊区　<b>${ward.buildingCount}</b> 座建筑 ↗</span><span>成坊 <b>${done}</b>/1</span></button>`;
+        <span>${icon('controls','home')}<b>${ward.buildingCount}</b>${icon('controls','locate')}</span><span>成坊 <b>${done}</b>/1</span></button>`;
     } else if (list.length) {
       const xs = list.map(w => w.tileX / size), ys = list.map(w => w.tileY / size);
       const x0 = Math.min(...xs), y0 = Math.min(...ys);
@@ -78,7 +84,7 @@ export function createParts({ esc, icon, names, frontage, context = () => null }
         c.productionBonusBps && `生产 ${pct(c.productionBonusBps)}`].filter(Boolean).join('，');
       const label = esc(COMBO[c.id] ?? c.id);
       const recipe = c.requiredTags.map(building).join('、');
-      return `<li><button type="button" data-recipe="${i}" title="${recipe}">
+      return `<li><button type="button" data-recipe="${i}" data-ink="${recipe}" aria-label="${label}，${recipe}">
         <b>${label}</b><span class="rl-pips">${c.requiredTags.map(() => '<i></i>').join('')}</span>
         <em>${bonus}</em></button></li>`;
     }).join('');
@@ -92,8 +98,8 @@ export function createParts({ esc, icon, names, frontage, context = () => null }
       <p class="rl-quiet sheet-rule">墙、门、农田不计税。每类只算一项。拆掉最后一座配套建筑就失去加成。</p>
       <div class="ward-plan"></div>
       <ul class="rl-legend">${legend}</ul>
-      <p class="rl-levy"><span>${icon('units','ward_official')}${officials.length ? `有巡坊目标 <b>${onDuty}/${officials.length}</b>` : '暂无官吏'}</span>
-        <span>现任已收 ${icon('controls','gold')}<b>${fmt(tax)}</b></span></p>
+      <p class="rl-levy"><span tabindex="0" data-ink="有巡坊目标的官吏 / 官吏总数">${icon('units','ward_official')}${officials.length ? `<b>${onDuty}/${officials.length}</b>` : '暂无官吏'}</span>
+        <span tabindex="0" data-ink="现任官吏累计收税">${icon('controls','gold')}<b>${fmt(tax)}</b></span></p>
       <p class="rl-foot sheet-rule">${levy}。</p></section>`;
   }
 
@@ -127,7 +133,7 @@ export function createParts({ esc, icon, names, frontage, context = () => null }
       <span class="rl-hire">${o.units.map(u => `<span>${icon('units',u.unitDefId)}${name(u.unitDefId)}<i>×${u.count}</i></span>`).join('')}</span>
       <b>${cost({gold:o.goldCost})}</b></li>`).join('');
     const aside = cards ? `第 ${market.round + 1} 轮 · ${clock(market.ticksUntilRefresh, context())} 后换约` : '暂无契约';
-    return `<section class="rl-sec${lead ? ' lead' : ''}">${head(frontage('market') + '雇佣市场', aside)}
+    return `<section class="rl-sec${lead ? ' lead' : ''}">${head('雇佣市场', aside, 'market')}
       ${cards ? `<div class="rl-refresh" style="--left:${(market.ticksUntilRefresh / period).toFixed(3)}"></div>
         <ul class="rl-contracts">${cards}</ul>` : '<p class="rl-quiet">先建市场，招募雇佣兵。</p>'}
       <p class="rl-foot sheet-rule">选中市场雇佣，契约到期整批更换。</p></section>`;
@@ -161,7 +167,7 @@ export function createParts({ esc, icon, names, frontage, context = () => null }
       <span>${esc(k.label)}</span><b>${k.count}</b><small class="sheet-rule">${k.need ? `参战 ${k.need}` : '新兵'}</small></li>`).join('');
     const named = [...list].filter(v => v.rank > 0).sort((a, b) => b.rank - a.rank || b.participations - a.participations).slice(0, 4)
       .map(v => `<li><button type="button"${jump(places, v.entityId)}><span>${esc(v.name ?? `#${v.entityId}`)}</span><em>${esc(rule.rankNames[v.rank] ?? '')}</em><b>${v.participations} 战</b></button></li>`).join('');
-    return `<section class="rl-sec">${head('军阶', `老兵 ${list.filter(v => v.rank > 0).length} 人`)}
+    return `<section class="rl-sec">${head('军阶', `老兵 ${list.filter(v => v.rank > 0).length} 人`, 'army')}
       <ol class="rl-ladder">${ladder}</ol>${named ? `<ul class="rl-rows">${named}</ul>` : ''}</section>`;
   }
 
@@ -205,7 +211,7 @@ export function createParts({ esc, icon, names, frontage, context = () => null }
     const list = m.captives, totals = m.captureTotals;
     if (!list && !totals) return '';
     const held = (list ?? []).filter(c => c.status === 'held').length, led = (list ?? []).filter(c => c.status === 'escorting').length;
-    return `<section class="rl-sec">${head(icon('units','solar_captive_laborer') + '俘虏', `押送 ${led} · 关押 ${held}`)}
+    return `<section class="rl-sec">${head(icon('units','solar_captive_laborer') + '俘虏', mark('follow', '押送', led, true) + mark('garrison', '关押', held, true))}
       <dl class="rl-stats${totals?.captured || totals?.delivered ? '' : ' sheet-rule'}">${stat('擒获', fmt(totals?.captured))}${stat('献上', fmt(totals?.delivered))}${stat('被救走', fmt(totals?.rescued))}${stat('换物资', fmt(totals?.redeemed))}${stat('劳役', fmt(totals?.laborers))}</dl>
       <p class="rl-foot sheet-rule">敌兵生命低于 ${Math.round((r?.capture?.hpThresholdBps ?? 2000) / 100)}% 时可被擒；选中神殿处置关押的俘虏。</p></section>`;
   }
@@ -216,7 +222,7 @@ export function createParts({ esc, icon, names, frontage, context = () => null }
     const rows = list.map(t => {
       const pips = stages.map((_, i) => `<i class="${i < t.level ? 'on' : t.remainingTicks != null && i === t.level ? 'rising' : ''}"></i>`).join('');
       const step = stages[t.level];
-      const note = t.remainingTicks != null ? `加层中，${clock(t.remainingTicks, context())}` : step ? `下一层：俘虏 ${step.captives} · ${bundle(step.resources)}` : '已建到顶层';
+      const note = t.remainingTicks != null ? `加层中，${clock(t.remainingTicks, context())}` : step ? `下一层 ${mark('pop','需要俘虏',fmt(step.captives))}${cost(step.resources)}` : '已建到顶层';
       return `<li><button type="button"${jump(places, t.entityId)}><span class="rl-tiers">${pips}</span><em>${note}</em></button></li>`;
     }).join('');
     return `<section class="rl-sec">${head(frontage(r.stagedBuilding.buildingDefId) + '阶梯神殿', list.length ? `${list.length} 座` : '未建造')}${rows ? `<ul class="rl-rows">${rows}</ul>` : ''}</section>`;
@@ -227,7 +233,7 @@ export function createParts({ esc, icon, names, frontage, context = () => null }
     const s = m.subvert;
     if (!s) return '';
     const quotes = s.quotes.slice(0, 5).map(q => `<li><span>${SUBVERT[q.mode] ?? esc(q.mode)}</span><b>${cost({gold:q.goldCost})}</b></li>`).join('');
-    return `<section class="rl-sec${lead ? ' lead' : ''}">${head(icon('controls','gold') + '收买', `已出手 ${fmt(s.uses)} 次`)}
+    return `<section class="rl-sec${lead ? ' lead' : ''}">${head('收买', `已出手 ${fmt(s.uses)} 次`, 'scroll')}
       ${quotes ? `<ul class="rl-quotes">${quotes}</ul>` : '<p class="rl-quiet">选择敌军、雇佣兵或中立据点出价。</p>'}
       <dl class="rl-stats${s.uses ? '' : ' sheet-rule'}">${stat('倒戈', fmt(s.defections))}${stat('停战', fmt(s.truces))}</dl></section>`;
   }
@@ -236,11 +242,11 @@ export function createParts({ esc, icon, names, frontage, context = () => null }
     const list = m.districts, rule = r?.district;
     if (!list || !rule) return '';
     const rows = list.map(d => `<li><button type="button"${jump(places, d.entityId)}><span>军区驻所</span>
-      <em>${d.entityIds.length ? `已征 ${d.entityIds.length} 人在役` : `可征${name(d.unitDefId)} ${rule.unitCount} 名 · ${bundle(d.cost)}`}</em></button></li>`).join('');
+      <em>${d.entityIds.length ? `在役 ${d.entityIds.length}` : `可征${name(d.unitDefId)} ×${rule.unitCount} ${cost(d.cost)}`}</em></button></li>`).join('');
     const f = r?.fortification, tier = m.fortificationTier;
     const walls = tier == null || !f ? '' : `<section class="rl-sec">
       ${head(frontage('stone_wall') + '城防', tier > 0
-        ? `生命 ${pct(f.hpPctPerAge * 100 * tier)} · 护甲 +${f.armorPerAge*tier}` : '尚未加固')}
+        ? mark('garrison', '城防生命', pct(f.hpPctPerAge * 100 * tier), true) + mark('shield','护甲', '+' + f.armorPerAge*tier, true) : '尚未加固')}
       <p class="rl-foot sheet-rule">每升一个时代，城墙、城门和塔楼生命 ${pct(f.hpPctPerAge * 100)}，护甲 +${f.armorPerAge}。</p></section>`;
     return `<section class="rl-sec">${head(frontage(rule.buildingDefIds?.[0] ?? 'theme_barracks') + '军区', list.length ? `已征召 ${fmt(m.districtLevies)} 次` : '未建驻所')}
       ${rows ? `<ul class="rl-rows">${rows}</ul>` : ''}
@@ -264,9 +270,9 @@ export function createParts({ esc, icon, names, frontage, context = () => null }
     const line = stations.map(([label, figure, t]) =>
       `<li data-tone="${t}" aria-label="${label}，${figure}"><b>${figure}</b></li>`).join('');
     const furnaces = c.foundries.map(f => `<li><button type="button"${jump(places, f.entityId)}><span>炉坊</span>
-      <em data-tone="${FOUNDRY[f.status]?.[1] ?? 'warn'}">${FOUNDRY[f.status]?.[0] ?? esc(f.status)}${f.connectedArmory ? '' : ' · 未连军械坊'}</em><b>矿 ${f.ore} · 械 ${f.arms}</b></button></li>`).join('');
+      <em data-tone="${FOUNDRY[f.status]?.[1] ?? 'warn'}">${FOUNDRY[f.status]?.[0] ?? esc(f.status)}${f.connectedArmory ? '' : ' · 未连军械坊'}</em><b>${mark('stone','矿石',fmt(f.ore))}${mark('shield','甲械',fmt(f.arms))}</b></button></li>`).join('');
     const tracks = rails.map(x => `<li><button type="button"${jump(places, x.buildingId)}><span>木轨</span>
-      <em data-tone="${RAIL[x.status]?.[1] ?? 'warn'}">${RAIL[x.status]?.[0] ?? esc(x.status)}</em><b>载矿 ${x.cargo}</b></button></li>`).join('');
+      <em data-tone="${RAIL[x.status]?.[1] ?? 'warn'}">${RAIL[x.status]?.[0] ?? esc(x.status)}</em><b>${mark('stone','载矿',fmt(x.cargo))}</b></button></li>`).join('');
     return `<section class="rl-sec${lead ? ' lead' : ''}">
       <ol class="rl-line-diagram">${line}</ol>
       <dl class="rl-stats${c.produced || c.delivered || c.spent || c.refitted ? '' : ' sheet-rule'}">${stat('出炉', fmt(c.produced))}${stat('入库', fmt(c.delivered))}${stat('耗用', fmt(c.spent))}${stat('换装', fmt(c.refitted))}</dl>
@@ -278,8 +284,8 @@ export function createParts({ esc, icon, names, frontage, context = () => null }
     const p = m.patents, recipes = r?.refit?.recipes ?? [];
     if (!p && !recipes.length) return '';
     const rows = recipes.map(x => `<li><span>${name(x.fromDefId)} → ${name(x.toDefId)}</span>
-      <b><span class="rl-cost">甲械 ${x.arms}</span>${cost(x.resources)}</b></li>`).join('');
-    return `<section class="rl-sec">${head('专利',p ? `可用 <b>${fmt(p.balance)}</b> · 已研发 ${fmt(p.researched)} 项` : '')}
+      <b>${mark('shield','甲械',fmt(x.arms))}${cost(x.resources)}</b></li>`).join('');
+    return `<section class="rl-sec">${head('专利',p ? mark('scroll','可用专利',fmt(p.balance),true) + mark('research','已研发',fmt(p.researched),true) : '', 'book')}
       ${p ? `<p class="rl-foot sheet-rule">累计获得 ${fmt(p.earned)} 项专利。</p>` : ''}</section>
       ${rows ? `<section class="rl-sec">${head('换装', m.refits?.length ? `${m.refits.length} 项可用` : '')}
         <ul class="rl-quotes refits">${rows}</ul>

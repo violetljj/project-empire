@@ -80,7 +80,6 @@
 #advisor-guide:has(.city-register[open])::before {
   content: ""; position: absolute; z-index: -1; pointer-events: none;
   inset: -26px -85px -42px calc(-1 * var(--gutter));
-  background: linear-gradient(90deg, rgb(9 19 29 / .96) 12%, rgb(12 26 38 / .89) 76%, transparent);
   mask-image: linear-gradient(transparent, black 26px, black calc(100% - 45px), transparent);
 }
 .city-register h4 { letter-spacing: .08em; font-weight: 550; color: var(--gold); }
@@ -92,7 +91,7 @@
 .city-register button em { color: var(--muted); font-style: normal; font-size: var(--fs-sm); }
 .city-register button::after { content: "›"; margin-top: -2px; }
 .city-register section > button { width: 100%; }
-.city-register section > button span { margin-right: auto; }
+.city-register section > button > span { margin-right: auto; }
 
 /* Three leaves in the same advisor margin. No hanging overlay or new
    native input surface, even when playing with larger HUD typography. */
@@ -107,7 +106,7 @@
 }
 .city-quarters summary::after { flex: none; }
 .city-quarters summary:is(:hover,:focus-visible) { color: var(--bright); }
-.city-quarters nav { display: flex; gap: 21px; border-bottom: 1px solid var(--line); }
+.city-quarters nav { display: flex; justify-content: space-between; border-bottom: 1px solid var(--line); }
 .city-quarters nav button {
   color: var(--muted); min-width: 3.5em;
   justify-content: center; font-weight: 550; letter-spacing: .08em;
@@ -132,24 +131,65 @@
 #advisor-guide.coaching:has(#guide-body:not([hidden])) .city-quarters section {
   max-height: clamp(104px, calc(var(--field-height, 900px) - 548px), 176px);
 }
-#advisor-guide:has(.city-quarters[open].city-register)::before {
-  content: ""; background: linear-gradient(90deg, rgb(var(--night-rgb) / .97) 14%,
-    rgb(var(--night-rgb) / .9) 76%, transparent);
-}
-.city-quarters .quarter-hint { color: var(--ink); line-height: 1.6; }
-.city-quarters .quarter-help { margin-top: 8px; color: var(--muted); line-height: 1.65; }
+.city-quarters .quarter-hint { color: var(--muted); line-height: 1.6; }
 .city-quarters section > .quarter-rows { display: block; margin-top: 6px; }
-.quarter-rows button {
-  width: 100%; padding: 5px 2px; text-align: start;
-  background: linear-gradient(to right, var(--brass) var(--fill, 0%), var(--line) 0) bottom/100% 1px no-repeat;
-}
-.quarter-rows button:is(:hover,:focus-visible,[data-pick]) { background-color: rgb(var(--brass-rgb) / .12); }
 .quarter-rows button .hud-svg { width: 17px; height: 17px; flex: none; }
 .quarter-rows button .quarter-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: auto; }
 .quarter-rows button em { flex: none; font-family: var(--font-number); }
 .quarter-rows button:is([data-active],[data-kind=renew]) :is(em,.hud-svg) { color: var(--gold); }
 .quarter-rows button[data-kind=ruin] :is(em,.hud-svg) { color: var(--danger); }
-.quarter-rows button[data-kind=home] { padding-left: 25px; font-size: var(--fs-sm); }
+
+/* Use the same ink wash, gilded measures and painted landmarks as the
+   victory ledger. The marks belong to their row's existing hit target. */
+#advisor-guide:has(.city-register[open])::before,
+#advisor-guide:has(#advisor-detail:not([hidden])):not(.coaching)::before {
+  background: linear-gradient(90deg, rgb(19 19 19 / .96) 15%, rgb(24 24 24 / .9) 72%, transparent);
+}
+#advisor-guide :is(.city-register,.city-quarters) {
+  --cool: var(--silver, #d3d3d3); color: var(--cool);
+}
+#advisor-guide :is(.city-register,.city-quarters)[open] summary,
+#advisor-guide :is(.city-register,.city-quarters) summary :is(.hud-svg, .engraving) { color: var(--gold); }
+#advisor-guide .field-medal { width: 34px; height: 34px; flex: none; pointer-events: none; }
+#advisor-detail .advisor-reading { display: flex; gap: 10px; align-items: center; }
+#advisor-detail .advisor-reading .field-medal { width: 52px; height: 52px; }
+#advisor-detail .advisor-reading > span { font-size: var(--fs-md); line-height: 1.55; text-wrap: pretty; }
+#advisor-detail .advisor-act { justify-content: flex-start; gap: 7px; }
+#advisor-detail .advisor-act .hud-svg { color: var(--gold); width: 20px; height: 20px; flex: none; }
+#advisor-detail .advisor-act > span:last-child { margin-left: auto; }
+.sel-city .hud-svg { display: inline-flex; width: 18px; height: 18px; flex: none; vertical-align: middle; }
+.sel-city .city-label .hud-svg, .sel-city .city-default { color: var(--muted); }
+.sel-city .city-default { width: 32px; }
+.sel-city .city-need .hud-svg { margin-right: 3px; }
+#advisor-guide button[data-street] { padding-block: 3px; min-width: 0; text-align: left; }
+#advisor-guide button[data-street] .field-medal { width: 27px; height: 27px; }
+#advisor-guide button[data-street] + button[data-street] { border-top: 1px solid var(--line); }
+#advisor-guide .city-register:not(.city-quarters) section > div { gap: 3px 14px; }
+#advisor-guide .city-quarters nav button { gap: 4px; flex: 1; min-height: 43px; }
+#advisor-guide .city-quarters nav button .field-medal { width: 37px; height: 37px; }
+#advisor-guide .city-quarters nav button:not([aria-pressed=true],:hover,:focus-visible) .field-medal { opacity: .73; }
+#advisor-guide .quarter-marks { justify-content: space-between; margin-bottom: 5px; flex-wrap: nowrap; gap: 4px; }
+#advisor-guide .quarter-marks:empty { display: none; }
+.quarter-marks > span, .quarter-rows em { display: inline-flex; align-items: center; gap: 4px; }
+.quarter-marks .hud-svg { width: 18px; height: 18px; color: var(--brass); }
+.quarter-marks > span { cursor: help; white-space: nowrap; font-size: var(--fs-md); }
+.quarter-marks > span:is(:hover,:focus-visible) { color: var(--gold); }
+#advisor-guide .quarter-rows button {
+  position: relative; min-height: 41px; width: 100%; padding: 3px 2px 5px; text-align: start;
+  background: linear-gradient(90deg, transparent, var(--line) 25%, transparent) bottom/100% 1px no-repeat;
+}
+#advisor-guide .quarter-rows button:where([data-pick], :hover, :focus-visible) {
+  background-color: rgb(var(--brass-rgb) / .1); color: var(--ink);
+}
+#advisor-guide .quarter-rows button[data-meter]::before {
+  content: ""; position: absolute; left: 40px; right: 15px; height: 3px; bottom: 1px;
+  background: linear-gradient(to right, var(--gold) var(--fill, 0%), rgb(255 255 255 / .2) 0);
+  mask-image: repeating-linear-gradient(90deg,black 0 calc(10% - 2px),transparent calc(10% - 2px) 10%);
+}
+#advisor-guide .quarter-rows button[data-kind=home] { padding-left: 26px; min-height: 30px; font-size: var(--fs-sm); }
+#advisor-guide .quarter-rows button[data-kind=home] .field-medal { width: 21px; height: 21px; }
+#advisor-guide .quarter-rows [data-reason=war] { color: var(--alert); }
+#advisor-guide .quarter-rows em b { white-space: nowrap; font-weight: 550; }
 
 /* The statement unfolds under one stock only. No new permanent numbers in
    the top bar, and no price pulse moves a neighbouring resource target. */

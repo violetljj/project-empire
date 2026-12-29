@@ -9,6 +9,7 @@ import { openSheet } from './sheets.js';
 //     state.actions with ids terms/{offerId}/{true|false} and terms/{playerId}/{peace|vassal|demand|yield|declare|ally|neutral}.
 // Out: {type:'action', actionId} and {type:'jump', x, y} in tiles.
 
+import { medal } from './field-icons.js';
 import { engraving } from './engraving.js';
 import { createFronts } from './fronts.js';
 import { embassy } from './embassy.js';
@@ -74,8 +75,9 @@ export function createDiplomacy({ esc, send, crest, onLayout, report = () => {} 
       dip().rivals.some(r => r.theirAlly && !r.ourAlly && !r.defeated &&
         state.actions?.some(a => a.id === `terms/${r.playerId}/ally` && a.enabled));
     chip.toggleAttribute('data-pending', !!o || invited);
-    const label = invited ? '列国 · 有国家愿意结盟' : '列国';
+    const label = o ? '列国 · 有国书待复' : invited ? '列国 · 有国家愿意结盟' : '列国';
     if (chip.getAttribute('aria-label') !== label) chip.setAttribute('aria-label', label);
+    if (chip.dataset.ink !== label) chip.dataset.ink = label;
     if (!o) {
       if (!card.hidden) { card.hidden = true; card.replaceChildren(); onLayout(); }
       shownOffer = null;
@@ -106,16 +108,16 @@ export function createDiplomacy({ esc, send, crest, onLayout, report = () => {} 
         <summary class="terms-seal">
           <span class="realm-crest">${crest(o.civId)}</span>
           <span id="terms-card-title" role="status">${esc(headline(o, who))}</span>
-          <time title="答复时限"></time>
+          <time data-ink="答复时限" aria-label="答复时限"></time>
         </summary>
         <div class="terms-letter">
           <div class="terms-copy" role="group" aria-label="条款与影响">
-            <p class="terms-text">${esc(text)}</p>${treatyRows(o, lands, esc)}
+            <p class="terms-text">${medal(peace ? 'peace' : o.kind === 'vassalage' ? 'crown' : 'banner')}${esc(text)}</p>${treatyRows(o, lands, esc)}
             <small class="peace-risk" hidden><strong></strong><span></span><span></span></small>
           </div>
           <div class="terms-foot">
-            <button type="button" data-answer="true" data-offer="${o.id}">${engraving('controls',mark)}${yes}</button>
-            <button type="button" data-answer="false" data-offer="${o.id}">${engraving('controls','close')}拒绝</button>
+            <button type="button" data-answer="true" aria-label="${yes}" data-offer="${o.id}">${engraving('controls',mark)}${yes}</button>
+            <button type="button" data-answer="false" aria-label="拒绝" data-offer="${o.id}">${engraving('controls','close')}拒绝</button>
             <button type="button" class="terms-more" hidden></button>
           </div>
           <small class="terms-pending" role="status" hidden></small>
@@ -142,7 +144,10 @@ export function createDiplomacy({ esc, send, crest, onLayout, report = () => {} 
     card.toggleAttribute('data-urgent', left <= 5 * tps);
     card.style.setProperty('--left', offer ? Math.min(1, left / offer).toFixed(3) : '0');
     const until = letter => Math.ceil((letter.expiresTick - (state.tick ?? 0)) / tps);
-    set(card.querySelector('time'), `${until(o)} 秒`);
+    const seconds = until(o);
+    const time = card.querySelector('time');
+    set(time, `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`);
+    time.setAttribute('aria-label', `答复时限 ${seconds} 秒`);
     const more = card.querySelector('.terms-more');
     const urgent = offers[0] !== o && offers[0].expiresTick < o.expiresTick
       ? `　最早到期 ${until(offers[0])} 秒` : '';

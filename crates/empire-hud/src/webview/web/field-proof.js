@@ -9,7 +9,7 @@ const marks = [
   'capture-strips', 'victory-countdown', 'orders-dock', 'hotkey-help', 'game-menu',
   'btn-game-menu', 'help-book', 'help-lexicon', 'key-note',
   'civ-crest-btn', 'realm-chip', 'realms-chip', 'realms-sheet', 'btn-center-tc', 'age-line',
-  'book-query', 'book-facilities',
+  'book-query', 'book-facilities', 'deputy-chip', 'deputy-sheet', 'realm-sheet', 'age-ledger',
 ];
 let timer;
 

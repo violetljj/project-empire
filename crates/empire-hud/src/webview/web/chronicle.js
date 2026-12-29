@@ -3,6 +3,7 @@
 import { flagRecap } from './flag-recap.js';
 import { civName } from './court.js';
 import { engraving } from './engraving.js';
+import { medal } from './field-icons.js';
 import { seal } from './heraldry.js';
 import { sprig } from './sheets.js';
 import { journalPanel } from './journal.js';
@@ -90,9 +91,12 @@ export function createChronicle({ survey, put, putHtml, onOrder, send, onLayout,
   exit.insertAdjacentHTML('afterbegin', engraving('controls', 'lobby'));
   const rematch = document.createElement('div');
   rematch.className = 'chronicle-rematch';
-  rematch.innerHTML = `<button type="button" data-id="match/again" title="原种子、原席位与难度">原局重赛</button>
-    <button type="button" data-id="match/swap" title="沿用原种子，交换开局位置">换边重赛</button>
-    <button type="button" data-id="match/reroll" title="保留文明与难度，换一个种子">换种子</button>`;
+  rematch.innerHTML = [
+    ['again', 'patrol', '原局重赛', '原种子、原席位与难度'],
+    ['swap', 'trade', '换边重赛', '沿用原种子，交换开局位置'],
+    ['reroll', 'dice', '换种子', '保留文明与难度，换一个种子'],
+  ].map(([id, mark, label, detail]) => `<button type="button" data-id="match/${id}"
+    aria-label="${label}" data-ink="${label} · ${detail}">${engraving('controls', mark)}</button>`).join('');
   exit.before(rematch);
   const variations = createVariations(panel, rematch, onLayout);
   const retry = document.createElement('button');
@@ -117,7 +121,7 @@ export function createChronicle({ survey, put, putHtml, onOrder, send, onLayout,
     <span class="chronicle-seal"></span>
     <span class="chronicle-scribe"></span>
     <span class="chronicle-place"></span>
-    <time title="对局时长"></time>
+    <time data-ink="对局时长"></time>
   </div>`;
   const headline = document.createElement('div');
   headline.className = 'chronicle-headline';
@@ -152,12 +156,14 @@ export function createChronicle({ survey, put, putHtml, onOrder, send, onLayout,
     ledger.removeAttribute('aria-label');
     lastTotals = key;
     const total = amounts.every(Number.isFinite) ? amounts.reduce((a, b) => a + b, 0) : null;
-    const cell = (name, n, icon) => !Number.isFinite(n) ? '' :
-      `<div><dt>${icon ? engraving('controls', icon) : ''}${name}</dt><dd>${sumFormat.format(n)}</dd></div>`;
-    putHtml(ledger, cell('采集总量', total)
-      + cell('训练单位', summary?.unitsTrained) + cell('损失单位', summary?.unitsLost)
-      + cell('建成建筑', summary?.buildingsBuilt) + cell('损失建筑', summary?.buildingsLost));
-    putHtml(stores, total === 0 ? '' : RESOURCES.map(([id, name], i) => cell(name, amounts[i], id)).join(''));
+    const cell = (name, n, mark, resource = false) => !Number.isFinite(n) ? '' :
+      `<div data-ink="${name}" tabindex="0"><dt aria-label="${name}">${resource ? engraving('controls', mark) : medal(mark) + name}</dt>
+        <dd>${sumFormat.format(n)}</dd></div>`;
+    putHtml(ledger, cell('采集总量', total, 'market')
+      + cell('训练单位', summary?.unitsTrained, 'army') + cell('损失单位', summary?.unitsLost, 'banner')
+      + cell('建成建筑', summary?.buildingsBuilt, 'homes') + cell('损失建筑', summary?.buildingsLost, 'ruin'));
+    putHtml(stores, total === 0 ? '' : RESOURCES.map(([id, name], i) =>
+      cell(name, amounts[i], id, true)).join(''));
   }
 
   const journal = journalPanel(panel, { send, watch: () => show(true), onLayout });
@@ -222,7 +228,7 @@ export function createChronicle({ survey, put, putHtml, onOrder, send, onLayout,
   panel.addEventListener('keydown', e => {
     if (e.key === 'Tab' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       e.preventDefault();
-      const keys = [...panel.querySelectorAll('button:not(:disabled), b[tabindex="0"]')].filter(b => b.getClientRects().length);
+      const keys = [...panel.querySelectorAll('button:not(:disabled), [tabindex="0"]')].filter(b => b.getClientRects().length);
       const step = e.shiftKey || e.key === 'ArrowLeft' ? -1 : 1;
       keys[(keys.indexOf(e.target) + step + keys.length) % keys.length]?.focus();
     }

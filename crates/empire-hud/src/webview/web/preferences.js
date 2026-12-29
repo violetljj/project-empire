@@ -1,3 +1,11 @@
+import { panelGlyph } from './panel-glyphs.js';
+
+const tabMarks = { display:'display', sound:'soundOn', camera:'compass', keys:'keys' };
+const channelMarks = { master:'mixer', music:'music', effects:'effects', sfx:'swords', voice:'voice', ambience:'forestCover', ui:'ui' };
+const settingMarks = { quality:'display', fullscreen:'fullscreen', frameLimit:'speed', powerSaver:'laurel',
+  hudScale:'scale', cameraSpeed:'compass', edgePan:'ui', highContrast:'contrast', briefAlerts:'bell', reducedEffects:'vision' };
+const setting = (key,label) => `<span class="ink-setting">${panelGlyph(settingMarks[key])}${label}</span>`;
+
 // Tab-local edits. The native client confirms the complete table on every accepted
 // change. Repainting the entire menu on that acknowledgement would drop a held slider.
 export const ACTIONS = {
@@ -35,15 +43,15 @@ const QUALITY = {
 };
 const LEVELS = { master: '总音量', music: '音乐', effects: '非音乐', sfx: '战场', voice: '语音', ambience: '环境', ui: '界面' };
 const toggle = (key, label) => `<button type="button" class="menu-row menu-switch" data-toggle="${key}" role="switch">
-  <span>${label}</span><span class="switch-state" aria-hidden="true"></span><i class="field-switch" aria-hidden="true"></i></button>`;
+  ${setting(key,label)}<span class="switch-state" aria-hidden="true"></span><i class="field-switch" aria-hidden="true"></i></button>`;
 function segments(key, label, choices) {
-  return `<div class="menu-quality"><span>${label}</span>
+  return `<div class="menu-quality">${setting(key,label)}
     <div class="menu-segments" role="group" aria-label="${label}" style="--choices:${choices.length}">${choices.map(([id, name]) =>
       `<button type="button" class="menu-segment" data-pick="${key}" data-choice="${id}">${name}</button>`).join('')}</div></div>`;
 }
 const range = (key, label, min, max, mute = '', preview = '') => `<div class="menu-level${mute ? ' mixer' : ' percent'}">
-  <label for="level-${key}">${label}</label>${mute}
-  <input id="level-${key}" type="range" min="${min}" max="${max}" step="5" data-level="${key}">
+  <label for="level-${key}" data-ink="${mute ? label : ''}" aria-label="${label}">${mute ? panelGlyph(channelMarks[key]) : setting(key,label)}</label>${mute}
+  <input id="level-${key}" type="range" min="${min}" max="${max}" step="5" aria-label="${label}" data-level="${key}">
   <output for="level-${key}"></output>${preview}</div>`;
 
 export function createPreferences(body, { send, icon, menuRow, page }) {
@@ -57,18 +65,18 @@ export function createPreferences(body, { send, icon, menuRow, page }) {
       range('hudScale', '界面大小', 80, 140),
       segments('frameLimit', '帧率上限', [0, 30, 60, 90, 120].map(n => [n, n || '不限'])),
       toggle('powerSaver', '大厅与后台节能'),
-      '<p class="menu-note">节能时大厅至多 30 帧，后台至多 15 帧，战局照常推进。</p>',
+      '<p class="menu-note">大厅 30 帧 · 后台 15 帧 · 战局照常推进。</p>',
     ].join('');
     if (tab === 'camera') return [
       range('cameraSpeed', '镜头速度', 50, 200), toggle('edgePan', '鼠标靠边移动镜头'),
       toggle('highContrast', '高对比度'), toggle('briefAlerts', '减少重复战报'),
       toggle('reducedEffects', '低刺激模式'),
-      '<p class="menu-note">降低闪光、粒子和警报音量，保留命中与遇袭提示。</p>',
+      '<p class="menu-note">减少闪光、粒子与警报音量；保留遇袭提示。</p>',
     ].join('');
     if (tab === 'sound') return Object.entries(LEVELS).map(([key, name]) => range(key, name, 0, 100,
       `<button type="button" class="menu-mute" data-mute="${key}" aria-label="${name}静音">${icon('soundOn')}${icon('soundOff')}</button>`,
       ['master','effects'].includes(key) ? '' :
-        `<button type="button" data-preview="${key}" aria-label="试听${name}">试听</button>`)).join('') +
+        `<button type="button" data-preview="${key}" aria-label="试听${name}" data-ink="试听${name}">${panelGlyph('play')}${panelGlyph('stop')}</button>`)).join('') +
         '<p class="menu-note" id="mix-note" role="status"></p>';
     return `<div class="hotkey-list">${Object.entries(ACTIONS).map(([key,[text]]) =>
       `<button type="button" data-key="${key}"><span>${text}</span><kbd></kbd></button>`).join('')}</div>
@@ -78,10 +86,10 @@ export function createPreferences(body, { send, icon, menuRow, page }) {
     dismiss();
     tab = name;
     const tabs = Object.entries(TABS).map(([id,title]) =>
-      `<button type="button" class="menu-segment" data-menu="tab-${id}" aria-pressed="${id === tab}">${title}</button>`).join('');
+      `<button type="button" class="menu-segment" data-menu="tab-${id}" aria-label="${title}" data-ink="${id === tab ? '' : title}" aria-pressed="${id === tab}">${panelGlyph(tabMarks[id])}<span>${title}</span></button>`).join('');
     page('settings', '设置', `<nav class="prefs-tabs" aria-label="设置分类">${tabs}</nav>
       <div class="prefs-controls">${rows()}</div><footer class="prefs-foot">${menuRow('back','返回','Esc')}
-      <button type="button" data-menu="diagnostics">本局诊断</button>
+      <button type="button" data-menu="diagnostics" aria-label="本局诊断" data-ink="本局诊断">${panelGlyph('effects')}</button>
       <button type="button" data-reset>恢复本页默认</button></footer>`, 'tab-' + tab);
     sync();
   }
@@ -91,7 +99,7 @@ export function createPreferences(body, { send, icon, menuRow, page }) {
       const mute = input.previousElementSibling;
       if (value > 0) beforeMute[key] = value;
       mute.setAttribute('aria-pressed', String(!value));
-      mute.title = value ? '静音' : '恢复音量';
+      mute.dataset.ink = (value ? '静音 · ' : '恢复 · ') + LEVELS[key];
     }
     input.style.setProperty('--fill', `${(value - input.min) * 100 / (input.max - input.min)}%`);
     input.setAttribute('aria-valuetext', value + '%');
@@ -116,12 +124,13 @@ export function createPreferences(body, { send, icon, menuRow, page }) {
     if (tab === 'sound') {
       for (const button of body.querySelectorAll('[data-preview]')) {
         button.setAttribute('aria-pressed', String(preview === button.dataset.preview));
-        button.textContent = preview === button.dataset.preview ? '结束' : '试听';
+        button.dataset.ink = (preview === button.dataset.preview ? '停止试听' : '试听') + LEVELS[button.dataset.preview];
+        button.setAttribute('aria-label', button.dataset.ink);
       }
       const locked = preview && (!current.master || !current[preview] || (!current.effects && preview !== 'music'));
       body.querySelector('#mix-note').textContent = preview ?
         (locked ? '该声道或其上级音量为零。' : `试听${LEVELS[preview]} · 3 秒，紧急警报仍可听见。`)
-        : '非音乐控制战场、语音、环境和界面。试听音乐与环境时播放当前场景。';
+        : '非音乐总控：战场、语音、环境、界面。';
     }
     if (tab === 'keys') {
       for (const button of body.querySelectorAll('[data-key]')) {

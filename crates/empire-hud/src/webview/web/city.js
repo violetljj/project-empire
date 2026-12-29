@@ -16,6 +16,7 @@ import { createQuarters } from './city-quarters.js';
 import { household, laborRisk, postFor, postStatus, priorityName as PRIORITY_ZH } from './city-facts.js';
 import { cartWatch, creditTime, district, marketPlan } from './city-streets.js';
 import { createBrief } from './realm-note.js';
+import { medal } from './field-icons.js';
 
 const NEED_ZH = { food: '缺粮', market: '离市场太远', protection: '没有防护' };
 const STOP_ZH = { blocked: '道路被堵，货送不出去', sheltered: '居民在避难', no_workers: '没有人上岗' };
@@ -47,10 +48,11 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
     const housing = c && state.workforceTarget != null ? housingStatus(state) : null;
     const census = housing ? `居民 ${housing.people}　用工目标 ${state.workforceTarget}` : '';
     put($('daily-city'), census);
-    const work = c ? [`上工 ${c.working}`, `搬运 ${c.hauling}`, `待命 ${c.idle}`] : [];
-    if (c?.drafted) work.push(`征召 ${c.drafted}`);
-    if (c?.sheltered) work.push(`避难 ${c.sheltered}`);
-    put($('daily-work'), work.join('　'));
+    const work = c ? [['rebuild', '上工', c.working], ['carry', '搬运', c.hauling], ['idle', '待命', c.idle]] : [];
+    if (c?.drafted) work.push(['sword', '征召', c.drafted]);
+    if (c?.sheltered) work.push(['shelter', '避难', c.sheltered]);
+    putHtml($('daily-work'), work.map(([mark, name, count]) =>
+      `<span>${hudIcon(mark)}${name}<b>${esc(count)}</b></span>`).join(''));
     put($('daily-needs'), !housing ? '' : housing.full ? '人口已满，暂停迁入'
       : housing.atTarget ? '用工已满，增开工位可吸引居民'
       : '迁入需要余粮、空床和人口名额');
@@ -116,8 +118,10 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
     if (a.short) return `<span class="advisor-short">${esc(a.short)}</span>`;
     if (!a.action && !a.point && !a.open) return '';
     const order = a.action ? ` data-order="${esc(a.action.id)}"` : '';
-    const title = a.action?.kind === 'build' ? ' title="左键放置 · R 旋转 · Esc 取消"' : '';
-    return `<button type="button" class="advisor-act"${order}${title}><strong>${esc(a.label)}</strong>${a.note ? `<span>${esc(a.note)}</span>` : ''}</button>`;
+    const build = a.action?.kind === 'build';
+    const title = build ? '左键放置 · R 旋转 · Esc 取消' : a.text || a.label;
+    const icon = build ? 'rebuild' : a.point ? 'signalPin' : a.action?.kind === 'train' ? 'sword' : 'locate';
+    return `<button type="button" class="advisor-act"${order} data-ink="${esc(title)}" aria-label="${esc(a.label)}">${hudIcon(icon)}<strong>${esc(a.label)}</strong>${a.note ? `<span>${esc(a.note)}</span>` : ''}</button>`;
   }
 
   function followUp(a) {
@@ -168,7 +172,10 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
     if (detail.hidden) return;
     // A changing age score must not replace a primary button between press and release.
     main.dataset.tone = guide.dataset.tone;
-    putHtml(main, esc(current.text) + primary(current));
+    const illustration = current.tone === 'alarm' ? 'ruin' : current.action?.kind === 'build' ? 'hammer'
+      : market === current ? 'market' : current.progress ? 'scroll' : state.selection[0]?.workers ? 'work' : 'homes';
+    putHtml(main, '<div class="advisor-reading">' + medal(illustration) + '<span>' +
+      esc(current.text) + '</span></div>' + primary(current));
     extra.toggleAttribute('hidden', !list[1]);
     if (list[1]) {
       extra.dataset.tone = list[1].tone ?? 'need';
@@ -186,7 +193,7 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
     const post = postFor(state, item.entityId);
     const restore = actionFor(state, `workers/${item.entityId}/defaults`);
     const original = post ? '恢复 ' + post.defaultSlots + ' 个工位 · ' + PRIORITY_ZH[post.defaultPriority] : '恢复默认工位与优先级';
-    const reset = !restore ? '' : `<button type="button" class="city-default" title="${esc(original)}" data-id="${esc(restore.id)}">恢复默认</button>`;
+    const reset = !restore ? '' : `<button type="button" class="city-default" data-ink="${esc(original)}" aria-label="${esc(original)}" data-id="${esc(restore.id)}">${hudIcon('patrol')}</button>`;
     const step = n => actionFor(state, `workers/${item.entityId}/slots/${n}`);
     const less = step(w.slots - 1), more = step(w.slots + 1);
     const stepper = less || more ? `<span class="city-stepper">
@@ -195,12 +202,13 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
     const priorities = ['low', 'normal', 'high'].map(p => [p, actionFor(state, `workers/${item.entityId}/priority/${p}`)]);
     const priority = priorities.some(([, a]) => a)
       ? `<span class="city-segment" role="group" aria-label="上工优先级">${priorities.map(([p, a]) =>
-          `<button type="button"${a ? ` data-id="${esc(a.id)}"` : ' aria-disabled="true"'}${p === 'high' ? ' data-promote' : ''} aria-pressed="${p === w.priority}">${PRIORITY_ZH[p]}</button>`).join('')}</span>`
+          `<button type="button"${a ? ` data-id="${esc(a.id)}"` : ' aria-disabled="true"'}${p === 'high' ? ' data-promote' : ''}
+           aria-label="${PRIORITY_ZH[p]}" data-ink="上工 · ${PRIORITY_ZH[p]}" aria-pressed="${p === w.priority}">${hudIcon({ low: 'campUnpack', normal: 'idle', high: 'campPack' }[p])}</button>`).join('')}</span>`
       : `<strong>${PRIORITY_ZH[w.priority] ?? w.priority}</strong>`;
     // The markup key includes the exact site and legal order IDs. Retire
     // buttons on replacement or order changes, not when a carrier unloads.
     return `<div class="sel-city" data-worksite="${esc(item.ownerId)}/${esc(item.entityId)}">
-      <div class="city-row"><span class="city-label">工位</span><span class="city-staff"></span>${stepper}</div>
+      <div class="city-row"><span class="city-label" role="img" tabindex="0" data-ink="配员 / 工位" aria-label="工位">${hudIcon('rebuild')}</span><span class="city-staff"></span>${stepper}</div>
       <div class="city-row"><span class="city-label">上工</span>${priority}</div>
       <div class="sel-status-line city-output"><strong></strong><span class="city-risk"></span>${reset}</div></div>`;
   }
@@ -218,8 +226,8 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
     const high = inspector.querySelector('[data-promote]');
     if (high) {
       high.classList.toggle('city-promote', !!risk);
-      const hint = risk ? '设为优先，' + risk + '。' : '';
-      if (high.title !== hint) high.title = hint;
+      const hint = risk ? '设为优先，' + risk + '。' : '上工 · 优先';
+      if (high.dataset.ink !== hint) high.dataset.ink = hint;
     }
     const reason = !w.slots ? '工位已关闭' : w.assigned && item.stopReason === 'no_workers' ? '暂时离岗' : STOP_ZH[item.stopReason];
     const [tone, label, fallback] = item.output === 'stopped'
@@ -257,7 +265,7 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
     const chips = !item.residents
       ? `<span class="city-need${room.key === 'waiting' ? ' met' : ''}" tabindex="0" title="${esc(room.text)}">${esc(vacancy)}</span>`
       : needs.length
-      ? needs.map(n => `<span class="city-need">${NEED_ZH[n] ?? n}</span>`).join('')
+      ? needs.map(n => `<span class="city-need" tabindex="0" data-ink="${esc(NEED_ZH[n] ?? n)}">${hudIcon({food:'food',market:'caravan',protection:'shield'}[n] ?? 'bell')}${esc(NEED_ZH[n] ?? n)}</span>`).join('')
       : item.marketReceipt && item.residents ? receipt(item.marketReceipt, status, state)
       : `<span class="city-need met">${status}</span>`;
     const bunk = item.populationSupport > item.capacity

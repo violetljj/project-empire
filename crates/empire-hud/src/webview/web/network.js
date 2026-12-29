@@ -1,3 +1,4 @@
+import { medal } from './field-icons.js';
 import { closeSheet, openSheet, sheetHeading } from './sheets.js';
 import { createTeamControls } from './network-signals.js';
 import { orderNames } from './order-names.js';
@@ -62,7 +63,7 @@ export function createNetworkStatus({ esc, send, onLayout }) {
   let room, timer, deputy = '', paintRequested, loss;
   sheet.innerHTML = `${sheetHeading('联机状态')}
     <div class="sheet-scroll">
-      <div class="net-line"><span>我的延迟</span><b></b><small></small></div>
+      <div class="net-line"><span role="img" tabindex="0" aria-label="我的延迟" data-ink="我的往返延迟">${medal('network')}</span><b></b><small></small></div>
       <div class="net-summary"></div>
       <div class="net-delivery" hidden>
         <span></span>

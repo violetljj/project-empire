@@ -11,26 +11,27 @@
 // Out: {type:'command', command: {type:'set_delegation', playerId, module, delegated}}.
 
 import { engraving } from './engraving.js';
+import { medal } from './field-icons.js';
 import { closeSheet, openSheet, sheetHeading } from './sheets.js';
 import { fmt } from './realm-parts.js';
 import { raidAdvice } from './realm-start.js';
 import { ageName, oathName, era } from './court.js';
 import { paintVista, branchGifts } from './charter-vista.js';
 const SOURCE = {
-  prosperity: ['繁荣度', 'var(--gold)'],
-  plunder: ['劫掠', 'var(--alert)'],
-  food: ['食物', 'var(--cool)'],
-  gold: ['黄金', 'var(--gold)'],
+  prosperity: ['繁荣度', 'var(--gold)', 'home'],
+  plunder: ['劫掠', 'var(--ink)', 'swords'],
+  food: ['食物', 'var(--silver)', 'food'],
+  gold: ['黄金', 'var(--gold)', 'gold'],
   // The simulation scores lifetime fame, unspent patents and prestige separately.
-  fame: ['计入晋升的名望', 'var(--gold)'],
-  patent: ['可用专利', 'var(--ink)'],
-  renown: ['威望', 'var(--gold)'],
-  trade_scale: ['商贸规模', 'var(--success)'],
+  fame: ['计入晋升的名望', 'var(--gold)', 'laurel'],
+  patent: ['可用专利', 'var(--ink)', 'research'],
+  renown: ['威望', 'var(--gold)', 'prestige'],
+  trade_scale: ['商贸规模', 'var(--silver)', 'trade'],
 };
 const MODULES = [
-  ['economy', '经营', '建造、分工、采集与生产', 'ecoTab'],
-  ['military', '军事', '训练、编队、出击与防守', 'swords'],
-  ['diplomacy', '外交', '议和、结盟、条款与称臣', 'scroll'],
+  ['economy', '经营', '建造、分工、采集与生产', 'work', ['rebuild', 'pop', 'ecoTab', 'gear']],
+  ['military', '军事', '训练、编队、出击与防守', 'army', ['milTab', 'formationBox', 'swords', 'defend']],
+  ['diplomacy', '外交', '议和、结盟、条款与称臣', 'scroll', ['cease', 'realms', 'scroll', 'lowerFlag']],
 ];
 
 
@@ -64,8 +65,8 @@ export function createMechanics({ esc, send, icon, onLayout, toast }) {
     if (ageLine.title !== title) ageLine.title = title;
     if (!ledger.hidden) renderLedger();
   }
-  ledger.innerHTML = `<button type="button" data-close aria-label="收起时代进度">${engraving('controls','close')}</button>
-    <div class="age-readings"></div><div class="age-journey"></div><div class="age-terms"></div>`;
+  ledger.innerHTML = `<button type="button" data-close data-ink="收起时代进度" aria-label="收起时代进度">${engraving('controls','close')}</button>
+    ${medal('crown')}<div class="age-readings"></div><div class="age-journey"></div><div class="age-terms"></div>`;
   const readings = ledger.querySelector('.age-readings');
   const journey = ledger.querySelector('.age-journey'), terms = ledger.querySelector('.age-terms');
   let previousReadings, previousTerms;
@@ -82,20 +83,23 @@ export function createMechanics({ esc, send, icon, onLayout, toast }) {
     const rows = p.sources.map(s => {
       const cap = limits?.find(v => v.kind === s.kind)?.maxPoints;
       const tally = fmt(s.points) + (cap ? ' / ' + fmt(cap) : '');
-      return `<li${cap ? ' data-limit' : ''} style="--source:${SOURCE[s.kind]?.[1] ?? 'var(--muted)'}">
-        <span>${SOURCE[s.kind]?.[0] ?? esc(s.kind)}</span><b>${tally}</b></li>`;
+      const [name, color, mark] = SOURCE[s.kind] ?? [s.kind, 'var(--muted)', 'ageUp'];
+      return `<li${cap ? ' data-limit data-ink="已计入点数 / 本项上限"' : ''} style="--source:${color}">
+        <span>${engraving('controls', mark)}${esc(name)}</span><b>${tally}</b></li>`;
     }).join('');
-    const next = raid?.ledger ?? (ready ? '已可晋升，选中城镇中心选择方向。' : `还差 ${fmt(p.threshold - p.current)} 点，达标后在城镇中心晋升。`);
+    const next = raid?.ledger ?? (ready ? '已达标 · 在城镇中心选择晋升方向' : `还差 ${fmt(p.threshold - p.current)} 点 · 达标后在城镇中心晋升`);
     const branch = state.mechanics.pendingAgeBranch;
     const choice = branch?.choices?.length ? `<div class="age-ledger-branch">${branch.choices.map(c =>
       `<div>${esc(oathName(state, c.id, c.displayName))}${branchGifts(state, p.targetAge, c.id, esc)}</div>`
     ).join('<b>或</b>')}</div>` : '';
     const html = `<header><h2>迈向${esc(ageName(state, p.targetAge))}</h2>
         <p class="age-ledger-figure"><b>${fmt(p.current)}</b><span>/${fmt(p.threshold)}</span></p></header>
-      <div class="age-ledger-bar" style="--goal:${(p.threshold / total * 100).toFixed(2)}%">${bar}</div>
+      <div class="age-ledger-bar" role="progressbar" aria-label="晋升进度"
+        aria-valuenow="${Math.round(Math.min(1, p.current / Math.max(1, p.threshold)) * 100)}"
+        aria-valuetext="${fmt(p.current)} / ${fmt(p.threshold)}" style="--goal:${(p.threshold / total * 100).toFixed(2)}%">${bar}</div>
       <ul class="age-ledger-sources">${rows}</ul>`;
     const outcome = `${choice}
-      <p class="age-ledger-foot${ready ? ' ready' : ''}">${esc(next)}</p>`;
+      <p class="age-ledger-foot${ready ? ' ready' : ''}">${engraving('controls', ready ? 'check' : 'ageUp')}${esc(next)}</p>`;
     if (previousReadings !== html) { previousReadings = html; readings.innerHTML = html; }
     paintVista(journey, state, 'age');
     if (previousTerms !== outcome) { previousTerms = outcome; terms.innerHTML = outcome; }
@@ -192,14 +196,15 @@ export function createMechanics({ esc, send, icon, onLayout, toast }) {
   }
   // Build once: a host update must not interrupt a click or reset keyboard focus.
   deputy.innerHTML = `${sheetHeading('副官')}
-    <ul>${MODULES.map(([key, label, scope, symbol]) => `<li>
+    <ul>${MODULES.map(([key, label, scope, symbol, tasks]) => `<li>
       <button type="button" role="switch" data-module="${key}" aria-label="副官代管${label}" aria-describedby="scope-${key}">
-        ${engraving('controls', symbol)}
+        ${medal(symbol)}
         <span class="deputy-name">${label}</span>
-        <span class="deputy-scope" id="scope-${key}">${scope}</span>
+        <span class="deputy-scope" id="scope-${key}" role="img" aria-label="${scope}">
+          ${tasks.map(task => engraving('controls', task)).join('')}
+        </span>
         <span class="deputy-role"></span><i class="field-switch" aria-hidden="true"></i>
-      </button></li>`).join('')}</ul>
-    <p class="deputy-note">开启代管后，随时可切回手动。</p>`;
+      </button></li>`).join('')}</ul>`;
   const switches = [...deputy.querySelectorAll('[role="switch"]')];
   function renderSheet() {
     for (const button of switches) {
@@ -211,6 +216,8 @@ export function createMechanics({ esc, send, icon, onLayout, toast }) {
       button.disabled = waiting;
       button.setAttribute('aria-checked', String(active));
       text.textContent = role;
+      const scope = button.querySelector('.deputy-scope').getAttribute('aria-label');
+      button.dataset.ink = `${waiting ? role : active ? '切回手动' : '交由副官代管'} · ${scope}`;
     }
   }
   deputy.addEventListener('keydown', e => {

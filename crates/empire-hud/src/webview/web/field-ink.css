@@ -1,0 +1,74 @@
+/* Silver and brass recur across field sheets. Team effects, danger and fog
+   keep their own colours. */
+:where(.field-medal) {
+  display: inline-block; vertical-align: middle; width: 64px; height: auto;
+  flex: none; pointer-events: none; filter: drop-shadow(0 2px 2px #0009);
+}
+#hud :is(.field-sheet,#age-chooser,#age-ledger,#tech-index,#archive,.film-transport,
+  #advisor-guide,#terms-card,#game-menu,#hotkey-help,#match-end,#selection-panel,#command-panel) {
+  --night-rgb: 17 17 17; --ink-rgb: 248 248 248;
+  --muted-rgb: 211 211 211; --dim-rgb: 170 170 170;
+  --brass-rgb: 194 161 101; --gold-rgb: 235 203 136;
+  --line-rgb: 218 218 218;
+  --sheet-wash: #191919;
+  --ink: rgb(var(--ink-rgb)); --silver: #c6c6c6;
+  --muted: rgb(var(--muted-rgb)); --dim: rgb(var(--dim-rgb));
+  --ivory: var(--ink); --night: rgb(var(--night-rgb));
+  --brass: rgb(var(--brass-rgb)); --gold: rgb(var(--gold-rgb));
+  --line: rgb(var(--line-rgb) / .24);
+}
+.field-sheet::before {
+  background: linear-gradient(to left,#191919ed,#191919e0 52%,#191919c2 72%,transparent);
+}
+[data-ink]:not(button,summary,a,label,input,[role=button]) { cursor: help; }
+[data-ink]:focus-visible { outline: 1px solid var(--brass); outline-offset: -1px; }
+.ink-note {
+  pointer-events: none; user-select: none; z-index: 1000; position: fixed; top: 0; left: 0;
+  max-width: min(25em,calc(100vw - 20px)); padding: .48em .88em;
+  color: #fff; font: 500 var(--ink-font,15px)/1.46 var(--font-sans);
+  background: #111; text-shadow: none; text-wrap: pretty; overflow-wrap: anywhere;
+  box-shadow: inset 0 0 0 1px #ceb88154, 0 4px 14px #0007;
+  border-inline-start: 2px solid #dcb96f;
+}
+body.high-contrast .ink-note { outline: 1px solid white; }
+
+/* Primary control groups keep their full hit areas. Only the active tab
+   spends space on a label; every other one still has an accessible name. */
+#game-menu .prefs-tabs .menu-segment {
+  height: 52px; gap: 9px; letter-spacing: .05em;
+}
+#game-menu .prefs-tabs button[aria-pressed=false] > span:not(.hud-svg) { display: none; }
+#game-menu .prefs-tabs .hud-svg { width: 26px; height: 26px; }
+#game-menu :is(.ink-setting,[data-preview],[data-menu=diagnostics],.menu-level label) .hud-svg {
+  width: 23px; height: 23px;
+}
+#game-menu .ink-setting { display: inline-flex; gap: 9px; align-items: center; white-space: nowrap; }
+#game-menu .ink-setting .hud-svg { color: var(--silver); }
+#game-menu .menu-switch[aria-checked=true] .ink-setting .hud-svg { color: var(--gold); }
+#game-menu .prefs-controls :is(.menu-level.percent,.menu-quality) { grid-template-columns: 116px minmax(0,1fr); }
+#game-menu .prefs-controls .menu-level.percent { grid-template-columns: 116px minmax(0,1fr) 60px; }
+#game-menu .menu-level.mixer { grid-template-columns: 42px 34px minmax(0,1fr) 58px 40px; gap: 8px; }
+#game-menu .menu-level.mixer label { display: grid; place-items: center; cursor: help; }
+#game-menu .menu-level.mixer label .hud-svg { width: 27px; height: 27px; }
+#game-menu button[data-preview] { width: 40px; }
+#game-menu .prefs-foot [data-menu=diagnostics] { width: 40px; color: var(--ink); }
+#game-menu .prefs-foot [data-menu=diagnostics]:is(:hover,:focus-visible) { color: var(--gold); }
+#game-menu [data-preview][aria-pressed=true] svg:first-child,
+#game-menu [data-preview][aria-pressed=false] svg:last-child { display: none; }
+#game-menu .switch-state { visibility: hidden; }
+#hotkey-help .help-columns h3 .field-medal { width: 46px; }
+.help-mark { display: inline-flex; gap: 5px; align-items: center; vertical-align: middle; }
+.help-mark + .help-mark { margin-inline-start: 6px; }
+#hotkey-help .help-mark .hud-svg { color: var(--ink); width: 22px; height: 22px; flex: none; }
+#hotkey-help dl > div:hover .help-mark .hud-svg { color: var(--gold); }
+#vil-build-tabs .cmd-seg-btn { gap: 5px; letter-spacing: 0; }
+#vil-build-tabs .cmd-seg-btn .hud-svg { width: 23px; height: 23px; }
+#vil-build-tabs .cmd-seg-btn[aria-pressed=false] > span:not(.hud-svg) { display: none; }
+#network-sheet .net-line b { color: var(--gold); }
+#network-sheet .net-phrases { display: grid; grid-template-columns: repeat(5,1fr); gap: 6px; }
+#network-sheet .net-phrases button { height: 46px; padding: 0; }
+#network-sheet :is(.net-mute,.net-phrases button) .hud-svg { width: 26px; height: 26px; }
+#network-sheet :is(.net-mute,.net-phrases button):is(:focus-visible,:hover):not(:disabled) { color: var(--gold); }
+#age-chooser .age-price > span[role=img] .hud-svg, #age-chooser .age-act .hud-svg { width: 24px; height: 24px; }
+#age-chooser .age-price > span[role=img] { display: inline-flex; }
+#age-chooser .age-act { display: inline-flex; align-items: center; }

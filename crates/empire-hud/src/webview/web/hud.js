@@ -1,3 +1,5 @@
+import { mountInkHints } from './field-hints.js';
+import { medal } from './field-icons.js';
 import { fieldLayout } from './field-layout.js';
 import { stateFrames } from './state-frames.js';
 import { dismissSheet } from './sheets.js';
@@ -38,6 +40,7 @@ const host = window.chrome?.webview;
 const send = message => host?.postMessage(message);
 const $ = id => document.getElementById(id);
 
+mountInkHints($('hud'));
 const { scaleField, placeAbove, drawMarquee } = fieldLayout($);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const put = (el, text) => { if (el.textContent !== text) el.textContent = text; };
@@ -454,22 +457,22 @@ function renderAgeChooser() {
   const price = costHtml(ages[0].cost, state.resources);
   const progress = state.mechanics?.ageProgress;
   const measure = progress?.sources?.length === 1 && progress.sources[0].kind === 'prosperity' ? '繁荣度' : '晋升进度';
-  const requirement = price ? `<span>${temple ? '贡品' : '晋升费用'}</span>${price}${shortfall(ages[0].cost)}`
-    : progress?.targetAge === target ? `<span>${measure}</span><b>${progress.current}/${progress.threshold}</b>` : '';
-  const action = (a, text) => `<button type="button" class="age-act${a.id.endsWith('/landmark') ? ' landmark' : ''}" data-id="${esc(a.id)}"${a.enabled ? '' : ' aria-disabled="true"'}>${esc(text)}</button>`;
+  const requirement = price ? `<span data-ink="${temple ? '贡品' : '晋升费用'}" role="img" aria-label="${temple ? '贡品' : '晋升费用'}">${hudIcon('carry')}</span>${price}${shortfall(ages[0].cost)}`
+    : progress?.targetAge === target ? `<span tabindex="0" role="img" data-ink="${measure}" aria-label="${measure}">${hudIcon('laurel')}</span><b>${progress.current}/${progress.threshold}</b>` : '';
+  const action = (a, text) => `<button type="button" class="age-act${a.id.endsWith('/landmark') ? ' landmark' : ''}" data-id="${esc(a.id)}"${a.enabled ? '' : ' aria-disabled="true"'}>${hudIcon(a.id.endsWith('/landmark') ? 'home' : 'ageUp')}${esc(text)}</button>`;
   const branches = ages.filter(a => !a.id.endsWith('/landmark')).map(a => {
     const landmark = ages.find(l => l.id === a.id + '/landmark');
     const branch = commandSubject(a).branch;
     const name = branch ? oathName(state, branch, a.label.split('・')[1] ?? a.label) : ageName(state, target);
     const rewards = branchGifts(state, target, branch, esc);
     const alternative = temple && !a.enabled ? altarQueue(state) : branchCost(state, target, branch, landmark);
-    return `<section class="age-branch"><strong class="age-branch-name">${esc(name)}</strong>
+    return `<section class="age-branch">${!branch && name === ageName(state, target) ? '' : `<strong class="age-branch-name">${esc(name)}</strong>`}
       ${rewards}
       ${alternative ? `<small class="age-cost-line">${esc(alternative)}</small>` : ''}
       <div class="age-acts">${action(a, temple ? '确认献贡' : '就地晋升')}${landmark ? action(landmark, landmark.label) : ''}</div></section>`;
   }).join('');
-  putHtml($('age-chooser'), `<header class="age-head"><span class="age-mark">${subjectIcon('age', target)}</span>
-      <h3>${temple ? '神殿加层 · ' : '晋升至'}${esc(ageName(state, target))} · ${era(target)}</h3>
+  putHtml($('age-chooser'), `<header class="age-head"><span class="age-mark">${medal(temple ? 'castle' : 'crown')}</span>
+      <h3>${temple ? '神殿加层 · ' : ''}${esc(ageName(state, target))} · ${era(target)}</h3>
       <button type="button" class="age-close" aria-label="收起" data-age-close>${hudIcon('close')}</button></header>
     ${requirement ? `<div class="age-price">${requirement}</div>` : ''}
     <div class="age-branches">${branches}</div>`);

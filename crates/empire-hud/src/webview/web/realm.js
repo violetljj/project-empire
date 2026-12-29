@@ -26,6 +26,13 @@ const ORDER = ['wards', 'networks', 'chain', 'workshop', 'solar', 'temples', 'ca
 const LEAD_PART = { wards: 'wards', chain: 'chain', solarPhase: 'solar', mercenary: 'mercenary', fame: 'fame', subvert: 'subvert' };
 const PHASE_ZH = { dawn: '黎明', noon: '正午', dusk: '黄昏', night: '长夜' };
 
+// Read labelled quantities as a whole, without walking the engraved icons.
+function rowLabel(node) {
+  if (node.nodeType === Node.TEXT_NODE) return node.textContent;
+  if (node.getAttribute('aria-hidden') === 'true') return '';
+  return node.getAttribute('aria-label') ?? Array.from(node.childNodes, rowLabel).join(' ');
+}
+
 export function createRealm({ esc, send, icon, onLayout }) {
   const $ = id => document.getElementById(id);
   const chip = $('realm-chip'), sheet = $('realm-sheet');
@@ -94,6 +101,7 @@ export function createRealm({ esc, send, icon, onLayout }) {
       const status = missing.length ? '缺' + missing.join('、') : '已成坊';
       button.setAttribute('aria-pressed', String(rule.id === plan));
       button.setAttribute('aria-label', button.textContent.trim() + '，' + status);
+      button.dataset.ink = status;
       button.toggleAttribute('data-done', !missing.length);
       button.querySelectorAll('i').forEach((pip, i) => {
         pip.classList.toggle('on', have.includes(rule.requiredTags[i]));
@@ -132,14 +140,20 @@ export function createRealm({ esc, send, icon, onLayout }) {
     const ward = scroll.querySelector('.rl-wardmap');
     const corner = ward && [ward.scrollLeft, ward.scrollTop];
     const recipe = focus?.dataset.recipe;
+    const reading = focus?.matches('[tabindex][data-ink]') ? focus.dataset.ink : undefined;
     const offset = scroll.scrollTop;
     previous = body;
     readings.innerHTML = body;
+    for (const button of readings.querySelectorAll('button:not([aria-label])')) {
+      const label = rowLabel(button).replace(/\s+/g, ' ').trim();
+      button.setAttribute('aria-label', (button.dataset.jump ? '定位，' : '') + label);
+    }
     if (readings.querySelector('.ward-plan')) inspectWard();
     scroll.scrollTop = offset;
     if (corner) scroll.querySelector('.rl-wardmap')?.scrollTo(...corner);
     if (target) scroll.querySelector(`[data-jump="${target}"]`)?.focus({ preventScroll: true });
     if (recipe) scroll.querySelector(`[data-recipe="${recipe}"]`)?.focus({ preventScroll: true });
+    if (reading) scroll.querySelector(`[tabindex][data-ink="${CSS.escape(reading)}"]`)?.focus({ preventScroll: true });
   }
 
   let previous;
