@@ -95,8 +95,8 @@ pnpm verify:smart --only crates/empire-sim/src/nav/grid.rs        # 严格检查
   & "E:\codex-tools\bin\codex.exe" queue --resume --thread "<THREAD_UUID>" --message "<工单说明>"
   ```
 - 验证通过后按文件核对 `git diff` 和 `git diff --cached`；只提交本轮已验收改动，不覆盖、暂存或夹带他人的工作。里程碑确认门禁和 `pnpm squad:status` 通过，独立的视觉检查可并行。
-- 用 Conventional Commits 小步提交，可以在本地累积同一批次。**每次推送 `main` 必须与 CNB 交付一起完成**，只推已验收的提交，统一用 [`pnpm desktop:launcher ship`](./tools/desktop-package/updates/README.md#下一次发版)，不再单独 `git push origin main`。游戏有变化时，先用本批提交构建、验收并签出新版；仅文档/发布工具且不改玩家内容时，用 `--unchanged` 复核已签名的正式版，不给玩家制造空更新。CNB 只放可公开的游戏成品，不传源仓、存档或密钥。
-- 发布前核对本批起止 SHA 与包来源。以远端 `main` 命中目标提交且匿名读取 CNB 版本标签和 `stable` 验签一致为交付完成。失败时查明两端状态，保留原 SHA、序号、签名目录重试，不跳过 CNB、不强推、不把别人同期改动夹带到发行包。
+- **推送和发行分开。** 用 Conventional Commits 小步提交，在 `main` 安全提交后执行 `git push origin main`，只推已验收的提交，核对远端 SHA。日常推送不跑发行流程，不要求打包、签名、访问 CNB 或更新版本号。
+- **只有用户明确要求发行时才发行。** 提交、合并、推送、本机试玩或仅要求打包都不代表授权发布。发行时按[发行手册](./tools/desktop-package/updates/README.md#下一次发版)核对目标提交与包来源，验收后发布并匿名验签版本标签和 `stable`。CNB 只放可公开的游戏成品，不传源仓、存档或密钥。
 - 工单验收并合入后移到 [archive](./docs/tasks/archive/)，更新[看板](./docs/PROJECT_BOARD.md)、相对链接和自动清单。待复验项保留，不能靠移动文件代替验收。设计、工具和结论更新对应权威文档，不另建零散笔记。
 - **美术资产只提交定稿，所有分支都一样。** 试制、候选、对照、试烘和逐轮导出放在已忽略的 `tmp/<任务名>/`，不要用临时提交再回滚或删除来保存迭代。按资产 ID 完成构建、检查和审片后，只暂存本轮选定的最终源稿、必要依赖、按发布规则须入库的运行文件和最小验收证据。提交前用 `git diff --cached --stat` 逐项核对，排除旧版、备份和无关重导出。新版定稿直接替换原路径，不并存淘汰版。
 - **Agent 负责收尾，过程件默认不留。** 临时产物放已忽略的 `tmp/<任务名>/`，测试在 `finally` 清理。每轮确认替代版本可用后即回收自己生成的废稿、帧序列、试烘缓存、探针副本和重复导出，不攒到交付才处理；不因“用户以后可能想看”保留整轮素材，不用跨盘迁移代替清理。
