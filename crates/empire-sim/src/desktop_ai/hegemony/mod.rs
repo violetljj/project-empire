@@ -215,6 +215,14 @@ pub(super) fn decide(
     if field_command && !protect_home && !seat.persona.is_native() {
         intent.prioritize(view, seat.persona, policy, profile.minimum_campaign_units);
     }
+    if field_command && profile.review_peace && diplomacy_delegated && !protect_home {
+        if ready.diplomacy && strategy::Intent::multipolar(view) {
+            seat.diplomacy.keep_fronts_open(view, &mut commands);
+        }
+        if let Some(neighbor) = intent.counterweight(view, policy, ready.diplomacy) {
+            seat.diplomacy.secure_flank(view, neighbor, &mut commands);
+        }
+    }
     if intent.operation == Some(strategy::Operation::Bank) {
         policy.route = Route::Economy;
     }

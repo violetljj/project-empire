@@ -1,7 +1,108 @@
 //! Eight minutes without an interception is expensive if only the other
 //! side can exploit them. No estimate here reads their treasury or routes.
-use super::{DiplomaticOffer, Front, PlayerView, PublicSeat, regional_price};
-use empire_contracts::generated::{AgeId, SIM_TPS, TermsKind};
+use super::{Controller, DiplomaticOffer, Front, PlayerView, PublicSeat, RETRY, regional_price};
+use empire_contracts::generated::{
+    AgeId, SIM_TPS, SimCommand, SimCommandProposeTermsKind, TermsKind,
+};
+
+impl Controller {
+    /// Appraising five wars independently can buy everyone eight safe
+    /// minutes. Keep title deals and actual recovery, not scout contacts.
+    pub(in crate::desktop_ai) fn keep_fronts_open(
+        &mut self,
+        view: &PlayerView,
+        orders: &mut Vec<SimCommand>,
+    ) {
+        orders.retain(|order| {
+            let SimCommand::ProposeTerms {
+                target_player_id,
+                kind: SimCommandProposeTermsKind::Peace,
+                ..
+            } = order
+            else {
+                return true;
+            };
+            let Some(p) = view
+                .other_players
+                .iter()
+                .find(|p| p.player_id == *target_player_id)
+            else {
+                return true;
+            };
+            let front = Front::observe(view, p);
+            if front.occupied > 0
+                || front.lost > 0
+                || front.needs_refit(view, p) && !view.other_players.iter().any(|r| r.has_truce)
+            {
+                return true;
+            }
+            // No courier was dispatched. Keep the allowance for a genuine
+            // threat later on this same beat.
+            self.retry_at.remove(target_player_id);
+            false
+        });
+    }
+
+    /// Pay to close one secondary front, or take a neighbor's offer to
+    /// do the same. This is a normal peace draft, not a unilateral alliance.
+    /// Existing counteroffers, resignations and occupation prices stand.
+    pub(in crate::desktop_ai) fn secure_flank(
+        &mut self,
+        view: &PlayerView,
+        neighbor: i32,
+        orders: &mut Vec<SimCommand>,
+    ) {
+        if finishing_capture(view, neighbor) {
+            return;
+        }
+        if let Some(offer) = view
+            .incoming_offers
+            .iter()
+            .find(|o| o.from_player_id == neighbor)
+        {
+            if offer.kind == TermsKind::Peace
+                && offer.subject_id == neighbor
+                && regional_price(offer).0 == 0
+            {
+                for order in orders {
+                    if let SimCommand::RespondTerms {
+                        offer_id, accept, ..
+                    } = order
+                        && *offer_id == offer.id
+                    {
+                        *accept = true;
+                    }
+                }
+            }
+            return;
+        }
+        // The normal war appraisal owns any existing negotiation thread.
+        // Do not open several new liabilities on successive council beats.
+        if self.retry_at.values().any(|&next| next > view.tick)
+            || orders
+                .iter()
+                .any(|o| matches!(o, SimCommand::ProposeTerms { .. }))
+        {
+            return;
+        }
+        // Keep a cash reserve per controlled district. Tribute is assessed
+        // and paid by the actual rules; the deputy cannot waive it.
+        let Some(ledger) = &view.hegemony_progress else {
+            return;
+        };
+        if view.resources.gold < 300 * ledger.diplomacy.controlled_regions.max(1) {
+            return;
+        }
+        orders.push(SimCommand::ProposeTerms {
+            player_id: view.player_id,
+            queued: None,
+            target_player_id: neighbor,
+            subject_id: view.player_id,
+            kind: SimCommandProposeTermsKind::Peace,
+        });
+        self.retry_at.insert(neighbor, view.tick + RETRY);
+    }
+}
 
 // A late control clock is not the same threat as an economic sprint.
 // Allow the eight-minute truce plus time to reach the front again.
