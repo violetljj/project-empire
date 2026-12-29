@@ -35,6 +35,7 @@ fn palette(template: &str) -> (f32, Layers) {
         "golden_basin_highlands" => (3., [steppe, dry, litter, ("terrain_dry_rock", 2.38)]),
         "grass_sea" => (4., [steppe, dry, litter, gravel]),
         "longwater_demesne" => (5., TEMPERATE),
+        "six_rivers" => (6., TEMPERATE),
         _ => (0., TEMPERATE),
     }
 }

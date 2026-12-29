@@ -8,9 +8,10 @@ impl Blades {
         rng: &mut Stream,
         height: f32,
         tone: Vec3,
+        lean: Vec3,
         flower: Option<Vec3>,
     ) {
-        let breeze = Vec3::new(0.32, 0., 0.17) * height;
+        let breeze = lean * height;
         let phi = rng.unit() * std::f32::consts::TAU;
         let n = if self.detail { 6 } else { 5 };
         // A tuft has a bent crown, blades of different ages and a buried,
@@ -23,7 +24,7 @@ impl Blades {
             let rise = height * (1.03 - 0.56 * age);
             let lean = breeze + d * height * (0.20 + 0.73 * age);
             let tip = start + Vec3::Y * rise + lean;
-            let edge = Vec3::Y.cross(d) * height * rng.range(0.064, 0.098);
+            let edge = Vec3::Y.cross(d) * height * rng.range(0.077, 0.116);
             let knee = start + lean * 0.29 + Vec3::Y * (rise * 0.69 + height * age * 0.10);
             let leaf = tone * rng.range(0.87, 1.12);
             let fine = self.detail && i % 2 == 0;
@@ -45,9 +46,9 @@ impl Blades {
             }
         }
         // Fine, occasional seed stalks break the clipped lawn silhouette.
-        if self.detail && flower.is_none() && height > 0.136 && rng.unit() < 0.042 {
-            let top = breeze * 1.52 + Vec3::Y * height * 1.21;
-            let head = top + Vec3::Y * 0.056 + breeze * 0.56;
+        if flower.is_none() && height > 0.208 && rng.unit() < 0.23 {
+            let top = breeze * 1.18 + Vec3::Y * height * 1.08;
+            let head = top + Vec3::Y * 0.071 + breeze * 0.47;
             let side = Vec3::new(0.0038, 0., -0.0038);
             self.strip(
                 root,
@@ -57,9 +58,9 @@ impl Blades {
             );
             self.strip(
                 root,
-                [top - side * 2.2, top + side * 2.2, head],
-                Vec3::new(0.532, 0.48, 0.262),
-                [0.77, 1., 1.22],
+                [top - side * 2.8, top + side * 2.8, head],
+                tone.lerp(Vec3::new(0.757, 0.639, 0.384), 0.74),
+                [0.69, 1., 1.21],
             );
         }
         let Some(petal) = flower else { return };

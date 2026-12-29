@@ -6,6 +6,8 @@ use bevy::prelude::*;
 
 use super::{Form, Stream};
 
+mod sprays;
+
 #[derive(Default)]
 struct Brush {
     points: Vec<[f32; 3]>,
@@ -346,6 +348,7 @@ pub(super) fn mesh(form: Form, variant: u8, winter: bool) -> Mesh {
     let mut rng = Stream(0x4908_16ce ^ u32::from(variant).wrapping_mul(0x3e47_92ad));
     match form {
         Form::Yarrow => brush.yarrow(&mut rng, !winter && variant == 0),
+        Form::Umbel | Form::Sage | Form::Reedmace => brush.sprays(form, &mut rng, winter),
         Form::Gravel => brush.gravel(&mut rng),
         Form::Bracken => brush.fronds(&mut rng),
         Form::Litter => brush.litter(&mut rng),
@@ -391,6 +394,9 @@ mod tests {
             Form::Feather,
             Form::Plume,
             Form::Yarrow,
+            Form::Umbel,
+            Form::Sage,
+            Form::Reedmace,
             Form::Gravel,
         ] {
             for i in 0..5 {

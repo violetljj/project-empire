@@ -111,13 +111,46 @@ fn province(site: vec3<f32>, atlas: vec3<f32>, near: vec4<f32>, brush: vec4<f32>
         land.exposure = 0.46 * runnel(levee + 0.90, 0.6) * (0.56 + drift);
         land.scree = 0.57 * ledge * smoothstep(-0.14, 0.30, grain + drift);
         land.clay = vec3<f32>(0.83, 0.74, 0.63);
+    } else if id == 6 {
+        // Six Rivers: fine alluvial soil, amber loess over the old flood
+        // plain and a green-grey gravel shelf at today's waterline.
+        let shelf = 1.0 - smoothstep(0.6, 4.7, burn + 2.7 * wide);
+        land.turf = mix(vec3(0.54,0.70,0.39), vec3(0.13,0.33,0.32), max(shelf, forest));
+        land.clay = mix(vec3(0.91,0.705,0.49), vec3(0.58,0.57,0.52), shelf);
+        land.loam = vec3(0.45,0.486,0.397);
+        land.rock = vec3(0.70,0.74,0.72);
+        land.scree = 0.56 * shelf * smoothstep(-0.1, 0.26, grain - drift);
     }
     return land;
 }
 
+// The three parts of a strand are offset from one another: a gently
+// scalloped wet foot, islands of sun-dried silt, and the darker torn edge
+// behind them. On a barren inland sand tile the last two must stay zero.
+fn strand(bed: f32, blurred: f32, distance: f32, brush: vec3<f32>) -> vec3<f32> {
+    let eddy = brush.x - 0.5;
+    let lobes = brush.y - 0.47;
+    let grit = brush.z - 0.5;
+    let wet = mix(bed, blurred, 0.31) + grit * 0.086;
+    let near = 1.0 - smoothstep(0.86, 3.1, distance);
+    let width = distance - 1.19 * eddy + 0.74 * lobes + 0.29 * grit;
+    let shelf = smoothstep(-0.21, 0.12, eddy - 0.47 * lobes + 0.17 * grit);
+    let bar = runnel(width - 1.01, 0.89) * shelf * near;
+    let tear = runnel(width - 1.69, 0.47) * near * (0.28 + 0.72 * shelf);
+    // Never tear holes in the bed under open water.
+    let coast = wet + near * (0.37 * eddy - 0.22 * lobes) * (1.0 - smoothstep(0.57, 0.82, bed));
+    return vec3(saturate(coast), bar, tear);
+}
+
+struct Cartway {
+    section: vec4<f32>,
+    crown: f32,
+    scuff: f32,
+}
+
 // Decode distance to the local spine. The rough lookup breaks the shoulder,
 // while the two wheel ruts turn together and die out at junctions.
-fn carriage(code: vec4<f32>, dirt: f32, brush: vec3<f32>) -> vec4<f32> {
+fn carriage(code: vec4<f32>, dirt: f32, brush: vec3<f32>) -> Cartway {
     let wear = brush.x - 0.48;
     let speckle = brush.y - 0.50;
     let curl = brush.z - 0.5;
@@ -125,30 +158,35 @@ fn carriage(code: vec4<f32>, dirt: f32, brush: vec3<f32>) -> vec4<f32> {
     let span = max(0.64, code.g * 2.55 * 0.86);
     // The verge is wider than a wheel. Let the rough bank wander, but
     // pin the central strip so even a narrow bend stays continuous.
-    let warp = 1.22 * wear + 0.74 * speckle + 0.41 * curl;
+    let warp = 1.08 * wear + 0.52 * speckle + 0.74 * curl;
     let edge = d - span + warp * smoothstep(0.31, 0.88, d / span);
     let core = (1.0 - smoothstep(-0.47, 0.54, edge)) * smoothstep(0.09, 0.76, dirt);
-    let axle = d - min(span * 0.48, 0.62) + 0.17 * wear + 0.069 * speckle;
+    let wheel = min(span * 0.48, 0.62);
+    let axle = d - wheel + 0.14 * wear + 0.05 * speckle;
     // A narrow compressed bottom and the lighter track of carts
     // running a little wide. Both vanish at a true intersection.
-    let rut = (0.70 * runnel(axle, 0.135 + 0.096 * curl)
-             + 0.30 * runnel(axle - 0.034, 0.236)) * code.b;
-    let lip = runnel(edge - 0.11, 0.54) * smoothstep(0.02, 0.58, dirt);
-    return vec4<f32>(core, rut, lip, code.a);
+    let through = code.b * smoothstep(0.06, 0.61, dirt);
+    let rut = (0.70 * runnel(axle, 0.106 + 0.072 * curl)
+             + 0.30 * runnel(axle - 0.031, 0.225)) * through;
+    let lip = runnel(edge - 0.05, 0.52) * smoothstep(0.02, 0.58, dirt);
+    // Lightly used routes regrow in the crown, never at a crossroads.
+    // The pale inner shoulders are wide enough to see from command height.
+    let cover = smoothstep(-0.13, 0.21, wear + 0.53 * curl + 0.37 * speckle);
+    let crown = runnel(d, wheel * (0.51 + 0.43 * cover)) * through * cover;
+    let scuff = runnel(axle + 0.106, 0.295) * through * (1.0 - rut);
+    return Cartway(vec4(core, rut, lip, code.a), crown, scuff);
 }
 
-fn worn_road(earth: vec3<f32>, pigment: vec3<f32>, way: vec4<f32>, brush: vec3<f32>) -> vec3<f32> {
+fn worn_road(earth: vec3<f32>, pigment: vec3<f32>, track: Cartway, brush: vec3<f32>) -> vec3<f32> {
+    let way = track.section;
     let fine = brush.x - 0.46;
     let dust = brush.y - 0.5;
     let long_mark = 0.20 * (brush.z - 0.5);
-    let packed = mix(earth, vec3<f32>(0.192, 0.148, 0.113) * pigment, 0.45);
-    let light = 0.98 + long_mark + 0.47 * fine + 0.25 * dust;
-    let groove = way.y * smoothstep(-0.35, 0.085, fine + dust * 0.68 + long_mark);
-    // Raised grass down a lightly used lane. Let the twins wear
-    // through the middle of a busy crossing rather than striping it.
-    let sprout = smoothstep(0.10, 0.33, long_mark + fine + 0.44*dust) * (1.0 - way.y);
-    let clay = mix(earth, packed * (light - 0.52 * groove)
-        * mix(vec3(1.0), vec3(0.58,0.71,0.54), sprout), way.x);
+    let packed = mix(earth, vec3(0.187, 0.142, 0.106) * pigment, 0.35);
+    let light = 0.94 + long_mark + 0.33 * fine + 0.16 * dust;
+    let groove = way.y * smoothstep(-0.52, 0.075, fine + dust * 0.51 + long_mark);
+    let chalk = vec3(0.51,0.46,0.37) * track.scuff;
+    let clay = mix(earth, packed * (vec3(light) + chalk) * (1.0 - 0.62 * groove), way.x);
     let bank = mix(vec3<f32>(0.47, 0.40, 0.34), vec3<f32>(0.99, 0.93, 0.81),
                    smoothstep(-0.23, 0.28, fine + dust));
     return clay * mix(vec3<f32>(1.0), bank, way.z);

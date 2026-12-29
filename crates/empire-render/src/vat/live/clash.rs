@@ -2,6 +2,7 @@
 //! bridle and room. No simulation contact, damage or targeting changes.
 mod beat;
 mod blade;
+mod brace;
 mod cover;
 mod finish;
 #[cfg(test)]
@@ -40,6 +41,7 @@ impl Frame {
 #[derive(Default)]
 pub(super) struct Fencer {
     previous: Option<Blade>,
+    brace: brace::Brace,
     motion: beat::Motion,
     shield: buckler::Guard,
     drape: drape::Drape,
@@ -105,6 +107,7 @@ impl Entry {
 
     fn move_arms(&mut self, out: &mut Palette, dt: f32) {
         let old = self.face.map(|_| *out);
+        self.state.brace.centre = self.face.map(|s| self.f.world(s.centre));
         self.state.previous = self.blade;
         self.state
             .motion
@@ -118,6 +121,7 @@ impl Entry {
             out,
         );
         if let (Some(face), Some(before)) = (self.face, old) {
+            self.state.brace.apply(dt, self.block.is_some(), out);
             self.face = Some(face.after(&before, out));
         }
         if self.blade.is_some() {
@@ -285,8 +289,10 @@ impl Ring {
                     return false;
                 };
                 let goal = a.glance(b, face, p.point, edge);
+                let catch = brace::closing(a, b, face, p.point, self.dt);
                 self.actors[p.a].turn = Some(goal);
                 self.actors[p.a].guard = Some(p.b);
+                self.actors[p.b].state.brace.catch(catch);
                 self.actors[p.b].block.get_or_insert(p.point);
             } else {
                 if b.turn.is_some() {

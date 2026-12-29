@@ -65,19 +65,19 @@ fn look(preset: Preset) -> Look {
             sun_colour: Color::srgb(1.0, 0.815, 0.638),
             sun_lux: 32_600.0,
             ambient: Color::srgb(0.647, 0.774, 0.978),
-            ambient_brightness: 3620.0,
+            ambient_brightness: 3390.0,
             ground: Color::srgb(0.30, 0.36, 0.18),
             ground_roughness: 0.95,
             ev100: 10.28,
             mist_density: 0.0044,
             mist_colour: Color::srgb(1.0, 0.86, 0.68),
-            bloom: 0.062,
-            vignette: 0.145,
+            bloom: 0.082,
+            vignette: 0.166,
             grading: ColorGrading {
-                global: ColorGradingGlobal { post_saturation: 1.048, ..default() },
-                shadows: ColorGradingSection { saturation: 0.885, ..default() },
-                midtones: ColorGradingSection { contrast: 1.115, ..default() },
-                highlights: ColorGradingSection { gain: 0.975, saturation: 0.986, ..default() },
+                global: ColorGradingGlobal { post_saturation: 1.027, ..default() },
+                shadows: ColorGradingSection { saturation: 0.825, ..default() },
+                midtones: ColorGradingSection { contrast: 1.136, ..default() },
+                highlights: ColorGradingSection { gain: 1.018, saturation: 0.944, ..default() },
             },
             practicals: false,
         },
@@ -148,6 +148,7 @@ mod climate;
 mod contact;
 mod mist;
 mod receivers;
+mod weather;
 
 pub struct LookPlugin;
 
@@ -157,10 +158,11 @@ impl Plugin for LookPlugin {
             mist::install(app);
             contact::install(app);
             receivers::install(app);
-            app.add_systems(Update, (
-                climate::relight.run_if(resource_exists_and_changed::<empire_client_core::BattlefieldMap>),
-                climate::comfort.run_if(climate::comfort_changed),
-            ));
+            app.add_systems(Update, climate::comfort.run_if(climate::comfort_changed));
+            // The studio light is a reference, not a second weather clock.
+            if std::env::var_os("EMPIRE_LOOK").is_none() {
+                weather::install(app);
+            }
             if std::env::var("EMPIRE_FULL_SHADOW_BOX").as_deref() != Ok("1") {
                 casters::install(app);
             }

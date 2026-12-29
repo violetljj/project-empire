@@ -84,6 +84,7 @@ impl Batches {
         let sprays = self
             .bank_leaves
             .iter()
+            .chain(&self.commons_leaves)
             .chain(self.blocks.values().flat_map(|b| &b.leaves));
         let Some(mesh) = cluster(sprays) else { return };
         let Some(ground) = self.material.as_ref().and_then(|m| materials.get(m)) else {

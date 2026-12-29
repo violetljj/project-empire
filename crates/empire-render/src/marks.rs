@@ -19,6 +19,7 @@ pub(crate) use relation::Relation;
 mod frontier;
 mod sightline;
 mod orders;
+mod triage;
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -83,7 +84,7 @@ impl Plugin for MarksPlugin {
             .init_gizmo_group::<BarGizmos>()
             .add_systems(Startup, configure)
             .add_systems(Update, (draw_marks, dispatch::draw.after(draw_marks),
-                draw_bars.after(super::feedback::sink_corpses), draw_unpacking));
+                draw_bars.after(super::feedback::sink_corpses).after(draw_marks), draw_unpacking));
         if std::env::var("EMPIRE_MARKS_DEMO").is_ok_and(|v| v == "1" || v == "rally") {
             app.add_systems(Update, demo_marks.before(draw_marks));
         } else {
@@ -147,12 +148,8 @@ fn draw_unpacking(
     }
 }
 
-/// How long a bar stays up after a hit, and how long it then takes to fade.
-const HURT_SHOW: f32 = 3.0;
-const HURT_FADE: f32 = 1.0;
-
-/// A thin health bar over anything hurt that is selected, hovered or was just hit. Full health shows
-/// nothing; the bar turns amber below half and red below a quarter.
+/// Resolve contact for every visible wound. Only then choose the few
+/// health bars with room to breathe over the action.
 fn draw_bars(
     (marks, time): (Res<Marks>, Res<Time>),
     reports: Res<crate::regiments::BattleReports>,
@@ -160,7 +157,7 @@ fn draw_bars(
     actors: Query<(Entity, &ActorMark, &Transform)>,
     camera: Query<(&GlobalTransform, &Camera, &Projection), With<Camera3d>>,
     (mut bars, mut contacts): (Gizmos<BarGizmos>, Gizmos<MarkGizmos>),
-    mut wounds: Local<EntityHashMap<Impact>>,
+    (mut wounds, mut layout): (Local<EntityHashMap<Impact>>, Local<triage::Layout>),
 ) {
     let Ok(lens) = camera.single() else { return };
     let cap = relation::Cap::new(lens, settings.is_some_and(|s| s.high_contrast));
@@ -168,6 +165,7 @@ fn draw_bars(
     let right = view.right().as_vec3();
     let now = time.elapsed_secs();
     let sample = &reports.sample;
+    layout.begin(lens);
     wounds.retain(|id, _| actors.contains(*id));
     for (id, mark, transform) in &actors {
         if !mark.unit && !mark.building {
@@ -196,18 +194,29 @@ fn draw_bars(
                 }
             });
         }
-        let focused = marks.selected.binary_search(&mark.id).is_ok() || marks.hovered == Some(mark.id);
+        let selected = marks.selected.binary_search(&mark.id).is_ok();
+        let hover = marks.hovered == Some(mark.id);
+        let focused = selected || hover;
         let hp = if marks.demo_hurt && focused { 150 + (mark.id * 211) as i32 % 800 } else { mark.hp };
         if hp >= 1000 || hp <= 0 {
             continue;
         }
         let since = now - hit.last;
-        let strength = if focused { 1.0 } else { 1.0 - ((since - HURT_SHOW) / HURT_FADE).clamp(0.0, 1.0) };
+        let strength = triage::opacity(hp, since, focused, mark.building);
         if strength <= 0.0 {
             continue;
         }
         let length = if mark.building { (mark.radius * 1.2).clamp(0.7, 2.4) } else { 0.5 };
         let centre = transform.translation + Vec3::Y * (mark.height + 0.2);
+        let Ok(screen) = lens.1.world_to_viewport(view, centre) else { continue };
+        let pin = hover || (selected && (marks.selected.len() <= 4 || mark.building));
+        layout.offer(triage::Bar {
+            id: mark.id, centre, length, screen, hp, strength, pin, hover, selected,
+            tail: hit.tail(now), building: mark.building,
+        });
+    }
+    for bar in layout.choose() {
+        let triage::Bar { id, centre, hp, length, strength, .. } = *bar;
         let (a, b) = (centre - right * length / 2.0, centre + right * length / 2.0);
         let health = hp as f32 / 1000.0;
         let fill = if health < 0.25 {
@@ -220,12 +229,12 @@ fn draw_bars(
         // At full depth bias the track and fill land on the same depth even
         // with a camera offset. Use adjoining spans so the fill cannot blink out.
         let edge = a.lerp(b, health);
-        let tail = (hit.tail(now) / 1000.).min(1.);
+        let tail = (bar.tail / 1000.).min(1.);
         let echo = if !marks.demo_hurt && tail - health > 0.006 { tail } else { health };
         let end = a.lerp(b, echo);
         if let Some(sample) = sample.as_ref() {
             let scene = sample.current.as_ref();
-            if let Ok(idx) = scene.entities.binary_search_by_key(&mark.id, |e| e.id) {
+            if let Ok(idx) = scene.entities.binary_search_by_key(&id, |e| e.id) {
                 Relation::of(scene, scene.entities[idx].owner_id).cap(&mut bars, a, cap, strength);
             }
         }

@@ -392,7 +392,15 @@ pub(super) fn spawn(
     }
     let mut ground = Ground::new(field);
     let biome = field.document.template_id.as_str();
-    let authored = matches!(biome, "blackwood_pass" | "twin_river_crossings" | "longwater_demesne" | "golden_basin_highlands" | "grass_sea");
+    let authored = matches!(
+        biome,
+        "blackwood_pass"
+            | "twin_river_crossings"
+            | "longwater_demesne"
+            | "golden_basin_highlands"
+            | "grass_sea"
+            | "six_rivers"
+    );
     match biome {
         "golden_basin_highlands" => ground.gold(),
         "grass_sea" => ground.grassland(),

@@ -478,8 +478,10 @@ fn perform(
         }
         state.clearance.resolve(dt, view.tick, |root, shift| {
             if !state.units.get(&root).is_some_and(|b| b.seen) { return; }
-            let (Ok(base), Ok((_, _, _, children))) = (roots.get(root), actors.get(root)) else { return };
+            let (Ok(base), Ok((_, mark, _, children))) = (roots.get(root), actors.get(root)) else { return };
             let pos = base.translation();
+            let target = pos.xz() + shift;
+            let shift = shift + (crate::battlefield::deck_lane(&field.document, pos.xz(), target, mark.radius) - target);
             let height = |x, z| crate::battlefield::deck_height(&field.document, x, z)
                 .unwrap_or_else(|| crate::battlefield::ground_height(&field.document, x, z));
             let dy = height(pos.x + shift.x, pos.z + shift.y) - height(pos.x, pos.z);

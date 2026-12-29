@@ -81,13 +81,20 @@ fn river(pos: vec2<f32>, bed: vec4<f32>, span: vec2<f32>, province: i32,
     // The last pixels of the sheet must reach zero alpha even at a
     // concave bank. No hard outlines around the submerged gravel bars.
     let sky_view = smoothstep(0.30, 0.98, bed.a + 0.17*(crest-0.5));
-    let deep = smoothstep(0.2, 1.04, bed.r + 0.31*(shoal-0.5) + 0.39*(reach-0.48)
-        - 0.54*(1.0-sky_view));
-    let bank = smoothstep(0.02, 0.67, bed.b*0.76 + bed.g*0.48 + 0.14*(chop-0.5));
-    let wash = bed.b + (shoal-0.5)*0.45 + (crest-0.5)*0.28;
-    let shore = smoothstep(0.18, 1.0, mix(wash, bed.b, smoothstep(0.67, 1.0, bed.b)));
-    let rim = (1.0 - smoothstep(0.022, 0.135, abs(wash - 0.36)))
-        * smoothstep(0.38, 0.88, 0.42*shoal + 0.58*wave + (swell-0.5)*0.33);
+    // A shelf of pale sand is visible on shoals through the glassy part of
+    // the wave. Depth still comes from the river mesh: never suggest a dry
+    // crossing in the channel, even when it is just one tile across.
+    let shallows = 1.0 - smoothstep(0.30, 0.86, bed.r);
+    let deep = smoothstep(0.19, 1.02, bed.r + 0.27*(shoal-0.5) + 0.35*(reach-0.48)
+        - 0.36*(1.0-sky_view));
+    let bank = smoothstep(0.02, 0.69, bed.b*0.78 + bed.g*0.48 + 0.12*(chop-0.5));
+    let wash = bed.b + (shoal-0.5)*0.47 + (crest-0.5)*0.26;
+    let shore = smoothstep(0.13, 1.0, mix(wash, bed.b, smoothstep(0.65, 1.0, bed.b)));
+    // Interrupted, lapping threads. Gate by the physical seam so an open
+    // stretch of dark water never sprouts an isolated stripe of foam.
+    let lap = abs(wash - 0.38 + 0.18 * (swell - 0.5));
+    let rim = (1.0 - smoothstep(0.018, 0.101, lap)) * smoothstep(0.02, 0.21, bed.b)
+        * smoothstep(0.37, 0.82, 0.41*shoal + 0.59*wave + (swell-0.5)*0.36);
     var mineral = vec3(1.0);
     if province == 2 {
         mineral = vec3(0.78, 1.0, 1.15);
@@ -95,14 +102,18 @@ fn river(pos: vec2<f32>, bed: vec4<f32>, span: vec2<f32>, province: i32,
         mineral = vec3(1.14, 1.03, 0.78);
     } else if province == 5 {
         mineral = vec3(0.92, 1.08, 0.94);
+    } else if province == 6 {
+        mineral = vec3(1.11, 1.02, 0.87);
     }
-    let silt = mix(vec3(0.053,0.121,0.076), vec3(0.16,0.177,0.066), bank * shoal);
-    let body = mix(silt, vec3(0.003,0.040,0.046), deep);
+    let sand = smoothstep(0.34,0.76,0.66*shoal+0.34*reach) * shallows;
+    let silt = mix(vec3(0.041,0.113,0.106), vec3(0.193,0.172,0.093), sand);
+    let body = mix(silt, vec3(0.003,0.035,0.042), deep);
     let dye = select(vec3(1.0), vec3(1.14,0.95,0.86), harvest);
-    let cover = max(bough * 0.67, span_shade);
-    let channel = body * mineral * dye * (0.34+0.59*sky_view) * (1.0-0.57*cover);
-    let water = channel * (0.46+0.34*swell+0.39*crest) + 0.137 * rim;
-    let density = select(0.645, 0.585, harvest) + 0.32*deep + 0.22*cover - 0.14*bank;
+    let cover = max(bough * 0.86, span_shade);
+    let channel = body * mineral * dye * (0.44+0.54*sky_view) * (1.0-0.64*cover);
+    let water = channel * (0.54+0.26*swell+0.38*crest) + vec3(0.23,0.24,0.21) * rim;
+    let density = select(0.669, 0.61, harvest) + 0.30*deep + 0.20*cover
+        - 0.12*bank - 0.15*sand*(1.0 - crest);
     let alpha = min(0.987,density) * (1.0-shore);
     let normal = normalize(vec3(0.11*(chop-0.5),1.0,0.17*(crest-0.5)));
 
@@ -114,17 +125,22 @@ fn river(pos: vec2<f32>, bed: vec4<f32>, span: vec2<f32>, province: i32,
     // Break the reflection into warm strokes of stone and colder
     // troughs. The fraction of open sky changes with the wave slope.
     let breaks = smoothstep(0.58, 0.82, wave*0.46 + cap*0.27 + chop*0.27);
-    let window = sky_view * (1.0 - bank*0.77) * (1.0 - cover*(0.93 - 0.64*breaks));
-    let reflection = mix(vec3(0.032,0.076,0.108), vec3(0.108,0.107,0.085), shoal);
-    let moving = (0.18+0.40*swell+0.57*wave+0.29*cap) * (0.59+0.44*reach+0.18*gust);
+    let window = sky_view * (1.0 - bank*0.77) * (1.0 - cover*(0.96 - 0.59*breaks));
+    // Long dark pools under the far bank. Only wave facets facing the
+    // opening take the sun: broad warm ribbons punctuated by hard glints.
+    // At command height fall back to the broad stroke before capillaries alias.
+    let reflection = mix(vec3(0.024,0.048,0.087), vec3(0.085,0.11,0.093), reach);
+    let moving = (0.08+0.44*swell+0.58*wave+0.41*stroke) * (0.48+0.42*reach+0.32*gust);
     let amber = vec3(0.065,0.046,0.026) * (0.22+0.71*wave+0.52*stroke);
     let margin = mix(mix(vec3(0.012,0.018,0.018),vec3(0.040,0.041,0.023),reach*chop), amber, span_shade);
     let reflected = mix(margin, reflection * mineral * moving, window);
-    let silver = smoothstep(0.66,0.92,0.51*wave+0.33*cap+0.16*chop);
-    let light = smoothstep(0.714,0.93,0.43*stroke+0.26*wave+0.17*cap+0.14*chop);
-    let ribbon = (0.09 + 0.91*gust) * window;
-    let glints = sky * (reflected + vec3(0.22,0.27,0.30)*silver*ribbon)
-        + sun.color.rgb * vec3(0.192,0.132,0.081) * light * ribbon
+    let silver = smoothstep(0.62,0.92,0.44*wave+0.29*cap+0.27*chop);
+    let facet = 0.52*stroke+0.27*wave+0.13*cap+0.08*chop;
+    let light = smoothstep(0.69,0.94,facet);
+    let flare = smoothstep(0.44,0.82,facet) * smoothstep(0.35,0.78,shoal*0.7+swell*0.3);
+    let ribbon = (0.055 + 0.945*gust) * window;
+    let glints = sky * (reflected + vec3(0.17,0.23,0.29)*silver*ribbon)
+        + sun.color.rgb * (vec3(0.17,0.13,0.10) * light + vec3(0.034,0.024,0.014) * flare) * ribbon
         + stone * (1.0 - window);
     return Surface(vec4(water, alpha), normal, glints * view.exposure);
 }

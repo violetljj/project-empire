@@ -2,6 +2,7 @@
 //! the selection roots. Keep those last few centimetres in world space.
 //! A boot can yield while the other supports a thrust; a mount changes
 //! diagonals without advancing the attack, the saddle or the rein hand.
+mod balance;
 mod close;
 use super::{Palette, PoseClock, smooth};
 use crate::vat::VatUnitKind;
@@ -93,6 +94,7 @@ impl Gait {
 
 #[derive(Default)]
 pub(super) struct Stance {
+    balance: balance::Balance,
     // World XZ displacements, not deltas in the old facing.
     offsets: [Vec2; 4],
     lift: [f32; 4],
@@ -150,6 +152,14 @@ impl Stance {
         if reset {
             *self = Self::default();
         } else if dt > 0. {
+            self.balance.follow(
+                clock.strain,
+                gait.mounted,
+                phase.and(hooves),
+                clock.score.pace,
+                dt,
+                rows,
+            );
             let delta = at - self.last;
             let turn = right - self.right;
             if phase.is_none()

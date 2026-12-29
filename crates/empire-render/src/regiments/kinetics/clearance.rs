@@ -4,6 +4,7 @@
 use super::{EntityHashMap, rise};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+mod compression;
 
 const CELL: f32 = 1.16;
 const MAX_STEP: f32 = 0.226;
@@ -202,14 +203,22 @@ impl Clearance {
                         }
                         let push = separate(horse.front, soldier.at - horse.at);
                         if push != Vec2::ZERO {
-                            horse.step -= 0.48 * push;
-                            soldier.step += 0.52 * push;
-                            worst = worst.max(push.length());
+                            // The rider checks less than the file does. At
+                            // deep overlap take back the remaining distance
+                            // instead of asking a boot to slide indefinitely.
+                            let depth = push.length();
+                            let step = (push * 0.65).clamp_length_max(MAX_STEP);
+                            horse.step -= push - step;
+                            soldier.step += step;
+                            worst = worst.max(depth);
                             pairs += 1;
                         }
                     }
                 }
             }
+        }
+        if pairs > 0 {
+            self.compress();
         }
         let passes = self.pass_mounts();
         if self.sampled != Some(tick) && tick.is_multiple_of(10) {

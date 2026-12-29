@@ -42,16 +42,16 @@ const TRADITIONS: [(&str, Builder); 8] = [
     ("ironforge_guild", ironforge_guild::build),
 ];
 
-struct Site<'a> {
+pub(crate) struct Site<'a> {
     w: f32,
     d: f32,
-    h: f32,
+    pub(crate) h: f32,
     variant: &'a str,
     source: &'a Mesh,
 }
 
 impl<'a> Site<'a> {
-    fn survey(source: &'a Mesh, variant: &'a str) -> Option<Self> {
+    pub(crate) fn survey(source: &'a Mesh, variant: &'a str) -> Option<Self> {
         let VertexAttributeValues::Float32x3(positions) = source.attribute(Mesh::ATTRIBUTE_POSITION)? else {
             return None;
         };
@@ -67,7 +67,7 @@ impl<'a> Site<'a> {
 
     // Highest roof over a fixing point. Project the actual triangle rather than
     // approximating it with its AABB (notably wrong on tents and swept corners).
-    fn roof(&self, x: f32, z: f32) -> f32 {
+    pub(crate) fn roof(&self, x: f32, z: f32) -> f32 {
         let mut high = 0.0_f32;
         for face in self.source.triangles().expect("surveyed glTF triangle list") {
             let [a, b, c] = face.vertices;

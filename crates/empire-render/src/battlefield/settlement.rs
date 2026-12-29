@@ -585,7 +585,7 @@ pub(super) fn refresh(
     scenery.update(&mut commands, &assets, &mut paint, &lots, preset.0 == Preset::WinterNight);
     // Retire the last block even if the last dwelling was just demolished.
     if preset.0 != Preset::WinterNight {
-        landscape.rebuild(&mut commands, &mut paint, (&lots, &fixed), &shops, material.extension.fog.clone(), field.is_changed());
+        landscape.rebuild(&mut commands, &mut paint, (&lots, &fixed), (&shops, &roads), material.extension.fog.clone(), field.is_changed());
     }
     // Contact shadows are not obstacles. Apply after surveying the stalls.
     if ward {

@@ -12,6 +12,7 @@ use std::collections::HashMap;
 mod foundry;
 mod landmarks;
 mod metalwork;
+mod rooflines;
 mod survey;
 mod tokens;
 mod wardens;
@@ -105,6 +106,8 @@ struct Surveyed;
 struct Workshop {
     sockets: HashMap<(AssetId<Mesh>, Order), Option<Transform>>,
     models: HashMap<(Order, Tradition), Handle<Mesh>>,
+    crowns: HashMap<Tradition, Handle<Mesh>>,
+    ridges: HashMap<(AssetId<Mesh>, Tradition), Option<Transform>>,
 }
 
 type Swatches<'a> = (
@@ -151,34 +154,62 @@ fn dedicate(
             .iter_descendants(building.model)
             .filter_map(|e| shells.get(e).ok())
             .filter(|(_, slot)| matches!(slot.0.as_str(), "MAT_BUILDING_ATLAS" | "MAT_FORD"))
-            .filter_map(|(mesh, _)| meshes.get(&mesh.0).map(|m| (mesh.id(), m)))
-            .max_by_key(|(_, m)| m.count_vertices());
+            .filter_map(|(mesh, slot)| {
+                meshes
+                    .get(&mesh.0)
+                    .map(|m| (mesh.id(), m, slot.0 == "MAT_FORD"))
+            })
+            .max_by_key(|(_, m, _)| m.count_vertices());
         // The model (not the actor) owns the dedication. Replacing its
         // WorldAssetRoot removes both the survey stamp and the small sculpture.
         commands.entity(building.model).insert(Surveyed);
-        let Some((source, mesh)) = body else { continue };
-        let Some(socket) = *cache
-            .sockets
-            .entry((source, order))
-            .or_insert_with(|| survey::place(mesh, plot.half / at.scale.xz(), order))
-        else {
+        let Some((source, mesh, ford)) = body else {
             continue;
         };
-        let handle = cache
-            .models
-            .entry((order, style))
-            .or_insert_with(|| meshes.add(order.sculpt(style)));
+        let socket = *cache
+            .sockets
+            .entry((source, order))
+            .or_insert_with(|| survey::place(mesh, plot.half / at.scale.xz(), order));
+        // A crowded forecourt must not suppress the roof sign. Both are
+        // local to the loaded model, so replacing a hall replaces both.
+        let ridge = if order == Order::Monument {
+            *cache
+                .ridges
+                .entry((source, style))
+                .or_insert_with(|| rooflines::seat(mesh, style, ford))
+        } else {
+            None
+        };
+        if socket.is_none() && ridge.is_none() {
+            continue;
+        }
         // Use the same swatch as architectural reliefs. fog_scenery wraps
         // this handle in the battlefield's FoggedMaterial in PostUpdate.
         let relief = joinery
             .material
             .get_or_insert_with(|| materials.add(surfaces::material(&mut images)));
-        commands.spawn((
-            Mesh3d(handle.clone()),
-            MeshMaterial3d(relief.clone()),
-            socket,
-            ChildOf(building.model),
-        ));
+        let mut place = |handle: &Handle<Mesh>, transform| {
+            commands.spawn((
+                Mesh3d(handle.clone()),
+                MeshMaterial3d(relief.clone()),
+                transform,
+                ChildOf(building.model),
+            ));
+        };
+        if let Some(socket) = socket {
+            let handle = cache
+                .models
+                .entry((order, style))
+                .or_insert_with(|| meshes.add(order.sculpt(style)));
+            place(handle, socket);
+        }
+        if let Some(ridge) = ridge {
+            let handle = cache
+                .crowns
+                .entry(style)
+                .or_insert_with(|| meshes.add(rooflines::carve(style)));
+            place(handle, ridge);
+        }
     }
 }
 

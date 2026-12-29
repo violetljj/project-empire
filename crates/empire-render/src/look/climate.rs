@@ -7,6 +7,7 @@ use bevy::{
     prelude::*,
 };
 use empire_client_core::{BattlefieldMap, GraphicsQuality};
+use super::weather::Front;
 
 struct Daylight {
     sun: Vec3,
@@ -20,17 +21,25 @@ fn hour(template: &str) -> Daylight {
         // A pine valley at first light; cold reflected light in the
         // shadows, a low honey-coloured edge on the south-facing roofs.
         "blackwood_pass" => Daylight {
-            sun: Vec3::new(-44., 33., 32.),
-            direct: Color::srgb(1., 0.698, 0.412),
-            sky: Color::srgb(0.721, 0.799, 0.96),
+            sun: Vec3::new(-48., 30., 30.),
+            direct: Color::srgb(1., 0.729, 0.467),
+            sky: Color::srgb(0.666, 0.771, 0.986),
             haze: Color::srgb(1., 0.884, 0.758),
         },
         // The damp silver of two floodplains after a shower.
         "twin_river_crossings" => Daylight {
-            sun: Vec3::new(22., 42., -45.),
-            direct: Color::srgb(1., 0.854, 0.723),
-            sky: Color::srgb(0.625, 0.776, 0.963),
-            haze: Color::srgb(0.829, 0.956, 0.96),
+            sun: Vec3::new(15., 32., -51.),
+            direct: Color::srgb(1., 0.802, 0.572),
+            sky: Color::srgb(0.588, 0.772, 0.983),
+            haze: Color::srgb(0.824, 0.94, 1.),
+        },
+        // Raking light along the radial roads; a luminous cool distance
+        // between the low agricultural terraces rather than yellow fog.
+        "six_rivers" => Daylight {
+            sun: Vec3::new(48., 29., -26.),
+            direct: Color::srgb(1., 0.774, 0.517),
+            sky: Color::srgb(0.663, 0.786, 0.987),
+            haze: Color::srgb(1., 0.875, 0.712),
         },
         // Dry rock and clay, light bounced off the ochre escarpments.
         "golden_basin_highlands" => Daylight {
@@ -46,7 +55,13 @@ fn hour(template: &str) -> Daylight {
             sky: Color::srgb(0.651, 0.754, 0.989),
             haze: Color::srgb(1., 0.917, 0.777),
         },
-        // Longwater and custom maps retain the reference afternoon.
+        "longwater_demesne" => Daylight {
+            sun: Vec3::new(38., 30., -41.),
+            direct: Color::srgb(1., 0.759, 0.52),
+            sky: Color::srgb(0.669, 0.765, 0.946),
+            haze: Color::srgb(1., 0.876, 0.739),
+        },
+        // Custom maps retain the reference afternoon.
         _ => Daylight {
             sun: Vec3::new(40., 35., -37.),
             direct: Color::srgb(1., 0.815, 0.638),
@@ -65,25 +80,31 @@ fn sunlight(day: &Daylight) -> f32 {
 
 pub(super) fn relight(
     field: Res<BattlefieldMap>,
+    front: Res<Front>,
     mut suns: Query<(&mut DirectionalLight, &mut Transform)>,
     mut sky: ResMut<GlobalAmbientLight>,
     mut fog: Query<&mut FogVolume, With<GroundMist>>,
 ) {
-    // Reviews and studios can lock a single look across maps.
-    if std::env::var_os("EMPIRE_LOOK").is_some() {
+    if !front.is_changed() && !field.is_changed() {
         return;
     }
     let day = hour(&field.document.template_id);
+    let cover = front.cover;
+    let diffuse = 0.28 * cover + 0.25 * front.rain;
     for (mut light, mut transform) in &mut suns {
-        light.color = day.direct;
-        light.illuminance = sunlight(&day);
-        *transform = Transform::from_translation(day.sun).looking_at(Vec3::ZERO, Vec3::Y);
+        light.color = day.direct.mix(&Color::srgb(1., 0.956, 0.882), diffuse);
+        light.illuminance = sunlight(&day) * (1.083 - 0.359 * cover - 0.093 * front.rain);
+        // Do not invalidate the camera's shadow fit as clouds pass.
+        if field.is_changed() {
+            *transform = Transform::from_translation(day.sun).looking_at(Vec3::ZERO, Vec3::Y);
+        }
     }
-    sky.color = day.sky;
+    sky.color = day.sky.mix(&Color::srgb(0.741, 0.837, 0.965), diffuse);
+    sky.brightness = 3190. + 965. * cover;
     for mut volume in &mut fog {
-        volume.fog_color = day.haze;
+        volume.fog_color = day.haze.mix(&Color::srgb(0.76, 0.86, 0.97), front.rain);
+        volume.density_factor = front.density;
     }
-    // Exposure, fog density and the visibility texture never depend on the map palette.
 }
 
 pub(super) fn comfort_changed(
@@ -155,7 +176,7 @@ mod tests {
         assert!(app.world().entity(camera).contains::<Bloom>());
     }
     #[test]
-    fn five_distinct_sun_angles_keep_comparable_ground_light() {
+    fn six_distinct_sun_angles_keep_comparable_ground_light() {
         let base = look(crate::look::Preset::GoldenHour);
         let reference = base.sun_lux * base.sun_dir_from.normalize().y;
         let maps = [
@@ -164,6 +185,7 @@ mod tests {
             "golden_basin_highlands",
             "grass_sea",
             "longwater_demesne",
+            "six_rivers",
         ];
         for (i, id) in maps.iter().enumerate() {
             let day = hour(id);

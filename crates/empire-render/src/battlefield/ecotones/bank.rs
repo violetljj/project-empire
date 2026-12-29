@@ -25,6 +25,7 @@ pub(super) struct Plant {
 enum Land {
     Forest,
     Ford,
+    Delta,
     Basin,
     Sea,
     Valley,
@@ -105,7 +106,7 @@ impl Ground<'_> {
                     4,
                 )
             }
-            Land::Ford | Land::Valley => {
+            Land::Ford | Land::Valley | Land::Delta => {
                 if let Some((run, d)) = self.tangent(p, false) {
                     if d < 3 {
                         return None;
@@ -236,7 +237,10 @@ impl Ground<'_> {
 // land cell, sunk below the downhill lip. Never march around corners.
 fn water_margin(ground: &Ground, rows: &mut Vec<Plant>) {
     let map = ground.map;
-    if !matches!(ground.land, Land::Valley | Land::Ford | Land::Sea) {
+    if !matches!(
+        ground.land,
+        Land::Valley | Land::Ford | Land::Sea | Land::Delta
+    ) {
         return;
     }
     for (i, &surface) in map.terrain.iter().enumerate() {
@@ -278,7 +282,15 @@ fn water_margin(ground: &Ground, rows: &mut Vec<Plant>) {
                 if !valid {
                     continue;
                 }
-                let form = if rock { Form::Shingle } else { Form::Rush };
+                // Let a few copper spires rise above the rushes on the
+                // sheltered shore. Never put a tall head on a crossable ford.
+                let form = if rock {
+                    Form::Shingle
+                } else if surface == TerrainType::DeepWater && bend > 0.07 && n < 2 {
+                    Form::Reedmace
+                } else {
+                    Form::Rush
+                };
                 let height = ground_height(map, middle.x, middle.y) - 0.055;
                 let size = Vec3::new(scale, rng.range(0.88, 1.47), scale * 0.8);
                 rows.push(Plant {
@@ -297,6 +309,7 @@ pub(super) fn survey(map: &MapDocument, props: impl Iterator<Item = Vec2>) -> Ve
     let land = match map.template_id.as_str() {
         "blackwood_pass" | "regiment_clash" | "border_war" | "hegemony_review" => Land::Forest,
         "twin_river_crossings" => Land::Ford,
+        "six_rivers" => Land::Delta,
         "golden_basin_highlands" => Land::Basin,
         "grass_sea" => Land::Sea,
         "longwater_demesne" => Land::Valley,
@@ -392,59 +405,4 @@ pub(super) fn survey(map: &MapDocument, props: impl Iterator<Item = Vec2>) -> Ve
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use empire_contracts::map::PlayerStartSlot;
-
-    #[test]
-    fn a_prop_clips_only_its_own_cell_and_no_drift_occupies_the_road_or_start() {
-        let map = MapDocument {
-            format_version: 1,
-            id: "ridge".into(),
-            name: String::new(),
-            template_id: "grass_sea".into(),
-            seed: 1000,
-            width: 32,
-            height: 32,
-            elevation: vec![0; 1024],
-            terrain: (0..1024)
-                .map(|i| {
-                    if i % 32 == 17 {
-                        TerrainType::Dirt
-                    } else {
-                        TerrainType::Grass
-                    }
-                })
-                .collect(),
-            player_starts: vec![PlayerStartSlot {
-                player_index: 0,
-                tile_x: 8,
-                tile_y: 8,
-            }],
-            placements: vec![],
-            bridges: None,
-            territory: None,
-            triggers: vec![],
-        };
-        let mut original = survey(&map, std::iter::empty());
-        assert!(original.len() > 2);
-        let prop = original[0].patch.middle;
-        for plant in &original {
-            for point in plant.patch.samples() {
-                let cell = point.floor().as_ivec2();
-                assert_ne!(cell.x, 17);
-                assert!((cell - IVec2::splat(8)).abs().max_element() > CLEARING);
-            }
-        }
-        original.retain(|plant| {
-            plant
-                .patch
-                .samples()
-                .into_iter()
-                .all(|p| p.floor() != prop.floor())
-        });
-        let clipped = survey(&map, std::iter::once(prop));
-        let pose = |p: &Plant| (p.patch.middle, p.patch.half, p.variant, p.size);
-        assert!(original.iter().map(pose).eq(clipped.iter().map(pose)));
-    }
-}
+mod tests;

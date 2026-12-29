@@ -26,6 +26,9 @@ enum Form {
     Feather,
     Plume,
     Yarrow,
+    Umbel,
+    Sage,
+    Reedmace,
     Gravel,
 }
 
@@ -144,7 +147,7 @@ pub(super) fn spawn(
         ));
         // Isolated stems and pebbles need their contact shadow. Leave
         // the dense, distant reed beds out of the cascades as before.
-        if !matches!(form, Form::Yarrow | Form::Gravel) {
+        if !matches!(form, Form::Yarrow | Form::Gravel | Form::Umbel | Form::Sage) {
             plant.insert(NotShadowCaster);
         }
         if form.bends() {

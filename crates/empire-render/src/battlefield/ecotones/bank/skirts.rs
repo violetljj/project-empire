@@ -33,7 +33,13 @@ fn shoulder(soil: &Ground, tile: IVec2) -> (Vec2, bool) {
 
 pub(super) fn plant(soil: &mut Ground, rows: &mut Vec<Plant>) {
     let map = soil.map;
-    let budget = if soil.land == Land::Forest { 340 } else { 142 };
+    let budget = match soil.land {
+        Land::Forest => 340,
+        // Six glades and no cross-map oxbow. Spend more of the same
+        // survey limit on the road shoulders around the river villages.
+        Land::Delta => 262,
+        _ => 142,
+    };
     let target = (rows.len() + budget).min(LIMIT);
     let mut sites = Vec::new();
     let phase = (map.seed % 73) as f32;
@@ -65,12 +71,23 @@ pub(super) fn plant(soil: &mut Ground, rows: &mut Vec<Plant>) {
         if cover < threshold {
             continue;
         }
-        let rank = cover + if glade { 1.8 } else { 0.0 } + if lane { 0.19 } else { 0.0 };
-        sites.push((rank, p, normal, lane, stream));
+        let fringe = normal != Vec2::ZERO;
+        let rank = cover + if glade { 1.8 } else { 0.0 } + if fringe { 0.19 } else { 0.0 };
+        // A second, slower contour connects neighbouring rosettes. Dry
+        // flat-topped blooms face the lane, blue spires prefer the wood.
+        let stand = (p.x * 0.36 + p.y * 0.67 + phase + swell).cos();
+        let form = if !lane && fringe && stand > -0.19 {
+            Form::Sage
+        } else if stand > (if lane { 0.08 } else { 0.61 }) && cover > 0.21 {
+            Form::Umbel
+        } else {
+            Form::Yarrow
+        };
+        sites.push((rank, p, normal, lane, form, stream));
     }
     sites.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
     let first = rows.len();
-    for (_, p, normal, lane, mut stream) in sites {
+    for (_, p, normal, lane, form, mut stream) in sites {
         if rows.len() >= target {
             break;
         }
@@ -104,8 +121,8 @@ pub(super) fn plant(soil: &mut Ground, rows: &mut Vec<Plant>) {
             });
             true
         };
-        if !place(centre, size, tall, Form::Yarrow) {
-            place(p, 0.72, 0.83, Form::Yarrow);
+        if !place(centre, size, tall, form) {
+            place(p, 0.72, 0.83, form);
         }
 
         if gravel && !place(p + toward * 0.11, gravel_size, 1., Form::Gravel) {

@@ -14,6 +14,7 @@ use super::fog_material::{FogExtension, FoggedMaterial, SiteMaterial};
 
 pub(super) mod impact;
 mod clearance;
+mod fall;
 mod scaffold;
 use scaffold::{Lift, rig};
 
@@ -267,6 +268,19 @@ impl Corpse {
         let t = ((now - until) / 2.65).clamp(0., 1.);
         t * t * (3. - 2. * t)
     }
+
+    fn retire(&self, pose: &mut Transform, t: f32, on_span: bool) {
+        if on_span {
+            // An arch has air below it. Withdraw into the top course only.
+            // Unit roots are uniformly scaled; recover that original scale
+            // every frame rather than multiplying down with the frame rate.
+            let u = (t * 2.4).min(1.);
+            pose.translation.y = self.floor - 0.058 * u;
+            pose.scale.y = pose.scale.x * (1. - 0.988 * u);
+        } else {
+            pose.translation.y = self.floor - 1.02 * t;
+        }
+    }
 }
 
 pub(super) fn sink_corpses(
@@ -276,13 +290,15 @@ pub(super) fn sink_corpses(
     reports: Res<crate::regiments::BattleReports>,
     map: Option<Res<empire_client_core::BattlefieldMap>>,
     mut corpses: Query<(Entity, &mut Corpse, &mut Transform)>,
+    mut falls: fall::Landings,
 ) {
+    let now = playback.elapsed(time.elapsed()).as_secs_f32();
+    falls.apply(now, map.as_deref());
     if corpses.is_empty() {
         return;
     }
     let sight = reports.sample.as_ref().and_then(|sample| sample.current.player_view.as_deref());
     let reset = reports.reloaded || map.as_ref().is_none_or(|map| map.is_changed());
-    let now = playback.elapsed(time.elapsed()).as_secs_f32();
     let crowd = corpses.iter().len();
     for (entity, mut corpse, mut transform) in &mut corpses {
         let tile = transform.translation.xz().floor().as_ivec2();
@@ -297,9 +313,37 @@ pub(super) fn sink_corpses(
         if t >= 1. {
             commands.entity(entity).despawn();
         } else if t > 0. {
-            transform.translation.y = corpse.floor - 1.02 * t;
+            let p = transform.translation;
+            let bridge = map.as_ref().is_some_and(|m| {
+                crate::battlefield::deck_height(&m.document, p.x, p.z).is_some()
+            });
+            if bridge && t >= 1. / 2.4 {
+                commands.entity(entity).despawn();
+            } else {
+                corpse.retire(&mut transform, t, bridge);
+            }
         }
     }
+}
+
+#[test]
+fn a_fallen_guard_never_emerges_beneath_the_arch() {
+    let body = Corpse::new(51, 1., 1.8);
+    let start = Transform::from_xyz(48.5, body.floor, 34.).with_scale(Vec3::splat(1.34));
+    let mut here = start;
+    for i in 0..=100 {
+        let t = i as f32 / 100.;
+        body.retire(&mut here, t, true);
+        let mut direct = start;
+        body.retire(&mut direct, t, true);
+        assert_eq!(here, direct);
+        assert_eq!(here.translation.xz(), start.translation.xz());
+        assert!(here.translation.y >= body.floor - 0.06 && here.scale.y > 0.);
+    }
+    let mut earth = start;
+    body.retire(&mut earth, 0.95, false);
+    assert!(earth.translation.y < body.floor - 0.9);
+    assert_eq!(earth.scale, start.scale);
 }
 
 #[test]

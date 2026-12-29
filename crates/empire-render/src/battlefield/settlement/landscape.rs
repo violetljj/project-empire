@@ -14,6 +14,7 @@ mod plaza;
 mod margins;
 mod garden;
 mod kerbs;
+mod commons;
 mod stores;
 mod loom;
 pub(super) use plaza::Plaza;
@@ -82,6 +83,7 @@ struct Frontage {
 }
 
 type Neighbours<'a> = (&'a [Lot<'a>], &'a [(Vec2, f32)]);
+type Streets<'a> = (&'a super::ward::Fronts, &'a std::collections::BTreeSet<(usize, usize)>);
 
 struct Built {
     signature: Vec<Frontage>,
@@ -98,6 +100,7 @@ struct Batches {
     shore: banks::Shore,
     reeds: Option<Entity>,
     bank_leaves: Vec<leaves::Spray>,
+    commons_leaves: Vec<leaves::Spray>,
     foliage: Option<Entity>,
     leaf_material: Option<Handle<FoggedMaterial>>,
     material: Option<Handle<FoggedMaterial>>,
@@ -120,7 +123,7 @@ impl Landscape<'_, '_> {
         commands: &mut Commands,
         paint: &mut Paint,
         (lots, fixed): Neighbours<'_>,
-        shops: &super::ward::Fronts,
+        (shops, roads): Streets<'_>,
         fog: Handle<Image>,
         reset: bool,
     ) {
@@ -143,6 +146,7 @@ impl Landscape<'_, '_> {
                 commands.entity(entity).try_despawn();
             }
             saved.bank_leaves.clear();
+            saved.commons_leaves.clear();
             saved.leaf_material = None;
             saved.material = None;
         }
@@ -161,6 +165,7 @@ impl Landscape<'_, '_> {
             }
             garden::dress(&mut fittings, paint, (lots, &clear), shops, &mut pitches);
             kerbs::dress(&mut batch, paint, (lots, fixed));
+            commons::dress(&mut batch, &mut fittings, paint, (lots, fixed), roads);
         }
         commands.insert_resource(pitches);
         if !harvest
@@ -168,6 +173,7 @@ impl Landscape<'_, '_> {
             && batch.len() == 0
             && saved.blocks.is_empty()
             && saved.reeds.is_none()
+            && saved.commons_leaves.is_empty()
             && !lots.iter().any(|l| l.plot.street())
         {
             return;
@@ -193,6 +199,8 @@ impl Landscape<'_, '_> {
 
             self.materials.add(material)
         });
+        let mut leaves_changed = saved.commons_leaves != fittings.sprays;
+        saved.commons_leaves = std::mem::take(&mut fittings.sprays);
         if fittings.len() > 0 {
             // The stall canopy and drying line cast real sun shadows.
             saved.fittings = Some(commands.spawn((
@@ -234,13 +242,12 @@ impl Landscape<'_, '_> {
             banks::quay::grow(paint, lots, shops.landing.berths(), &mut saved.shore)
         };
         let mut banks = batch.len() - old_yards;
-        let mut leaves_changed = false;
         if let Some(mut reeds) = replacement {
             if let Some(entity) = saved.reeds.take() {
                 commands.entity(entity).try_despawn();
             }
             banks += reeds.len();
-            leaves_changed = saved.bank_leaves != reeds.sprays;
+            leaves_changed |= saved.bank_leaves != reeds.sprays;
             saved.bank_leaves = std::mem::take(&mut reeds.sprays);
             if !reeds.indices.is_empty() {
                 saved.reeds = Some(spawn(commands, reeds));

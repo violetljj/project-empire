@@ -101,11 +101,24 @@ impl Momentum {
         let old = self.output;
         let out = &mut self.output;
         let steer = (turn / (dt * 17.)).clamp(-1., 1.);
+        let speed = (travel.length() / dt / 1.58).min(1.4);
+        // The short field bakes keep both hands on the same weapon. Let
+        // the ribs counter-turn over alternate planted feet. The eyes
+        // remain on the path. Steering, heavy loads and a halt suppress
+        // this motion; the authored stride and support never change.
+        let balance = if style.direct
+            && let Some(foot) = &feet
+        {
+            let strength = speed.min(1.) * (1. - steer.abs()) * (1. - 0.7 * self.burden);
+            carriage(foot.phase, cadence) * strength
+        } else {
+            Vec2::ZERO
+        };
         // The eyes lead the hips into a cut, the grip arrives last. Store
         // relative neck rotation, not an angle in world coordinates.
         let look = error.clamp(-1., 1.) * 0.52;
         out.focus = smooth(old.focus, look, dt, 36. / weight);
-        out.shoulder = smooth(old.shoulder, -0.31 * steer, dt, 31. / weight);
+        out.shoulder = smooth(old.shoulder, -0.31 * steer + balance.x, dt, 31. / weight);
         // Drive the load from the shoulder's midpoint over this frame, not
         // its endpoint. At 30 Hz the latter advances it by half a frame.
         let carrying = 0.5 * (old.shoulder + out.shoulder) * weight;
@@ -113,7 +126,6 @@ impl Momentum {
 
         // Two differently damped readings of *visible* travel separate a
         // launch or stop from the small ripple at publication boundaries.
-        let speed = (travel.length() / dt / 1.58).min(1.4);
         self.pace = smooth(self.pace, speed, dt, 34.);
         self.cruise = smooth(self.cruise, speed, dt, 8. / weight);
         let surge = self.pace - self.cruise;
@@ -125,7 +137,7 @@ impl Momentum {
         self.recovery = smooth(self.recovery, stop, dt, 9. / weight);
         out.pitch = smooth(
             old.pitch,
-            0.29 * push + 0.28 * (stop - self.recovery) + 0.061 * corner,
+            0.29 * push + 0.28 * (stop - self.recovery) + 0.061 * corner + balance.y,
             dt,
             27.,
         );
@@ -194,6 +206,23 @@ impl Momentum {
         };
         self.reset = old != Response::default() && *out == Response::default();
         rotation
+    }
+}
+
+fn carriage(phase: f32, cadence: f32) -> Vec2 {
+    let (swing, stand) = ((phase - 0.177) * std::f32::consts::TAU).sin_cos();
+    // A short, quick file tucks its shoulders; a striding file opens up.
+    let reach = 0.105 - 0.048 * cadence;
+    Vec2::new(-reach * swing, 0.048 + 0.032 * cadence - 0.044 * stand * stand)
+}
+
+#[test]
+fn a_stride_swaps_the_loaded_shoulder_not_the_pitch() {
+    for i in 0..13 {
+        let phase = i as f32 / 13.;
+        let a = carriage(phase, 0.5);
+        let b = carriage(phase + 0.5, 0.5);
+        assert!((a.x + b.x).abs() < 1e-6 && (a.y - b.y).abs() < 1e-6);
     }
 }
 

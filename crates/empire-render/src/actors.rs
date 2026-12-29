@@ -493,8 +493,12 @@ fn load_unit_kinds(
 fn world_position(field: &BattlefieldMap, e: &EntityView) -> Vec3 {
     let (x, z) = (e.x as f32 / 1000.0, e.y as f32 / 1000.0);
     // On a crossing a unit walks the deck, not the riverbed under it.
-    let y = crate::battlefield::deck_height(&field.document, x, z).unwrap_or_else(|| ground_height(&field.document, x, z));
-    Vec3::new(x, y, z)
+    if let Some(y) = crate::battlefield::deck_height(&field.document, x, z) {
+        let at = Vec2::new(x, z);
+        let p = crate::battlefield::deck_lane(&field.document, at, at, e.radius_milli as f32 / 1000.);
+        return Vec3::new(p.x, y, p.y);
+    }
+    Vec3::new(x, ground_height(&field.document, x, z), z)
 }
 
 /// Simulation facing (0° along +x, turning towards +y) as a yaw for models that face +Z.
@@ -677,7 +681,11 @@ fn sync_actors(
                 }
                 continue;
             }
-            let translation = interpolate(&mut actors.epoch, e, memory, None);
+            let mut translation = interpolate(&mut actors.epoch, e, memory, None);
+            if let Some(tick) = e.death_tick {
+                let age = current.tick.saturating_sub(tick) as f32 + sample.alpha;
+                translation = crate::battlefield::deck_fall(&field.document, translation, age);
+            }
             let kind = match instance.colours {
                 Some(name) => library.0.get(name).map(|kind| (kind, false)),
                 None => actors_kind(actors, &library, e),

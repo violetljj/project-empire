@@ -2,42 +2,54 @@
 // including both cached paths. Use view depth, not height: the tops of
 // near roofs should not become blue. Never mix this into undiscovered fog.
 import bevy_pbr::render::mesh_view_bindings::{lights, view};
+import package::finish::fleck;
 
 // Battlefield camera offset (40, 40, 40). Same distance for side reviews.
 const FOCUS: f32 = 69.282;
 
 // Broad openings between cloud banks. Project along the sun so a roof,
 // the tree beyond it and the street in between share one patch of light.
-// Anchored to the world, never the camera or the simulation clock.
-fn sunbreak(world: vec3<f32>) -> f32 {
+// As horizontal irradiance falls the penumbra of the cloud front
+// advances across the slope. No wall clock: a paused frame stays put.
+fn sunbreak(world: vec3<f32>, clear: f32) -> f32 {
     let dir = lights.directional_lights[0].direction_to_light;
     let p = world.xz - dir.xz * (world.y / max(dir.y, 0.25));
-    let bank = sin(dot(p, vec2(0.31, 0.17)) + 0.8 * sin(dot(p, vec2(-0.19, 0.36))));
-    let wisps = sin(dot(p, vec2(0.55, -0.37))) + 0.42 * sin(dot(p, vec2(0.74, 0.83)));
-    return smoothstep(-1.1, 0.81, bank + 0.48 * wisps);
+    let q = vec2<f32>(p.x + 0.54 * p.y, p.y - 0.54 * p.x);
+    let shelf = q * vec2(0.058, 0.099) + vec2(-0.84, 0.31) * clear;
+    let bank = fleck(shelf);
+    let roll = fleck(q * 0.186 + vec2(bank * 1.41, -clear));
+    let wisps = sin(dot(q, vec2(0.41, -0.57)) + roll * 3.6);
+    let aperture = 0.61 * bank + 0.39 * roll + 0.085 * wisps;
+    return smoothstep(0.36, 0.76, aperture + clear * 0.185);
 }
 
 fn airlight(rgb: vec3<f32>, world: vec3<f32>, focus: f32) -> vec3<f32> {
     let depth = dot(view.world_position - world, view.world_from_view[2].xyz);
     // A little more separation on the far side of the town. Avoid a
     // constant wash over the centre, even at close zoom.
-    let air = 0.26 * smoothstep(1.8, 21.0, depth - focus);
+    let distance = depth - focus;
     let sky = lights.ambient_color.rgb * vec3<f32>(0.159, 0.164, 0.177);
     let haze = lights.directional_lights[0].color.rgb * 0.007;
     // Do not give moonlit snow or dark occluded surfaces a second shadow.
     let day = smoothstep(1800.0, 12000.0, lights.directional_lights[0].color.r);
-    let opening = sunbreak(world);
+    let sun = lights.directional_lights[0];
+    let clear = smoothstep(10500.0, 20400.0, sun.color.r * sun.direction_to_light.y);
+    let opening = sunbreak(world, clear);
+    // Keep the tiny foreground and the command plane clear. The same
+    // light path softens a more distant bank and the troops on it.
+    let air = (0.30 + 0.07 * day * (1.0 - clear)) * smoothstep(1.1, 19.5, distance);
     // Cloud shade removes direct irradiance, not diffuse sky. The soft
     // knee keeps a channel from switching abruptly on tinted materials.
     let fill = max(sky * view.exposure * 0.57, vec3(0.0001));
     let direct = rgb * rgb / (rgb + fill);
-    let shade = vec3(-0.53, -0.419, -0.225);
-    let light = rgb + direct * day * mix(shade, vec3(0.19, 0.119, 0.054), opening);
+    let shade = vec3(-0.54, -0.4, -0.184);
+    let key = vec3(0.285, 0.162, 0.052);
+    let light = rgb + direct * day * mix(shade, key, opening);
     // Distant eaves sit in cool air; dust over a break in the
     // canopy takes the colour of the low sun. Leave the near plane
     // clear and never send that warm component through the night.
-    let vapour = mix(vec3(1.0), vec3(0.38 + 1.17 * opening), day);
-    let horizon = sky * (1.0 - 0.22 * day) + haze * vapour;
+    let vapour = mix(vec3(1.0), vec3(0.32 + 1.4 * opening), day);
+    let horizon = sky * (1.0 - 0.27 * day) + haze * vapour;
     return mix(light, horizon * view.exposure, air);
 }
 

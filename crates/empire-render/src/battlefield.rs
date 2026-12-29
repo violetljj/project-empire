@@ -29,6 +29,7 @@ pub(crate) use shore::mirror::Berth;
 mod terrain_props;
 
 pub use bridges::deck_height;
+pub(crate) use bridges::{deck_fall, deck_lane};
 
 /// Height of one elevation level, in tiles (same as the browser client).
 pub const ELEVATION_STEP: f32 = 0.75;

@@ -300,6 +300,7 @@ impl Blades {
     }
 }
 
+mod fall;
 mod tuft;
 
 fn patch(
@@ -334,22 +335,17 @@ fn patch(
             let rich_soil = meadow || phase + 0.61 * rng.unit() > 0.73;
             let seedling = (0.53 * u - 0.71 * v).sin() * 0.47 + 0.50;
             let bloom = if seedling < 0.19 {
-                Vec3::new(0.57, 0.51, 0.98)
+                Vec3::new(0.59, 0.52, 0.76)
             } else if seedling < 0.47 {
-                Vec3::new(0.99, 0.69, 0.13)
+                Vec3::new(0.93, 0.67, 0.18)
             } else {
-                Vec3::new(0.99, 0.96, 0.83)
+                Vec3::new(0.94, 0.87, 0.68)
             };
-            let grass = if sea {
-                Vec3::new(0.416, 0.427, 0.245).lerp(Vec3::new(0.603, 0.55, 0.268), seedling)
-            } else {
-                Vec3::new(0.242, 0.348, 0.168)
-            };
-            let straw = Vec3::new(0.579, 0.488, 0.249);
+            let lay = fall::Lay::survey(map, x, z, seedling);
             let origin = Vec2::new(x as f32, z as f32);
             let anchor = origin + Vec2::new(rng.range(0.17, 0.83), rng.range(0.17, 0.83));
             let stems = if rich_soil { 43 } else { 26 };
-            let wild = rich_soil && rng.unit() < 0.49;
+            let wild = rich_soil && rng.unit() < 0.27 + 0.19 * phase;
             for j in 0..stems {
                 let mut r = Stream(rng.next() ^ 0xa7083ed5);
                 if (j % 4 != 0) != detail {
@@ -382,13 +378,10 @@ fn patch(
                     r.range(0.047, 0.113)
                 };
                 let flower = wild && (4..8).contains(&j) && !sea;
-                let tone = grass.lerp(
-                    straw,
-                    ((1. - drift) * 0.45 + r.unit() * if rich_soil { 0.13 } else { 0.36 })
-                        .clamp(0., 1.),
-                );
+                let dry = (1. - drift) * 0.45 + r.unit() * if rich_soil { 0.13 } else { 0.36 };
+                let (height, tone, lean) = lay.spray(h, dry, drift, verge);
                 let root = Vec3::new(p.x, ground_height(map, p.x, p.y) - 0.009, p.y);
-                plants.tuft(root, &mut r, h, tone, flower.then_some(bloom));
+                plants.tuft(root, &mut r, height, tone, lean, flower.then_some(bloom));
             }
         }
     }

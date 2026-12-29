@@ -187,6 +187,28 @@ impl Site {
         // Reddish brick chips end at the bridge road, not the entire river.
         strips.lerp(Vec3::new(0.99, 0.61, 0.39), self.verge(self.water) * 0.53)
     }
+
+    // Six Rivers. Stranded sand bars lie along the *actual* banks of the
+    // spokes. Behind them are narrow willow-coloured hollows and broad,
+    // straw-coloured terraces. Never paint a radial stripe through a town.
+    fn braid(&self) -> Vec3 {
+        let Vec2 { x, y } = self.p;
+        let drift = (0.23 * x + 0.15 * y + self.season).sin();
+        let curl = (0.35 * y - 0.19 * x + 1.6 * drift).sin();
+        let finger = (0.91 * x + 0.49 * y + curl).sin();
+        let channel = self.water + 1.09 * drift + 0.63 * curl + 0.20 * finger;
+        let berm = band(channel - 2.06, 1.57) * slope(-0.55, 0.81, curl + 0.29 * finger);
+        let low = band(channel - 4.4, 1.86) * (0.47 + 0.29 * drift);
+        let hollow = (1. - slope(0.3, 5.7, channel)).max(low);
+        let forest = 1. - slope(0.46, 4.5, self.trees + 0.64 * curl);
+        let ridge = (0.10 * x - 0.21 * y + self.season + 0.68 * drift).cos();
+        let high = slope(-0.51, 0.83, ridge + 0.37 * curl + 0.11 * finger);
+        let turf = Vec3::new(0.275, 0.56, 0.435).lerp(Vec3::new(0.87, 0.839, 0.454), high);
+        let dale = turf.lerp(Vec3::new(0.099, 0.365, 0.39), hollow);
+        let dune = dale.lerp(Vec3::new(1.28, 0.96, 0.553), berm);
+        let shade = dune.lerp(Vec3::new(0.123, 0.28, 0.347), forest * 0.87);
+        shade.lerp(Vec3::new(1.05, 0.768, 0.431), self.verge(self.water) * 0.64)
+    }
 }
 
 pub(super) fn compose(map: &MapDocument, guides: &[u8], plate: &mut [u8]) {
@@ -196,6 +218,7 @@ pub(super) fn compose(map: &MapDocument, guides: &[u8], plate: &mut [u8]) {
         "golden_basin_highlands" => (Site::basin, 224),
         "grass_sea" => (Site::downs, 228),
         "longwater_demesne" => (Site::demesne, 203),
+        "six_rivers" => (Site::braid, 216),
         _ => return,
     };
     let centre = Vec2::new(map.width as f32, map.height as f32) * 0.5;
@@ -237,8 +260,10 @@ fn the_land_tells_wet_ground_from_high_ground() {
     site.road = 3.;
     let spring = site.downs();
     let marsh = site.demesne();
+    let hollow = site.braid();
     site.water = 18.;
     assert!(spring.x < site.downs().x && marsh.x < site.demesne().x);
+    assert!(hollow.x < site.braid().x);
     let sun = site.pass();
     site.trees = 0.;
     assert!(site.pass().y < sun.y);
@@ -248,6 +273,7 @@ fn the_land_tells_wet_ground_from_high_ground() {
         site.downs(),
         site.basin(),
         site.demesne(),
+        site.braid(),
     ] {
         assert!(c.min_element() > 0. && c.max_element() < 1.6);
     }
