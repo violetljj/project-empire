@@ -1,6 +1,7 @@
 // The relay is authoritative for the roster, readiness and start rights.
 // Discovery must never block or complete a connection request.
 import { createLink } from './lobby-link.js';
+import { mark, mountMarks } from './lobby-net-marks.js';
 import { createRoomView, host, ready, readyReset } from './lobby-room.js';
 
 export function createNetwork(options) {
@@ -13,6 +14,7 @@ export function createNetwork(options) {
   const tabs = [...page.querySelectorAll('[data-network]')];
   const link = createLink({ ...options, join: begin, invalid, message, refresh: draw });
   const view = createRoomView({ ...options, ask });
+  mountMarks(page);
   let mode = '', scope, pending = '', status, leaving;
   let hostSeat = 0, guestSeat = -1;
   const here = () => !!status?.room;
@@ -32,8 +34,9 @@ export function createNetwork(options) {
     if (seats.childElementCount !== limit + Number(joining)) {
       seats.innerHTML = Array.from({ length: limit + Number(joining) }, (_, n) => {
         const i = n - Number(joining);
+        const name = i < 0 ? '自动选择席位' : '第 ' + (i + 1) + ' 席';
         return `<button type="button" role="radio" data-place="${i}"
-          aria-label="${i < 0 ? '自动选择席位' : '第 ' + (i + 1) + ' 席'}">${i < 0 ? '自动' : i + 1}</button>`;
+          data-ink="${name}" aria-label="${name}">${i < 0 ? mark('dice') : i + 1}</button>`;
       }).join('');
     }
     for (const el of seats.children) {

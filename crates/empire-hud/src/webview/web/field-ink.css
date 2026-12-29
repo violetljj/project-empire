@@ -4,6 +4,7 @@
   display: inline-block; vertical-align: middle; width: 64px; height: auto;
   flex: none; pointer-events: none; filter: drop-shadow(0 2px 2px #0009);
 }
+body.lobby,
 #hud :is(.field-sheet,#age-chooser,#age-ledger,#tech-index,#archive,.film-transport,
   #advisor-guide,#terms-card,#game-menu,#hotkey-help,#match-end,#selection-panel,#command-panel) {
   --night-rgb: 17 17 17; --ink-rgb: 248 248 248;

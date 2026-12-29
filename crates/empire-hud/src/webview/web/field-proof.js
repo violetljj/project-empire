@@ -78,6 +78,18 @@ function collect(time) {
   add('book/close', document.querySelector('#tech-index [data-book-close]'));
   add('ledger/explain', document.querySelector('#hegemony-ledger [data-disclose]'));
   add('ledger/close', document.querySelector('#hegemony-ledger [data-close]'));
+  // Fixed launch controls only. No lobby input contents or player identifiers.
+  if (document.getElementById('table')) {
+    for (const name of ['solo','explore','lan','public','competitive','reroll','close-picker','inspect-civ']) {
+      add('lobby/' + name, document.getElementById(name));
+    }
+    for (const [name, selector] of Object.entries({
+      duel: '.sizes [data-seats="2"]', teams: '.sizes [data-seats="4"]',
+      nation: '[data-pick="0"]', aegis: '[data-civ="aegis_kingdom"]',
+      harder: '[data-for="1"][data-tune="1"]', style: '[data-style="aggressor"]',
+      tour: '#lesson-route [data-preview="1"]', bookBack: '.folio-back',
+    })) add('lobby/' + name, document.querySelector(selector));
+  }
   add('lobby/grass', document.querySelector('.atlas [data-map="grass_sea"]'));
   add('lobby/six', document.querySelector('.sizes [data-seats="6"]'));
   add('embassy/sixth', document.querySelector('#realms-sheet [data-visit="5"]'));

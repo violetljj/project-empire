@@ -1,11 +1,13 @@
 // Discovery and invitation material stay inside the active page. In particular,
 // never send network traffic during solo play or persist a temporary invitation.
 import { createRecovery } from './lobby-recovery.js';
+import { caption, mark } from './lobby-net-marks.js';
 
 const $ = id => document.getElementById(id);
 const shortCode = /^[A-Z0-9]{6}$/;
 const invitation = /^(?:EM1:[A-Z0-9]{6}:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?|EM2:[A-Z0-9]{6}:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.app)?):[0-9a-fA-F]{32}$/;
 const transports = { prefer: '优先直连', direct: 'P2P 直连', relay: '中继转发' };
+const routeMark = { lan: 'signal', quick: 'scroll', public: 'code', manual: 'relay' };
 
 export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, message, refresh }) {
   const code = $('net-code'), relay = $('net-relay'), service = $('net-service');
@@ -16,6 +18,7 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
   advanced.type = paste.type = 'button';
   advanced.id = 'net-advanced';
   advanced.setAttribute('aria-controls', 'net-routes net-tunnel');
+  advanced.innerHTML = mark('compass') + '连接设置';
   routes.parentElement.before(advanced);
   paste.id = 'net-paste';
   paste.textContent = '粘贴并加入';
@@ -50,14 +53,15 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
     const joining = mode === 'join', quick = route === 'quick', local = channel === 'lan';
     advanced.hidden = !quick;
     advanced.setAttribute('aria-expanded', String(expanded));
-    advanced.textContent = expanded ? '收起连接设置' : '连接设置';
+    caption(advanced, expanded ? '收起连接设置' : '展开连接设置');
     routes.parentElement.hidden = quick && !expanded;
     paste.hidden = !joining || !quick;
     const choices = local ? [['lan', '自动发现']] : [['quick', '临时邀请']];
     if (!local && publicAvailable) choices.push(['public', '短码服务']);
     choices.push(['manual', '自定义中继']);
     const html = choices.map(([id, name]) =>
-      `<button type="button" role="radio" data-route="${id}" aria-checked="${id === route}" tabindex="${id === route ? 0 : -1}">${name}</button>`).join('');
+      `<button type="button" role="radio" data-route="${id}" aria-checked="${id === route}" tabindex="${id === route ? 0 : -1}"
+        aria-label="${name}" data-ink="${name}">${mark(routeMark[id])}${name}</button>`).join('');
     if (routes.dataset.content !== html) {
       routes.innerHTML = html;
       routes.dataset.content = html;
@@ -66,7 +70,13 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
     direct.hidden = !quick;
     $('net-direct-note').textContent = preferDirect() ? '会与对方交换 IP 地址' : '仅转发，不与对方交换 IP';
     $('net-tunnel').hidden = joining || !quick || !expanded;
-    $('net-code-label').textContent = quick ? '邀请码' : '房间码';
+    const codeLabel = quick ? '邀请码' : '房间码';
+    caption(code, codeLabel);
+    const stamp = $('net-code-label');
+    if (stamp.dataset.ink !== codeLabel) {
+      stamp.dataset.ink = codeLabel;
+      stamp.innerHTML = mark(quick ? 'scroll' : 'code');
+    }
     code.placeholder = quick ? '粘贴完整邀请码' : '6 位房间码';
     code.classList.toggle('long', quick);
     $('net-destination').textContent = local ? '局域网' : '公网联机';
@@ -130,12 +140,13 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
       const html = rooms.map((r, index) => {
         const available = r.occupied < r.seats || r.allowCoRule;
         const conflict = help.mismatch(r.version);
+        const status = conflict || (!available ? '已满' : r.allowCoRule ? '可共管' : '加入');
         return `<button type="button" data-room="${index}"${available ? '' : ' disabled'}>
           <span class="nearby-map" aria-hidden="true">${maps(r.templateId) ? mapPrint(r.templateId) : ''}</span>
           <span class="nearby-host"><strong>${esc(r.hostName)}</strong>
             <small>${esc(maps(r.templateId) ?? '未知地图')} · ${esc(r.code)}</small></span>
-          <span class="nearby-seats">${esc(r.occupied)} / ${esc(r.seats)}
-            <small${conflict ? ' class="warning"' : ''}>${conflict || (!available ? '已满' : r.allowCoRule ? '可共管' : '加入')}</small></span>
+          <span class="nearby-seats">${mark('pop')}${esc(r.occupied)} / ${esc(r.seats)}
+            <small${conflict ? ' class="warning"' : ''}>${esc(status)}</small></span>
         </button>`;
       }).join('');
       if (html !== results.dataset.content) {
@@ -191,7 +202,7 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
     localOwner = reply.localOwner ?? (mode === 'create' && (quick || route === 'lan'));
     const addresses = reply.addresses ?? [];
     $('net-copy-hint').textContent = !key ? '请联系房主' : quick ? '复制邀请码' : '复制';
-    $('net-copy').setAttribute('aria-label', quick ? '复制完整邀请码' : '复制房间码');
+    caption($('net-copy'), !key ? '请联系房主' : quick ? '复制完整邀请码' : '复制房间码');
     $('net-copy').disabled = !key;
     $('net-address-copy').hidden = !addresses.length;
     $('net-interfaces').hidden = !addresses.length;

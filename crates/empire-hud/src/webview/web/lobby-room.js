@@ -1,5 +1,7 @@
 // Room updates can also arrive from a co-ruler or a host transfer. Render only
 // acknowledged values; never let a native <select> become a second source of truth.
+import { mark } from './lobby-net-marks.js';
+
 const $ = id => document.getElementById(id);
 const teams = ['一', '二', '三', '四', '五', '六', '七', '八'];
 const rules = [
@@ -14,6 +16,12 @@ const rules = [
   ['reconnectGraceSec', '断线等待', [0, 15, 30, 60, 90, 120].map(n => [n, n ? n + ' 秒' : '立即接管'])],
   ['adaptiveSync', '自适应同步', '随延迟调整回合长度'],
 ];
+const insignia = {
+  allowCoRule: 'pop', allowAutopilot: 'steward', lockTeams: 'shield', diplomacyLocked: 'realms',
+  startingAge: 'garrison', startingResourcesMode: 'gold', maxPopulationCap: 'pop',
+  treatyMinutes: 'cease', reconnectGraceSec: 'waiting', adaptiveSync: 'signal',
+};
+const shortRules = { startingAge: '时代', startingResourcesMode: '资源', maxPopulationCap: '人口', treatyMinutes: '停战' };
 const members = seat => seat.coRulerMembers?.length ? seat.coRulerMembers :
   [{ name: seat.name, ready: seat.ready, clientId: seat.clientId, online: seat.connected }];
 
@@ -54,9 +62,13 @@ export function createRoomView({ ask, names, crest, esc, levels, picker, nations
 
   function member(m) {
     const own = m.clientId === status.you;
-    const state = !m.online ? '已离线' : m.clientId === status.room.hostClientId ? '房主' : m.ready ? '已准备' : '未准备';
-    return `<div${own ? ' class="self"' : ''}><span title="${esc(m.name)}">${own ? '你 · ' : ''}${esc(m.name)}</span>
-      <em${m.ready && m.online ? ' class="ready"' : ''}>${state}</em></div>`;
+    const [state, glyph] = !m.online ? ['已离线', 'close']
+      : m.clientId === status.room.hostClientId ? ['房主', 'regent']
+      : m.ready ? ['已准备', 'check'] : ['未准备', 'waiting'];
+    const label = esc((own ? '你 · ' : '') + m.name);
+    return `<div${own ? ' class="self"' : ''} data-ink="${label} · ${state}">
+      <span class="net-person">${label}</span>
+      <em role="img" aria-label="${state}" data-status="${glyph}">${mark(glyph)}${m.online ? '' : '离线'}</em></div>`;
   }
 
   function row(s) {
@@ -78,17 +90,18 @@ export function createRoomView({ ask, names, crest, esc, levels, picker, nations
         </div>`;
     return `<li data-slot="${i}">
       <b style="--dye:var(--team-${i})">${i + 1}</b>${emblem}
-      <div class="net-side" style="--team:var(--team-${team})">${side}<small title="本席在线玩家最高延迟"></small></div>${population}</li>`;
+      <div class="net-side" style="--team:var(--team-${team})">${side}<small data-ink="本席在线玩家最高延迟"></small></div>${population}</li>`;
   }
 
   function rule([key, label, options]) {
     const current = status.room.config[key];
+    const title = `<span class="net-rule-name">${mark(insignia[key])}${shortRules[key] ?? label}</span>`;
     if (Array.isArray(options)) {
-      return `<div class="net-line"><span>${label}</span>${select(key, label, current, options, host(status))}</div>`;
+      return `<div class="net-line" data-option="${key}" data-ink="${label}" role="group" aria-label="${label}">${title}${select(key, label, current, options, host(status))}</div>`;
     }
     return `<button type="button" class="net-line toggle" role="switch" data-rule="${key}"
-        aria-label="${label}" aria-checked="${!!current}" ${host(status) ? '' : 'disabled'}>
-      <span>${label}</span><small>${options}</small><span class="field-switch" aria-hidden="true"></span></button>`;
+        aria-label="${label}" aria-description="${options}" data-ink="${label} · ${options}" aria-checked="${!!current}" ${host(status) ? '' : 'disabled'}>
+      ${title}<small>${options}</small><span class="field-switch" aria-hidden="true"></span></button>`;
   }
 
   function showRules(view) {

@@ -1,4 +1,6 @@
 // The same map survey and launch rail serve both kinds of match.
+import { mountInkHints } from './field-hints.js';
+import { fieldNotes, inscribeModes, matchMark, stamp } from './lobby-marks.js';
 import { stageMaps } from './atlas.js';
 import { mapPrint } from './map-prints.js';
 import { createNetwork } from './lobby-lan.js';
@@ -123,21 +125,21 @@ function showField(m) {
       name.classList.add('arrive');
     }
   }
-  const question = $('#map-question');
-  question.textContent = format.freeForAll && m.id !== 'six_rivers'
-    ? '六国各自为战，自由外交。与谁结盟，又向谁出兵？' : lesson.strategy(m);
+  fieldNotes($('#map-question'), m, format, lesson.strategy(m));
 }
 
 function renderField() {
   previewField();
   const m = map();
-  $('#competitive .toggle-note').textContent = m.id === 'six_rivers'
+  const rule = m.id === 'six_rivers'
     ? '六国资源按六十度旋转布置' : size().freeForAll
     ? '对角两国的资源点位与数量对称' : '各方资源点位与数量相同';
+  $('#competitive').dataset.ink = '竞技规则 · ' + rule;
+  $('#competitive').setAttribute('aria-description', rule);
   $('.sizes').innerHTML = m.sizes.map(s => `
     <button type="button" class="size" role="radio" aria-checked="${s.seats === state.seats}" data-seats="${s.seats}"
-        ${m.sizes.length === 1 ? 'disabled' : ''} aria-label="${sizeName(s)}，${s.seats} 人">
-      <span class="size-name">${sizeName(s)}</span>
+        ${m.sizes.length === 1 ? 'disabled' : ''} aria-label="${sizeName(s)}，${s.seats} 人" data-ink="${sizeName(s)} · ${s.seats} 人">
+      <span class="size-name" aria-hidden="true">${matchMark(s)}</span>
     </button>`).join('');
 }
 
@@ -155,7 +157,7 @@ function levelStrip(i) {
       <svg viewBox="0 0 16 24" aria-hidden="true"><path d="M5 4l7 8-7 8"/></svg>
     </button>`;
   return `<div class="level-controls">${arrow(-1)}
-    <button type="button" class="banner-level" data-level="${i}" aria-label="电脑${NUMERALS[i - 1]}难度：${LEVELS[level][1]}">
+    <button type="button" class="banner-level" data-level="${i}" data-ink="电脑${NUMERALS[i-1]}难度 · ${LEVELS[level][1]}" aria-label="电脑${NUMERALS[i - 1]}难度：${LEVELS[level][1]}">
       <span class="rank" aria-live="polite">${LEVELS[level][1]}</span>
       <span class="pips" aria-hidden="true">${LEVELS.map((_, k) => `<i class="${k <= level ? 'lit' : ''}"></i>`).join('')}</span>
     </button>${arrow(1)}</div>`;
@@ -166,6 +168,7 @@ function tuneLevel(i, step) {
   state.difficulties[i - 1] = LEVELS[level][0];
   const strip = $(`[data-level="${i}"]`);
   strip.setAttribute('aria-label', `电脑${NUMERALS[i - 1]}难度：${LEVELS[level][1]}`);
+  strip.dataset.ink = strip.getAttribute('aria-label');
   strip.querySelector('.rank').textContent = LEVELS[level][1];
   strip.querySelectorAll('.pips i').forEach((pip, k) => pip.classList.toggle('lit', k <= level));
   save();
@@ -178,12 +181,11 @@ function banner(i) {
   const who = !i ? '玩家' : state.seats === 2 ? '电脑' : '电脑' + NUMERALS[i - 1];
   return `
     <article class="banner${i ? '' : ' own'}" style="--dye:var(--team-${i % 8}); --i:${i}" data-seat="${i}">
-      <button type="button" class="banner-civ" data-pick="${i}" aria-haspopup="dialog"
+      <button type="button" class="banner-civ" data-pick="${i}" data-who="${who}" data-ink="${who} · 选择文明${mark ? ' · ' + esc(mark) : ''}" aria-haspopup="dialog"
           aria-label="${who}的文明：${esc(c?.displayName ?? '随机文明')}，点击选择">
-        <span class="banner-who">${who}</span>
+        <span class="banner-who" aria-hidden="true">${stamp(i ? 'knight' : 'human')}${i && state.seats > 2 ? i : ''}</span>
         <span class="crest">${state.seats === 2 ? regalia(id) : ''}${seal(id ?? 'random', 82)}</span>
         <span class="banner-name">${esc(c?.displayName ?? '随机文明')}<svg viewBox="0 0 16 10" aria-hidden="true"><path d="m2 2 6 6 6-6"/></svg></span>
-        <span class="banner-mark">${esc(mark)}</span>
       </button>
       ${state.seats === 2 || !i ? '' : `<div class="level-pair">${levelStrip(i)}${personaButton(i,state.personas[i-1])}</div>`}
     </article>`;
@@ -205,7 +207,7 @@ function renderRoster() {
         ${seats.slice(t * team, (t + 1) * team).join('')}</div>`).join('') + blades;
   } else {
     roster.innerHTML = `<div class="duel">${seats.join('')}${blades}</div>
-      <div class="difficulty"><span>电脑打法</span>${personaButton(1,state.personas[0])}${levelStrip(1)}</div>`;
+      <div class="difficulty">${personaButton(1,state.personas[0])}${levelStrip(1)}</div>`;
   }
 }
 
@@ -296,6 +298,10 @@ function switchLesson(active) {
 }
 
 function bind() {
+  mountInkHints(document.body);
+  inscribeModes($('.modes'));
+  $('label[for=seed]').innerHTML = stamp('seed');
+  $('.toggle-name').insertAdjacentHTML('afterbegin', stamp('scales'));
   $('#start').insertAdjacentHTML('beforeend', sortie);
   for (const mark of document.querySelectorAll('.meridian')) mark.innerHTML = compass;
   const atlas = $('.atlas');
@@ -335,7 +341,7 @@ function bind() {
       $('.sizes [aria-checked="true"]').focus();
     } else if (t.dataset.pick) {
       const i = Number(t.dataset.pick);
-      picker.open(i, t.querySelector('.banner-who').textContent, state.civs[i], catalog.civilizations);
+      picker.open(i, t.dataset.who, state.civs[i], catalog.civilizations);
     } else if (t.dataset.persona && !network.active) openPlan(t, state.personas[Number(t.dataset.persona)-1]);
     else if (t.dataset.level) tuneLevel(+t.dataset.level, 1);
     else if (t.dataset.tune) tuneLevel(+t.dataset.for, +t.dataset.tune);

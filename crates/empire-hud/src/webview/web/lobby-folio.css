@@ -1,55 +1,66 @@
 /* The painting is the play surface. Keep the horizon, the actors and the
    clickable seals on one artboard; no floating preview nested in the text. */
 #table[data-session] :is(#explore,#inspect-civ) { display:none }
-#explore svg { width:1.14em; color:var(--gold) }
-#inspect-civ { grid-area:1/1; justify-self:center; align-self:center; pointer-events:auto; padding:.55em 1em;
-  font-size:var(--text); color:var(--gold); letter-spacing:.13em }
-#inspect-civ:hover { color:white }
+#explore > svg:not(.field-medal) { width:1.14em; color:var(--gold) }
+#inspect-civ { grid-area:1/1; justify-self:center; align-self:center; pointer-events:auto; padding:.38em .9em;
+  display:flex; gap:.7em; align-items:center; font-size:var(--text); color:var(--ink); letter-spacing:.13em }
+#inspect-civ .field-medal { width:clamp(32px,4.7vh,60px) }
+#inspect-civ:is(:hover,:focus-visible) { color:var(--gold) }
 #folio {
   --sigil-mid:var(--brass); --folio-edge:5vw; --spine:31.6vw;
   position:fixed; inset:0; margin:0; padding:0; border:0; width:100vw; height:100vh;
-  max-width:none; max-height:none; isolation:isolate; background:#0d1c2b; color:var(--ink); overflow:hidden;
+  max-width:none; max-height:none; isolation:isolate; background:var(--night); color:var(--ink); overflow:hidden;
 }
-#folio::backdrop { background:#0a1721 }
-#folio .theatre { z-index:-2; background:#142639 }
+#folio::backdrop { background:var(--night) }
+#folio .theatre { z-index:-2; background:var(--night) }
 #folio .theatre canvas { object-fit:fill }
 #folio .theatre::after { background:none }
 #folio[data-leaf-page="0"] .theatre canvas { left:25%; width:75%; height:75% }
 #folio::before {
   position:absolute; content:""; inset:0; pointer-events:none;
   background:
-    linear-gradient(180deg,#030c18c9,transparent 17%,transparent 65%,#081726ab 74%,#091a28 81%,#06111e),
-    linear-gradient(90deg,#081827 2%,#0b1e30 25.2%,#102236de 29%,#14283857 40%,transparent 50%);
+    linear-gradient(180deg,#101010c9,transparent 17%,transparent 65%,#141414ab 74%,#171717 81%,#111),
+    linear-gradient(90deg,#111 2%,#171717 25.2%,#171717de 29%,#17171757 40%,transparent 50%);
 }
-#folio[data-leaf-page="2"] .theatre { filter:brightness(.68) saturate(.82) }
+#folio[data-leaf-page="2"] .theatre::after { background:#1114 }
 .folio-scene { position:absolute; inset:0; z-index:-1; pointer-events:none }
 .folio-scene button { pointer-events:auto }
 .folio-scene>svg,.folio-road>svg,.folio-road { position:absolute; inset:0; width:100%; height:100%; overflow:hidden }
-.folio-road>svg { filter:drop-shadow(0 2px 3px #021325); animation:ft-travel 25s linear infinite }
+.folio-road>svg { filter:drop-shadow(0 2px 3px #111); animation:ft-travel 25s linear infinite }
 #folio header, #folio header button, .folio-leaves, .folio-leaves button,.folio-try,.folio-tally { display:flex; align-items:center }
 #folio header { position:absolute; inset:0 var(--folio-edge) auto; height:10.5vh; gap:1.55em; color:var(--cream); letter-spacing:.2em }
 #folio header button { gap:.65em; min-height:40px; letter-spacing:.08em; font-size:var(--text) }
 #folio header button svg { width:1.45em }
+#folio header .folio-back { min-width:44px; justify-content:center; color:var(--ink) }
+#folio header .folio-back svg { width:1.7em }
 #folio header .folio-apply {
-  margin-left:auto; color:#241e19; background:linear-gradient(110deg,#d0a764,#ffedae 49%,#d6ac6c); text-shadow:none;
+  margin-left:auto; color:var(--night); background:linear-gradient(110deg,var(--brass),var(--gold) 49%,var(--brass)); text-shadow:none;
   padding:.62em 1.5em .62em 1.9em; font-family:var(--font-display); font-weight:700; font-size:max(15px,2.28vh);
   clip-path:polygon(0 0,95% 0,100% 50%,95% 100%,0 100%,4% 50%);
 }
-#folio .folio-apply:hover { filter:brightness(1.15) }
+#folio .folio-apply:is(:hover,:focus-visible) { filter:brightness(1.15) }
+#folio .folio-apply:focus-visible { box-shadow:inset 0 0 0 3px var(--ink) }
 .folio-book { position:absolute; top:10.2vh; left:2.9vw; width:var(--spine); height:67vh;
   display:grid; grid-template-rows:29vh 8vh 1fr; text-align:center }
 .folio-heading { display:grid; align-content:center; justify-items:center }
 .folio-seal { display:grid; width:min(18vw,23vh); color:var(--gold); align-items:center }
-.folio-seal svg { width:100%; height:auto; grid-area:1/1; justify-self:center; filter:drop-shadow(0 3px 4px #050b1ca8) }
-.folio-seal .court-seal { width:27.4%; color:var(--cream) }
+.folio-seal svg { width:100%; height:auto; grid-area:1/1; justify-self:center; filter:drop-shadow(0 3px 4px #000a) }
+.folio-seal .court-seal { width:27.4%; color:var(--ink) }
 #folio-title { font:680 min(4vw,6.4vh)/1.35 var(--font-display); letter-spacing:.11em; white-space:nowrap;
-  margin:.45vh -.11em 0 0; color:var(--cream); text-shadow:0 3px 4px #0009 }
-.folio-rise { margin:.68vh 0 .12vh .18em; color:var(--gold); font-size:var(--text); letter-spacing:.19em }
-.folio-leaves { gap:2.25vw; justify-content:center; position:relative; align-self:center; height:6vh }
-.folio-leaves::after { position:absolute; content:""; inset:auto 0 0; height:1px; background:linear-gradient(90deg,transparent,#d2b580aa,transparent) }
-.folio-leaves button { gap:.38em; position:relative; height:100%; color:#dadad6;
-  font-size:clamp(13px,min(1.16vw,2.1vh),24px); letter-spacing:.075em }
-.folio-leaves svg,.folio-try svg { width:1.28em; height:1.28em }
+  margin:.45vh -.11em 0 0; color:var(--ink); text-shadow:0 3px 4px #0009 }
+.folio-rise { margin:.68vh auto .12vh; width:max-content; color:var(--gold); font-size:var(--text); letter-spacing:.13em;
+  display:flex; align-items:center; gap:.55em; line-height:1.4 }
+.folio-rise svg { width:1.28em; height:1.28em }
+.folio-leaves { justify-content:center; position:relative; align-self:center; height:max(39px,6.8vh) }
+.folio-leaves::after { position:absolute; content:""; inset:auto 0 0; height:1px;
+  background:linear-gradient(90deg,transparent,var(--brass),transparent) }
+.folio-leaves button { gap:.48em; position:relative; justify-content:center; width:30%; height:100%; color:var(--silver);
+  font-size:clamp(13px,min(1.16vw,2.1vh),24px); letter-spacing:.075em; white-space:nowrap }
+.folio-leaves .field-medal { width:clamp(29px,min(4vw,5.15vh),70px); transition:transform .16s }
+.folio-leaves [aria-pressed=false] > span { display:none }
+.folio-leaves [aria-pressed=false]:not(:hover,:focus-visible) .field-medal { opacity:.75 }
+.folio-leaves button:is(:hover,:focus-visible) .field-medal { transform:translateY(-2px) }
+.folio-try svg { width:1.28em; height:1.28em }
 #folio[data-leaf-page="1"] .folio-page { grid-template-rows:7vh 5vh 7vh 6.5vh }
 #folio[data-leaf-page="1"] .fy-controls { gap:0 }
 #folio[data-leaf-page="1"] .fy-controls::before,#folio[data-leaf-page="1"] .fy-controls::after {
@@ -57,12 +68,15 @@
 }
 #folio[data-leaf-page="1"] .fy-controls::after { transform:scaleX(-1) }
 #folio button:not(.folio-apply):is(:hover,:focus-visible,[aria-pressed=true]) { color:var(--gold) }
+#folio .fy-rule { color:var(--silver) }
+#folio .fy-rule[aria-expanded=true] { color:var(--gold) }
+#folio .fy-rule svg { width:1.65em; height:1.65em }
 .folio-leaves button[aria-pressed=true]::after { content:""; position:absolute; bottom:0; inset-inline:0; height:2px;
   background:linear-gradient(90deg,transparent,#f4d28d 26% 74%,transparent) }
 .folio-leaves button[aria-pressed=true]::before { content:""; position:absolute; bottom:0; left:50%;
   width:.53em; height:.53em; background:var(--gold); transform:translate(-50%,42%) rotate(45deg); box-shadow:0 0 10px #ffcc7599 }
 .folio-page { display:grid; grid-template-rows:5.5vh 7.4vh 7vh 8vh; justify-items:center; align-items:center; margin-top:1.7vh }
-.folio-page h3 { font:630 min(2.23vw,3.45vh)/1.4 var(--font-display); color:var(--cream); letter-spacing:.13em }
+.folio-page h3 { font:630 min(2.23vw,3.45vh)/1.4 var(--font-display); color:var(--ink); letter-spacing:.13em }
 .folio-page p { max-width:23.5vw; line-height:1.7; letter-spacing:.075em; color:var(--muted); text-wrap:balance;
   font-size:clamp(14px,min(1.24vw,2.1vh),25px) }
 .folio-tally { font-size:var(--text); letter-spacing:.055em; gap:.65em; color:var(--muted) }
@@ -81,24 +95,24 @@
   display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr);
   border-top:1px solid #dbba796b; align-items:stretch;
 }
-.folio-rail button { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1.3vh; position:relative; padding-top:1.6vh }
+.folio-rail button { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1.3vh; position:relative; padding-top:1.6vh; color:var(--silver) }
 .folio-rail .court-seal { height:7.9vh; width:auto; --bright:currentColor; transition:transform .18s }
 .folio-rail b { font-size:clamp(13px,min(1.17vw,2.05vh),25px); letter-spacing:.055em; font-weight:600 }
 .folio-rail button[aria-pressed=true] { background:radial-gradient(ellipse at top,#c8933b34,transparent 69%) }
 .folio-rail button[aria-pressed=true]::before { content:""; width:1.15vh; height:1.15vh; position:absolute;
   background:var(--gold); transform:translateY(-50%) rotate(45deg); top:0; box-shadow:0 0 12px #ffde9670 }
-.folio-rail button:is(:hover,[aria-pressed=true]) svg { transform:translateY(-.36vh) scale(1.08) }
+.folio-rail button:is(:hover,:focus-visible,[aria-pressed=true]) svg { transform:translateY(-.36vh) scale(1.08) }
 
 .folio-site,.folio-road button {
   display:grid; justify-items:center; align-items:center; position:absolute; transform:translate(-50%,-50%);
-  color:var(--cream); --dial:min(6vw,9.8vh); width:calc(var(--dial)*1.36); height:calc(var(--dial)*1.36);
+  color:var(--ink); --dial:min(6vw,9.8vh); width:calc(var(--dial)*1.36); height:calc(var(--dial)*1.36);
 }
 .folio-site { --dial:min(4.2vw,7vh) }
 .folio-site i,.folio-road button i {
   display:grid; place-items:center; width:var(--dial); height:var(--dial); position:relative;
-  background:radial-gradient(circle at 44% 28%,#36465a,#0a1b30 72%);
+  background:radial-gradient(circle at 44% 28%,#414141,#111 72%);
   border-radius:50%; border:1px solid var(--gold); outline:1px solid #eecf8fbd; outline-offset:3px;
-  box-shadow:0 4px 15px #0b071dba,0 0 0 4px #201d26bf; transition:transform .18s;
+  box-shadow:0 4px 15px #000b,0 0 0 4px #111c; transition:transform .18s;
 }
 .folio-site i::after, .folio-road button[aria-pressed=true] i::after {
   position:absolute; inset:-9px; border:1px solid #fff5be; content:""; border-radius:50%;
@@ -108,9 +122,10 @@
   width:17%; height:17%; transform:rotate(45deg); border:1px solid #fff4c6; background:#f9c465; box-shadow:0 0 9px #ffdb84 }
 .folio-site i svg,.folio-road button i svg { width:calc(var(--dial)*.55); height:calc(var(--dial)*.55) }
 .folio-site>span,.folio-road button>span { position:absolute; top:94%; white-space:nowrap; padding:.21em 1.27em .32em;
-  font:640 max(14px,min(1.33vw,2.26vh)) var(--font-display); color:var(--cream); letter-spacing:.13em;
-  text-shadow:0 1px 4px #000; background:linear-gradient(90deg,transparent,#071725e8 14% 86%,transparent) }
-.folio-site:hover i, .folio-road button:is([aria-pressed=true],:hover) i { transform:scale(1.12); background:radial-gradient(circle at 30% 20%,#85482b,#361b24); box-shadow:0 0 22px #ffdd68 }
+  font:640 max(14px,min(1.33vw,2.26vh)) var(--font-display); color:var(--ink); letter-spacing:.13em;
+  text-shadow:0 1px 4px #000; background:linear-gradient(90deg,transparent,#111e 14% 86%,transparent) }
+.folio-site:is(:hover,:focus-visible) i, .folio-road button:is([aria-pressed=true],:hover,:focus-visible) i {
+  transform:scale(1.12); background:radial-gradient(circle at 30% 20%,#534329,#181818); box-shadow:0 0 20px #e7bf6899 }
 .folio-count { display:flex; gap:1.4em }
 .folio-count i { width:.54em; height:.54em; border:1px solid var(--brass); transform:rotate(45deg) }
 .folio-count .filled { background:var(--gold) }
@@ -127,7 +142,6 @@
 @media (max-width:1050px) {
   .modes { gap:1.8vw }
   .modes .mode { font-size:14px; letter-spacing:.06em }
-  .folio-leaves { gap:1vw }
   .folio-leaves button { gap:.25em }
   .folio-tally { gap:.4em }
 }

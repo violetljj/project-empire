@@ -14,10 +14,10 @@
   z-index: 2;
   content: "";
   background:
-    radial-gradient(ellipse 36% 63% at 15% 45%, rgb(10 25 39 / .68) 3%, rgb(10 25 39 / .33) 55%, transparent 100%),
-    linear-gradient(to right, rgb(var(--night-rgb) / .44), transparent 53%),
-    linear-gradient(0deg, #0b1824cc, transparent 29%),
-    linear-gradient(180deg, #07132290, transparent 18%);
+    radial-gradient(ellipse 36% 63% at 15% 45%, #111b 3%, #1116 55%, transparent 100%),
+    linear-gradient(to right, #1118, transparent 53%),
+    linear-gradient(0deg, #111 1%, #151515eb 15%, #151515b3 21%, transparent 37%),
+    linear-gradient(180deg, #111c, transparent 18%);
 }
 .picker-sheet {
   position: absolute; inset: 0 var(--edge); display: grid;
@@ -30,7 +30,8 @@
 }
 .seat { display: inline-flex; align-items: center; gap: .6em; color: var(--cream); }
 .seat::after { content: ""; height: 1.1em; width: 1px; background: var(--brass); margin-left: .5em; }
-#close-picker { grid-area: 1 / 1; pointer-events: auto; align-self: center; }
+#close-picker { grid-area: 1 / 1; pointer-events: auto; align-self: center; justify-content: center; min-width: 44px; }
+#close-picker svg { width: 1.7em; }
 .portrait {
   grid-area: 2 / 1; align-self: center; width: max(33vw,380px); margin: 0 0 4vh -2.8vw;
   display: grid; justify-items: center; text-align: center;
@@ -47,6 +48,7 @@
 .realm-display {
   font-size: clamp(38px,min(4.1vw,7.9vh),104px);
   margin: .06em -.11em .3em 0; line-height: 1.38;
+  color: var(--ink); text-shadow: 0 3px 6px #000a;
 }
 .pick-mark {
   display: flex; align-items: center; justify-content: center; gap: 1em;
@@ -63,13 +65,17 @@
   font-size: clamp(15px,min(1.22vw,2.2vh),26px);
 }
 .pick-pace {
-  display: grid; grid-template-columns: auto auto; gap: .1em .9em; align-items: center;
-  text-align: start; min-height: 3.2em; margin: 1.6vh 0 0; font-size: var(--small);
-  text-shadow: var(--sheet-shadow); line-height: 1.55; letter-spacing: .055em;
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
+  gap: .25em 1.8em; min-height: 2.6em; margin: 2vh 0 0; font-size: var(--small);
+  text-shadow: var(--sheet-shadow); line-height: 1.5; letter-spacing: .04em;
 }
-.pick-pace dt { color: var(--gold); }
+.pick-pace > div {
+  display: flex; gap: .55em; align-items: center; padding: .36em .14em;
+  pointer-events: auto; color: var(--gold);
+}
+.pick-pace > div:is(:hover,:focus-visible) dd { color: var(--gold); }
+.pick-pace svg { width: 1.42em; height: 1.42em; filter: var(--shadow-icon); }
 .pick-pace dd { color: var(--ink); margin: 0; }
-.pick-pace .pick-surprise { grid-column: 1 / -1; color: var(--muted); }
 #map-question { max-width: 32em; line-height: 1.65; text-shadow: var(--sheet-shadow); }
 
 .picker-grid {
@@ -107,7 +113,8 @@
 }
 .pick-name { white-space: nowrap; letter-spacing: .045em; font-size: var(--text); }
 .pick.previewing .crest::before { opacity: 1; }
-.pick:not(.previewing,.chosen) .court-seal { opacity: .77; }
+.pick:not(.previewing,.chosen) .court-seal { color: var(--silver); }
+.pick.chosen .court-seal { color: var(--gold); }
 .pick.previewing .court-seal { scale: 1.1; }
 .pick:active .court-seal { scale: .96; }
 /* The saved nation owns the gold seal. Browsing borrows a band of light. */

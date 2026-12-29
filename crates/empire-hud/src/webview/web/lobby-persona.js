@@ -1,5 +1,9 @@
 // Local skirmish only; a seat's strategic preference is not a difficulty
 // modifier, a change in its civilization or a directive to a human teammate.
+import { medal } from './field-icons.js';
+import { engraving } from './engraving.js';
+
+const art = { native:'banner', merchant:'market', sentinel:'castle', aggressor:'army' };
 const plans = [
   ['native', '本色', '按本国特长经营和用兵'],
   ['merchant', '商旅', '商路安全时，倾向提早发车'],
@@ -8,12 +12,16 @@ const plans = [
 ];
 const lookup = key => plans.find(([id]) => id === key) ?? plans[0];
 export const persona = key => lookup(key)[0];
-const label = key => lookup(key)[1];
+function emblem(key) {
+  const [id,name] = lookup(key);
+  return medal(art[id]) + '<span>' + name + '</span>';
+}
+const caption = (seat,key) => `电脑 ${seat} 打法：${lookup(key)[1]}`;
 
 export function personaButton(i, key) {
   return `<button type="button" class="ai-persona" data-persona="${i}" aria-haspopup="dialog"
-    aria-controls="ai-manual" aria-label="电脑 ${i} 打法：${label(key)}">
-    <span>${label(key)}</span><svg aria-hidden="true" viewBox="0 0 14 9"><path d="M1 1l6 6 6-6"/></svg>
+    aria-controls="ai-manual" aria-label="${caption(i,key)}" data-ink="${caption(i,key)}">
+    ${emblem(key)}<svg class="chevron" aria-hidden="true" viewBox="0 0 14 9"><path d="M1 1l6 6 6-6"/></svg>
   </button>`;
 }
 
@@ -22,13 +30,21 @@ export function plansMenu(select) {
   menu.id = 'ai-manual';
   menu.setAttribute('aria-labelledby', 'manual-title');
   menu.innerHTML = `<header><h2 id="manual-title"></h2>
-    <button type="button" aria-label="收起打法" data-close>×</button></header>
+    <button type="button" aria-label="收起打法" data-ink="收起打法" data-close>${engraving('controls','close')}</button></header>
     <div role="group" aria-label="偏好">${plans.map(([id,name,tip]) =>
-      `<button type="button" data-style="${id}"><b>${name}</b><span>${tip}</span></button>`
+      `<button type="button" data-style="${id}" aria-label="${name}，${tip}">${medal(art[id])}<b>${name}</b></button>`
     ).join('')}</div>
-    <p>不改难度或资源。遇险时仍会调整打法。</p>`;
+    <p class="plan-note" aria-live="polite"></p>`;
   document.body.append(menu);
   const picks = [...menu.querySelectorAll('button[data-style]')];
+  const note = menu.querySelector('.plan-note');
+  function describe(target) {
+    const key = target?.closest('[data-style]')?.dataset.style ?? menu.querySelector('[aria-pressed=true]')?.dataset.style;
+    note.textContent = lookup(key)[2];
+  }
+  menu.addEventListener('focusin', e => describe(e.target));
+  menu.addEventListener('pointerover', e => describe(e.target));
+  menu.addEventListener('pointerleave', () => describe(document.activeElement));
   let anchor;
   menu.addEventListener('close', () => { if (anchor?.isConnected) anchor.focus({ preventScroll: true }); });
   menu.addEventListener('click', e => {
@@ -37,8 +53,11 @@ export function plansMenu(select) {
     if (key) {
       const n = Number(anchor.dataset.persona);
       select(n, key);
-      anchor.querySelector('span').textContent = label(key);
-      anchor.setAttribute('aria-label', `电脑 ${n} 打法：${label(key)}`);
+      anchor.querySelector('.field-medal').remove();
+      anchor.querySelector('span').remove();
+      anchor.insertAdjacentHTML('afterbegin', emblem(key));
+      anchor.dataset.ink = caption(n,key);
+      anchor.setAttribute('aria-label', anchor.dataset.ink);
     }
     const r = menu.getBoundingClientRect();
     if (key || e.target.closest('[data-close]') || e.clientX < r.left ||
@@ -59,6 +78,7 @@ export function plansMenu(select) {
     const n = button.dataset.persona;
     menu.querySelector('h2').textContent = `电脑 ${n} · 打法偏好`;
     for (const b of picks) b.setAttribute('aria-pressed', String(key === b.dataset.style));
+    describe();
     menu.showModal();
     const box = button.getBoundingClientRect();
     menu.style.left = Math.max(14, Math.min(innerWidth - menu.offsetWidth - 14, box.right-menu.offsetWidth*.76))+'px';

@@ -8,8 +8,8 @@
 #table[data-session=room] .field, #rendezvous { grid-area: 2 / 1 / -1 / 2; align-self: end; margin-bottom: 13vh; }
 #rendezvous { position: relative; animation: arrive .22s ease-out; }
 #net-title {
-  color: #fff5dc; font: 680 clamp(36px,min(4.3vw,7.6vh),102px)/1.35 var(--font-display);
-  letter-spacing: .12em; text-shadow: 0 2px 2px rgb(8 19 28 / .66), 0 4px 22px rgb(8 19 28 / .62);
+  color: var(--ink); font: 680 clamp(36px,min(4.3vw,7.6vh),102px)/1.35 var(--font-display);
+  letter-spacing: .12em; text-shadow: 0 2px 2px #191919ad, 0 4px 22px #191919a1;
 }
 #net-caption { position: absolute; top: calc(100% + .6em); letter-spacing: .04em; color: var(--muted); }
 #table[data-session] .muster {
@@ -28,6 +28,34 @@
   flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column;
   animation: arrive .18s ease-out; letter-spacing: .04em;
 }
+.net-mark {
+  display: inline-block; width: 1.27em; height: 1.27em; flex: none; vertical-align: middle;
+  --sigil-mid: var(--silver, #c6c6c6); filter: var(--shadow-icon); pointer-events: none;
+}
+.net-mark svg { width: 100%; height: 100%; }
+#network .field-medal { flex: none; width: 1.52em; height: 1.52em; filter: var(--shadow-icon); }
+#network .net-tabs .field-medal {
+  width: clamp(32px,5.4vh,64px); height: clamp(32px,5.4vh,64px);
+}
+.net-tabs [aria-pressed=false]:not(:hover,:focus-visible) .field-medal { opacity: .74; filter: grayscale(1); }
+#network :is(.net-tabs button, [data-route], #net-direct, #net-disconnect, #net-paste, #net-advanced),
+#leave-no, #net-leave, .net-copy-title, .net-rule-name, #sharing button > span:first-child {
+  display: flex; align-items: center; justify-content: center; gap: .47em;
+}
+#network :is(#net-paste, #net-advanced, #net-leave) .net-mark { width: 1.12em; height: 1.12em; }
+#network #net-advanced { margin-right: .18em; }
+#network #net-direct { justify-content: space-between; }
+#enlist .net-line > span[data-ink] { color: var(--silver, #c6c6c6); min-width: 1.5em; }
+#enlist .net-line:focus-within > span[data-ink] { color: var(--gold); }
+#enlist .net-line > span[data-ink] .net-mark { width: 1.42em; height: 1.42em; }
+#sharing { display: grid; grid-template-columns: 1fr 1fr; gap: 8%; }
+#sharing small { display: none; }
+#sharing button { gap: .5em; }
+#sharing [aria-checked=true] .net-mark, #net-rules [aria-checked=true] .net-mark { color: var(--gold); }
+#network .net-line > .field-switch { flex: none; }
+#network .field-switch[aria-hidden] { background-color: rgb(25 25 25 / .4); }
+#network [aria-checked=true] .field-switch { box-shadow: inset 0 0 0 1px var(--brass); }
+#network [aria-checked=true] .field-switch::after { background: var(--gold); }
 #enlist, #assembly {
   min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--brass) transparent;
   margin-block: auto; padding: 3px;
@@ -41,7 +69,7 @@
   border-bottom: 1px solid var(--line); margin-bottom: 1.2vh;
 }
 .net-tabs button {
-  font-family: var(--font-display); font-weight: 560; position: relative; padding: .75em .15em; color: var(--muted);
+  font-family: var(--font-display); font-weight: 560; position: relative; padding: .34em .15em; color: var(--muted);
   letter-spacing: .15em; font-size: clamp(17px, 1.25vw, 25px);
 }
 .net-tabs [aria-pressed=true] { color: var(--gold); font-weight: 740; }
@@ -57,7 +85,7 @@
   gap: 12px; color: var(--muted); background: var(--rule) bottom / 100% 1px no-repeat; letter-spacing: inherit;
 }
 .net-line:focus-within { color: var(--gold); }
-.net-line > small { text-align: right; flex: 1; font-size: var(--small); color: var(--dim); }
+.net-line > small { text-align: right; flex: 1; font-size: var(--small); color: var(--silver, #c6c6c6); }
 #network input {
   font: 500 max(16px, 1.08em)/2 var(--font-number); color: var(--ink); caret-color: var(--gold);
   min-width: 0; padding: 0 .3em; text-align: right;
@@ -69,16 +97,17 @@
 #net-code.long:not(:placeholder-shown), #net-clipboard.long { -webkit-text-security: disc; }
 #net-direct[aria-checked=true] small { color: var(--gold); }
 #net-advanced, #net-paste {
-  display: block; margin-left: auto; min-height: 34px; color: var(--gold);
+  margin-left: auto; min-height: 34px; color: var(--gold);
   font-size: var(--small); letter-spacing: .06em;
 }
 #net-advanced::after { content: ' ＋'; }
 #net-advanced[aria-expanded=true]::after { content: ' −'; }
 #net-paste {
   width: 100%; margin: .8vh 0; padding-block: .55em;
-  background: rgb(220 184 122 / .1); border: 1px solid var(--line); font-size: var(--text);
+  background: linear-gradient(90deg, transparent, #ebcb881a 30% 70%, transparent);
+  border-block: 1px solid var(--line); font-size: var(--text);
 }
-#net-paste:is(:hover,:focus-visible) { background: rgb(220 184 122 / .2); }
+#net-paste:is(:hover,:focus-visible) { background-color: #ebcb881c; }
 /* The invitation notice must be readable before committing to a public room. */
 #enlist:has(#net-tunnel:not([hidden])) {
   --row: clamp(30px, 5.2vh, 78px);
@@ -86,6 +115,8 @@
 }
 #net-seats, #net-routes, #net-providers { display: flex; align-items: center; gap: clamp(10px, 1vw, 18px); }
 #net-seats { gap: 4px; }
+#network [data-route] { gap: .32em; white-space: nowrap; }
+#net-routes .net-mark { width: 1.08em; height: 1.08em; }
 #net-routes button, #net-seats button, #net-providers button {
   min-height: 30px; height: calc(var(--row) * .8); color: var(--muted); position: relative;
   font: 500 var(--text)/1 var(--font-number); letter-spacing: .025em;
@@ -127,7 +158,7 @@
   }
 }
 #nearby { margin-top: 2.5vh; }
-#net-refresh { display: flex; gap: .5em; align-items: center; min-height: 32px; }
+#net-refresh { display: grid; place-items: center; min-width: 36px; min-height: 32px; }
 #net-refresh svg { width: 1.14em; }
 #net-results button {
   display: grid; grid-template-columns: 24% 1fr max-content; gap: 5%; align-items: center;
@@ -138,6 +169,7 @@
 .nearby-host { min-width: 0; }
 .nearby-host strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 540; }
 .nearby-seats { text-align: right; color: var(--gold); }
+.nearby-seats .net-mark { margin-right: .34em; }
 #net-results small { display: block; margin-top: .12em; font-size: var(--small); color: var(--muted); }
 
 #assembly { display: flex; flex-direction: column; overflow: hidden; }
@@ -150,18 +182,35 @@
   font: 600 clamp(25px, 2.1vw, 42px)/1.42 var(--font-number);
 }
 #net-copy-hint { text-align: right; font-size: var(--small); letter-spacing: .04em; }
+.net-copy-title { justify-content: flex-end; gap: .28em; letter-spacing: 0; }
+.net-copy-title .net-mark { width: 1em; height: 1em; }
+#net-copy:disabled .net-mark { display: none; }
 #net-contact { display: flex; justify-content: space-between; align-items: center; color: var(--muted); padding-block: .2vh .6vh; }
-#net-contact-note { flex: none; }
+#net-contact-note { min-width: 0; }
+#net-contact:has(#net-interfaces:not([hidden])) #net-contact-note { flex: none; }
 #net-interfaces { min-width: 0; }
 #net-interface { max-width: 100%; min-width: 0; }
 #net-address-copy { color: var(--gold); flex: none; }
 #assembly .net-tabs { margin: 0; }
-#assembly .net-tabs button { padding: .56em .18em; }
+#assembly .net-tabs button { padding: .27em .18em; }
+#assembly .net-tabs .field-medal { width: 1.76em; height: 1.76em; }
 #net-roll, #net-rules {
   list-style: none; margin: 0; padding: 1px 3px; overflow: auto; scrollbar-width: thin;
   scrollbar-color: var(--brass) transparent;
 }
 #net-rules .net-line { min-height: max(32px,4.52vh); }
+#net-rules {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 6%;
+  align-content: start;
+}
+#net-rules :is([data-rule="lockTeams"], [data-rule="diplomacyLocked"], [data-rule="adaptiveSync"], [data-option="reconnectGraceSec"]) {
+  grid-column: 1 / -1;
+}
+#net-rules [data-option] { gap: .23em; }
+#net-rules .net-rule-name { gap: .35em; }
+#net-rules .net-rule-name { color: var(--ink); white-space: nowrap; }
+#net-rules button:disabled .net-rule-name { color: var(--silver, #c6c6c6); }
+#net-rules [data-rule="allowCoRule"] small, #net-rules [data-rule="allowAutopilot"] small { display: none; }
 #net-roll li {
   display: grid; grid-template-columns: 1.2em 2.55em minmax(0,1fr) minmax(0,.98fr);
   grid-template-rows: auto auto; align-items: center; gap: 0 .66em;
@@ -182,9 +231,10 @@
 }
 .net-civ:is(button) { cursor: pointer; pointer-events: auto; }
 #net-roll:has([data-slot="5"]) {
-  & li { min-height: 7.65vh; padding-block: .23vh; }
-  & .net-civ { min-height: 48px; }
-  & .net-select select { min-height: 1.8em; }
+  & li { min-height: 7.12vh; padding-block: .17vh; }
+  & .net-civ { min-height: 0; }
+  & .net-civ .court-seal { width: 100%; height: auto; max-height: 5.6vh; }
+  & .net-select select { min-height: 1.56em; }
 }
 .net-civ strong { align-self: start; padding-top: .18em; font-weight: 600; letter-spacing: .02em; }
 #net-roll .court-seal { color: var(--ink); filter: var(--shadow-icon); }
@@ -193,11 +243,18 @@
 .net-side small { margin-left: .6em; font: inherit; color: var(--dim); letter-spacing: 0; white-space: nowrap; }
 .net-side::before { content: ""; display: inline-block; width: .44em; height: .44em; background: var(--team); rotate: 45deg; margin-right: .5em; }
 .net-members, .net-vacancy { grid-area: 1 / 4 / -1 / 5; text-align: right; }
-.net-members div { display: grid; justify-items: end; gap: 3px; padding-block: 3px; }
+.net-members div {
+  display: flex; align-items: center; justify-content: flex-end; gap: .62em; padding-block: .38em;
+}
 .net-members div + div { border-top: 1px solid var(--line); }
-.net-members span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.net-members em { color: var(--muted); font-style: normal; font-size: var(--small); }
-.net-members .ready, .net-members .self { color: var(--gold); }
+.net-person { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.net-members em {
+  display: flex; align-items: center; gap: .2em; flex: none; color: var(--muted);
+  font-style: normal; font-size: var(--small);
+}
+.net-members [data-status="close"] { color: var(--danger); }
+.net-members [data-status="regent"] .net-mark { width: 1.55em; height: 1.55em; }
+.net-members :is([data-status="check"], [data-status="regent"], .self) { color: var(--gold); }
 .net-vacancy { display: flex; flex-direction: column; align-items: flex-end; }
 .net-vacancy > :last-child { font-size: var(--small); color: var(--muted); }
 .net-select { display: inline-grid; align-items: center; }
@@ -205,7 +262,7 @@
   grid-area: 1/1; color: inherit; background: none; border: 0; font: inherit; text-shadow: inherit;
   appearance: none; padding: 0 1.1em 0 .25em; min-height: 1.9em; cursor: pointer; text-align: right;
 }
-.net-select option { color: var(--ink); background: var(--silk); }
+.net-select option { color: var(--ink); background: var(--night); }
 .net-select select:is(:hover,:focus-visible) { color: var(--gold); }
 .net-select select:focus-visible { outline: 1px solid var(--gold); }
 .net-select::after, button.net-civ strong::after {
@@ -230,6 +287,29 @@ button.net-civ strong::after { margin-left: .45em; }
   #net-roll li { padding-block: .48vh; }
   #table[data-session] .go { margin-top: 1vh; }
 }
+@media (max-height: 660px) {
+  #table[data-session] .muster { --baseline: 1.25vh; }
+  #table[data-session=join] #enlist { margin-top: auto; }
+  #enlist { position: relative; }
+  #enlist:has(#net-advanced:not([hidden])) .net-tabs {
+    justify-content: start; gap: .9em; padding-right: 7.5em;
+  }
+  #network #net-advanced { position: absolute; top: 3px; right: .25em; min-height: 34px; }
+  #network .net-tabs button { padding-block: .14em; }
+  #network .net-tabs .field-medal { width: 28px; height: 28px; }
+  #network #net-recovery button { min-height: 24px; }
+  #network #net-service { line-height: 1.28; margin-block: 3px 0; letter-spacing: 0; }
+  #enlist .net-line { min-height: 28px; }
+  #enlist input { line-height: 1.7; }
+  #network #net-direct { gap: .4em; }
+  #net-contact { padding-block: 0; }
+  #net-rules .net-line { min-height: 30px; }
+  #net-roll:has([data-slot="5"]) {
+    & li { padding-block: 0; }
+    & .net-select select { min-height: 1.34em; }
+    & .net-civ strong { padding-top: 0; }
+  }
+}
 @media (max-width: 970px) {
   #table[data-session] { --roll: 330px; }
   #net-routes { gap: .68em; }
@@ -238,4 +318,11 @@ button.net-civ strong::after { margin-left: .45em; }
   .net-line { gap: 8px; }
   #net-key { font-size: 23px; }
   #net-copy { gap: 6px; }
+}
+@media (max-width: 1240px) {
+  #net-routes { gap: .65em; }
+  #net-routes .net-mark { display: none; }
+  #net-direct-note { white-space: normal; line-height: 1.25; }
+  #net-rules .net-line { gap: .4em; }
+  #net-rules .net-line > small { white-space: normal; line-height: 1.22; }
 }

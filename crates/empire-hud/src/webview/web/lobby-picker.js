@@ -4,6 +4,8 @@ import { regalia } from './lobby-regalia.js';
 import { seal } from './heraldry.js';
 import { CIVS, stageRealms } from './skyline.js';
 import { playstyles } from './realm-start.js';
+import { engraving } from './engraving.js';
+import { medal } from './field-icons.js';
 
 export function createPicker({ esc, choose }) {
   const panel = document.getElementById('picker');
@@ -12,10 +14,15 @@ export function createPicker({ esc, choose }) {
   const portrait = panel.querySelector('.portrait');
   const badge = panel.querySelector('.investiture');
   const closeButton = panel.querySelector('#close-picker');
+  const inspect = panel.querySelector('#inspect-civ');
+  inspect.innerHTML = medal('book') + '玩法图解';
   const pace = document.createElement('dl');
   pace.className = 'pick-pace';
   portrait.append(pace);
   let setScene, seat, chosen, timer;
+
+  const reading = (icon, label, value) => `<div tabindex="0" data-ink="${label}">
+    <dt aria-label="${label}">${engraving('controls',icon)}</dt><dd>${esc(value)}</dd></div>`;
 
   function preview(button, opening = false) {
     clearTimeout(timer);
@@ -26,13 +33,16 @@ export function createPicker({ esc, choose }) {
     const key = button.dataset.civ || 'random';
     const [line, mark] = Object.hasOwn(CIVS, key) ? CIVS[key] : ['', ''];
     badge.innerHTML = regalia(key) + seal(key, 112);
-    portrait.querySelector('.realm-display').textContent = button.querySelector('.pick-name').textContent;
+    const name = button.querySelector('.pick-name').textContent;
+    portrait.querySelector('.realm-display').textContent = name;
+    inspect.setAttribute('aria-label', button.dataset.civ ? name + '玩法图解' : '探索文明玩法图解');
+    inspect.dataset.ink = button.dataset.civ ? '探索' + name : '探索各文明';
     portrait.querySelector('.pick-line').textContent = playstyles[key]?.[2] ?? line;
     portrait.querySelector('.pick-mark').textContent = mark;
     const profile = playstyles[key];
     pace.innerHTML = profile
-      ? `<dt>晋升</dt><dd>${esc(profile[0])}</dd><dt>操作</dt><dd>${esc(profile[1])}</dd>`
-      : '<dd class="pick-surprise">开局会提示本国的第一笔收益</dd>';
+      ? reading('ageUp', '晋升条件', profile[0]) + reading('gear', '操作强度与侧重', profile[1])
+      : reading('dice', '随机文明', '开局会提示本国的第一笔收益');
     if (!opening && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       portrait.getAnimations().forEach(transition => transition.cancel());
       portrait.animate([{ opacity:.28, transform:'translateY(5px)' }, { opacity:1, transform:'translateY(0)' }],
@@ -43,7 +53,7 @@ export function createPicker({ esc, choose }) {
 
   function open(index, who, current, nations, random = true) {
     seat = index;
-    panel.querySelector('#inspect-civ').dataset.seat = index;
+    inspect.dataset.seat = index;
     setScene ??= stageRealms(panel.querySelector('.theatre'));
     title.textContent = who;
     title.style.setProperty('--dye', `var(--team-${seat % 8})`);
@@ -102,10 +112,10 @@ export function createPicker({ esc, choose }) {
     if (e.isComposing) return;
     e.stopPropagation();
     if (e.key === 'Escape') { e.preventDefault(); close(); return; }
-    const controls = [...panel.querySelectorAll('button')].filter(b=>b.getClientRects().length);
-    const i = controls.indexOf(e.target);
     if (e.key === 'Tab') {
       e.preventDefault();
+      const controls = [...panel.querySelectorAll('button, [tabindex="0"]')].filter(b=>b.getClientRects().length);
+      const i = controls.indexOf(e.target);
       controls[(i + (e.shiftKey ? -1 : 1) + controls.length) % controls.length].focus();
       return;
     }

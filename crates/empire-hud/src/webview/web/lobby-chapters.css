@@ -1,29 +1,39 @@
 #table[data-session] #challenges { display: none; }
 #chapters {
-  --line: rgb(216 185 132 / .28);
-  --seam: #142637;
+  --line: rgb(222 222 222 / .2);
+  --seam: #1a1a1a;
+  --bright: var(--ink);
   --margin: clamp(23px, 3.2vw, 62px);
   padding: 0; width: min(93vw, 55em); max-height: 93vh; overflow: auto;
-  scrollbar-width: thin; color: var(--cream);
-  background: radial-gradient(ellipse at 55% -10%, #294358, #142535 60%, #101d2e);
-  border: 0; box-shadow: inset 0 -1px #aa8952, 0 28px 96px #020910ae;
+  scrollbar-width: thin; color: var(--ink);
+  background: radial-gradient(ellipse at 55% -10%, #323232, #1c1c1c 60%, #141414);
+  border: 0; box-shadow: inset 0 -1px var(--brass), 0 28px 96px #000b;
 }
-#chapters::backdrop { background: rgb(3 10 18 / .74); }
+#chapters::backdrop { background: rgb(6 6 6 / .78); }
 #chapters header {
   position: relative; isolation: isolate; padding: 0 var(--margin);
   aspect-ratio: 780 / 158; min-height: 98px; gap: 1em;
   display: flex; justify-content: space-between; align-items: center; overflow: hidden;
-  border-bottom: 1px solid var(--line); background: #101e2e;
+  border-bottom: 1px solid var(--brass); background: var(--night);
 }
 #chapters header::after {
   content: ''; position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(90deg,transparent,var(--brass),transparent) top center/100% 1px no-repeat;
 }
-.ford-river { position: absolute; bottom: 0; left: 0; width: 100%; height: 100%; z-index: -1; }
+.ford-river {
+  position: absolute; bottom: 0; left: 0; width: 100%; height: 100%; z-index: -2;
+  filter: grayscale(1) contrast(1.12);
+}
+/* Apply the warm light to the river and its reflection, not the panel. */
+#chapters header::before {
+  content: ''; position: absolute; inset: 0; z-index: -1;
+  background: radial-gradient(ellipse 23% 89% at 61% 51%, #ffce6b, transparent);
+  mix-blend-mode: multiply;
+}
 #chapters h2, #chapters strong { font-family: var(--font-display); letter-spacing: .08em; }
 #chapters h2 {
   display: flex; flex-direction: column-reverse; align-items: flex-start; gap: .13em;
-  color: #ffedc8; font-size: 2.8em; line-height: 1.3; font-weight: 720; text-shadow: 0 2px 10px #031423;
+  color: var(--ink); font-size: 2.8em; line-height: 1.3; font-weight: 720; text-shadow: 0 2px 10px #000;
 }
 #chapters h2 span {
   display: flex; align-items: center; gap: 1em; letter-spacing: .3em;
@@ -31,14 +41,15 @@
 }
 #chapters h2 span::after { content: ''; width: 3em; height: 1px; background: linear-gradient(90deg,var(--brass),transparent); }
 #close-chapters {
-  align-self: flex-start; margin-top: .86em; padding: .55em 0;
-  color: var(--cream); font-weight: 480; text-shadow: 0 1px 3px #03111e;
+  align-self: flex-start; display: grid; place-content: center; margin-top: .42em;
+  width: 3em; height: 3em; margin-right: -.7em; color: var(--ink);
 }
-#close-chapters:hover { color: var(--gold); }
+#close-chapters .engraving { width: 1.6em; filter: drop-shadow(0 1px 3px #000); }
+#close-chapters:is(:hover,:focus-visible) { color: var(--gold); }
 #chapter-list { padding-inline: var(--margin); }
 #chapter-list button {
   position: relative; display: grid; width: 100%; text-align: left; align-items: center;
-  grid-template-columns: 3.25em minmax(0,1fr) auto; gap: 1.5em; padding: 1.18em .55em;
+  grid-template-columns: 3.85em minmax(0,1fr) auto; gap: 1.5em; padding: .98em .55em;
   background: none; border-bottom: 1px solid var(--line);
 }
 #chapter-list button::before {
@@ -53,13 +64,11 @@
   position: absolute; left: -.82em; top: calc(50% - .3em); background: var(--gold);
 }
 #chapter-list button:focus-visible::after { outline: 1px solid var(--brass); outline-offset: 3px; }
-#chapter-list button:is(:hover,:focus-visible) strong { color: #ffe4ad; }
-#chapter-list .ford-flag { width: 100%; color: var(--gold); filter: drop-shadow(0 2px 3px #0006); }
-#chapter-list small {
-  font: 500 1em/1.4 var(--font-sans); margin-right: 1em; color: var(--gold);
-  border-right: 1px solid var(--line); padding-right: .96em; vertical-align: .13em;
-}
-#chapter-list strong { font-size: 1.43em; font-weight: 650; color: var(--cream); }
+#chapter-list button:is(:hover,:focus-visible) strong { color: var(--gold); }
+#chapter-list .ford-flag { width: 100%; color: var(--brass); filter: drop-shadow(0 2px 3px #0007); }
+#chapter-list .ford-flag g { color: var(--ink); }
+#chapter-list button:is(:hover,:focus-visible) .ford-flag g { color: var(--gold); }
+#chapter-list strong { font-size: 1.43em; font-weight: 650; color: var(--ink); }
 #chapter-list button span span { color: var(--muted); display: block; margin-top: .32em; line-height: 1.55; font-weight: 420; }
 .chapter-time { display: flex; gap: .6em; align-items: center; font: 500 1.2em var(--font-number); }
 .chapter-time .sandglass { width: .84em; color: var(--brass); }
@@ -70,11 +79,26 @@
 }
 #chapter-list button:is(:hover,:focus-visible) i { translate: .18em 0; }
 #chapters-rule {
-  font: 440 var(--small)/1.65 var(--font-sans); color: var(--muted);
-  margin: 0; padding: 1.15em var(--margin) 1.36em; text-wrap: pretty;
+  display: flex; align-items: center; gap: .85em; flex-wrap: wrap;
+  font: 440 var(--text)/1.5 var(--font-sans); color: var(--muted);
+  margin: 0; padding: 1.05em var(--margin) 1.18em;
 }
+#chapters-rule > span { display: inline-flex; align-items: center; gap: .65em; }
+#chapters-rule .chapter-seat { gap: .22em; padding-right: .92em; border-right: 1px solid var(--line); }
+#chapters-rule .chapter-goal { margin-right: auto; }
+#chapters-rule .court-seal { width: 2.32em; height: auto; }
+#chapters-rule .engraving { width: 1.53em; color: var(--gold); }
+#chapters-rule .chapter-ban { position: relative; }
+#chapters-rule .field-medal { width: 2.95em; opacity: .8; }
+#chapters-rule .chapter-ban::after {
+  content: ""; position: absolute; inset: 47% -2%; height: 2px;
+  background: var(--gold); box-shadow: 0 0 0 2px var(--night); rotate: -45deg;
+}
+#chapters-rule [data-ink] { cursor: help; }
+#chapters-rule [data-ink]:is(:hover,:focus-visible) { --bright: var(--gold); }
+#chapters-rule [data-ink]:is(:hover,:focus-visible) .field-medal { opacity: 1; }
 @media (max-height:680px), (max-width:760px) {
-  #chapter-list button, #chapters-rule { padding-block: .82em; }
+  #chapter-list button, #chapters-rule { padding-block: .7em; }
   #chapter-list button { column-gap: .85em; }
   #chapters header { min-height: 98px; }
   .modes { gap: 2.5vw; }
@@ -86,6 +110,5 @@
   #chapter-list button { grid-template-columns: 2.65em minmax(0,1fr) auto; }
   #chapter-list strong { font-size: 1.23em; }
   .chapter-time { gap: .2em; font-size: 1em; }
-  #chapter-list small { padding-right: .58em; margin-right: .58em; }
   #chapters h2 { font-size: 2.2em; }
 }

@@ -1,45 +1,69 @@
 /* The book opens in place of the normal muster; the atlas rail becomes a
    sequence of the same engravings the player will find on the field. */
 #table[data-session] #guided { display: none; }
-#guided { color: var(--gold); }
-#guided .engraving { width: 1.13em; }
-#guided:is(:hover, :focus-visible, [aria-pressed=true]) { color: var(--cream); }
-#guided, #lesson-route { --sigil-mid: var(--brass); }
 #lesson-brief {
+  --bright: var(--ink);
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   text-align: center; flex: 1; min-height: 0;
 }
-.lesson-arms { display: grid; place-items: center; width: min(76%, 31vh); color: var(--gold); }
+.lesson-arms, .lesson-cut {
+  display: grid; place-items: center; width: 100%; height: 22vh; min-height: 0;
+  background: radial-gradient(closest-side, #111a, transparent); color: var(--gold);
+}
 .lesson-arms svg { grid-area: 1 / 1; }
-.lesson-arms .mantle { width: 100%; color: #cfb386; }
-.lesson-arms .court-seal { width: 34%; }
-#lesson-brief p:first-of-type { color: var(--gold); letter-spacing: .09em; margin-top: 1.6vh; }
+.lesson-arms .mantle { width: min(89%, 34vh); color: var(--gold); }
+.lesson-arms .court-seal { width: min(31%, 11.6vh); height: auto; color: var(--ink); }
+.lesson-cut svg { width: min(100%, 48vh); filter: drop-shadow(0 2px 3px #000b); }
+.lesson-profile, .lesson-profile > span {
+  display: inline-flex; align-items: center; gap: .4em; color: var(--silver); letter-spacing: .09em;
+}
+.lesson-profile { gap: 1em; margin-top: 1.8vh; }
+.lesson-profile .engraving { width: 1.42em; color: var(--gold); }
+.lesson-profile [data-ink] { cursor: help; }
+.lesson-profile [data-ink]:is(:hover,:focus-visible) .engraving { color: var(--ink); }
+.lesson-tip { min-height: 3.3em; line-height: 1.65; color: var(--muted); text-wrap: balance; }
+#lesson-brief:has(.lesson-arms[hidden]) .lesson-tip { color: var(--ink); }
 #lesson-title {
   margin: 2.2vh 0; padding: 1.6vh 0; width: 100%; letter-spacing: .18em; text-indent: .18em;
-  font: 680 clamp(26px, 4.4vh, 56px)/1.3 var(--font-display); color: var(--cream);
+  font: 680 clamp(26px, 4.4vh, 56px)/1.3 var(--font-display); color: var(--ink);
   background: var(--rule) top / 100% 1px no-repeat, var(--rule) bottom / 100% 1px no-repeat;
 }
 #lesson-brief:not([hidden]) ~ .go .vanguard { max-width: 52%; }
 #lesson-route {
-  grid-area: 3 / 1; display: flex; list-style: none; padding: 0; margin: 0 0 var(--baseline);
-  align-items: end; justify-content: space-around; position: relative; color: var(--gold);
-  background: linear-gradient(90deg, transparent, var(--brass) 18% 82%, transparent)
-    center bottom 2.1em / 100% 1px no-repeat;
+  --axis: 2.3em;
+  grid-area: 3 / 1; display: grid; grid-template: minmax(0, 1fr) / repeat(5, 1fr);
+  list-style: none; padding: 0; margin: 0 0 var(--baseline);
+  align-items: end; color: var(--silver);
+  background: linear-gradient(90deg, transparent, var(--brass) 14% 86%, transparent)
+    center bottom var(--axis) / 100% 1px no-repeat;
 }
-#lesson-route li { position:relative }
-#lesson-route button { display:grid; justify-items:center; gap:2em; letter-spacing:.15em; min-width:5vw }
-#lesson-route button > :first-child { width:clamp(36px,6.6vh,84px); color:var(--ink) }
-#lesson-route button:is(:hover,[aria-pressed=true]) > :first-child { color:var(--gold); filter:drop-shadow(0 0 7px #efb75088) }
-#lesson-route li:has([aria-pressed=true])::after { box-shadow:0 0 0 4px var(--silk),0 0 17px 4px var(--brass) }
-.lesson-cut { width:min(100%,50vh); --sigil-mid:var(--brass); padding-block:1.4vh }
-.lesson-cut svg { filter:drop-shadow(0 2px 2px #061a26) }
+#lesson-route li { position: relative; display: grid; justify-items: center; }
+#lesson-route button {
+  display: grid; justify-items: center; gap: 1.7em; width: 84%;
+  letter-spacing: .15em; text-indent: .15em;
+}
+#lesson-route .field-medal {
+  width: clamp(42px,min(7.6vw,8.1vh),116px); height: auto; aspect-ratio: 112/108;
+  filter: drop-shadow(0 3px 3px #000c);
+}
+#lesson-route button:is(:hover,:focus-visible,[aria-pressed=true]) { color: var(--gold); }
+#lesson-route button:is(:hover,:focus-visible,[aria-pressed=true]) .field-medal {
+  filter: drop-shadow(0 0 7px #edc36e66);
+}
+#lesson-route li:has([aria-pressed=true])::after {
+  background: var(--gold); box-shadow: 0 0 0 4px var(--night), 0 0 15px 5px var(--brass);
+}
 #lesson-route li::after {
-  content: ""; position: absolute; bottom: 2.1em; width: 8px; height: 8px;
-  background: var(--gold); transform: translateY(50%) rotate(45deg); box-shadow: 0 0 0 4px var(--silk);
+  content: ""; position: absolute; pointer-events: none; bottom: var(--axis); width: 8px; height: 8px;
+  background: var(--night); border: 1px solid var(--gold); transform: translateY(50%) rotate(45deg);
 }
-#lesson-route li::after { pointer-events:none }
-#lesson-route li:last-child button > :first-child { width:clamp(30px,5.6vh,74px) }
+@media (prefers-reduced-motion: no-preference) {
+  #lesson-route .field-medal { transition: translate 160ms, filter 160ms; }
+  #lesson-route button:is(:hover,:focus-visible,[aria-pressed=true]) .field-medal { translate: 0 -4px; }
+}
 @media (max-height: 600px) {
-  .lesson-arms { width: 24vh; }
+  .lesson-arms, .lesson-cut { height: 17vh; }
+  .lesson-arms .mantle { width: 26vh; }
+  .lesson-arms .court-seal { width: 9vh; }
   #lesson-brief p { line-height: 1.5; }
 }

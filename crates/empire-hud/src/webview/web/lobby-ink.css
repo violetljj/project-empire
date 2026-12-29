@@ -1,0 +1,98 @@
+/* The panorama keeps its local colours. Table fittings share the field's inks. */
+.lobby .hall-stamp, .lobby .engraving {
+  display: inline-block; width: 1.42em; height: 1.42em; vertical-align: middle;
+  flex: none; --sigil-mid: var(--silver);
+}
+.lobby .engraving > svg { width: 100%; height: 100%; }
+.lobby .ink-note { letter-spacing: .025em; }
+.lobby .modes {
+  gap: clamp(4px,1.18vw,28px); align-items: center; position: relative;
+  --die: clamp(38px,min(4.2vw,6.5vh),86px);
+}
+.modes .ensign {
+  box-sizing: content-box; padding-right: 2vw; margin-right: .5vw;
+  color: var(--ink); border-right: 1px solid rgb(var(--brass-rgb) / .5);
+}
+.lobby .modes .mode {
+  height: 100%; width: max(5.12em, var(--die)); justify-content: center;
+  padding-bottom: 1.7vh; font: 550 var(--small)/1.25 var(--font-sans);
+  color: var(--silver); letter-spacing: .095em;
+}
+.lobby .mode > .field-medal {
+  width: var(--die); transition: translate .18s, filter .2s;
+  filter: grayscale(.78) drop-shadow(0 2px 2px #000b);
+}
+.lobby .mode > span {
+  position: absolute; top: calc(50% + var(--die) / 2 - .9vh); white-space: nowrap;
+  opacity: 0; transition: opacity .16s; pointer-events: none;
+  text-shadow: 0 1px 2px #000, 0 0 5px #000;
+}
+.lobby .mode[aria-pressed=true]::after { display: none; }
+.lobby .mode:is([aria-pressed=true],:hover,:focus-visible) > span { opacity: 1; color: var(--gold); }
+.lobby .mode:is([aria-pressed=true],:hover,:focus-visible) > .field-medal {
+  filter: drop-shadow(0 2px 2px #000a) drop-shadow(0 0 8px #eabc642b);
+}
+.lobby .mode:is(:hover,:focus-visible) > .field-medal { translate: 0 -2px; }
+.lobby .modes .mode:focus-visible { outline-offset: -4px; }
+.lobby .modes #leave { justify-content: center; width: 3em; }
+.lobby .modes #leave svg { width: 1.65em; }
+#table .modes:has(#friends:not([hidden])) :is(#explore .field-medal,#leave svg) { display: block; }
+
+/* Read the terrain first. The full strategic advice stays on hover/focus. */
+#map-name { color: var(--ink); }
+#map-question {
+  display: flex; align-items: center; gap: 1.6em; color: var(--muted);
+  pointer-events: auto; max-width: 100%; text-shadow: var(--shadow-text);
+}
+#map-question span { display: inline-flex; gap: .47em; align-items: center; white-space: nowrap; }
+#map-question .engraving { color: var(--ink); filter: var(--shadow-icon); }
+#map-question span:last-child .engraving { color: var(--gold); }
+
+/* Format, seat and rank stay in fixed places when the player changes them. */
+.size-name { display: inline-flex; align-items: center; gap: .42em; letter-spacing: .045em; }
+.size-name b { font: 620 1.23em/1 var(--font-number); }
+.size .size-name .engraving { width: 1.42em; height: 1.42em; }
+.size[aria-checked=true] .size-name .engraving { color: var(--gold); }
+#table[data-session] .size-name b { font-size: 1.1em; }
+#table .muster .banner-who { color: var(--silver); }
+#table .own .banner-who { color: var(--gold); }
+.banner-who .hall-stamp { width: 1.4em; height: 1.4em; }
+.independent .banner-who .hall-stamp { width: 1.16em; height: 1.16em; }
+.team .banner-who .hall-stamp { display: none; }
+.roster .difficulty {
+  display: grid; grid-template-columns: 1fr 1fr;
+  height: 100%; background: var(--rule) top / 100% 1px no-repeat;
+}
+.difficulty .ai-persona { width: 100%; justify-self: center; gap: .75em; }
+.difficulty .level-controls { margin-inline: 4%; grid-template-columns: 1fr 2.3fr 1fr; }
+.level-controls .banner-level {
+  display: inline-flex; justify-content: center; align-items: center; gap: .6em;
+}
+.roster .pips { display: flex; order: -1; align-items: end; gap: .14em; height: 1.2em; }
+.pips i { width: .25em; background: #666; }
+.pips i:nth-child(1) { height: 35%; }
+.pips i:nth-child(2) { height: 57%; }
+.pips i:nth-child(3) { height: 79%; }
+.pips i:nth-child(4) { height: 100%; }
+.pips .lit { background: var(--gold); }
+.roster .rank { white-space: nowrap; }
+#table:not([data-session]) .terms {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr));
+  padding-top: .5vh; margin-top: .5vh; background: var(--rule) top / 100% 1px no-repeat;
+}
+#table:not([data-session]) .seed {
+  grid-template-columns: 1.7em minmax(4em,6.2em) 2em; justify-content: center;
+}
+#table:not([data-session]) #reroll { width: 2em; }
+.seed label, #competitive .toggle-name { display: inline-flex; align-items: center; gap: .55em; }
+.seed label { cursor: text; }
+.seed label .hall-stamp, #competitive .hall-stamp { color: var(--silver); }
+#competitive[aria-checked=true] .hall-stamp { color: var(--gold); }
+#table .terms #competitive { justify-content: center; }
+#seed-note { z-index: 2; }
+@media (max-height: 650px) {
+  .lobby .modes { --die: 35px; }
+  .lobby .mode > span { font-size: 12px; }
+  .level-pair { gap: .5em; }
+  .independent .banner-civ { padding-block: .16vh; }
+}

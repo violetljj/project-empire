@@ -3,26 +3,32 @@ import { regalia } from './lobby-regalia.js';
 import { stageRealms } from './skyline.js';
 import { facade } from './facades.js';
 import { engraving } from './engraving.js';
+import { medal } from './field-icons.js';
+import { playstyles } from './realm-start.js';
 import { tableau } from './folio-games.js';
 import { stories } from './folio-stories.js';
 import { warrior } from './folio-warrior.js';
 
 const glyph = (id, civ) => facade(id, civ, 'feudal')
   ?? engraving('units', id) ?? engraving('controls', id) ?? engraving('controls','rally');
-const pages = [['home','试玩'], ['sword','兵种'], ['rally','开局']];
+const pages = [['hammer','试玩'], ['army','兵种'], ['banner','开局']];
+const advance = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M13 5L20 12L13 19M3 12H20"/></svg>';
 
 function itinerary(id, step) {
   const stops = stories[id].path;
+  const next = (step + 1) % stops.length;
+  const go = next ? '下一步' : '回到起点';
   const points = [[634,528],[897,342],[1150,508],[1391,308]];
   const scene = `<div class="folio-road"><svg viewBox="0 0 1600 900" preserveAspectRatio="none" aria-hidden="true">
-    <path d="M634 528C710 542 801 341 897 342S1057 510 1150 508S1269 309 1391 308" stroke="#f9d290" stroke-dasharray="4 10" stroke-width="4" stroke-linecap="round" fill="none"/>
+    <path d="M634 528C710 542 801 341 897 342S1057 510 1150 508S1269 309 1391 308" stroke="var(--gold)" stroke-dasharray="4 10" stroke-width="4" stroke-linecap="round" fill="none"/>
     </svg>${stops.map(([key, name], i) => `<button type="button" data-stop="${i}" aria-pressed="${i === step}"
-      style="left:${points[i][0]/16}%;top:${points[i][1]/9}%">
+      aria-label="第 ${i + 1} 步，${name}" style="left:${points[i][0]/16}%;top:${points[i][1]/9}%">
       <i>${glyph(key, id)}</i><span>${name}</span></button>`).join('')}
     </div>`;
   const note = `<h3>${stops[step][1]}</h3><p>${stops[step][2]}</p>
-    <div class="folio-count">${stops.map((_,i)=>`<i class="${i<=step?'filled':''}"></i>`).join('')}</div>
-    <button type="button" class="folio-try" data-next>${step===stops.length-1?'↺　回到起点':'下一步　→'}</button>`;
+    <div class="folio-count" role="img" aria-label="第 ${step + 1} 步，共 ${stops.length} 步">${stops.map((_,i)=>`<i class="${i<=step?'filled':''}"></i>`).join('')}</div>
+    <button type="button" class="folio-try" data-next aria-label="${go}，${stops[next][1]}" data-ink="${go}">
+      ${next ? advance : engraving('controls','patrol')}${stops[next][1]}</button>`;
   return {scene,note};
 }
 
@@ -33,7 +39,7 @@ function hero(id) {
     <div class="folio-tally">${glyph(model,id)}${role}</div>
     <div class="fy-controls">
       <button class="fy-rule" type="button" aria-expanded="false" aria-controls="fy-tip"
-        title="战术建议" aria-label="战术建议">${engraving('controls','advisor')}</button>
+        data-ink="战术建议" aria-label="战术建议">${engraving('controls','advisor')}</button>
     </div>
     <p id="fy-tip" hidden>${tip}</p>`;
   return {scene,note};
@@ -43,6 +49,12 @@ export function installFolio({ current, choose, closePicker }) {
   const dialog = document.querySelector('#folio');
   const rail = dialog.querySelector('.folio-rail');
   const title = dialog.querySelector('h2');
+  const rise = dialog.querySelector('.folio-rise');
+  rise.tabIndex = 0;
+  rise.setAttribute('role','img');
+  rise.innerHTML = engraving('controls','ageUp');
+  const condition = document.createElement('span');
+  rise.append(condition);
   const page = dialog.querySelector('.folio-page');
   const illustration = dialog.querySelector('.folio-scene');
   const apply = dialog.querySelector('.folio-apply');
@@ -61,6 +73,15 @@ export function installFolio({ current, choose, closePicker }) {
     dialog.classList.toggle('folio-complete', trial && leaf===0);
     illustration.innerHTML = scene;
     page.innerHTML = note;
+    // The trial vignette supplies native titles. Use the same caption as
+    // the rest of the book, including keyboard access to numeric yields.
+    for (const item of page.querySelectorAll('[title]')) {
+      item.dataset.ink = item.title;
+      item.removeAttribute('title');
+      if (item.matches('.fy-topic')) item.tabIndex = 0;
+    }
+    const action = illustration.querySelector('.folio-site');
+    if (action) action.setAttribute('aria-label', action.textContent.trim());
     if (focus) (page.querySelector('.folio-try') ?? illustration.querySelector('.folio-site'))?.focus({preventScroll:true});
   }
   function select(i, opening = false) {
@@ -69,9 +90,12 @@ export function installFolio({ current, choose, closePicker }) {
     step = 0;
     const {id, displayName} = nations[i];
     title.textContent = displayName;
-    dialog.querySelector('.folio-rise').textContent = stories[id].rise;
+    condition.textContent = playstyles[id]?.[0] ?? stories[id].rise;
+    rise.dataset.ink = stories[id].rise;
+    rise.setAttribute('aria-label', stories[id].rise);
     dialog.querySelector('.folio-seal').innerHTML = regalia(id)+seal(id,72);
     apply.setAttribute('aria-label', '选用' + displayName);
+    apply.dataset.ink = '选用' + displayName;
     for (const [j, b] of [...rail.children].entries()) {
       b.setAttribute('aria-pressed', String(j === index));
       b.tabIndex = j === index ? 0 : -1;
@@ -91,7 +115,7 @@ export function installFolio({ current, choose, closePicker }) {
   fromSeat.addEventListener('click',()=>open(+fromSeat.dataset.seat,
     document.querySelector('#picker .previewing')?.dataset.civ));
   dialog.querySelector('.folio-leaves').innerHTML = pages.map(([icon,text],i) =>
-    `<button type="button" data-leaf="${i}">${engraving('controls',icon)}${text}</button>`).join('');
+    `<button type="button" data-leaf="${i}" aria-label="${text}" data-ink="${text}">${medal(icon)}<span>${text}</span></button>`).join('');
   dialog.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -143,7 +167,8 @@ export function installFolio({ current, choose, closePicker }) {
       const b = document.createElement('button');
       b.type='button'; b.dataset.nation = i;
       b.innerHTML = seal(id,58)+'<b></b>';
-      b.title = stories[id].motif;
+      b.dataset.ink = stories[id].motif;
+      b.setAttribute('aria-label', displayName + '，' + stories[id].motif);
       b.querySelector('b').textContent = displayName;
       return b;
     }));

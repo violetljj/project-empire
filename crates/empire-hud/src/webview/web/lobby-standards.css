@@ -43,13 +43,13 @@
   --crest: clamp(46px,min(3.7vw,6.6vh),90px);
   --name: clamp(16px,min(1.38vw,2.45vh),30px);
 }
-.roster { flex: 1; grid-template-rows: minmax(0,1fr) var(--row); }
+.roster { flex: 1; grid-template-rows: minmax(0,1fr) calc(var(--row) * 1.3); }
 .duel { grid-template-columns: repeat(2,minmax(0,1fr)); align-items: center; margin-inline: -4%; }
 .duel .crest {
   display: grid; place-items: center; width: 100%; min-height: calc(var(--crest) * 1.98);
 }
 .duel .crest > .mantle {
-  color: #d1ba93; grid-area: 1 / 1; width: 75%; transition: color .22s;
+  color: var(--silver); grid-area: 1 / 1; width: 75%; transition: color .22s;
   filter: drop-shadow(0 2px 3px rgb(5 16 31 / .36));
 }
 .duel .crest > .court-seal { width: 24%; grid-area: 1 / 1; }
@@ -84,12 +84,6 @@
   font-size: var(--name); font-weight: 560; letter-spacing: .08em; line-height: 1.4; white-space: nowrap;
 }
 .banner-name svg { position: absolute; left: calc(100% + .3em); width: .72em; stroke: var(--gold); stroke-width: 2; fill: none; transition: translate .18s; }
-.banner-mark {
-  position: absolute; left: 0; right: 0; top: 100%; color: var(--gold);
-  pointer-events: none; opacity: 0; letter-spacing: .14em; font-size: var(--small);
-  transition: opacity .15s;
-}
-.banner-civ:is(:hover,:focus-visible) .banner-mark { opacity: 1; }
 .banner-civ:is(:hover,:focus-visible) .crest .court-seal { scale: 1.05; }
 .duel .banner-civ:is(:hover,:focus-visible) .mantle { color: var(--gold); }
 .duel .banner-civ:active .crest .court-seal { scale: .96; }
@@ -101,18 +95,8 @@
 .level-arrow { color: var(--muted); }
 .level-arrow svg { width: 15px; stroke: currentColor; stroke-width: 2; fill: none; }
 .level-arrow:first-child svg { transform: scaleX(-1); }
-.difficulty .level-controls {
-  width: auto; grid-template-columns: var(--step) var(--value) var(--step);
-}
-.difficulty .level-arrow:last-child { justify-items: end; }
-.difficulty .level-arrow:first-child { justify-items: start; }
-.banner-level { align-content: center; gap: 6px; }
 .rank { line-height: 1.2; letter-spacing: .08em; color: var(--ink); }
 .banner-level:is(:hover,:focus-visible) .rank { color: inherit; }
-.pips { display: flex; gap: 3px; }
-.pips i { width: .47em; height: 2px; background: var(--line); }
-.pips .lit { background: var(--gold); }
-
 /* A team is a column, not a second list below the first side. */
 .teams {
   --crest: clamp(40px,min(4.1vw,7vh),91px);
@@ -131,13 +115,12 @@
 }
 .team .banner { display: grid; justify-items: center; }
 .team .banner-civ { gap: .42vh; padding: .36vh 0; }
-.team .banner-mark { display: none; }
 .team .banner-who { position: absolute; top: 15%; left: calc(50% - var(--crest) / 2); font-size: 0; }
 .team .banner-who::before { font-size: var(--small); translate: -1.4em; }
 .team .level-controls { font-size: var(--small); }
 .team .level-arrow svg { width: .78em; }
 .team .level-controls button { height: clamp(22px,3.58vh,40px); justify-items: center; }
-.team .pips { display: none; }
+
 .team .own::after { content: "玩家"; font-size: var(--small); color: var(--gold); padding-block: .42vh; }
 .teams .clash { width: 7.6%; top: 52%; translate: -50% -50%; }
 
@@ -154,7 +137,7 @@
   width: auto; align-items: center; justify-items: start; gap: 0 .55em; padding: .45vh 1em .45vh 0;
 }
 .independent .crest { grid-area: 1 / 1 / -1 / 2; }
-.independent .banner-mark, .independent .pips { display: none; }
+
 .independent .banner-who { gap: .36em; font-size: var(--small); }
 .independent .own .banner-who { color: var(--gold); }
 .independent .own::after {
@@ -174,7 +157,7 @@
 .seed, .toggle { white-space: nowrap; position: relative; }
 .seed { display: grid; grid-template-columns: 1fr var(--value) var(--step); }
 .seed label { margin-right: auto; }
-#seed-note, .toggle-note {
+#seed-note {
   position: absolute; right: 0; bottom: calc(100% - 4px); color: var(--gold);
   font-size: var(--small); letter-spacing: .035em; line-height: 1.5; padding: .22em .7em;
   background: var(--silk); box-shadow: 0 0 14px 5px var(--silk); pointer-events: none;
@@ -190,8 +173,6 @@
 #reroll.rolled svg { transform: rotate(78deg); }
 .toggle { display: flex; align-items: center; gap: .7em; }
 #competitive { flex-direction: row-reverse; width: 100%; letter-spacing: inherit; }
-.toggle-note { display: none; color: var(--ink); }
-.toggle:is(:hover,:focus-visible) .toggle-note { display: block; }
 .toggle:is(:hover,:focus-visible) .toggle-name { color: var(--gold); }
 
 /* A single strip of light, with a woodcut printed directly into it. */
@@ -199,16 +180,18 @@
 .start {
   position: relative; display: flex; align-items: center; padding: 0 8%;
   height: 100%; width: 100%; font: 760 clamp(20px,min(1.68vw,3.06vh),36px)/1.2 var(--font-display);
-  color: #182f3c; text-shadow: none; letter-spacing: .26em; overflow: hidden;
-  background: linear-gradient(102deg,#f6dba3,#f0d299 53%,#dab378);
+  color: var(--ink); text-shadow: var(--shadow-text); letter-spacing: .26em; overflow: hidden;
+  border-block: 1px solid var(--brass);
+  background: linear-gradient(105deg, #272727, #181818 65%, #0e0e0e);
+  box-shadow: inset 0 0 0 1px #ffffff0d, 0 6px 15px #0003;
   transition: filter .18s, translate .16s;
 }
 .vanguard {
   position: absolute; bottom: 0; right: 0; height: 100%; max-width: 59%;
-  color: #213643; transition: translate .28s ease-out, color .24s;
+  color: var(--silver); transition: translate .28s ease-out, color .24s;
 }
-.start:enabled:is(:hover,:focus-visible) { filter: brightness(1.11); }
-.start:enabled:is(:hover,:focus-visible) .vanguard { translate: 4px 0; color: #132331; }
+.start:enabled:is(:hover,:focus-visible) { color: var(--gold); filter: brightness(1.24); }
+.start:enabled:is(:hover,:focus-visible) .vanguard { translate: 4px 0; color: var(--ink); }
 .go:has(:focus-visible) { outline: 1px solid var(--gold); outline-offset: 4px; }
 .start:enabled:active { translate: 0 2px; }
 .start:disabled { background: rgb(var(--line-rgb) / .14); color: var(--muted); }
