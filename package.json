@@ -30,6 +30,7 @@
     "clean:tmp": "node tools/clean-workspace/cli.mjs tmp",
     "clean:tests": "node tools/clean-workspace/test-sweep.mjs",
     "desktop:package": "node tools/desktop-package/cli.mjs",
+    "desktop:launcher": "node tools/desktop-package/updates/cli.mjs",
     "web:package": "tsx tools/desktop-launcher/src/package-desktop.ts",
     "contracts:gen": "node --import tsx tools/contract-gen/src/cli.ts",
     "build": "pnpm -r build",

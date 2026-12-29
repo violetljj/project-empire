@@ -49,6 +49,7 @@ node tools/job-lock/cli.mjs run --name ts-build --resource light --threads 6 --o
 - 跨版本时可在完整验收或新包 `--smoke` 后加 `--upgrade-from <上一版测试局的快速档.empiresave>`。用首席、未结束、还能推进几秒的 F5 样本。另建空配置，**只复制该文件**，从正常开局 F8 回原刻，核对原地重存后的地图、种子、首席资源与存活对象的位置、血量；再推进、存档、继续、倒回并核对同版状态和检查点。复验前后比对原件 SHA-256，不要求新旧规则下整战录像相同。
 - 默认在仓库的同级目录展开。工作盘放不下 ZIP 和展开副本时，完整验收或 `--smoke` 可加 `--temp-stage`，仅将本次展开副本与隔离用户目录放到 Windows 当前用户的本地 Temp；验收后核对归属并移除本次临时副本。完整验收还可用 `--out-dir <不存在的新目录>` 把 ZIP 放在另一卷；可以与 `--temp-stage` 同用，不改报告与 Cargo 位置。
 - 结构预检、已有包启动、完整发行不能互相冒充；以上不发布到外部，不验证安装/卸载。
+- [CNB 试玩发布与更新](../tools/desktop-package/updates/README.md)：使用验收过的 Windows ZIP。准备、上传、匿名回读分开，玩家只拿启动器。启动器更新游戏，不会替换自身。
 
 复查 12 月 19 日的浏览器版模拟问题，可只跑以下五个文件：
 
@@ -127,6 +128,8 @@ node tools/job-lock/cli.mjs run --resource sim --threads 1 --name grass-long -- 
 
 ### 联机与中继
 
+快捷邀请在「公网联机」页建房成功后复制一次；剪贴板读取只发生在点击「粘贴并加入」时。用 `node tools/job-lock/cli.mjs run --name friends-invite --resource light -- node tools/desktop-playtest/invitation.mjs` 跑实际大厅控件和模拟收发，覆盖重载、无关剪贴板内容和手动中继切换。它不开公网房，不能证明外网穿透。
+
 玩家操作见[和朋友联机](../README.md#和朋友联机)。桌面大厅启动的中继只服务本机房间，不提供静态文件。开发版从仓库运行 `node.exe --import tsx tools/mp-server/src/embedded.ts`；发行版随包携带 `relay/node.exe`、`server.cjs` 及许可。保留整个目录。退出或取消时由 stdin EOF 收尾；房主进程退出不是房主权限转移。
 
 | 方式 | 解析与排查 |
@@ -134,6 +137,10 @@ node tools/job-lock/cli.mjs run --resource sim --threads 1 --name grass-long -- 
 | 局域网 | UDP 37877 查询，响应只含大厅摘要。客户端按响应源 IPv4 和动态 TCP 端口连接。检查专用网络入站权限、同一子网及无线客户端隔离。只在自己电脑使用 127.0.0.1。 |
 | 临时公网邀请 | 本地中继只监听回环。EM2 通过 [localhost.run](https://localhost.run/docs/security) 匿名 SSH，隔离用户配置和密钥，固定主机公钥；若已有指向回环地址且无凭据的 HTTP 代理（优先 `HTTPS_PROXY`，未设置时查 Windows 已启用的静态代理），仅把该 SSH 连接经它转发。EM1 通过 [Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)，按需校验并缓存固定版 cloudflared 到 `%LOCALAPPDATA%\ProjectEmpire\relay`，可用 `EMPIRE_CLOUDFLARED` 复用同一校验值的本机文件。两者均仅在房主主动创建时启动。邀请码含访客路径，不能进日志或截图。 |
 | 固定公网服务 | 在单个常驻中继前做 WSS 反向代理并保留 WebSocket Upgrade；同房连接及重连必须回到同一进程。对局在内存中，重启中继不能续局。开发或打包前设 `EMPIRE_PUBLIC_RELAY=wss://你的域名/mp`（或根路径），包内 `relay/public.txt` 仅含公开地址，不放密钥。双方使用同一预设才可只填 6 位码。没有预设则不展示该选项。 |
+
+**独立 Windows 中继**（不是嵌入式房主）。从源码根运行 `node tools/job-lock/cli.mjs run --name hosted --resource light -- node tools/mp-server/build-hosted.mjs <新的绝对路径.cjs>`。用已授权的管理通道把产物改名为 `relay.cjs`，和 [install-hosted.ps1](../tools/mp-server/install-hosted.ps1) 一起放在目标机 `%LOCALAPPDATA%\ProjectEmpireRelay`；核对两端 SHA-256，以该用户运行安装脚本并传 `-ExpectedHash <本地构建哈希>`。需 Node 22+。开机计划任务 ProjectEmpireRelay 以有限权限运行，绑定 127.0.0.1:8787，不提供静态内容。确认无对局后可用 `Stop-ScheduledTask -TaskName ProjectEmpireRelay` 停止；启动用 `Start-ScheduledTask`。首次安装拒绝覆盖已有任务。
+
+只将已授权的 WSS 路径 `/mp` 映射到该回环服务。此服务面向桌面客户端，最多 40 个同时连接，无玩家账号或准入名单，知道入口者可尝试建房；不要公开管理入口。选用 Tailscale Funnel 时先查服务映射；本次副机独占 HTTPS 443 的 `/mp`，撤销前复核无其他服务共用，再在副机执行 `tailscale funnel --https=443 off`。不要用 MagicDNS 内网耗时代替公众体验。设置进程变量 `EMPIRE_TEST_URL` 为自有服务地址、`EMPIRE_TEST_EDGE` 为公网解析出的 IP（同网实测填 private），用 `node tools/job-lock/cli.mjs run --name relay-check --resource light -- uv run --script tools/mp-server/check_hosted.py` 验证 TLS、20 次往返、建房、加入、开战和掉线重连。此项是双协议客户端，不跑异地两台游戏的模拟。12 月 29 日副机经两个公网入口回连的中位往返分别为 341 / 328 ms，作为手动备用，不默认代替直连。
 
 **联机复验**（[版本与兼容边界](./ARCHITECTURE.md#桌面联机与存档的版本边界)）：
 
@@ -846,7 +853,7 @@ pnpm assets:validate --stdin
 | contracts | `contracts:gen` |
 | data | `data:lint` |
 | demo | `demo:editions` |
-| desktop | `desktop:build` · `desktop:package` · `desktop:probe` · `desktop:review` · `desktop:run` |
+| desktop | `desktop:build` · `desktop:launcher` · `desktop:package` · `desktop:probe` · `desktop:review` · `desktop:run` |
 | dev | `dev:dashboard` |
 | git | `git:assets` · `git:guard` |
 | jobs | `jobs:status` |
