@@ -27,45 +27,75 @@ pub(super) fn place(mesh: &Mesh, half: Vec2, order: Order) -> Option<Transform> 
 }
 
 fn socket(blocks: &[(Vec3, Vec2)], half: Vec2, order: Order) -> Option<Transform> {
-    let sizes = match order {
-        Order::Monument => &[1.1, 1., 0.85, 0.72, 0.60, 0.5][..],
-        Order::Token => &[0.93, 0.79, 0.64, 0.53][..],
+    // A clear front bay beside the stair is a better home than a larger
+    // statue around the corner, turned away and hidden by the claim flag.
+    // Keep the side-wall option for halls with a porch across the front.
+    let bays: &[(f32, bool)] = match order {
+        Order::Monument => &[
+            (0.89, false),
+            (0.79, false),
+            (1., true),
+            (0.85, true),
+            (0.72, false),
+            (0.72, true),
+            (0.60, false),
+            (0.60, true),
+            (0.5, false),
+            (0.5, true),
+        ],
+        Order::Token => &[
+            (0.93, false),
+            (0.93, true),
+            (0.79, false),
+            (0.79, true),
+            (0.64, false),
+            (0.64, true),
+            (0.53, false),
+            (0.53, true),
+        ],
     };
-    for &scale in sizes {
+    for &(scale, side) in bays {
         let bounds = order.envelope() * scale;
         // Local -X hosts the existing standard. Retain the central stair
         // even in the hamlet version where it has no railings.
-        for side in [false, true] {
-            let (a, depth, border) = if side {
-                (half.y, half.x, 0.10)
+        let (a, depth, border) = if side {
+            (half.y, half.x, 0.10)
+        } else {
+            (half.x, half.y, 0.40)
+        };
+        let far = depth - bounds.z - 0.012;
+        let end = a - bounds.x - 0.02;
+        let start = border + bounds.x;
+        let centre = if !side && order == Order::Monument {
+            end.min((a * 0.637).max(start))
+        } else {
+            end
+        };
+        let inward =
+            std::iter::successors(Some(centre), |x| Some(x - 0.065)).take_while(|&x| x >= start);
+        let outer =
+            std::iter::successors(Some(end), |x| Some(x - 0.065)).take_while(|&x| x > centre);
+        for offset in inward.chain(outer) {
+            let (pos, pad, yaw) = if side {
+                (
+                    Vec2::new(far, offset),
+                    bounds.zx(),
+                    std::f32::consts::FRAC_PI_2,
+                )
             } else {
-                (half.x, half.y, 0.40)
+                (Vec2::new(offset, far), bounds.xz(), 0.)
             };
-            let far = depth - bounds.z - 0.012;
-            let mut offset = a - bounds.x - 0.02;
-            while offset >= bounds.x + border {
-                let (pos, pad, yaw) = if side {
-                    (
-                        Vec2::new(far, offset),
-                        bounds.zx(),
-                        std::f32::consts::FRAC_PI_2,
-                    )
-                } else {
-                    (Vec2::new(offset, far), bounds.xz(), 0.)
-                };
-                let blocked = blocks.iter().any(|&(low, high)| {
-                    low.y < bounds.y
-                        && (pos + pad).cmpgt(low.xz()).all()
-                        && (pos - pad).cmplt(high).all()
-                });
-                if !blocked {
-                    return Some(
-                        Transform::from_xyz(pos.x, 0., pos.y)
-                            .with_rotation(Quat::from_rotation_y(yaw))
-                            .with_scale(Vec3::splat(scale)),
-                    );
-                }
-                offset -= 0.065;
+            let blocked = blocks.iter().any(|&(low, high)| {
+                low.y < bounds.y
+                    && (pos + pad).cmpgt(low.xz()).all()
+                    && (pos - pad).cmplt(high).all()
+            });
+            if !blocked {
+                return Some(
+                    Transform::from_xyz(pos.x, 0., pos.y)
+                        .with_rotation(Quat::from_rotation_y(yaw))
+                        .with_scale(Vec3::splat(scale)),
+                );
             }
         }
     }

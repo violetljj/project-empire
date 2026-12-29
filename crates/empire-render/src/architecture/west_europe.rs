@@ -1,5 +1,6 @@
 //! Secondary volumes around the Aegis hall: jetties, stavework and dressed stone.
 use super::{Kit, Site};
+use bevy::prelude::Vec3;
 
 type Color = [f32; 3];
 const OAK: Color = [0.117, 0.063, 0.035];
@@ -150,33 +151,18 @@ fn stair(k: &mut Kit, x: f32, z: f32, r: f32, h: f32) {
 }
 
 fn scallop(k: &mut Kit, x: f32, z: f32, h: f32, w: f32) {
-    for i in 0..5 {
-        let left = x + w * (i as f32 * 0.2 - 0.5);
-        let right = left + w * 0.2;
-        let c = if i % 2 == 0 { RYE } else { LIME };
-        k.face(
-            &[
-                [left, h, z],
-                [right, h, z],
-                [right, h - 0.10, z + 0.32],
-                [left, h - 0.10, z + 0.32],
-            ],
-            c,
-        );
-        k.face(
-            &[
-                [left, h - 0.10, z + 0.32],
-                [right, h - 0.10, z + 0.32],
-                [(left + right) * 0.5, h - 0.20, z + 0.32],
-            ],
-            c,
-        );
-    }
+    k.awning(
+        RYE,
+        w,
+        Vec3::new(x, h, z),
+        Vec3::new(x, h - 0.10, z + 0.32),
+        5,
+    );
     for side in [-1., 1.] {
         let u = x + side * w * 0.46;
         k.beam(
-            [u, h - 0.04, z - 0.055],
-            [u, h - 0.114, z + 0.33],
+            [u, h - 0.066, z - 0.055],
+            [u, h - 0.174, z + 0.311],
             0.041,
             0.045,
             OAK,

@@ -1,5 +1,6 @@
 //! Demountable camp fittings. Larch, undyed felt and red bindings; no masonry.
 use super::{Kit, Site};
+use bevy::prelude::Vec3;
 use std::f32::consts::TAU;
 
 type Dye = [f32; 3];
@@ -40,25 +41,31 @@ fn tilt(k: &mut Kit, at: [f32; 2], span: [f32; 2], h: f32, cloth: Dye) {
             k.beam(knot, tip, 0.038, 0.035, LARCH);
         }
     }
-    for i in 0..4 {
-        let u = i as f32 * 0.5 - 1.;
-        let v = u + 0.5;
-        for end in [-1., 1.] {
-            let [a, b, c, d] = [p(u, end), p(v, end), p(v, 0.), p(u, 0.)];
-            let col = if i == 1 || i == 2 {
-                cloth
-            } else {
-                cloth.map(|t| t * 0.90)
-            };
-            k.face(&[a, b, c], col);
-            k.face(&[a, c, d], col);
-        }
-        let [a, b] = [p(u, 1.), p(v, 1.)];
-        k.face(
-            &[a, b, [b[0], b[1] - 0.074, b[2]], [a[0], a[1] - 0.074, a[2]]],
-            RED,
-        );
-    }
+    // Let the red edging turn down over the eave. Keep a tight fold
+    // at the ridge; long felt panels belly slightly between the ties.
+    let felt = Vec3::from(cloth);
+    let edging = Vec3::from(RED);
+    k.linen(16, 10, |i, j| {
+        let u = i as f32 * 0.125 - 1.;
+        let v: f32 = [-1., -0.78, -0.4, -0.086, 0., 0.086, 0.4, 0.78, 1., 1., 1.][j];
+        let hang = [0., 0.74, 1.][j.saturating_sub(8)];
+        let bow = (1. - u * u) * (v.abs() * TAU * 0.5).sin();
+        let ripple = (u * 2. * TAU + 1.13 * v).cos();
+        let mut pt = Vec3::from(p(u, v));
+        pt.x += 0.022 * u;
+        pt.y += 0.028 - (0.019 + 0.006 * ripple) * bow - hang * (0.078 + 0.009 * ripple);
+        pt.z += 0.023 * v + hang * (0.009 + 0.007 * ripple);
+        let col = if j == 10 {
+            Vec3::from(REED)
+        } else if j == 9 || i == 0 || i == 16 {
+            edging
+        } else if i.is_multiple_of(4) {
+            felt * 0.78
+        } else {
+            felt * (1. - 0.12 * u * u + 0.052 * ripple)
+        };
+        (pt, col)
+    });
 }
 
 // A small, closed baggage tent. The darker skirt and overlapped flaps make
@@ -289,19 +296,28 @@ fn gate_cloth(k: &mut Kit, h: f32) {
     };
     for i in 0..8 {
         let t = i as f32 * 0.25 - 1.;
-        let color = if i == 0 || i == 7 {
+        for z in [-0.344, 0.431] {
+            k.beam(p(t, z), p(t + 0.25, z), 0.042, 0.043, LARCH);
+        }
+    }
+    k.linen(24, 6, |i, j| {
+        let t = i as f32 / 12. - 1.;
+        let z = [-0.381, -0.31, -0.171, 0., 0.194, 0.393, 0.469][j];
+        let (s, c) = (t * 1.37).sin_cos();
+        let edge = t.abs();
+        let piping = if j == 0 || j == 6 { 0.005 } else { 0. };
+        let mut pt = Vec3::from(p(t, z));
+        pt += Vec3::new(s, c, 0.) * (0.033 + 0.017 * edge.powi(6) + piping);
+        let colour = if edge > 0.76 || piping > 0. {
             RED
-        } else if i == 3 || i == 4 {
+        } else if edge < 0.26 {
             FELT
         } else {
             WOOL
         };
-        for z in [-0.344, 0.431] {
-            let (a, b) = (p(t, z), p(t + 0.25, z));
-            k.face(&[a, b, p(t + 0.25, 0.), p(t, 0.)], color);
-            k.beam(a, b, 0.042, 0.043, LARCH);
-        }
-    }
+        let seam = if i.is_multiple_of(3) { 0.81 } else { 1. };
+        (pt, Vec3::from(colour) * seam)
+    });
     for side in [-1., 1.] {
         let foot = [side * 0.431, h - 0.284, 0.004];
         for z in [-0.344, 0.431] {
@@ -327,10 +343,17 @@ fn windbreak(k: &mut Kit) {
     }
     for pair in crest.windows(2) {
         let (a, b) = (pair[0], pair[1]);
-        let low = |[x, y, z]: [f32; 3]| [x, y - 0.081, z - 0.015];
-        k.face(&[a, b, low(b), low(a)], RED);
-        k.face(&[low(a), low(b), seam(b[0], 0.49), seam(a[0], 0.49)], FELT);
         k.beam(a, b, 0.046, 0.046, CORD);
+        k.linen(6, 5, |i, j| {
+            let u = i as f32 / 6.;
+            let v = [0., 0.06, 0.114, 0.46, 0.83, 1.][j];
+            let arc = 4. * u * (1. - u);
+            let mut pt = Vec3::from(a).lerp(Vec3::from(b), u);
+            pt.y = pt.y * (1. - v) + 0.49 * v - arc * 0.014;
+            pt.z += 0.029 + (v * TAU * 0.5).sin() * arc * 0.042;
+            let dye = if j <= 1 { RED } else { FELT };
+            (pt, Vec3::from(dye) * (0.86 + 0.14 * arc))
+        });
     }
 }
 

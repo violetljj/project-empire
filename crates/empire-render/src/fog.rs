@@ -23,6 +23,7 @@ impl Plugin for FogPlugin {
         load_shader_library!(app, "finish.wesl");
         load_shader_library!(app, "veil.wesl");
         load_shader_library!(app, "daylight.wesl");
+        load_shader_library!(app, "river.wesl");
         if super::scene() == super::Scene::Battlefield {
             // The very last terrain vertices meet this low, cool ambient value.
             // No full-screen pass or geometry outside the playable board.

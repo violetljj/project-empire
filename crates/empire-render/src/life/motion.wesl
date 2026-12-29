@@ -19,6 +19,9 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     let t = globals.time;
     let w = vertex.uv_b.x;
     let phase = vertex.uv_b.y;
+    let standard = w >= 0.0 && w <= 1.0 && vertex.uv.y >= 2.0;
+    let regiment = standard && vertex.uv.y >= 4.0;
+    let weft = vertex.uv.y - select(2.0,4.0,regiment);
     let wind = vec3<f32>(0.8, 0.0, 0.6);
     let crosswind = vec3<f32>(-0.6, 0.0, 0.8);
     let gust = sin(t * 1.1 - dot(p.xz, wind.xz) * 0.32);
@@ -27,13 +30,16 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
         // back into its own root as the blades become subpixel.
         let height = 2.0 / max(view.clip_from_view[1][1], 0.001);
         let detail = w >= 6.0;
-        let shrink = select(smoothstep(25.0, 38.0, height), smoothstep(12.0, 21.0, height), detail);
+        let shrink = select(smoothstep(25.0, 38.0, height), smoothstep(13.5, 21.0, height), detail);
         // Geometry already tapers to a fine point. Root, bend and tip
         // share the same base even when a distant patch disappears.
         let close = 1.0 - smoothstep(3.0, 13.0, height);
-        tint = vec4(tint.rgb * mix(vec3(1.0), vec3(0.82,0.90,0.94), close), 1.0);
+        tint = vec4(tint.rgb * mix(vec3(0.76,0.82,0.84), vec3(0.67,0.77,0.84), close), 1.0);
         let tip = clamp(phase * 5.0, 0.0, 1.0);
-        let bend = 0.020 * tip * tip * (0.43 + gust + 0.24 * sin(4.1*t - dot(p.xz, vec2(1.7, 2.3))));
+        let bend = 0.017 * tip * tip * (0.43 + gust + 0.24 * sin(4.1*t - dot(p.xz, vec2(1.7, 2.3))));
+        // Let the flexible tip turn into the wind. Its base shares
+        // the same undisturbed normal as the neighbouring short grass.
+        n = normalize(n + wind * (bend * 3.4));
         p = p - vec3(vertex.uv.x, phase, vertex.uv.y) * shrink
             + (wind * bend - vec3(0.0, abs(bend)*0.28, 0.0)) * (1.0 - shrink);
     } else if w > 1.5 {
@@ -77,13 +83,21 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
         let fade = smoothstep(0.0, 0.045, age) * (1.0 - smoothstep(0.20, 0.97, age)) * breath * heat;
         tint = vec4<f32>(tint.rgb * (0.48 + 0.55 * age), tint.a * fade);
     } else if w > 0.0 {
-        let a = phase + t * 4.35 - w * 6.5 + gust * 0.59;
+        let pleat = select(0.0, (weft - 0.5) * 1.29, standard);
+        let a = phase + t * 4.35 - w * 6.5 + gust * 0.59 + pleat;
         let b = 1.67 * a + 0.32 * sin(t * 2.6 + phase);
         let fold = sin(a) + 0.31 * sin(b);
-        p = p + crosswind * w * (0.099 + 0.024 * gust) * fold
-            + wind * (w * (0.031 * gust - 0.025 * abs(fold)))
+        // The small street standard is cut on its own warp (craft/guild.rs).
+        // Global crosswind points almost straight across the screen, pulling
+        // its two short tails back through the notch in a gust. Displace it
+        // across the cloth instead. The regiment and laundry keep their axes.
+        let street = standard && !regiment;
+        let across = select(crosswind, vec3(0.147, 0.0, 0.759), street);
+        let along = select(wind, vec3(0.982, 0.0, -0.189), street);
+        p = p + across * w * (0.099 + 0.024 * gust) * fold
+            + along * (w * (0.031 * gust - 0.025 * abs(fold)))
             + vec3<f32>(0.0, w * (0.042 * cos(a) + 0.019 * sin(b) - 0.021), 0.0);
-        n = normalize(n + wind * (w * 0.55 * (cos(a) + 0.37 * cos(b))));
+        n = normalize(n + along * (w * 0.55 * (cos(a) + 0.37 * cos(b))));
     }
     out.world_position = vec4<f32>(p, 1.0);
     out.position = position_world_to_clip(p);
@@ -92,6 +106,18 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     // sampled on smoke, whose negative motion weight stays untouched.
     out.uv = select(vertex.uv, vec2<f32>(w, vertex.position.y), w >= 0.0 && w <= 1.0);
     out.uv_b = vertex.uv_b;
+    // Preserve the maker's UV across the whole flying cloth rather than
+    // repeating it on every quad. Reserve the other tag for still metalwork.
+    if standard {
+        // On a cut pennon the marker spans the whole outline, but
+        // wind travel still follows the length of the uncut cloth.
+        out.uv = vec2(select(vertex.uv.x, w, regiment), weft);
+        // Regimental thread distance travels through the same wind as
+        // the silk. Negative tags cannot collide with a merchant pose.
+        out.uv_b = vec2(1.0, select(-2.0, -vertex.uv.x, regiment));
+    } else if w == 0.0 && vertex.uv.x >= 2.0 {
+        out.uv = vertex.uv;
+    }
     out.color = tint;
 @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = vertex_in.instance_index;

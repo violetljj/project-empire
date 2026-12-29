@@ -18,6 +18,11 @@ use super::fog::FogImage;
 use super::wind::Sway;
 use empire_client_core::BattlefieldMap;
 
+// Only the opaque Kit uses vertex alpha for inlays (see finish.wesl).
+const JOINERY: f32 = -0.0625;
+// Combined rock/quartz/metal primitives own their PBR maps. Do not apply
+// the separate colour calibrations of the older, multi-slot mines.
+const OUTCROP: f32 = -0.3125;
 /// FogParams.map.z tag for cloth transmission in fog_scene.wesl.
 pub(crate) const SILK: f32 = 0.25;
 
@@ -26,7 +31,9 @@ pub type SiteMaterial = ExtendedMaterial<StandardMaterial, FogExtension<true>>;
 
 #[derive(Clone, Copy, Debug, ShaderType, Reflect)]
 pub struct FogParams {
-    /// x, y map size in tiles; z: 1 water, -1 street batches, SILK thin flags, -0.125 Ford, -0.25 atlas, -0.375 ore/stone, 0 ordinary scenery.
+    /// xy: map size in tiles. z: water 1, streets -1, SILK for standards,
+    /// JOINERY for batched fittings, OUTCROP for mixed veins, -0.375 for
+    /// legacy ore, -0.125 Ford, -0.25 atlas, -0.5 cliffs, 0 ordinary scenery.
     pub map: Vec4,
     /// A building under construction (`feedback.rs`): x the world height it has reached, y 1 to cut
     /// everything above it, z its base height. Intact leaf cards use -Y; an aperture
@@ -160,7 +167,10 @@ impl Plugin for FogMaterialPlugin {
     }
 }
 
-type ModelAssets<'w> = (Res<'w, Assets<StandardMaterial>>, ResMut<'w, Assets<Mesh>>, ResMut<'w, Assets<Image>>);
+type ModelAssets<'w> = (
+    Res<'w, Assets<StandardMaterial>>, ResMut<'w, Assets<Mesh>>, ResMut<'w, Assets<Image>>,
+    Option<Res<'w, crate::architecture::Joinery>>,
+);
 type Scenery<'a> = (Entity, &'a MeshMaterial3d<StandardMaterial>, Option<(&'a GltfMaterialName, &'a Mesh3d)>, Has<soil::Trunk>, Option<&'a Habit>);
 
 #[derive(Default)]
@@ -178,7 +188,7 @@ pub(crate) fn fog_scenery<const STUDIO: bool>(
     // Every standard material not yet swapped; swapped entities leave the query, so this stays small.
     // Swaying props take their own swap (wind.rs).
     unswapped: Query<Scenery, Without<Sway>>,
-    (standard, mut meshes, mut images): ModelAssets,
+    (standard, mut meshes, mut images, joinery): ModelAssets,
     mut fogged: ResMut<Assets<FoggedMaterial>>,
     mut scenery: Local<SceneryCache>,
 ) {
@@ -210,6 +220,8 @@ pub(crate) fn fog_scenery<const STUDIO: bool>(
                 let mut map = map;
                 if let Some((slot, _)) = primitive {
                     map.z = if trunk { soil::BARK } else { surface_tag(&slot.0) };
+                } else if joinery.as_deref().and_then(|j| j.material.as_ref()).map(Handle::id) == Some(id) {
+                    map.z = JOINERY;
                 }
                 let mut cut = Vec4::ZERO;
                 if let Some((slot, mesh)) = primitive
@@ -251,6 +263,8 @@ fn surface_tag(slot: &str) -> f32 {
     match slot {
         "MAT_FORD" => -0.125,
         "MAT_BUILDING_ATLAS" => -0.25,
+        "Native gold in greywacke" | "Native gold in forked quartz"
+        | "Royal marble cleft" | "Outcropping limestone beds" => OUTCROP,
         "Littoral limestone" | "Sun bleached limestone" | "Limestone bedding"
         | "Native gold - broken faces" | "Native gold ore"
         | "Milky quartz - weathered margins" => -0.375,

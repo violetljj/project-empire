@@ -13,6 +13,7 @@ mod desert_oasis;
 mod east_asia;
 mod ironforge_guild;
 mod kit;
+pub(crate) mod masonry;
 mod meso_sun;
 mod mills;
 mod nordic_viking;
@@ -25,7 +26,7 @@ mod steppe_nomad;
 pub(crate) mod surfaces;
 mod west_europe;
 
-pub(crate) use kit::Kit;
+pub(crate) use kit::{Kit, Stock};
 pub(super) use review::review_requested;
 pub(crate) use specialties::Specialty;
 

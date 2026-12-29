@@ -1,6 +1,7 @@
 //! A cool trading court: inhabited roof terraces, vaulted arcades, shade cloth
 //! and water channels. The town's original wells and entrances stay open.
 use super::{Kit, Site};
+use bevy::prelude::Vec3;
 use std::f32::consts::PI;
 
 type Paint = [f32; 3];
@@ -128,19 +129,38 @@ fn awning(k: &mut Kit, at: [f32; 2], span: [f32; 2], h: f32, dye: Paint) {
             k.beam([q[0], 0.032, q[2]], q, 0.055, 0.055, CEDAR);
         }
     }
-    for i in 0..5 {
-        let a = i as f32 * 0.20;
-        let b = a + 0.20;
-        let c = if i % 2 == 0 { LINEN } else { dye };
-        for (lo, hi) in [(0., 0.483), (0.483, 1.)] {
-            k.face(&[p(a, lo), p(a, hi), p(b, hi), p(b, lo)], c);
-        }
-        let [u, v] = [p(a, 1.), p(b, 1.)];
-        k.face(
-            &[u, v, [v[0], v[1] - 0.077, v[2]], [u[0], u[1] - 0.077, u[2]]],
-            c,
-        );
-    }
+    // The cloth rolls over the two rails. A narrow, flat woven border
+    // here, rather than the deep scallops on the western shopfronts.
+    let flax = Vec3::from(LINEN);
+    let stripe = Vec3::from(dye);
+    k.linen(20, 9, |i, j| {
+        let u = i as f32 * 0.05;
+        let v = [0., 0., 0.19, 0.47, 0.73, 0.91, 1., 1., 1., 1.][j];
+        let fall = [0., 0.31, 0.76, 1.][j.saturating_sub(6)];
+        let selvage = (PI * (i % 4) as f32 * 0.25).sin();
+        let crease = (u * 9. * PI + v * 1.17).cos();
+        let mut pt = Vec3::from(p(u, v));
+        pt.y += 0.031 + (0.005 * crease - 0.009 * selvage) * (PI * v).sin()
+            - fall * (0.085 + 0.008 * selvage);
+        pt.z += if j == 0 {
+            -0.036
+        } else {
+            0.032 + fall * (0.012 + crease * 0.008)
+        };
+        let panel = if i.is_multiple_of(4) {
+            (flax + stripe) * 0.39
+        } else if (i / 4).is_multiple_of(2) {
+            flax
+        } else {
+            stripe
+        };
+        let tint = match j {
+            8 => stripe * 0.62,
+            9 => flax * 0.85,
+            _ => panel * (0.93 + 0.065 * selvage + 0.039 * crease),
+        };
+        (pt, tint)
+    });
 }
 
 fn cistern(k: &mut Kit, x: f32, z: f32, r: f32, y: f32) {

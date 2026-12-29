@@ -1,5 +1,6 @@
 //! Modelled in tiles, colours in linear light. Hard edges on the cut timber and clay,
 //! continuous motion coordinates across the seams of each piece of fabric.
+use crate::architecture::Kit;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
@@ -7,6 +8,7 @@ use bevy::prelude::*;
 use super::{Fixture, Fly, Piece, Stock, TEAM_COLOURS};
 
 mod display;
+mod guild;
 mod merchant;
 mod signs;
 mod wash;
@@ -79,67 +81,40 @@ impl Batch {
         }
     }
 
-    // Faceted wheel-thrown sections, described from the foot to the lip.
+    // The station, bottle and scale pan all use the same turned profiles
+    // as their larger cousins. No hard strips around the bowl.
     fn pot(&mut self, foot: Vec3, profile: &[(f32, f32)], tint: Vec3, top: Vec3) {
-        let at = |i: usize, (r, y): (f32, f32)| {
-            let (s, c) = (std::f32::consts::FRAC_PI_4 * (i % 8) as f32).sin_cos();
-            foot + Vec3::new(r * c, y, r * s)
-        };
-        for (j, pair) in profile.windows(2).enumerate() {
-            for i in 0..8 {
-                self.panel(
-                    [at(i, pair[0]), at(i, pair[1]), at(i + 1, pair[1]), at(i + 1, pair[0])],
-                    tint * (0.84 + 0.12 * (j % 3) as f32),
-                    [0.; 4],
-                );
-            }
-        }
-        let lip = profile[profile.len() - 1];
-        let centre = foot + Vec3::Y * lip.1;
-        for i in [0, 2, 4, 6] {
-            self.panel([centre, at(i + 2, lip), at(i + 1, lip), at(i, lip)], top, [0.; 4]);
-        }
-    }
-
-    fn standard(&mut self, h: f32, colour: Vec3, fly: Fly) {
-        self.block(Vec3::Y * 0.07, Vec3::new(0.205, 0.17, 0.205), STONE);
-        self.block(Vec3::Y * 0.177, Vec3::new(0.158, 0.06, 0.158), STONE * 1.38);
-        self.block(Vec3::Y * (h * 0.5), Vec3::new(0.051, h, 0.051), TIMBER);
-        for y in [0.24, h - 0.62, h - 0.07, h] {
-            self.block(Vec3::Y * y, Vec3::new(0.077, 0.04, 0.077), BRASS);
-        }
-        self.pot(Vec3::Y * h, &[(0.031, 0.), (0.062, 0.055), (0.013, 0.139)], BRASS, FLAX);
-
-        // The sockets follow the actor. All the fly ends, however, catch the same valley wind.
-        self.frame.rotation = Quat::IDENTITY;
-        let cloth = |u: f32, v: f32| {
-            let (length, drop) = match fly {
-                Fly::Forked => (0.91 * u - (1. - (2. * v - 1.).abs()) * u.powi(4) * 0.195, 0.53 * v),
-                Fly::Tapered => (1.04 * u, 0.53 * (v + (0.5 - v) * 0.83 * u)),
-                Fly::Square => (0.73 * u, 0.565 * v),
-            };
-            let fold = u * (u * 7.8 + v * 0.68).sin() * 0.042;
-            Vec3::new(length * 0.992 - fold * 0.13, h - 0.076 - drop - 0.066 * u, length * 0.13 + fold)
-        };
-        let rows = [0., 0.07, 0.26, 0.5, 0.74, 0.93, 1.];
-        for i in 0..12 {
-            let (u, v) = (i as f32 / 12., (i + 1) as f32 / 12.);
-            for (j, pair) in rows.windows(2).enumerate() {
-                let (a, b) = (pair[0], pair[1]);
-                let tint = match (i, j) {
-                    (_, 0 | 5) | (0, _) => BRASS,
-                    (3 | 4, 2 | 3) => FLAX,
-                    (2 | 5, 2 | 3) | (3 | 4, 1 | 4) => colour.lerp(FLAX, 0.38),
-                    _ => colour,
-                };
-                self.panel([cloth(u, a), cloth(u, b), cloth(v, b), cloth(v, a)], tint, [u, u, v, v]);
-            }
-        }
+        let rings: Vec<_> = profile
+            .iter()
+            .enumerate()
+            .map(|(i, &(radius, height))| {
+                let c = if i + 1 == profile.len() { top } else { tint * (0.81 + 0.083 * (i % 4) as f32) };
+                (height, radius, c.to_array())
+            })
+            .collect();
+        let mut k = Kit::default();
+        k.turned(foot, 12, &rings);
+        self.mount(k);
     }
 
     fn brazier(&mut self) {
-        self.pot(Vec3::ZERO, &[(0.151, -0.025), (0.162, 0.09), (0.146, 0.167)], STONE, TIMBER * 0.25);
-        self.pot(Vec3::Y * 0.124, &[(0.092, 0.), (0.131, 0.114), (0.095, 0.208), (0.113, 0.237)], CLAY, TIMBER * 0.17);
+        self.pot(Vec3::ZERO, &[(0.151, -0.025), (0.164, 0.039), (0.158, 0.136), (0.135, 0.167)], STONE, TIMBER * 0.25);
+        self.pot(
+            Vec3::Y * 0.124,
+            &[
+                (0.092, 0.),
+                (0.119, 0.064),
+                (0.131, 0.114),
+                (0.116, 0.162),
+                (0.095, 0.208),
+                (0.117, 0.224),
+                (0.112, 0.238),
+                (0.089, 0.24),
+                (0.085, 0.211),
+            ],
+            CLAY,
+            TIMBER * 0.17,
+        );
         self.block(Vec3::new(0., 0.108, 0.152), Vec3::new(0.115, 0.092, 0.018), TIMBER * 0.11);
         self.block(Vec3::new(0., 0.087, 0.164), Vec3::new(0.087, 0.041, 0.011), Vec3::new(0.84, 0.17, 0.02));
         for i in 0..2 {
@@ -154,7 +129,7 @@ impl Batch {
             self.block(Vec3::new(x, 0.409, 0.133), Vec3::new(0.039, 0.87, 0.039), TIMBER);
             self.block(Vec3::new(x, 0.816, 0.135), Vec3::splat(0.064), BRASS);
         }
-        self.block(Vec3::new(0., 0.971, -0.163), Vec3::new(1., 0.052, 0.048), ASH);
+        self.block(Vec3::new(0., 0.955, -0.163), Vec3::new(1., 0.052, 0.048), ASH);
         self.block(Vec3::new(0., 0.799, 0.135), Vec3::new(0.982, 0.044, 0.043), TIMBER);
         self.block(Vec3::new(0., 0.296, 0.021), Vec3::new(0.92, 0.066, 0.302), ASH);
         for row in 0..3 {
@@ -165,10 +140,7 @@ impl Batch {
             );
         }
         if stock == Stock::Closed {
-            self.block(Vec3::new(0., 1.005, -0.155), Vec3::new(0.977, 0.092, 0.102), colour);
-            for sign in [-1., 1.] {
-                self.block(Vec3::new(0.282 * sign, 1.005, -0.155), Vec3::new(0.034, 0.107, 0.116), FLAX);
-            }
+            self.rolled_canvas(colour);
             return;
         }
         if !covered {
@@ -177,6 +149,7 @@ impl Batch {
         self.weigh_pan();
         // Open trays of russet and yellow fruit. Prosperous markets fill the empty tray
         // and set out a second tier, plus a pair of glazed oil flasks.
+        let mut produce = Kit::default();
         for (i, tint) in [Vec3::new(0.59, 0.082, 0.029), Vec3::new(0.76, 0.4, 0.048), Vec3::new(0.29, 0.385, 0.08)]
             .into_iter()
             .enumerate()
@@ -193,14 +166,28 @@ impl Batch {
                 } else {
                     Vec3::new(x - 0.049 + (k % 2) as f32 * 0.098, 0.40, 0.009 + (k / 2) as f32 * 0.094)
                 };
-                self.pot(p, &[(0.031, 0.), (0.051, 0.046), (0.028, 0.086)], tint, tint * 1.18);
+                let phase = (k as f32 + 1.41 * x) * 2.61;
+                produce.pome(p + Vec3::Y * 0.032, 0.046 + 0.0032 * phase.sin(), phase, tint.to_array());
             }
         }
+        let first = self.positions.len();
+        self.mount(produce);
+        self.uv[first..].fill([0.; 2]);
         if stock == Stock::Abundant {
             for sign in [-1., 1.] {
                 self.pot(
                     Vec3::new(0.371 * sign, 0.327, -0.081),
-                    &[(0.04, 0.), (0.068, 0.096), (0.026, 0.162), (0.031, 0.204)],
+                    &[
+                        (0.04, 0.),
+                        (0.063, 0.04),
+                        (0.069, 0.093),
+                        (0.057, 0.128),
+                        (0.026, 0.163),
+                        (0.024, 0.19),
+                        (0.034, 0.195),
+                        (0.032, 0.205),
+                        (0.022, 0.205),
+                    ],
                     CLAY,
                     TIMBER,
                 );
@@ -221,29 +208,54 @@ impl Batch {
             self.panel([hook - edge, end - edge, end + edge, hook + edge], FLAX, [0., weight, weight, 0.]);
         }
         let first = self.motion.len();
-        self.pot(pan, &[(0.039, 0.), (0.092, 0.037), (0.094, 0.052)], BRASS, ASH);
+        self.pot(
+            pan,
+            &[
+                (0.02, 0.),
+                (0.062, 0.012),
+                (0.092, 0.037),
+                (0.095, 0.049),
+                (0.088, 0.053),
+                (0.066, 0.029),
+                (0.046, 0.019),
+            ],
+            BRASS,
+            ASH,
+        );
         for motion in &mut self.motion[first..] {
             motion[0] = weight;
         }
     }
 
     fn canopy(&mut self, colour: Vec3) {
-        let at = |u: f32, v: f32| {
-            let dip = (u * std::f32::consts::PI).sin() * 0.036 + v * (1. - v) * 0.139;
-            Vec3::new(u - 0.50, 1.018 - v * 0.202 - dip, -0.199 + 0.38 * v)
-        };
-        for i in 0..7 {
-            let (u, v) = (i as f32 / 7., (i + 1) as f32 / 7.);
-            let paint = if i % 2 == 0 { colour } else { FLAX };
-            for (a, b) in [(0., 0.5), (0.5, 1.)] {
-                self.panel([at(u, a), at(u, b), at(v, b), at(v, a)], paint, [0.; 4]);
-            }
-            let mid = (u + v) * 0.5;
-            for (left, right, dl, dr) in [(u, mid, 0.078, 0.132), (mid, v, 0.132, 0.078)] {
-                let (a, b) = (at(left, 1.), at(right, 1.));
-                self.panel([a, a - Vec3::Y * dl, b - Vec3::Y * dr, b], paint * 0.93, [0., 0.28, 0.28, 0.]);
-            }
+        let mut k = Kit::default();
+        let eave = Vec3::new(0., 0.852, 0.199);
+        k.awning(colour.to_array(), 1., Vec3::new(0., 1.043, -0.196), eave, 7);
+        let start = self.positions.len();
+        self.mount(k);
+        let phase = self.frame.translation.dot(Vec3::new(1.37, 0., 0.93));
+        for i in start..self.positions.len() {
+            let p = Vec3::from(self.positions[i]);
+            let below = (self.frame.transform_point(eave).y - p.y - 0.021).max(0.);
+            self.motion[i] = [below * 1.55, phase];
+            self.uv[i] = [0.; 2];
         }
+    }
+
+    // Rolled around the rear timber and held with two actual linen ties.
+    fn rolled_canvas(&mut self, colour: Vec3) {
+        let mut k = Kit::default();
+        k.linen(16, 12, |i, j| {
+            let t = i as f32 / 16.;
+            let (z, y) = (std::f32::consts::TAU * j as f32 / 12.).sin_cos();
+            let waist = matches!(i, 3 | 13);
+            let r = if waist { 0.047 } else { 0.055 + 0.003 * (t * 18.1).sin() };
+            let cloth = if i % 2 == 0 { colour } else { FLAX * 0.81 };
+            (Vec3::new(t - 0.5, 1.013 + y * r, -0.155 + z * r), if waist { FLAX } else { cloth })
+        });
+        let start = self.positions.len();
+        self.mount(k);
+        self.uv[start..].fill([0.; 2]);
     }
 
     fn drapery(&mut self, market: bool, lot: u32, abundant: bool) {
@@ -384,7 +396,8 @@ mod tests {
     #[test]
     fn plume_has_staggered_births_at_the_transformed_flue() {
         let mut smoke = super::super::Street::default();
-        let facing = Transform::from_xyz(10., 0.52, 3.).with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
+        let facing =
+            Transform::from_xyz(10., 0.52, 3.).with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
         let chimney = Vec3::new(0.74, 1.455, -0.23);
         smoke.put(&facing, chimney, Piece::Plume { size: 1.28, forge: true });
         let mut batch = Batch::default();
@@ -392,7 +405,9 @@ mod tests {
         assert!(batch.positions.iter().all(|v| Vec3::from(*v).distance(Vec3::new(9.77, 1.975, 2.26)) < 0.0001));
         let mut phases = batch
             .motion
-            .as_chunks::<4>().0.iter()
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|q| {
                 assert!(q.iter().all(|m| *m == q[0] && m[0] < 0.));
                 q[0][0]

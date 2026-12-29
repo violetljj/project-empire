@@ -2,7 +2,7 @@
 //! town monument or a player-colour rally point.
 use super::*;
 
-pub(super) fn carve(k: &mut Kit, style: Tradition) {
+pub(super) fn carve(k: &mut Casting, style: Tradition) {
     k.taper([0., -0.026, 0.], [0.362, 0.251], [0.24, 0.192], 0.244, ASH);
     match style {
         Tradition::Aegis => {

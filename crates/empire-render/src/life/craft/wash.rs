@@ -1,47 +1,71 @@
-//! A low, sagging hemp line between two pegs in the early council gable.
-//! The top edge follows the rope exactly; wind works on the free hem only.
-use super::{ASH, Batch, FLAX, Vec3};
+//! Two raking pegs socket into the early hall's gable. The line clears
+//! the limestone sill so the washing reads against the dark oak, not as
+//! two grey rectangles projected onto a pale foundation.
+use super::{ASH, Batch, FLAX, Kit, TIMBER, Vec3};
 
-const WOAD: Vec3 = Vec3::new(0.138, 0.224, 0.268);
-const MADDER: Vec3 = Vec3::new(0.375, 0.144, 0.082);
-const LINEN: Vec3 = Vec3::new(0.68, 0.594, 0.465);
+const WOAD: Vec3 = Vec3::new(0.026, 0.099, 0.132);
+const MADDER: Vec3 = Vec3::new(0.295, 0.049, 0.021);
+const LINEN: Vec3 = Vec3::new(0.552, 0.435, 0.258);
+const SPAN: f32 = 0.58;
+const LIFT: f32 = 0.194;
+const COILS: i32 = 12;
 
+fn knot(i: i32) -> Vec3 {
+    let u = 2. * i as f32 / COILS as f32 - 1.;
+    Vec3::new(0., LIFT + 0.056 * (u * u - 1.), SPAN * u)
+}
+
+// The folded cloth and the cord need the same *polyline* even at the
+// two short ends between knots. The free lower corners are wind driven.
 fn rope(z: f32) -> Vec3 {
-    Vec3::new(0., 0.125 * (z * z - 0.36), z)
+    let t = (z / SPAN + 1.) * (0.5 * COILS as f32);
+    knot(t.floor() as i32).lerp(knot(t.floor() as i32 + 1), t.fract())
 }
 
 impl Batch {
     pub(super) fn wash(&mut self, lot: u32) {
-        for z in [-0.60, 0.60] {
-            self.block(Vec3::new(0.19, 0., z), Vec3::new(0.46, 0.039, 0.043), ASH * 0.78);
-            self.block(Vec3::new(0., 0.004, z), Vec3::new(0.024, 0.062, 0.057), FLAX * 0.61);
+        let mut k = Kit::default();
+        for tip in [knot(0), knot(COILS)] {
+            let z = tip.z;
+            // A collar at the end, with a short knee taking the weight.
+            k.beam([0.42, LIFT - 0.043, z], [-0.062, LIFT + 0.006, z], 0.039, 0.047, TIMBER.to_array());
+            k.beam([0.426, -0.054, z], [0.085, LIFT - 0.018, z], 0.032, 0.034, (TIMBER * 0.7).to_array());
+            k.beam([0.425, -0.09, z], [0.35, LIFT + 0.012, z], 0.046, 0.076, (TIMBER * 0.53).to_array());
+            k.boxed(tip.to_array(), [0.044, 0.054, 0.063], (FLAX * 0.44).to_array());
         }
-        for i in 0..8 {
-            let a = rope(-0.60 + i as f32 * 0.15);
-            let b = rope(a.z + 0.15);
-            let d = Vec3::new(0.007, 0.01, 0.);
-            self.panel([a - d, a + d, b + d, b - d], FLAX * 0.76, [0.; 4]);
+        self.mount(k);
+        for i in 0..COILS {
+            let (a, b) = (knot(i), knot(i + 1));
+            let d = Vec3::new(0.0041, 0.0071, 0.);
+            self.panel([a - d, a + d, b + d, b - d], ASH * 0.76, [0.; 4]);
         }
         let dye = if lot.is_multiple_of(2) { MADDER } else { WOAD };
         let side = if lot.is_multiple_of(3) { -1. } else { 1. };
-        self.towel(-0.32 * side, 0.32, 0.25, dye);
-        self.towel(0.025 * side, 0.226, 0.168, LINEN);
+        #[expect(clippy::approx_constant, reason = "Authored offset along the clothesline, not 1/pi")]
+        self.towel(-0.318 * side, 0.347, 0.352, dye, LINEN);
+        self.towel(0.049 * side, 0.244, 0.239, LINEN, MADDER);
         if !lot.is_multiple_of(4) {
-            self.towel(0.354 * side, 0.247, 0.225, FLAX * 0.85);
+            self.towel(0.368 * side, 0.225, 0.307, ASH, WOAD);
         }
     }
 
-    fn towel(&mut self, z: f32, width: f32, drop: f32, dye: Vec3) {
+    fn towel(&mut self, z: f32, width: f32, drop: f32, dye: Vec3, stripe: Vec3) {
         let at = |u: f32, v: f32| {
-            let pleat = (u * 10. + z * 6.).sin();
-            rope(z + (u - 0.5) * width) + Vec3::new(-0.022 - 0.014 * pleat, -drop - 0.017 * u, z * 0.04) * v
+            let pleat = (u * 12. + z * 5.5 + v * 0.65).sin();
+            let drape = (u * 2. - 1.).powi(2);
+            let pull = 0.023 + 0.021 * pleat + 0.011 * (1. - v);
+            let sag = drop + 0.038 * (1. - drape) + 0.019 * u - 0.013 * pleat;
+            rope(z + (u - 0.5) * width) + Vec3::new(-pull, -sag, z * 0.049 + (u - 0.5) * 0.022) * v
         };
-        for i in 0..5 {
-            let u = i as f32 * 0.2;
-            let v = u + 0.2;
-            for (a, b, tint) in [(0., 0.45, dye), (0.45, 0.88, dye * 0.96), (0.88, 1., dye.lerp(FLAX, 0.54))] {
-                let w = 0.31 + z * 0.18;
-                self.panel([at(u, a), at(u, b), at(v, b), at(v, a)], tint, [a * w, b * w, b * w, a * w]);
+        for u in [0.085, 0.912] {
+            self.block(at(u, 0.) - Vec3::Y * 0.009, Vec3::new(0.036, 0.053, 0.019), ASH * 0.88);
+        }
+        for i in 0..7 {
+            let (u, v) = (i as f32 / 7., (i + 1) as f32 / 7.);
+            let fold = 0.94 + 0.15 * (11.2 * u + 7. * z).sin();
+            for (a, b, tint) in [(0., 0.38, dye), (0.38, 0.8, dye * 0.91), (0.8, 0.895, stripe), (0.895, 1., dye)] {
+                let w = 0.32 + z * 0.17;
+                self.panel([at(u, a), at(u, b), at(v, b), at(v, a)], tint * fold, [a * w, b * w, b * w, a * w]);
             }
         }
     }

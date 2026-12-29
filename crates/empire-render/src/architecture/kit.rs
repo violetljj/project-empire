@@ -6,8 +6,24 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
+mod goldsmith;
+mod haberdashery;
+mod lapidary;
+
 type Point = [f32; 3];
 type Pigment = [f32; 3];
+
+/// A single opaque joinery draw. Painted and turned parts must not
+/// inherit the plank, brick or roof panel chosen for their proportions.
+/// The tag occupies the unused alpha of each complete patch (finish.wesl).
+#[derive(Copy, Clone)]
+pub(crate) enum Stock {
+    Limestone,
+    Brass,
+    Steel,
+    Glaze,
+    Spume,
+}
 
 #[derive(Default)]
 pub(crate) struct Kit {
@@ -20,6 +36,42 @@ pub(crate) struct Kit {
 }
 
 impl Kit {
+    /// Follow the transported grain of a trunk. One indexed ring per
+    /// cross-section, sharing the normals through a bend. Keep a seam only
+    /// where the bark wraps around the back of the stem.
+    pub(crate) fn cambium<const N: usize>(
+        &mut self,
+        rim: [Vec3; N],
+        axis: Vec3,
+        taper: f32,
+        tint: [Vec3; N],
+        swatch: impl Fn(f32) -> [f32; 2],
+        previous: Option<u32>,
+    ) -> u32 {
+        let first = self.points.len() as u32;
+        for j in 0..=N {
+            let i = j % N;
+            let around = rim[(i + 1) % N] - rim[(i + N - 1) % N];
+            let radial = axis.cross(around).normalize_or(axis.any_orthonormal_vector());
+            let n = (radial + axis * taper).normalize_or(radial);
+            let grain = (axis - n * n.dot(axis)).normalize_or(axis);
+            let turn = j as f32 / N as f32;
+            self.points.push(rim[i].to_array());
+            self.normals.push(n.to_array());
+            self.tangents.push(grain.extend(1.).to_array());
+            self.colours.push(tint[i].extend(1.).to_array());
+            self.uvs.push(swatch(turn));
+            if j < N
+                && let Some(low) = previous
+            {
+                let a = low + j as u32;
+                let b = first + j as u32;
+                self.indices.extend([a, b, b + 1, a, b + 1, a + 1]);
+            }
+        }
+        first
+    }
+
     pub(crate) fn finish(self) -> Mesh {
         Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.points)
@@ -30,7 +82,63 @@ impl Kit {
             .with_inserted_indices(Indices::U32(self.indices))
     }
 
+    pub(crate) fn inlay(&mut self, stock: Stock, build: impl FnOnce(&mut Self)) {
+        let start = self.uvs.len();
+        build(self);
+        self.finish_patch(start, stock);
+    }
+
+    fn finish_patch(&mut self, start: usize, stock: Stock) {
+        if start == self.uvs.len() {
+            return;
+        }
+        let (tag, low, size) = match stock {
+            Stock::Limestone => (0.75, Vec2::new(0.029, 0.518), Vec2::new(0.442, 0.15)),
+            Stock::Brass => (0.375, Vec2::splat(0.538), Vec2::splat(0.413)),
+            Stock::Steel => (0.25, Vec2::splat(0.553), Vec2::splat(0.391)),
+            Stock::Glaze => (0.125, Vec2::splat(0.584), Vec2::splat(0.338)),
+            Stock::Spume => (0.5, Vec2::ZERO, Vec2::ONE),
+        };
+        for colour in &mut self.colours[start..] {
+            colour[3] = tag;
+        }
+        let cut = &mut self.uvs[start..];
+        // Hewn faces already have a metric projection on the lime swatch.
+        // Re-projecting into a narrow strip stretched every pore into grain.
+        // The wake uses both coordinates as parameters, not a texture patch.
+        if matches!(stock, Stock::Spume)
+            || (matches!(stock, Stock::Limestone) && cut.iter().all(|&[u, v]| u < 0.5 && (0.5..0.6875).contains(&v)))
+        {
+            return;
+        }
+        let (mut a, mut b) = (Vec2::ONE, Vec2::ZERO);
+        for &p in cut.iter() {
+            let v = Vec2::from(p);
+            a = a.min(v);
+            b = b.max(v);
+        }
+        // Fit turned bands and carved caps with *one* positive scale.
+        // Vary the spare margin between castings, not within one casting.
+        let span = b - a;
+        let scale = (size / span.max(Vec2::splat(0.01))).min_element().min(1.);
+        let p = Vec3::from(self.points[start]);
+        let phase = Vec2::new(p.dot(Vec3::new(5.7, 4.3, 8.7)), p.dot(Vec3::new(8.3, -13.5, 4.8)));
+        let at = low + (size - span * scale) * (phase.map(f32::sin) * 0.48 + 0.5);
+        for uv in cut {
+            *uv = (at + (Vec2::from(*uv) - a) * scale).to_array();
+        }
+    }
+
     pub(crate) fn face(&mut self, outline: &[Point], colour: Pigment) {
+        self.cut_face(outline, colour, false);
+    }
+
+    /// A block carved in the round, not a wall, roof or wooden plank.
+    pub(crate) fn hewn(&mut self, outline: &[Point], colour: Pigment) {
+        self.cut_face(outline, colour, true);
+    }
+
+    fn cut_face(&mut self, outline: &[Point], colour: Pigment, hewn: bool) {
         // A cone or a sloping gable can end in a point. Collapse its edge before
         // triangulation; doing this also keeps the normal well defined at the apex.
         let start = self.points.len();
@@ -53,7 +161,7 @@ impl Kit {
             return;
         };
         let top = p.iter().map(|v| v[1]).fold(f32::NEG_INFINITY, f32::max);
-        let plane = super::surfaces::Plane::new(n, p, colour);
+        let plane = super::surfaces::Plane::new(n, p, colour, hewn);
         for &pos @ [_, y, _] in p {
             self.uvs.push(plane.uv(pos));
             self.tangents.push(plane.tangent());
@@ -99,7 +207,9 @@ impl Kit {
 
     pub(crate) fn beam(&mut self, a: Point, b: Point, width: f32, depth: f32, c: Pigment) {
         let (a, b) = (Vec3::from(a), Vec3::from(b));
-        let Some(axis) = (b - a).try_normalize() else { return };
+        let Some(axis) = (b - a).try_normalize() else {
+            return;
+        };
         let reference = if axis.z.abs() < 0.95 { Vec3::Z } else { Vec3::Y };
         let side = axis.cross(reference).normalize();
         let (u, v) = (side * width * 0.5, side.cross(axis) * depth * 0.5);

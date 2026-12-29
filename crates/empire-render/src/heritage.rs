@@ -1,7 +1,7 @@
 //! Civic monuments are part of the building, not additional map entities.
 //! Probe the loaded hall's actual masonry once, even if the player upgrades
 //! the hall while paused. The stair, gate standard and public lane stay clear.
-use crate::architecture::{Joinery, Kit, surfaces};
+use crate::architecture::{Joinery, patina, relief::polish, surfaces};
 use crate::battlefield::settlement::Plot;
 use crate::feedback::{BuildingModel, Construction};
 use bevy::gltf::GltfMaterialName;
@@ -9,13 +9,14 @@ use bevy::prelude::*;
 use empire_client_core::BattlefieldMap;
 use std::collections::HashMap;
 
+mod foundry;
 mod landmarks;
 mod metalwork;
-
 mod survey;
 mod tokens;
+mod wardens;
 
-use crate::architecture::relief::polish;
+use foundry::*;
 
 pub(crate) fn install(app: &mut App) {
     app.add_systems(Update, dedicate.after(crate::feedback::raise_buildings));
@@ -80,13 +81,19 @@ impl Order {
     }
 
     fn sculpt(self, style: Tradition) -> Mesh {
-        let mut kit = Kit::default();
+        let mut kit = Casting::default();
         match self {
             Self::Monument => landmarks::carve(&mut kit, style),
             Self::Token => tokens::carve(&mut kit, style),
         }
         let mut mesh = kit.finish();
         polish(&mut mesh, false);
+        // The castings are static and shared across seats. Deep relief
+        // under a visor, a shield or a projecting cornice still needs
+        // occlusion in shade, where no directional shadow reaches it.
+        if self == Self::Monument {
+            patina::bake(&mut mesh);
+        }
         mesh
     }
 }
@@ -175,40 +182,16 @@ fn dedicate(
     }
 }
 
-type Dye = [f32; 3];
-const ASH: Dye = [0.213, 0.191, 0.157];
-const MARBLE: Dye = [0.79, 0.701, 0.526];
-const GOLD: Dye = [0.92, 0.479, 0.085];
-const BRONZE: Dye = [0.409, 0.176, 0.044];
-const BARK: Dye = [0.125, 0.051, 0.022];
-const IRON: Dye = [0.074, 0.089, 0.102];
-const JADE: Dye = [0.025, 0.322, 0.283];
-const RED: Dye = [0.622, 0.05, 0.019];
-const BLUE: Dye = [0.065, 0.154, 0.345];
-
-// A raised band on a face, in the local XY plane. Empty centres stay
-// transparent, e.g. through the hoops and axles of the guild cog.
-fn hoop(k: &mut Kit, y: f32, z: f32, r: f32, width: f32, dye: Dye) {
-    let point = |i: usize, r: f32, dz: f32| {
-        let (s, c) = (i as f32 * std::f32::consts::TAU / 20.).sin_cos();
-        [s * r, y + c * r, z + dz]
-    };
-    for i in 0..20 {
-        let j = i + 1;
-        let a = point(i, r, 0.);
-        let b = point(j, r, 0.);
-        let c = point(i, r - width, 0.);
-        let d = point(j, r - width, 0.);
-        k.face(&[a, c, d, b], dye);
-        k.face(&[b, point(j, r, -width), point(i, r, -width), a], dye);
-        k.face(
-            &[
-                c,
-                point(i, r - width, -width),
-                point(j, r - width, -width),
-                d,
-            ],
-            dye,
-        );
-    }
+// Measure to the outside face of the rim. A solid boss should have
+// neither a pinhole nor the hidden inner wall of a ring.
+fn hoop(k: &mut Casting, y: f32, z: f32, r: f32, width: f32, dye: Dye) {
+    k.cut(dye, |mesh, pigment| {
+        let at = Vec3::new(0., y, z);
+        let c = Vec3::from(pigment);
+        if width > r * 0.8 {
+            mesh.dowel(at - Vec3::Z * width, at, r * 0.98, r, c);
+        } else {
+            mesh.hoop(at - Vec3::Z * (width * 0.5), r - width * 0.5, width, c);
+        }
+    });
 }
