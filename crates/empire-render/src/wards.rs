@@ -26,6 +26,33 @@ struct WardShell {
     mount: fitting::Mount,
 }
 
+/// Only the visible, fitted bay leaves a mark on the street. A lost or
+/// rotated ward gives the old ground back to the grass on the next repaint.
+#[derive(Component, PartialEq, Clone, Copy)]
+pub(crate) struct Portal {
+    pub mid: Vec2,
+    pub front: Vec2,
+    pub paved: bool,
+}
+
+impl Portal {
+    pub fn wear(&self, p: Vec2) -> Vec4 {
+        let d = p - self.mid;
+        let x = d.perp_dot(self.front).abs();
+        let z = d.dot(self.front).abs();
+        if !self.paved {
+            let edge = Vec2::new(x - 1.47, z - 0.79).max(Vec2::ZERO).length();
+            let sweep = (1.44 - edge * 2.46).clamp(0., 1.);
+            return Vec4::new(sweep, 0., sweep * 0.24, 0.);
+        }
+        let footing = Vec2::new(x - 1.16, z - 0.67).max(Vec2::ZERO).length();
+        let sill = (1.68 - footing * 3.35).clamp(0., 1.);
+        let tread = (2.74 - 1.56 * x - 0.59 * z * z).clamp(0., 1.);
+        let shade = (1. - (x - 1.09).abs() * 1.75).max(0.) * sill;
+        Vec4::new(sill.max(tread), 0.85 * sill, 0.6 * shade, 0.)
+    }
+}
+
 pub struct WardsPlugin;
 
 impl Plugin for WardsPlugin {

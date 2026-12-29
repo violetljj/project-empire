@@ -4,37 +4,54 @@ use super::{MeshBuilder, Stream, lift};
 use bevy::prelude::*;
 use std::f32::consts::TAU;
 
+const LARGE_SIDES: usize = 6;
+const LARGE_RINGS: usize = 3;
+// Two triangles per side between successive rings and one for the cap.
+pub(super) const MAX_COBBLE_TRIS: usize = LARGE_SIDES * (2 * (LARGE_RINGS - 1) + 1);
+
 // The broadest part sits just above the silt, not up at the crown. A
 // water-facing bevel stays dark where the current has washed the rock.
 pub(super) fn cobble(out: &mut MeshBuilder, rng: &mut Stream, at: Vec3, side: Vec2, r: f32) {
-    let slate = Vec3::new(0.4, 0.43, 0.42);
-    let sand = Vec3::new(0.72, 0.64, 0.51);
+    let slate = Vec3::new(0.198, 0.226, 0.239);
+    let sand = Vec3::new(0.48, 0.381, 0.272);
     let tone = slate.lerp(sand, rng.range(0.05, 0.95));
     let long = side.rotate(Vec2::from_angle(rng.range(-0.43, 0.43)));
     let narrow = long.perp() * rng.range(0.52, 0.81);
-    let height = rng.range(0.29, 0.52);
-    let shift = rng.arc() * 0.17;
+    let height = rng.range(0.32, 0.57);
+    let shift = rng.arc() * 0.14;
     let phase = rng.range(0., TAU);
-    let ring: [(Vec3, Vec3, Vec3); 5] = std::array::from_fn(|i| {
-        let theta = phase + TAU * (i as f32 + rng.range(-0.11, 0.11)) / 5.;
-        let p = (long * theta.cos() + narrow * theta.sin()) * rng.range(0.82, 1.08);
-        let cap = p * rng.range(0.36, 0.68) + shift;
-        let slope = p.dot(side.perp());
+    // Keep the original number and order of stream samples. The ripple
+    // at a distant reed should not depend on how many faces a stone has.
+    let wear: [(f32, f32, f32); 5] = std::array::from_fn(|_| {
         (
-            at + lift(cap, height + 0.24 * cap.dot(side.perp())) * r,
-            at + lift(p, 0.06 + 0.45 * slope) * r,
-            at + lift(p * 0.84, -0.65 + 0.39 * slope) * r,
+            rng.range(-0.11, 0.11),
+            rng.range(0.82, 1.08),
+            rng.range(0.36, 0.68),
         )
     });
-    // The top is a polygon on a tilted plane. No radiating triangular spikes.
-    for i in 1..4 {
-        out.tri(ring[0].0, ring[i + 1].0, ring[i].0, tone);
-    }
-    for i in 0..5 {
-        let (a, b, c) = ring[i];
-        let (d, e, f) = ring[(i + 1) % 5];
-        out.quad(a, d, e, b, tone * rng.range(0.72, 0.92));
-        out.quad(b, e, f, c, tone * 0.51);
+    let burnish: [f32; 5] = std::array::from_fn(|_| rng.range(0.83, 1.12));
+    let cap = (at + lift(shift, height * 1.09) * r, tone * 1.097);
+    let cut = |i: usize, j: usize, n: f32| {
+        let (phase_shift, width, top) = wear[i % 5];
+        let theta = phase + TAU * (i as f32 + phase_shift) / n;
+        let arm = (long * theta.cos() + narrow * theta.sin()) * width;
+        let (v, y, c) = match j {
+            0 => (arm * 0.84, -0.65, 0.21),
+            1 => (arm, 0.038, 0.61),
+            _ => (arm * top + shift, height * 0.89, 1.),
+        };
+        let bank = v.dot(side.perp());
+        let p = at + lift(v, y + 0.32 * bank) * r;
+        (p, tone * (c * burnish[i % 5] + 0.079 * bank))
+    };
+    // Share the wet lip's normals, but let the cut run onto the dry
+    // shoulder. Two rings on thumbnail stones, three on the larger ones.
+    if r > 0.27 {
+        out.surface::<LARGE_SIDES>(LARGE_RINGS, true, Some(cap), |i, j| {
+            cut(i, j, LARGE_SIDES as f32)
+        });
+    } else {
+        out.surface::<5>(2, true, Some(cap), |i, j| cut(i, 2 * j, 5.));
     }
 }
 

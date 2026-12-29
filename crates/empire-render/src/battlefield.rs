@@ -25,6 +25,7 @@ mod landforms;
 mod relief;
 pub(crate) mod settlement;
 mod shore;
+pub(crate) use shore::mirror::Berth;
 mod terrain_props;
 
 pub use bridges::deck_height;
@@ -316,7 +317,7 @@ fn build_battlefield(
         commands.entity(entity).despawn();
     }
     dressing::spawn(&mut commands, &field, &assets, &mut meshes, &mut standard);
-    terrain_props::spawn(&mut commands, &field, &assets);
+    terrain_props::spawn(&mut commands, &field, &assets, &mut meshes, &mut standard);
     bridges::spawn(&mut commands, &field, &assets);
     if let Some(mut material) = terrain.get_mut(&kit.material) {
         material.extension.splat = images.add(splat_image(&field));
@@ -354,7 +355,7 @@ fn build_battlefield(
                 })),
             ));
         }
-        let mirror = shore::mirror::Mirror::new(map, &mut images);
+        let mirror = shore::mirror::Mirror::new(&field, &mut images);
         let province = terrain.get(&kit.material).map_or(0., |m| m.extension.params.landscape.z);
         commands.spawn((
             BattlefieldSurface,

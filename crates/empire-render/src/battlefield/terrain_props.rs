@@ -4,7 +4,7 @@
 //! entities, hashed from the map seed, so every client dresses a map the same way and the simulation
 //! never sees it.
 //!
-//! Each prop spawns as its glTF primitive and material directly (not as a scene), so all instances of
+//! Props share their glTF primitive directly, or a river-worn drift from ecotones. All instances of
 //! one variant share a mesh and a material and draw as one batch.
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -17,6 +17,7 @@ use crate::wind::Sway;
 
 mod deltas;
 mod fringe;
+mod polish;
 mod springs;
 mod massif;
 mod strata;
@@ -316,12 +317,16 @@ impl<'a> Ground<'a> {
                         }
                     }
                 } else if !self.taken[i] && !self.town[i] && field.document.terrain[i] != TerrainType::Dirt && rng.float() < 0.3 {
-                    // A ledge: a short slab of the same strata out on the slope face, its back in the hill.
-                    let p = centre + dir * rng.range(0.1, 0.4) + side * rng.range(-0.25, 0.25);
-                    let scale = Vec3::new(rng.range(0.6, 0.95), rng.range(0.18, 0.3), rng.range(0.5, 0.7));
-                    let base = ground_height(&field.document, p.x, p.y) - 0.14;
-                    let yaw = facing(dir) + rng.range(-0.6, 0.6);
-                    self.out.push(Place { prop: Prop::Cliff, variant: v, at: Vec3::new(p.x, base, p.y), yaw, scale });
+                    // A cropped cliff on a walking slope looked like a
+                    // sawn-off plank. Drop a handful of fractured gravel
+                    // instead. It already seats on a slope, casts no extra
+                    // shadow and recedes when a path is worn through it.
+                    let p = centre + dir * rng.range(0.08, 0.23) + side * rng.range(-0.23, 0.23);
+                    if self.open(p.x.floor() as i32, p.y.floor() as i32) {
+                        let scale = Vec3::new(rng.range(0.59, 1.06), rng.range(1.05, 1.73), rng.range(0.62, 0.9));
+                        let yaw = facing(dir) + rng.range(-0.6, 0.6);
+                        self.put(Prop::Pebbles, v, p.x, p.y, yaw, scale);
+                    }
                 }
             }
         }
@@ -378,7 +383,10 @@ impl<'a> Ground<'a> {
 }
 
 /// `EMPIRE_TERRAIN_PROPS=off` leaves them out (frame-time comparisons).
-pub(super) fn spawn(commands: &mut Commands, field: &BattlefieldMap, assets: &AssetServer) {
+pub(super) fn spawn(
+    commands: &mut Commands, field: &BattlefieldMap, assets: &AssetServer,
+    meshes: &mut Assets<Mesh>, standard: &mut Assets<StandardMaterial>,
+) {
     if std::env::var("EMPIRE_TERRAIN_PROPS").is_ok_and(|v| v == "off") {
         return;
     }
@@ -409,6 +417,14 @@ pub(super) fn spawn(commands: &mut Commands, field: &BattlefieldMap, assets: &As
     let kit: [Option<[Variant; 3]>; Prop::ALL.len()] = std::array::from_fn(|slot| {
         let prop = Prop::ALL[slot];
         (!used[slot].is_empty()).then(|| {
+            if prop == Prop::Pebbles {
+                // Opaque waterworn stones, not a feathered plane hovering
+                // above a sloping or freshly trodden bank.
+                let stone = standard.add(StandardMaterial {
+                    perceptual_roughness: 0.86, reflectance: 0.22, ..default()
+                });
+                return [0, 1, 2].map(|v| (meshes.add(super::ecotones::shingle(v)), stone.clone()));
+            }
             ["", "_v2", "_v3"].map(|suffix| {
                 // A variant not yet modelled falls back to the base prop instead of drawing nothing.
                 let path = Some(format!("models/v2/v2_{}{suffix}.glb", prop.id()))
@@ -428,6 +444,12 @@ pub(super) fn spawn(commands: &mut Commands, field: &BattlefieldMap, assets: &As
         let (mesh, material) = &variants[place.variant];
         let transform =
             Transform::from_translation(place.at).with_rotation(Quat::from_rotation_y(place.yaw)).with_scale(place.scale);
+        if place.prop == Prop::Pebbles {
+            let (seat, cover) = super::ecotones::riverbed(&field.document, transform);
+            commands.spawn((BattlefieldSurface, Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()),
+                seat, cover, NotShadowCaster));
+            continue;
+        }
         let mut prop = commands.spawn((BattlefieldSurface, Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), transform));
         if let Some(stone) = strata::bedrock(biome, place) {
             prop.insert(stone);

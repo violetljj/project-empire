@@ -180,15 +180,17 @@ impl Brush {
     }
 
     fn gravel(&mut self, rng: &mut Stream) {
-        let vein = Vec3::new(0.425, 0.39, 0.325) * rng.range(0.90, 1.11);
-        let pivot = rng.range(-0.20, 0.20);
-        for radius in [0.142, 0.105, 0.075, 0.057, 0.042] {
+        let vein = Vec3::new(0.332, 0.349, 0.36)
+            .lerp(Vec3::new(0.547, 0.461, 0.357), rng.unit());
+        let pivot = rng.range(-0.158, 0.158);
+        for (i, radius) in [0.143, 0.102, 0.076, 0.053, 0.036].into_iter().enumerate() {
+            let reach = 0.139 + 0.058 * i as f32;
             let stone = Vec3::new(
-                pivot + rng.range(-0.27, 0.27),
-                -0.014,
-                rng.range(-0.16, 0.16),
+                pivot + rng.range(-reach, reach),
+                -radius * rng.range(0.082, 0.209),
+                rng.range(-0.146, 0.146),
             );
-            let axes = Vec3::new(1.13, rng.range(0.57, 0.89), 0.73) * radius;
+            let axes = Vec3::new(1.17, rng.range(0.54, 0.86), 0.76) * radius;
             self.stone(
                 stone,
                 axes,
@@ -261,14 +263,23 @@ impl Brush {
             let edge = Vec3::new(t.cos(), rng.range(0.46, 0.78), t.sin()) * radius;
             centre + Vec3::new(edge.x, edge.y + tilt * edge.z, edge.z)
         });
-        let foot = |v: Vec3| (v + (v - centre) * 0.14).with_y(-0.025);
+        // Each crest tips into the worn shoulder. Share the *direction*
+        // across the six cuts without welding the shaded lower rim to it.
+        let worn = |p: Vec3| {
+            let local = (p - centre) / radius;
+            Vec3::new(local.x * 0.52, 1., local.z * 0.79 - tilt).normalize().to_array()
+        };
+        let foot = |v: Vec3| (v + (v - centre) * 0.085).with_y(-0.037);
         for i in 0..6 {
             let a = rim[i];
             let b = rim[(i + 1) % 6];
             let tone = rng.range(0.88, 1.15);
-            self.face([crown, b, a], shade, [1.05, 0.92 * tone, tone], 0.);
-            self.face([a, b, foot(a)], shade, [0.76, 0.66, 0.31], 0.);
-            self.face([b, foot(b), foot(a)], shade, [0.73, 0.32, 0.31], 0.);
+            let top = [crown, b, a];
+            let first = self.normals.len();
+            self.face(top, shade, [1.09, 0.91 * tone, tone], 0.);
+            self.normals[first..].copy_from_slice(&top.map(worn));
+            self.face([a, b, foot(a)], shade, [0.73, 0.71, 0.26], 0.);
+            self.face([b, foot(b), foot(a)], shade, [0.71, 0.29, 0.26], 0.);
         }
     }
 

@@ -1,6 +1,7 @@
 //! A small light mask, not a second scene camera. Stamp only trees
 //! already known to this viewer. The sheet breaks the silhouettes up
 //! optically; felling a tree clears its reflection with its root.
+mod crossing;
 use super::super::water_surface;
 use crate::canopy::soil::Root;
 use bevy::{
@@ -9,6 +10,8 @@ use bevy::{
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
+pub(crate) use crossing::Berth;
+pub(in crate::battlefield) use crossing::Crossings;
 use empire_client_core::BattlefieldMap;
 use empire_contracts::map::MapDocument;
 use std::collections::BTreeMap;
@@ -18,6 +21,8 @@ pub(in crate::battlefield) struct Mirror {
     texture: Handle<Image>,
     scale: i32,
     trees: BTreeMap<Entity, Silhouette>,
+    berths: Vec<(usize, u8)>,
+    redraw_berths: bool,
 }
 
 #[derive(PartialEq)]
@@ -28,19 +33,45 @@ struct Silhouette {
     fir: bool,
 }
 
+fn resolution(map: &MapDocument) -> i32 {
+    (1536 / map.width.max(map.height)).clamp(1, 12)
+}
+
 impl Mirror {
-    pub(in crate::battlefield) fn new(map: &MapDocument, images: &mut Assets<Image>) -> Self {
-        let scale = (1536 / map.width.max(map.height)).clamp(1, 12);
+    // Pop in reverse order: the hull and the pier can cover the same
+    // texel. After both leave the water, the original arch must remain.
+    fn clear_berths(&mut self, pixels: &mut [u8]) {
+        for (i, prior) in self.berths.drain(..).rev() {
+            pixels[i] = prior;
+        }
+    }
+
+    pub(in crate::battlefield) fn new(field: &BattlefieldMap, images: &mut Assets<Image>) -> Self {
+        let map = field.document.as_ref();
+        let scale = resolution(map);
         let size = Extent3d {
             width: (map.width * scale) as u32,
             height: (map.height * scale) as u32,
             depth_or_array_layers: 1,
         };
+        // A bridge or wind-carved spring needs one extra byte to
+        // remember the nearest face and its caster. Ordinary lakes stay R8.
+        let has_stone = map.bridges.as_ref().is_some_and(|v| !v.is_empty())
+            || (map.template_id == "grass_sea"
+                && field
+                    .water_areas
+                    .iter()
+                    .any(|pool| crate::wonders::is_spring(map, pool)));
+        let (format, clear): (_, &[u8]) = if has_stone {
+            (TextureFormat::Rg8Unorm, &[0, 0])
+        } else {
+            (TextureFormat::R8Unorm, &[0])
+        };
         let mut atlas = Image::new_fill(
             size,
             TextureDimension::D2,
-            &[0],
-            TextureFormat::R8Unorm,
+            clear,
+            format,
             RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
         );
         atlas.sampler = ImageSampler::linear();
@@ -48,6 +79,8 @@ impl Mirror {
             texture: images.add(atlas),
             scale,
             trees: default(),
+            berths: default(),
+            redraw_berths: false,
         }
     }
     pub(in crate::battlefield) fn texture(&self) -> Handle<Image> {
@@ -87,6 +120,7 @@ fn silhouette(map: &MapDocument, root: &Root, at: &Transform) -> Option<Silhouet
 impl Silhouette {
     fn stamp(&self, mask: &mut [u8], size: IVec2, scale: f32) {
         let p = self.foot;
+        let stride = mask.len() / (size.x * size.y) as usize;
         let lo = ((p - self.radius) * scale)
             .floor()
             .as_ivec2()
@@ -113,19 +147,22 @@ impl Silhouette {
                 };
                 let width = self.radius * span.max(0.068 * (1. - t));
                 let inside = (0.5 + (width - side.abs()) * 5.).clamp(0., 1.);
-                let index = (z * size.x + x) as usize;
+                let index = (z * size.x + x) as usize * stride;
                 mask[index] = mask[index].max((inside * (1. - 0.48 * t) * 255.) as u8);
             }
         }
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "Bevy injects tree and berth changes separately from the reflection image")]
 pub(in crate::battlefield) fn update(
     mut sheets: Query<&mut Mirror>,
     field: Option<Res<BattlefieldMap>>,
     trees: Query<(Entity, &Root, &Transform)>,
     added: Query<(Entity, &Root, &Transform), Added<Root>>,
     mut gone: RemovedComponents<Root>,
+    berths: Query<(&Berth, Ref<Visibility>)>,
+    mut retired: RemovedComponents<Berth>,
     mut images: ResMut<Assets<Image>>,
 ) {
     let (Ok(mut sheet), Some(field)) = (sheets.single_mut(), field) else {
@@ -147,7 +184,11 @@ pub(in crate::battlefield) fn update(
     } else {
         added.iter().for_each(add);
     }
-    if !dirty {
+    let docks = retired.read().count() > 0
+        || sheet.redraw_berths
+        || rebuild
+        || berths.iter().any(|(_, v)| v.is_changed());
+    if !dirty && !docks {
         return;
     }
     let Some(mut image) = images.get_mut(&sheet.texture) else {
@@ -157,7 +198,37 @@ pub(in crate::battlefield) fn update(
     let Some(mask) = image.data.as_mut() else {
         return;
     };
-    mask.fill(0);
+    let crossing = mask.len() == 2 * (size.x * size.y) as usize;
+    if docks && crossing {
+        sheet.clear_berths(mask);
+        sheet.redraw_berths = false;
+        for (berth, visible) in &berths {
+            if *visible == Visibility::Hidden {
+                continue;
+            }
+            for &(index, code) in &berth.0 {
+                let Some(dst) = mask.get_mut(index) else {
+                    continue;
+                };
+                if *dst == 0 || code < *dst {
+                    sheet.berths.push((index, *dst));
+                    *dst = code;
+                }
+            }
+        }
+    }
+    // Tree felling need not touch a single stone or mooring. Ship
+    // movements never update the mask unless a prop yields to a hull.
+    if !dirty {
+        return;
+    }
+    if crossing {
+        for pixel in mask.as_chunks_mut::<2>().0 {
+            pixel[0] = 0;
+        }
+    } else {
+        mask.fill(0);
+    }
     for s in sheet.trees.values() {
         s.stamp(mask, size, sheet.scale as f32);
     }
@@ -177,6 +248,11 @@ fn reflected_tops_run_toward_viewer_and_do_not_wrap_at_edge() {
     assert_eq!(pixels[14 * 64 + 14], 0);
     assert!(pixels[31 * 64 + 31] > 130);
     assert_eq!(pixels[31 * 64 + 10], 0);
+    let mut river = [0, 92].repeat(4096);
+    s.stamp(&mut river, size, 10.);
+    for (pair, value) in river.as_chunks::<2>().0.iter().zip(&pixels) {
+        assert_eq!(*pair, [*value, 92]);
+    }
     pixels.fill(0);
     Silhouette {
         foot: Vec2::splat(6.),

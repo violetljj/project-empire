@@ -1,13 +1,14 @@
 //! A ridge is the unit of composition, not a stamp on every cliff edge.
 //! Follow the centre of the actual blocking ribbon, even on the curved
-//! basin rim. Flat ore seams and player-made scenarios keep the old ledges.
+//! basin rim. Flat ore seams keep their ground; exposed plateaux get a cut.
+use super::polish;
 use super::{BattlefieldSurface, ELEVATION_STEP, Ground, Rng};
-use crate::terrain::{TerrainKit, TerrainMaterial};
 use bevy::prelude::*;
 use empire_contracts::map::{MapDocument, TerrainType};
 
 mod cirque;
 mod crags;
+mod fault;
 mod cut;
 mod highlands;
 mod krummholz;
@@ -39,10 +40,7 @@ fn apron_keeps_overhanging_chips_in_the_parent_rocks_bounds() {
     use bevy::camera::primitives::MeshAabb;
     let mut stones = Apron::default();
     for x in [7.9, 8.1, 31.0] {
-        let [a, b, c] = [Vec3::ZERO, Vec3::Z, Vec3::X].map(|p| cut::Corner {
-            at: p + x * Vec3::X,
-            tint: Vec3::ONE,
-        });
+        let [a, b, c] = [Vec3::ZERO, Vec3::Z, Vec3::X].map(|p| cut::Corner { at: p + x * Vec3::X, tint: Vec3::ONE });
         stones.at(Vec2::new(x, 0.)).face(a, b, c, 1.);
     }
     let spans: Vec<_> = stones
@@ -124,10 +122,8 @@ struct Spine {
 
 impl Spine {
     fn new(cells: &[usize], width: usize) -> Self {
-        let points: Vec<Vec2> = cells
-            .iter()
-            .map(|&i| Vec2::new((i % width) as f32 + 0.5, (i / width) as f32 + 0.5))
-            .collect();
+        let points: Vec<Vec2> =
+            cells.iter().map(|&i| Vec2::new((i % width) as f32 + 0.5, (i / width) as f32 + 0.5)).collect();
         let centre = points.iter().copied().sum::<Vec2>() / points.len() as f32;
         let moments = points
             .iter()
@@ -143,12 +139,7 @@ impl Spine {
             range.x = range.x.min(x);
             range.y = range.y.max(x);
         }
-        Self {
-            axis,
-            start: range.x,
-            span: range.y - range.x,
-            points,
-        }
+        Self { axis, start: range.x, span: range.y - range.x, points }
     }
 
     fn sample(&self, s: f32) -> Vec2 {
@@ -163,8 +154,7 @@ impl Spine {
     }
 
     fn tangent(&self, s: f32) -> Vec2 {
-        (self.sample((s + 1.65).min(self.span)) - self.sample((s - 1.65).max(0.)))
-            .normalize_or(self.axis)
+        (self.sample((s + 1.65).min(self.span)) - self.sample((s - 1.65).max(0.))).normalize_or(self.axis)
     }
 }
 
@@ -176,10 +166,29 @@ pub(super) fn spawn(commands: &mut Commands, ground: &Ground) -> Vec<bool> {
         "golden_basin_highlands" => Kind::Sandstone,
         _ => return covered,
     };
-    if !map.id.starts_with("skeleton_") {
-        return covered;
+    let mut quarries = if map.id.starts_with("skeleton_") {
+        ridges(commands, ground, kind, &mut covered)
+    } else {
+        Vec::new()
+    };
+    quarries.extend(fault::faces(ground, kind, &mut covered));
+    if !quarries.is_empty() {
+        let size = Vec2::new(map.width as f32, map.height as f32);
+        commands.queue(move |world: &mut World| {
+            let rock = if kind == Kind::Sandstone { polish::Rock::Sandstone } else { polish::Rock::Slate };
+            let stone = polish::bedrock(world, size, rock);
+            for mesh in quarries {
+                let rock = world.resource_mut::<Assets<Mesh>>().add(mesh);
+                world.spawn((BattlefieldSurface, Mesh3d(rock), MeshMaterial3d(stone.clone())));
+            }
+        });
     }
-    let mut visited = covered.clone();
+    covered
+}
+
+fn ridges(commands: &mut Commands, ground: &Ground, kind: Kind, covered: &mut [bool]) -> Vec<Mesh> {
+    let map = ground.field.document.as_ref();
+    let mut visited = covered.to_vec();
     let w = map.width as usize;
     let mut quarries = Vec::new();
     let mut ridges = Vec::new();
@@ -213,20 +222,29 @@ pub(super) fn spawn(commands: &mut Commands, ground: &Ground) -> Vec<bool> {
         ridges.push((cells, level, rng));
     }
     if ridges.is_empty() {
-        return covered;
+        return Vec::new();
     }
 
     // Each ribbon already owns its seed. Carve its rock and plant its trees
     // together; only the owner thread publishes the meshes, in map order.
+    let rock = &ground.field.rock_cells;
+    let claims = match kind {
+        Kind::Sandstone => crate::wonders::benches(map, rock),
+        Kind::Slate => crate::wonders::gate_sites(map, rock).flat_map(|(_, pair)| pair).collect(),
+    };
+    let benches = &claims;
     let pieces = bevy::tasks::ComputeTaskPool::get().scope(|scope| {
         for (cells, level, mut rng) in ridges {
             scope.spawn(async move {
                 let spine = Spine::new(&cells, w);
-                let mut mesh = Quarry::ridge(kind);
+                let mut mesh = Quarry::default();
                 let ridge = Ridge { map, level, kind };
                 let mut brush = scrub::Thicket::default();
                 spine.carve(&ridge, &mut rng, &mut mesh);
-                brush.colonise(&ridge, &spine, &mesh, &mut rng);
+                for site in benches {
+                    mesh.recess(site, kind);
+                }
+                brush.colonise(&ridge, &spine, &mesh, &mut rng, benches);
                 (cells, mesh.finish().into_iter().flat_map(crags::fragments).collect::<Vec<_>>(), brush.finish())
             });
         }
@@ -256,32 +274,6 @@ pub(super) fn spawn(commands: &mut Commands, ground: &Ground) -> Vec<bool> {
     if count > 0 {
         info!(target: "empire_client::render::battlefield", "battlefield: {count} rock massifs");
         scrub::Thicket::place(patches, commands);
-        // The map system binds its local stone scan after props are placed.
-        // Borrow that exact image (BC or fallback) once the commands flush.
-        commands.queue(move |world: &mut World| {
-            let kit = world.resource::<TerrainKit>();
-            let surface = world
-                .resource::<Assets<TerrainMaterial>>()
-                .get(kit.material.id())
-                .map(|m| (m.extension.gravel_c.clone(), m.extension.gravel_n.clone()));
-            let stone = world
-                .resource_mut::<Assets<StandardMaterial>>()
-                .add(StandardMaterial {
-                    base_color_texture: surface.as_ref().map(|s| s.0.clone()),
-                    normal_map_texture: surface.map(|s| s.1),
-                    perceptual_roughness: 0.94,
-                    reflectance: 0.18,
-                    ..default()
-                });
-            for mesh in quarries {
-                let rock = world.resource_mut::<Assets<Mesh>>().add(mesh);
-                world.spawn((
-                    BattlefieldSurface,
-                    Mesh3d(rock),
-                    MeshMaterial3d(stone.clone()),
-                ));
-            }
-        });
     }
-    covered
+    quarries
 }

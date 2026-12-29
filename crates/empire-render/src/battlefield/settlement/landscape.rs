@@ -15,6 +15,7 @@ mod margins;
 mod garden;
 mod kerbs;
 mod stores;
+mod loom;
 pub(super) use plaza::Plaza;
 
 #[derive(Default)]

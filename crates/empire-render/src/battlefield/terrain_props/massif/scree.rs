@@ -20,7 +20,7 @@ fn soil(map: &MapDocument, p: Vec2) -> bool {
         )
 }
 
-fn slab(map: &MapDocument, rng: &mut Rng, out: &mut Quarry, p: Vec2, dir: Vec2, size: f32) {
+pub(super) fn slab(map: &MapDocument, rng: &mut Rng, out: &mut Quarry, p: Vec2, dir: Vec2, size: f32) {
     let moss = (fold(p) * 1.72 + rng.range(-0.62, 0.12)).clamp(0., 1.);
     let quartz = Vec3::new(0.83, 0.84, 0.78) * rng.range(0.63, 1.36);
     let green = Vec3::new(0.312, 0.449, 0.169);
@@ -55,42 +55,7 @@ fn slab(map: &MapDocument, rng: &mut Rng, out: &mut Quarry, p: Vec2, dir: Vec2, 
     for i in 0..7 {
         let j = (i + 1) % 7;
         out.face(top, lip[j], lip[i], 1.);
-        out.face(base[i], lip[i], lip[j], 0.86);
-        out.face(base[i], lip[j], base[j], 0.81);
-    }
-}
-
-fn heath(out: &mut Quarry, rng: &mut Rng, root: Vec3, height: f32) {
-    let stem = Vec3::new(0.073, 0.071, 0.019);
-    let gold = Vec3::new(0.68, 0.42, 0.082);
-    let olive = Vec3::new(0.202, 0.276, 0.061);
-    let colour = olive.lerp(gold, rng.float().powi(2));
-    for j in 0..28 {
-        let a = Vec2::from_angle(j as f32 * 2.4);
-        let d = Vec3::new(a.x, 0., a.y);
-        let high = height * rng.range(0.36, 1.05);
-        let side = d.cross(Vec3::Y) * high * 0.123;
-        let origin = root + d * rng.range(0., 0.064);
-        let knee = origin + (d * 0.37 + Vec3::Y * 0.67) * high;
-        let end = origin + (d * rng.range(0.39, 1.16) + Vec3::Y * rng.range(0.62, 1.13)) * high;
-        let base = Corner {
-            at: origin,
-            tint: stem,
-        };
-        let left = Corner {
-            at: knee - side,
-            tint: colour * 0.67,
-        };
-        let right = Corner {
-            at: knee + side,
-            tint: colour * 0.86,
-        };
-        let tip = Corner {
-            at: end,
-            tint: colour * rng.range(0.89, 1.55),
-        };
-        out.face(base, right, left, 1.);
-        out.face(left, right, tip, 1.);
+        out.panel([base[i], lip[i], lip[j], base[j]], 0.835);
     }
 }
 
@@ -132,7 +97,7 @@ pub(super) fn apron(map: &MapDocument, foliage: &mut super::scrub::Thicket) -> s
                 if soil(map, q) {
                     let root = Vec3::new(q.x, ground_height(map, q.x, q.y) - 0.027, q.y);
                     let h = rng.range(0.097, 0.25) * (1. - 0.42 * t);
-                    heath(foliage.patch(root), &mut rng, root, h);
+                    foliage.patch(root).heath(&mut rng, root, h);
                 }
             }
         }

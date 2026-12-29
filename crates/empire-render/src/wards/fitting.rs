@@ -1,8 +1,8 @@
 //! Fit the local seat's purely visual ward to the streets already on screen.
 //! Keep the authored panels, not individual triangles: a cap, its earth lift
 //! and its footing all end at the same reveal. Never cut the gate in half.
-use super::WardShell;
-use crate::battlefield::settlement::Plot;
+use super::{Portal, WardShell};
+use crate::battlefield::{ground_height, settlement::Plot};
 use bevy::mesh::{Indices, VertexAttributeValues};
 use bevy::prelude::*;
 use empire_client_core::BattlefieldMap;
@@ -36,22 +36,38 @@ impl Bay {
         ((lot.mid - self.mid).abs() - self.half - lot.half).max_element() < 0.42
     }
 
-    fn clear(&self, map: &MapDocument, gate: bool) -> bool {
+    // A ward spans twelve tiles. The field at its centre says little
+    // about either corner. Step whole panels down a slope; withhold a
+    // panel rather than canting a gate or hanging a sill off a cliff.
+    fn bed(&self, map: &MapDocument, gate: bool) -> Option<f32> {
         let min = (self.mid - self.half).floor().as_ivec2();
         let max = (self.mid + self.half).ceil().as_ivec2();
         for z in min.y..max.y {
             for x in min.x..max.x {
                 if x < 0 || z < 0 || x >= map.width || z >= map.height {
-                    return false;
+                    return None;
                 }
                 match map.terrain[(z * map.width + x) as usize] {
-                    TerrainType::Dirt if !gate => return false,
-                    TerrainType::ShallowWater | TerrainType::DeepWater => return false,
+                    TerrainType::Dirt if !gate => return None,
+                    TerrainType::Rock | TerrainType::ShallowWater | TerrainType::DeepWater => {
+                        return None;
+                    }
                     _ => {}
                 }
             }
         }
-        true
+        let mut low = ground_height(map, self.mid.x, self.mid.y);
+        let mut high = low;
+        let probe = self.half - Vec2::splat(0.029);
+        for d in [probe, Vec2::new(-probe.x, probe.y)] {
+            for p in [self.mid + d, self.mid - d] {
+                let h = ground_height(map, p.x, p.y);
+                low = low.min(h);
+                high = high.max(h);
+            }
+        }
+        // Only the buried part of the stone foundation may disappear.
+        (high - low <= if gate { 0.105 } else { 0.159 }).then_some(low)
     }
 }
 
@@ -97,32 +113,41 @@ fn panels(complete: bool) -> Vec<Bay> {
     bays
 }
 
-fn layout(
-    bays: &[Bay],
-    lots: &[Bay],
-    centre: Vec2,
-    map: &MapDocument,
-    complete: bool,
-) -> (u8, u64) {
-    // The usual south gate wins unless it would stand on a roof. Search
-    // the other axes only then. A road may pass through an open gate.
-    let mut plan = (0, 0);
+#[derive(Default)]
+struct Plan {
+    turns: u8,
+    keep: u64,
+    rise: Vec<f32>,
+}
+
+fn layout(bays: &[Bay], lots: &[Bay], origin: Vec3, map: &MapDocument, complete: bool) -> Plan {
+    // Prefer the usual south gate unless it would stand on a roof. A
+    // road may pass through an open gate. With no possible gateway keep
+    // the longest surviving perimeter rather than a stray corner peg.
+    let mut best = Plan::default();
     for turns in 0..4 {
-        let mut keep = 0u64;
+        let mut plan = Plan {
+            turns,
+            keep: 0,
+            rise: vec![0.; bays.len()],
+        };
         for (index, local) in bays.iter().enumerate() {
-            let bay = local.place(centre, turns);
-            if !lots.iter().any(|lot| bay.touches(*lot)) && bay.clear(map, index == 0 && complete) {
-                keep |= 1 << index;
+            let bay = local.place(origin.xz(), turns);
+            if !lots.iter().any(|lot| bay.touches(*lot))
+                && let Some(y) = bay.bed(map, index == 0 && complete)
+            {
+                plan.keep |= 1 << index;
+                plan.rise[index] = y - origin.y;
             }
         }
-        if turns == 0 {
-            plan = (0, keep);
+        if plan.keep & 1 != 0 {
+            return plan;
         }
-        if keep & 1 != 0 {
-            return (turns, keep);
+        if plan.keep.count_ones() > best.keep.count_ones() {
+            best = plan;
         }
     }
-    plan
+    best
 }
 
 // Find the smallest containing panel in the baked atlas. At a coplanar
@@ -159,12 +184,17 @@ fn panel(bays: &[Bay], a: Vec3, b: Vec3, c: Vec3) -> usize {
     slot
 }
 
-fn opened(source: &Mesh, bays: &[Bay], keep: u64) -> Option<Mesh> {
+fn opened(source: &Mesh, bays: &[Bay], plan: &Plan) -> Option<Mesh> {
     let VertexAttributeValues::Float32x3(xyz) = source.attribute(Mesh::ATTRIBUTE_POSITION)? else {
         return None;
     };
     let ids: Vec<_> = source.indices()?.iter().collect();
     let mut active = Vec::with_capacity(ids.len());
+    let mut part = source.clone();
+    let VertexAttributeValues::Float32x3(target) = part.attribute_mut(Mesh::ATTRIBUTE_POSITION)?
+    else {
+        return None;
+    };
     for tri in ids.as_chunks::<3>().0 {
         let i = panel(
             bays,
@@ -172,11 +202,16 @@ fn opened(source: &Mesh, bays: &[Bay], keep: u64) -> Option<Mesh> {
             xyz[tri[1]].into(),
             xyz[tri[2]].into(),
         );
-        if keep & (1 << i) != 0 {
-            active.extend(tri.iter().map(|&v| v as u32));
+        if plan.keep & (1 << i) != 0 {
+            for &v in tri {
+                // Always read from the original: a vertex can be shared
+                // by several faces in the atlas.
+                target[v][1] = xyz[v][1] + plan.rise[i];
+                active.push(v as u32);
+            }
         }
     }
-    Some(source.clone().with_inserted_indices(Indices::U32(active)))
+    Some(part.with_inserted_indices(Indices::U32(active)))
 }
 
 #[derive(Default)]
@@ -185,6 +220,7 @@ pub(super) struct Mount {
     mask: Option<u64>,
 }
 
+#[expect(clippy::too_many_arguments, reason = "Bevy injects plot changes, ward meshes and portal queries independently")]
 pub(super) fn fit(
     field: Option<Res<BattlefieldMap>>,
     mut wards: Query<(Entity, &mut WardShell, &mut Transform, &mut Visibility), Without<Plot>>,
@@ -193,6 +229,8 @@ pub(super) fn fit(
     children: Query<&Children>,
     mut handles: Query<&mut Mesh3d>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut commands: Commands,
+    gates: Query<&Portal>,
 ) {
     let removed = razed.read().count() != 0;
     let Some(field) = field else { return };
@@ -226,21 +264,28 @@ pub(super) fn fit(
             })
             .collect();
         let bays = panels(shell.complete);
-        let (turns, keep) = layout(&bays, &lots, centre, &field.document, shell.complete);
-        let rotation = Quat::from_rotation_y(f32::from(turns) * std::f32::consts::FRAC_PI_2);
+        let plan = layout(
+            &bays,
+            &lots,
+            at.translation,
+            &field.document,
+            shell.complete,
+        );
+        let keep = plan.keep;
+        let rotation = Quat::from_rotation_y(f32::from(plan.turns) * std::f32::consts::FRAC_PI_2);
         if at.rotation != rotation {
             at.rotation = rotation;
-        }
-        if shell.mount.mask == Some(keep) {
+        } else if shell.mount.mask == Some(keep) {
             continue;
         }
         let full = shell.mount.full.clone().unwrap_or_else(|| mesh.0.clone());
         let Some(source) = meshes.get(&full) else {
             continue;
         };
-        mesh.0 = if keep == 0 || keep == (1 << bays.len()) - 1 {
+        let unchanged = keep == (1 << bays.len()) - 1 && plan.rise.iter().all(|&y| y.abs() < 0.001);
+        mesh.0 = if keep == 0 || unchanged {
             full.clone()
-        } else if let Some(trimmed) = opened(source, &bays, keep) {
+        } else if let Some(trimmed) = opened(source, &bays, &plan) {
             meshes.add(trimmed)
         } else {
             full.clone()
@@ -250,6 +295,16 @@ pub(super) fn fit(
         } else {
             Visibility::Inherited
         };
+        let gate = Portal {
+            mid: bays[0].place(centre, plan.turns).mid,
+            front: (rotation * Vec3::Z).xz(),
+            paved: shell.complete,
+        };
+        if keep & 1 != 0 && gates.get(root).ok() != Some(&gate) {
+            commands.entity(root).insert(gate);
+        } else if keep & 1 == 0 && gates.contains(root) {
+            commands.entity(root).remove::<Portal>();
+        }
         shell.mount = Mount {
             full: Some(full),
             mask: Some(keep),

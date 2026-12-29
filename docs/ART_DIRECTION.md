@@ -1,4 +1,4 @@
-# 《代号：帝国》美术方向与风格圣经（v0.28）
+# 《代号：帝国》美术方向与风格圣经（v0.31）
 
 负责人：主代理。新画风下的资产、着色、光照、后处理和界面，都以本文为准。修订时更新版本号，并在文末写一行修订记录。
 
@@ -87,6 +87,9 @@
 * **把草种在路外。** [近景草带](../crates/empire-render/src/battlefield/ecotones/pasture.rs)从地形三角面生长，用同一张街道遮罩避开石板、墙脚和车辙。高画质近景能看到花瓣、草尖和偶尔掠过的蝶；拉远至视高 21 格只留稀疏层，38 格起只读地表色块。中档跳过细层，低档和冬夜不生成这层草。复核时沿林缘推拉镜头，再建造、拆除，空地应恢复原来的花色和位置。近看草叶按中脊收窄，避免被放大成一片片宽三角。
 * **门口留给人。** [日常陈设](../crates/empire-render/src/battlefield/settlement/landscape/garden.rs)贴着已完工的墙边布置：市集有挑棚果摊，住家晾布或种菜，短栏只收田角，留出田边中央的收割通道。转角过窄时换成陶盆或直接留空，不把摊位摆在大门、桥面或车辙上。只依赖本席可见或记住的地块，陈设没有碰撞、产量和选取框，不代替村民工作动画。
 * **看一片林，不只看一棵树。** 松、桦、橡分别共享五种[树冠变体](../crates/empire-render/src/canopy/habit.rs)，由林片和树位共同选形。松枝分层，阔叶聚团，树心留暗。砍去一排后，留下的树不能集体换形。水边用[已知树木剪影](../crates/empire-render/src/battlefield/shore/mirror.rs)近似倒影，不复制一遍场景；[岸草、湿石和浮叶](../crates/empire-render/src/battlefield/settlement/banks/fringe.rs)间断成簇。用种子 1221 看黑林隘口的林窗，再看双河渡口的深浅水和通行口。
+* **近看叶尖，远看草势。** 扫描纹理与立体草之间，用[可平铺的草簇和石屑](../crates/empire-render/src/terrain/seedbed.rs)补足中景。叶根偏冷，枯尖随草势转暖，碎石只在裸土和潮湿的岸坎零星受光，不能盖住轮印。推拉镜头要看草穗是否突然变成一层白点。黑林的斜光从集市一侧照进来；盔甲、旗徽和背阴木梁要同时可读。
+* **让岩层穿过折面。** [岩壁](../crates/empire-render/src/battlefield/terrain_props/massif/cut.rs)保留拱、脊、岩舌的真实形状，不为上色切碎平面。缓坡跨过三角形对角线时[共享光照](../crates/empire-render/src/battlefield/terrain_props/polish.rs)，陡折的岩唇仍有棱角。[岩层纹理](../crates/empire-render/src/finish.wesl)随世界坐标连续倾斜，黑林板岩斜裂，高地砂岩横卧。退远时细裂先消失，保留大块铁色，不能画成等距色带。
+* **桥下有拱影，船边有水线。** 从[贴合地形后的桥面和桥墩](../crates/empire-render/src/battlefield/shore/mirror/crossing.rs)投出轮廓，再用[水波](../crates/empire-render/src/river.wesl)打碎亮面。采样时分别查投影来源格的探索状态，再混合明暗；未探明的桥不能以倒影提前出现。停船后尾迹会散，[船腹附近的暗水](../crates/empire-render/src/afloat/waterline.rs)随船留在水面。工坊全图验形，正常迷雾另验可见性。
 * **沿街看人走过。** [路肩](../crates/empire-render/src/battlefield/settlement/landscape/kerbs.rs)留缺口，车辙间留草。第二处[庭院陈设](../crates/empire-render/src/battlefield/settlement/landscape/garden/enclosure.rs)先找空墙，住宅用花栏，工坊用板车，军营用兵器架。沿街下令、折返、停下，原速看脚掌过渡、肩腕先后和制动回稳。[长短步](../crates/empire-render/src/actors/motion/momentum.rs)作用于显示姿态，权威位置与指令落点不变，不用变速播放掩盖滑步。
 * 开局盯住林道岔口，市集看墙脚，拉远看军阵；固定模拟刻和机位对看。冻结审片跳过[玩家入场等待](../crates/empire-client/src/host/lobby/opening.rs)，要核对地面、叶片和两军是否画全，不能只看帧率或冻结信号。再以原速看[交锋扬尘](../crates/empire-render/src/regiments/impacts/dust.rs)。脚下先擦起暗土，倒地后才散开第二层薄尘，浅滩不应冒干土。
 
@@ -160,6 +163,29 @@
 * **分清地标和旗权。** [神圣遗址](../crates/empire-render/src/meridian.rs)的日轮、翼柱和分段石铺面围出前庭，保留原祭盏和通行规则。[领土旗](../crates/empire-render/src/marks/colours/tailor.rs)有独立高桅、翼饰与印座，夺旗进度仍在实际旗点；白色集结旗不跟着加大。
 * **用动作讲清一次交战。** [攻城班组](../crates/empire-render/src/siege_life.rs)跟车、支架跟收放、发射跟战斗事件。只在玩家目睹战斗的地方保留[落物](../crates/empire-render/src/aftermath.rs)，优先留断旗和车架，先退去箭枝与蹄痕。检验要连续看开火、离场、复入视野，不能只看无雾摆拍。
 
+### 8.5 拉近看接缝，拉远看用途
+
+* **旗在风里，杆在地上。** [领地旗](../crates/empire-render/src/marks/colours/heraldry.rs)看铸座、扣环与双翼，[门前小旗](../crates/empire-render/src/life/craft/guild.rs)看枪尖、系带与菱纹。两者不换位、不争高度。沿飘边看过去，徽记、织边和褶皱要一起弯，木杆和镶铜件不能跟布一起透光。
+* **布要挂得住。** 圣盾六款议事厅的[门廊挂幡与铜钟](../packages/assets-gen/blender/v2/ford_livery.py)随建筑交付，不是独立旗点。布身的法线跟着经纬走，两面与金边各自留缝；钟身的高光跨过铸纹，钟唇处才收紧。看[庭院摊棚、晾布](../crates/empire-render/src/battlefield/settlement/landscape/garden/craft.rs)和各文明的遮棚时，先沿承力的杆、绳检查穿插，再看无支撑的部分怎么落下来。西境布檐留扇贝形，绿洲用窄边，草原毛毡在脊线折起、两端系紧。
+* **从断口能读出结构。** [黑林山门](../crates/empire-render/src/wonders/uplands.rs)露出错开的拱石和退后的灰缝。[主根](../crates/empire-render/src/wonders/uplands/overgrowth.rs)从石脚到树冠连成一体，侧根的接头藏在分叉里；[坡上针叶](../crates/empire-render/src/battlefield/terrain_props/massif/krummholz.rs)有空隙，不能排成实心菱片。矿脉沿断层入岩，普通、富集矿保留不同的大形；外圈[碎屑](../crates/empire-render/src/battlefield/settlement/landscape/margins.rs)延续母岩，不能另围一圈发亮的可采物。
+* **道具有来处，也有去处。** [街角摊位](../crates/empire-render/src/street_life/wares.rs)的蒜辫要从横梁系到最下面一颗。铁铺空着时，备用料搁在炉口；[铁匠](../crates/empire-render/src/street_life/folk/work.rs)上工时，落锤点、铁钳和砧面只对着同一根铁坯。静物和角色分开制作，也要在同一坐标下看它们如何接触。
+* **从岸上能走到水边。** 双河[水磨和泊台](../crates/empire-render/src/wonders/ford.rs)看岸线，不以桥孔为锚点。水轮轴横过水流，接入磨坊和外侧支架；小舟要有缆、木桩、栈板和接岸的踏步。没有连片深水和合适的岸就留空。靠岸范围遇到已知建筑、树木或来船时，装饰让位，不改变航路。
+* **河岸没有拼缝，石狮不是串珠。** 连续山崖的直段不能拿来做孤立的[水边岩石](../crates/empire-render/src/battlefield/terrain_props/fringe.rs)，要把风化岩底压入水线，河湾沿[缓折面](../crates/empire-render/src/battlefield/terrain_props/polish.rs)共享法线。长川[守桥石狮](../crates/empire-render/src/wonders/palace/lion.rs)的鬃毛从眉侧卷向颈后，前掌抵住台面，胸口留出玉带与铜扣。
+* **两座遗址之间要留缝。** [相邻圣坛](../crates/empire-render/src/meridian/court.rs)各自保留原座，沿中心连线的中垂线收住铺地、矮柱和断墙。窄处以一对向内微转的日月仪代替两排高柱；[中立市场](../crates/empire-render/src/meridian/court.rs)也在场时，铺地和踏步让出店门。[领地旗](../crates/empire-render/src/marks/colours.rs)看实际落点：单坛挂在仪顶，双坛保留杯座，桥上用低矮的铜座。只按已载入的遗址布置，不从未知地块预留缺口。
+* **毛皮不能沿贴图接缝裂开。** [动物减面](../packages/assets-gen/blender/v2/animal_surface.py)前先焊合重叠顶点，纹理分界留在面角；耳缘要能反折，牛尾和驼尾原有的薄毛束不封口。[羊毛](../packages/assets-gen/blender/v2/authoring/sources/sheep/fleece.py)按毛流分束，白毛仍有灰部，眼鼻和蹄尖单独读色。近看低头吃草、抬颈和迈步时肩、腋、后腿是否透出背景。
+
+### 8.6 道具与环境要接得上
+
+* **反光有出处。** [石、铜、铁、釉和水沫](../crates/empire-render/src/architecture/kit.rs)在同一网格里分面记材料，异材质交界不共用顶点。金矿从[矿体金属度](../crates/empire-render/src/finish.wesl)读夹层，不把黄色的围岩当黄金。相邻[矿床](../crates/empire-render/src/battlefield/settlement/outcrops.rs)的破面、高度错开，挖掉一块不能让另一块掉头。
+* **山体和道具共用落脚点。** [山门和绞盘](../crates/empire-render/src/wonders/uplands.rs)先找岩肩，[山体](../crates/empire-render/src/battlefield/terrain_props/massif.rs)再给柱脚、梯尾和装料口留地方。避让只动装饰，不挪能砍的树。普通[台地断面](../crates/empire-render/src/battlefield/terrain_props/massif/fault.rs)横向连层，不逐格复制石柱；崖顶留剥落的薄片；小树要在现成岩肩上扎根，不另垫一只圆形石座。两块[路标](../crates/empire-render/src/wonders/uplands/relief.rs)刻的是同一道山脊上的日、月，和双河的铜仪呼应。
+* **岸上、水下对得起来。** [倒影](../crates/empire-render/src/battlefield/shore/mirror/crossing.rs)记桥、磨坊和泊台的静置轮廓，不另开相机重画桨叶。给船让路时撤掉对应倒影，保留背后的桥；迷雾看投影来源。岸上碎石顺坡落地，不在踏步出口铺一张砂色平面。[草海泉眼](../crates/empire-render/src/battlefield/terrain_props/springs.rs)给鸭群留出同一片开水面。
+* **近景看日用，远景看轮廓。** 圣盾初代[议事厅](../packages/assets-gen/blender/v2/ford_almonry.py)用量斗、粮袋和秤牌交代用途，晾布挂在深色窗下，不和浅石墙混成一片。学院[书页](../packages/assets-gen/blender/v2/boroughs/folio_leaf.py)按书脊展开，用已有图集留白印图和着色，纸边、折角和书签才做成立体。钟楼前[梅枝](../packages/assets-gen/blender/v2/boroughs/abbey_plum.py)的根和梢都要在地块内。[街角](../crates/empire-render/src/battlefield/settlement/thresholds.rs)低矮的叶丛复用果园的裁切图集，碎石让出门前的踏步。
+* **两面旗说不同的事。** [大旗](../crates/empire-render/src/marks/colours/tailor.rs)用城堡、裂口、换色说明领地状态，换主时不挪旗座；[门旗](../crates/empire-render/src/life/craft/guild.rs)用窄一些的四瓣菱花标识行会。风要沿布面传开，挂边钉在杆上。近看背光与织边，拉回常用机位还要能读阵营、看清燕尾。
+* **少用独立零件。** 集市后墙的[酒桶和粮斗](../crates/empire-render/src/battlefield/settlement/landscape/garden/enclosure/joinery.rs)用同一截面车出桶箍和桶腹，桶盖按板拼，不把顶面切成扇形。让[果箱](../crates/empire-render/src/street_life/wares.rs)里的上层果实坐在下层间隙里。[野兔](../crates/empire-render/src/wildlife/models/residents.rs)的背毛、眼圈和耳缘随皮面着色，不在身上插斑点三角片；和绿头鸭共用环面构造和现有姿态缓存。
+* **店铺要能认出行当。** [粮市](../packages/assets-gen/blender/v2/boroughs/market_stalls.py)里的麦穗和秆要看得出两种质感，桶口有内壁，藤叶顺墙缝下垂。[穿街廊市](../packages/assets-gen/blender/v2/boroughs/market_bower.py)的树冠从木箱里长出来，别给每根枝条顶上一块色板。进店的路始终要读得出来。
+* **同类摆设也有主次。** [城镇雕塑](../crates/empire-render/src/heritage/survey.rs)优先找正面有净空的位置，挡路才改坐侧墙。[街旁货物](../crates/empire-render/src/battlefield/settlement/verges.rs)由建筑用途决定：没有货物的钟楼、书院不摆酒桶，车子没地方停就不在小巷里单放配套的木桶。圣盾[行会作坊](../packages/assets-gen/blender/v2/boroughs/guild_wheelhouse.py)的屋面分行压住下一排瓦头，不让木条穿出屋面。[草屋](../packages/assets-gen/blender/v2/ford_thatch.py)有梳过的厚檐和压脊篾条，旗杆从檐下的托木伸出来。[风历](../crates/empire-render/src/wonders/grass/solstice.rs)的三块高碑分别刻朝阳、正午、月牙，断碑留出水痕，不照搬红结。
+* **里坊随地势分段。** 玄曜的[未成坊](../packages/assets-gen/blender/v2/task271_east_wards.py)用夯土断面、放线木桩和斜撑表示施工；成坊才有通长的灰瓦披顶。瓦当和撑木不能跨越可被街口切断的分段。[落位](../crates/empire-render/src/wards/fitting.rs)按各段石脚取地高，整扇门楼连台阶一起走，不把屋面压弯去适应坡地。
+
 ## 9. 战争迷雾
 
 不用纸、绢或地图的隐喻（那属于特定文化，也违背写实）。改用天气语言：
@@ -232,6 +258,11 @@
 5. **先做竖切片**：黑林隘道 + 两个文明（西欧、草原）+ 核心单位，在引擎里还原北极星图。审过之后才推广到其他文明。
 
 ## 修订记录
+
+- v0.31（2026-12-27）：补充山门与绞盘落脚、河岸倒影和泉眼、双坛让路、矿床材料、晾布、书页及坊墙的实机审片要点。
+
+- v0.30（2026-12-26）：补充双旗与摊布、山门盘根与林线、矿脉碎屑、水磨和泊台的近景制作要点，区分岩壁折角、动物毛皮接缝和独立毛束。
+- v0.29（2026-12-26）：校准林地斜光、草甸与路肩、岩层和水面，补充桥影的迷雾边界与推拉镜头复核。
 
 - v0.28（2026-12-25）：固定建造栏，为八个文明分别设计时计，重绘单人侧像，区分采集、伤情和战线告警。
 

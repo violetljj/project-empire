@@ -823,7 +823,16 @@ fn sync_actors(
                 // The model is a child, so a building can rise out of the ground under fixed marks.
                 let shown = lod.unwrap_or_else(|| path.clone());
                 let house = house.map(|(style, tier)| HouseLook { style: style.to_owned(), lot, tier, path: shown.clone() });
-                let rise = house.as_ref().map_or(1., HouseLook::height_scale);
+                let now = world_position(&field, e);
+                let deposit = if building || rolling {
+                    None
+                } else {
+                    crate::battlefield::settlement::Outcrop::model(key, scale)
+                };
+                let (yaw, rise) = match &deposit {
+                    Some(bed) => bed.bedding(now.xz()),
+                    None => (yaw, house.as_ref().map_or(1., HouseLook::height_scale)),
+                };
                 // A temple's stage or a cold foundry (`state_models.rs`).
                 let state = house.is_none().then(|| state_models::look(key, style.filter(|_| building), &path)).flatten();
                 let size = Vec3::new(scale, scale * rise, scale) * court.as_ref().map_or(Vec3::ONE, |c| c.scale);
@@ -836,7 +845,6 @@ fn sync_actors(
                 if let Some(team) = team {
                     commands.entity(model).insert(Team(team));
                 }
-                let now = world_position(&field, e);
                 let mut root = commands.spawn((
                     Transform::from_translation(now).with_rotation(yaw)
                         .with_scale(canopy.as_ref().map_or(Vec3::ONE, |c| c.aspect(e.id))),
@@ -886,7 +894,7 @@ fn sync_actors(
                         root.insert(Construction::new(progress));
                     }
                 } else if !rolling {
-                    if let Some(bed) = crate::battlefield::settlement::Outcrop::model(key, scale) {
+                    if let Some(bed) = deposit {
                         root.insert(bed);
                     }
                     changes.write(ResourceChange(now.xz(), half));

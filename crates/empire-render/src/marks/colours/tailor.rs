@@ -1,5 +1,4 @@
 use super::Cut;
-use crate::architecture::Kit;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 
@@ -7,6 +6,8 @@ const HEAD: f32 = 2.04;
 // A fixed territorial post, above the pennon on an infantryman's back.
 // HEAD remains the seam in the shared, animated cloth mesh.
 const LAND_HOIST: f32 = 3.73;
+// Room for the deepest conflict swallowtail above the sundial.
+const ZENITH_HOIST: f32 = 1.686;
 const HEIGHT: f32 = 1.04;
 const COLS: usize = 18;
 const ROWS: usize = 10;
@@ -23,82 +24,24 @@ pub(super) fn fastening(rally: bool, scale: f32) -> (f32, Transform) {
 }
 
 pub(super) fn staff(rally: bool) -> Mesh {
-    let mut kit = Kit::default();
-    let head = if rally { HEAD } else { LAND_HOIST };
-    let bronze = [0.29, 0.122, 0.025];
-    let brass = [0.94, 0.52, 0.118];
-    let iron = [0.065, 0.052, 0.043];
-    let walnut = [0.155, 0.055, 0.017];
-    // A sheathed socket, not an area of effect. A short buried skirt
-    // reaches into pitched soil and the joints between two bridge bays.
-    for (y, bottom, top, h, tint) in [
-        (-0.115, 0.176, 0.176, 0.173, iron),
-        (0.058, 0.18, 0.138, 0.04, bronze),
-        (0.098, 0.13, 0.081, 0.12, iron),
-        (0.218, 0.086, 0.076, 0.036, brass),
-        (0.254, 0.051, 0.037, head - 0.22, walnut),
-        (0.36, 0.061, 0.06, 0.04, bronze),
-        (head - HEIGHT - 0.04, 0.055, 0.063, 0.075, brass),
-        (head - 0.038, 0.061, 0.069, 0.075, brass),
-        (head + 0.037, 0.053, 0.044, 0.054, bronze),
-        (head + 0.091, 0.044, 0.10, 0.065, brass),
-        (head + 0.156, 0.10, 0.002, 0.187, brass),
-    ] {
-        kit.drum([0., y, 0.], bottom, top, h, 8, tint);
-    }
-    // Three gilt nails secure the leather lashing to the pole.
-    let lash = if rally { 1. } else { 0.78 };
-    for y in [head - 0.14 * lash, head - 0.52 * lash, head - 0.90 * lash] {
-        kit.drum([0., y, 0.], 0.05, 0.05, 0.041, 8, bronze);
-        kit.beam([0., y + 0.02, 0.039], [0., y + 0.02, 0.063], 0.035, 0.035, brass);
-    }
-    if !rally {
-        treaty_standard(&mut kit, head, bronze, brass, iron);
-    }
-    kit.finish()
+    use super::heraldry::Foot;
+    if rally { super::heraldry::post(HEAD, Foot::Rally) } else { super::heraldry::post(LAND_HOIST, Foot::Field) }
 }
 
-// The eight-sided seal and the split, gilded wings distinguish the regional
-// post from a regiment's bearer. Leave the 0.56 progress channel uncovered.
-fn treaty_standard(k: &mut Kit, top: f32, copper: [f32; 3], gold: [f32; 3], iron: [f32; 3]) {
-    let jade = [0.026, 0.161, 0.166];
-    let stone = [0.52, 0.415, 0.261];
-    for (y, r, end, h, tint) in [
-        (-0.17, 0.446, 0.446, 0.226, iron),
-        (0.056, 0.436, 0.399, 0.046, stone),
-        (0.102, 0.356, 0.339, 0.033, gold),
-        (0.135, 0.31, 0.245, 0.15, jade),
-        (0.285, 0.261, 0.258, 0.052, copper),
-        (0.337, 0.229, 0.14, 0.084, stone),
-        (0.421, 0.136, 0.078, 0.281, iron),
-        (0.702, 0.102, 0.078, 0.057, gold),
-        (top - 0.64, 0.078, 0.078, 0.42, copper),
-    ] {
-        k.drum([0., y, 0.], r, end, h, 8, tint);
-    }
-    for i in 0..8 {
-        let (x,z) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
-        k.beam([x*0.303,0.136,z*0.303],[x*0.217,0.314,z*0.217],0.039,0.036,gold);
-    }
-    for sign in [-1., 1.] {
-        for j in 0..4 {
-            let t = j as f32;
-            let a = [sign*0.035, top-0.219+0.073*t, -0.10];
-            let b = [sign*(0.29+0.051*t), top-0.103+0.115*t, -0.10];
-            k.beam(a,b,0.073,0.042,if j==3 {gold} else {copper});
-            k.beam([a[0],a[1],-0.078],[b[0],b[1],-0.078],0.019,0.017,gold);
-        }
-    }
-    // Hanging tails are on the reverse side of the mast, not over the timer.
-    for (i, len) in [1.17,0.87,0.59].into_iter().enumerate() {
-        let x = -0.13 - i as f32 * 0.102;
-        for j in 0..8 {
-            let p = |u:f32, dx:f32| [x+dx-0.07*u,top-0.11-len*u,-0.103+0.051*(6.*u+i as f32).sin()];
-            let t = j as f32/8.;
-            let edge = if j==7 { 0. } else { 0.045 };
-            k.face(&[p(t,-0.045),p(t+0.125,-edge),p(t+0.125,edge),p(t,0.045)],if j==0 || j==6 {gold} else {jade});
-        }
-    }
+pub(super) fn deck() -> Mesh {
+    super::heraldry::post(LAND_HOIST, super::heraldry::Foot::Deck)
+}
+
+pub(super) fn zenith() -> Mesh {
+    super::heraldry::post(ZENITH_HOIST, super::heraldry::Foot::Zenith)
+}
+
+pub(super) fn raise_to_dial(cloth: &mut Transform) {
+    cloth.translation.y += ZENITH_HOIST - LAND_HOIST;
+}
+
+pub(super) fn votive() -> Mesh {
+    super::heraldry::post(LAND_HOIST, super::heraldry::Foot::Cup)
 }
 
 fn point(cut: Cut, u: f32, v: f32, t: f32) -> Vec3 {
@@ -127,7 +70,10 @@ fn point(cut: Cut, u: f32, v: f32, t: f32) -> Vec3 {
     let (wave, slope) = phase.sin_cos();
     let ripple = (1.91 * phase - 0.9 * v + 1.2).sin();
     let fullness = if war { 0.145 } else { 0.098 };
-    let fold = reach * (fullness + 0.022 * gust) * (wave + 0.26 * ripple);
+    let slack = (reach * 5.7 - 3.1 * v + 0.61 * gust).sin();
+    let pleat = (reach * 16.7 + v * 2.7 - 0.56 * wave).sin();
+    let fold = reach * (fullness + 0.022 * gust) * (wave + 0.26 * ripple)
+        + reach * (1. - reach) * (0.26 * slack + 0.096 * pleat);
     // Shorten the projected length as a fold takes up slack. The lower
     // edge lags behind the head; neither fastening translates in the wind.
     Vec3::new(
@@ -153,6 +99,9 @@ pub(super) fn cloth(cut: Cut, now: f32) -> Mesh {
     }
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0_f32; 3]; uv.len()])
+        // The silk lighting path needs a continuous second channel.
+        // Previously only the much smaller street flags got transmitted light.
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, vec![[1f32, -1.]; uv.len()])
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
         .with_inserted_indices(Indices::U32(indices));
     billow(&mut mesh, cut, now);

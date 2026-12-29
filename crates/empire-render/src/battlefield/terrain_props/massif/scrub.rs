@@ -1,13 +1,15 @@
 //! The tiny tree line gives a sense of scale to a horn. Roots land on
 //! the carved ledge itself, never on the simulation's buried rock plane.
-use super::{BattlefieldSurface, Kind, Quarry, Ridge, Rng, Spine, cut::Corner};
+use super::{
+    BattlefieldSurface, Kind, Quarry, Ridge, Rng, Spine,
+    krummholz::{self, ThicketMesh},
+};
 use bevy::prelude::*;
-use std::f32::consts::TAU;
 
 // Keep the shadow and camera frusta useful. A single map-wide thicket
 // made even a close duel submit every bough on the other side of the map.
 #[derive(Default)]
-pub(super) struct Thicket(std::collections::BTreeMap<(i32, i32), Quarry>);
+pub(super) struct Thicket(std::collections::BTreeMap<(i32, i32), ThicketMesh>);
 
 type Face = [[f32; 3]; 3];
 
@@ -40,7 +42,7 @@ impl<'a> Shelves<'a> {
         Self { faces, bins }
     }
 
-    fn height(&self, p: Vec2) -> Option<f32> {
+    fn bearing(&self, p: Vec2) -> Option<(f32, Vec3)> {
         let batch = self.bins.get(&p.floor().as_ivec2())?;
         sample(batch.iter().map(|&i| &self.faces[i]), p)
     }
@@ -48,11 +50,11 @@ impl<'a> Shelves<'a> {
 
 #[cfg(test)]
 pub(super) fn ledge(out: &Quarry, p: Vec2) -> Option<f32> {
-    sample(out.xyz.as_chunks::<3>().0, p)
+    sample(out.xyz.as_chunks::<3>().0, p).map(|hit| hit.0)
 }
 
-fn sample<'a>(triangles: impl IntoIterator<Item = &'a Face>, p: Vec2) -> Option<f32> {
-    let mut y = None;
+fn sample<'a>(triangles: impl IntoIterator<Item = &'a Face>, p: Vec2) -> Option<(f32, Vec3)> {
+    let mut hit: Option<(f32, Vec3)> = None;
     for &[a, b, c] in triangles {
         let a = Vec3::from_array(a);
         let u = Vec3::from_array(b) - a;
@@ -66,19 +68,73 @@ fn sample<'a>(triangles: impl IntoIterator<Item = &'a Face>, p: Vec2) -> Option<
         let t = u.xz().perp_dot(d) / w;
         if s >= 0. && t >= 0. && s + t <= 1. {
             let top = a.y + s * u.y + t * v.y;
-            y = Some(y.map_or(top, |h: f32| h.max(top)));
+            if hit.is_none_or(|(y, _)| top > y) {
+                hit = Some((top, u.cross(v)));
+            }
         }
     }
-    y
+    hit
+}
+
+// Shift only the tiny, non-interactive cliff firs / junipers off the
+// masonry and its work space. Try the next ledge behind the site; the
+// caller still checks for actual rock at the new root. Never inspect a
+// resource or move a tree a woodcutter can target.
+fn shoulder(r: &Ridge, p: Vec2, seats: &[Transform]) -> Vec2 {
+    for seat in seats {
+        let delta = p - seat.translation.xz();
+        if delta.length_squared() > 7.84 {
+            continue;
+        }
+        let front = (seat.rotation * Vec3::Z).xz();
+        let side = delta.perp_dot(front);
+        let out = delta.dot(front);
+        let (half, back, near) = if r.kind == Kind::Slate {
+            (1.01 * seat.scale.x, 0.66, 1.43)
+        } else {
+            (1.34, 0.88, 1.64)
+        };
+        if side.abs() < half && out > -back && out < near {
+            return p - front * (1.31 * (out + back) + 0.17 + 0.22 * side.abs());
+        }
+    }
+    p
+}
+
+// A full tree needs a patch of soil, not just a single upward triangle.
+// Follow naturally accumulating ledges and leave the steep slate exposed.
+// In particular, do not manufacture one tiny pedestal per tree.
+fn foothold(shelves: &Shelves<'_>, point: Vec2, y: f32, n: Vec3, size: f32) -> bool {
+    if n.y < 0.42 {
+        return false;
+    }
+    if n.y >= 0.75 {
+        return true;
+    }
+    let radius = (size * 0.088).clamp(0.062, 0.154);
+    let downhill = n.xz().normalize_or_zero() * radius;
+    let beyond = point + downhill;
+    shelves.bearing(beyond).is_some_and(|(toe, _)| {
+        // Reject exposed knife edges and hanging lips. A broken terrace
+        // below the crown may support little saplings but not a tall fir.
+        y - toe < 0.112 + 0.69 * radius && toe - y < 0.14
+    })
 }
 
 impl Thicket {
-    pub(super) fn patch(&mut self, root: Vec3) -> &mut Quarry {
+    pub(super) fn patch(&mut self, root: Vec3) -> &mut ThicketMesh {
         let key = (root.xz() / 8.).floor().as_ivec2();
         self.0.entry((key.x, key.y)).or_default()
     }
 
-    pub(super) fn colonise(&mut self, r: &Ridge, spine: &Spine, rock: &Quarry, rng: &mut Rng) {
+    pub(super) fn colonise(
+        &mut self,
+        r: &Ridge,
+        spine: &Spine,
+        rock: &Quarry,
+        rng: &mut Rng,
+        seats: &[Transform],
+    ) {
         let shelves = Shelves::new(rock);
         let pine = r.kind == Kind::Slate;
         let base = r.level as f32 * super::ELEVATION_STEP;
@@ -118,10 +174,11 @@ impl Thicket {
             let steps = if pine { 11 } else { 2 };
             for _ in 0..steps {
                 let p = group + Vec2::new(rng.range(-0.46, 0.46), rng.range(-0.46, 0.46));
+                let p = shoulder(r, p, seats);
                 if !r.tile(p) {
                     continue;
                 }
-                let Some(y) = shelves.height(p) else {
+                let Some((y, plane)) = shelves.bearing(p) else {
                     continue;
                 };
                 if y > base + if pine { 2.57 } else { 1.04 } {
@@ -129,63 +186,25 @@ impl Thicket {
                 }
                 let root = Vec3::new(p.x, y - 0.08, p.y);
                 if pine {
+                    let n = plane.normalize_or(Vec3::Y);
+                    if !foothold(&shelves, p, y, n, size) {
+                        continue;
+                    }
                     let gold = (run * 23. + phase).sin() + 0.61 * (point.x * 0.63).sin();
-                    let larch = gold > 0.74 && rng.float() < 0.61;
-                    super::krummholz::fir(self.patch(root), rng, root, size, larch);
+                    let larch = gold > 0.79 && rng.float() < 0.52;
+                    let stress = ((0.79 - n.y) * 2.12).clamp(0., 1.);
+                    let lean = Vec3::new(n.x, 0., n.z) * stress;
+                    self.patch(root).fir(rng, root, size, larch, lean);
                 } else {
-                    Self::shrub(self.patch(root), rng, root, size);
+                    self.patch(root).juniper(rng, root, size);
                 }
                 size *= 0.86;
             }
         }
     }
 
-    fn shrub(out: &mut Quarry, rng: &mut Rng, root: Vec3, height: f32) {
-        let axis = Vec3::new(rng.range(0.03, 0.11), 1., rng.range(-0.1, 0.08)) * height;
-        let colour = Vec3::new(0.119, 0.137, 0.052);
-        let top = |at: Vec3, tint: Vec3| Corner { at, tint };
-        let tiers = 3;
-        let wood = Vec3::new(0.098, 0.059, 0.039);
-        for i in 0..5 {
-            let angle = |i: i32| {
-                Vec3::new((i as f32 * TAU / 5.).sin(), 0., (i as f32 * TAU / 5.).cos())
-                    * height
-                    * 0.029
-            };
-            out.face(
-                top(root + angle(i), wood),
-                top(root + angle(i + 1), wood),
-                top(root + axis * 0.88, wood),
-                1.,
-            );
-        }
-        for k in 0..tiers {
-            let t = k as f32 / tiers as f32;
-            let mid = root + axis * (0.21 + 0.67 * t);
-            let span = height * (1. - 0.75 * t) * 0.59;
-            let tip = mid + axis * 0.19;
-            let lit = colour * (0.31 + 0.78 * t);
-            let mut rim = [top(mid, lit); 14];
-            let yaw = rng.range(0., TAU);
-            for (i, pt) in rim.iter_mut().enumerate() {
-                let a = yaw + i as f32 * TAU / 14.;
-                let radius = span * rng.range(0.60, 1.23) * if i % 2 == 0 { 1. } else { 0.52 };
-                let h = rng.range(-0.03, 0.19);
-                *pt = top(
-                    mid + Vec3::new(a.cos() * radius, h * height, a.sin() * radius),
-                    lit * rng.range(0.39, 1.12),
-                );
-            }
-            for i in 0..14 {
-                let j = (i + 1) % 14;
-                out.face(top(tip, lit * 1.19), rim[j], rim[i], 1.);
-                out.face(top(mid - axis * 0.062, lit * 0.32), rim[i], rim[j], 0.53);
-            }
-        }
-    }
-
     pub(super) fn finish(self) -> Vec<Mesh> {
-        self.0.into_values().filter_map(Quarry::finish).collect()
+        self.0.into_values().map(ThicketMesh::finish).collect()
     }
 
     pub(super) fn place(patches: Vec<Mesh>, commands: &mut Commands) {
@@ -193,9 +212,15 @@ impl Thicket {
             return;
         }
         commands.queue(move |world: &mut World| {
+            let mask = world
+                .resource_mut::<Assets<Image>>()
+                .add(krummholz::atlas());
             let m = world
                 .resource_mut::<Assets<StandardMaterial>>()
                 .add(StandardMaterial {
+                    base_color_texture: Some(mask),
+                    alpha_mode: AlphaMode::Mask(0.52),
+                    cull_mode: None,
                     perceptual_roughness: 0.93,
                     reflectance: 0.18,
                     ..default()
@@ -210,6 +235,7 @@ impl Thicket {
 
 #[test]
 fn binned_shelves_match_exhaustive_roots_across_tile_seams() {
+    use super::cut::Corner;
     let mut rock = Quarry::default();
     for (i, y) in [1.5, 3.0, 2.0, 4.0].into_iter().enumerate() {
         let point = |x, z| Corner {
@@ -226,13 +252,18 @@ fn binned_shelves_match_exhaustive_roots_across_tile_seams() {
     for z in -12..=20 {
         for x in -20..=28 {
             let p = Vec2::new(x as f32, z as f32) / 8.;
-            assert_eq!(shelves.height(p), ledge(&rock, p), "root at {p}");
+            assert_eq!(
+                shelves.bearing(p).map(|hit| hit.0),
+                ledge(&rock, p),
+                "root at {p}"
+            );
         }
     }
 }
 
 #[test]
 fn the_highest_shelf_supports_the_root() {
+    use super::cut::Corner;
     let mut quarry = Quarry::default();
     for h in [3.25, 1.75] {
         let point = |p: Vec3| Corner {

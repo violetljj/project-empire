@@ -142,7 +142,7 @@ fn animate(
             seat != viewer.0 || observer != viewer.1 || tick < old || tick - old > SIM_TPS
         });
     if reset {
-        state.homes = habitat::survey(map);
+        state.homes = habitat::roosts(&field);
     }
     if fog.is_changed() || field.is_changed() || state.ink.is_none() || state.last.is_none() {
         let extent = Vec4::new(map.width as f32, map.height as f32, 0., 0.);

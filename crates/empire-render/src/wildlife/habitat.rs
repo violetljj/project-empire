@@ -93,6 +93,45 @@ impl Survey<'_> {
     }
 }
 
+/// A dry tile survey cannot see the projecting calendar or the edge
+/// of the reef. Retain the chosen flock; seat its actual swimming ellipse
+/// in the open water reserved when the basin was cut. Once per map/reset.
+pub(super) fn roosts(field: &super::BattlefieldMap) -> Vec<Home> {
+    let map = &field.document;
+    let mut homes = survey(map);
+    if map.template_id == "grass_sea" {
+        for area in &field.water_areas {
+            let Some(c) = crate::wonders::spring_centre(map, area) else {
+                continue;
+            };
+            let p = crate::wonders::mirror_pool(c);
+            let Some(level) = water_surface(map, p.x, p.y) else {
+                continue;
+            };
+            if !(0..12).all(|j| {
+                let q = p + Vec2::from_angle(std::f32::consts::TAU * j as f32 / 12.)
+                    * crate::wonders::OPEN_POOL;
+                water_surface(map, q.x, q.y) == Some(level)
+            }) {
+                continue;
+            }
+            for home in &mut homes {
+                if home.family != Family::Mallards {
+                    continue;
+                }
+                let tile = home.at.xz().as_uvec2();
+                if area
+                    .cells
+                    .contains(&((tile.y * map.width as u32 + tile.x) as usize))
+                {
+                    home.at = Vec3::new(p.x, level, p.y);
+                }
+            }
+        }
+    }
+    homes
+}
+
 pub(super) fn survey(map: &MapDocument) -> Vec<Home> {
     let mut land = Survey {
         map,
@@ -129,6 +168,10 @@ pub(super) fn survey(map: &MapDocument) -> Vec<Home> {
         );
     }
 
+    for berth in crate::wonders::moorings_in_water(map) {
+        // The extra cell checked by group() covers the birds' entire swing.
+        land.reserve(berth.floor().as_ivec2(), IVec2::splat(2));
+    }
     let mut choices = Vec::new();
     let mut rank = map.seed as u32 ^ 0x9862_17ab;
     for y in 4..map.height - 4 {

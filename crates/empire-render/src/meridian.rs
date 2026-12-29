@@ -1,7 +1,7 @@
 //! The sanctuary of the meridian. The votive cup in the old GLB remains
 //! the foreground altar. Its setting is attached to that observed scene,
 //! so an unknown site cannot be discovered from a silhouette or shadow.
-use crate::architecture::{Joinery, Kit, surfaces};
+use crate::architecture::{Joinery, Kit, Stock, surfaces};
 use bevy::{
     prelude::*,
     world_serialization::{WorldAssetRoot, WorldInstanceReady},
@@ -10,6 +10,8 @@ use empire_client_core::BattlefieldMap;
 use std::f32::consts::{FRAC_PI_4, TAU};
 
 mod astrolabe;
+mod court;
+use court::Court;
 
 type Dye = [f32; 3];
 const GOLD: Dye = [0.79, 0.346, 0.063];
@@ -22,14 +24,46 @@ const ROCK: Dye = [0.342, 0.299, 0.216];
 const LIME: Dye = [0.538, 0.459, 0.326];
 
 pub(crate) fn install(app: &mut App) {
-    app.add_observer(enshrine);
+    app.add_observer(enshrine).add_systems(
+        Update,
+        fit.run_if(neighbourhood_changed)
+            .before(crate::marks::colours::Hoist),
+    );
+}
+
+#[derive(Component)]
+pub(crate) struct Sanctuary {
+    pub(crate) at: Vec3,
+    upright: Transform,
+    model: Transform,
+}
+
+#[derive(Component)]
+pub(crate) struct Finished {
+    // The control point stays at Sanctuary::at. This is only the local
+    // socket in the actual casting, not a new world or minimap location.
+    pub(crate) crown: Option<Vec3>,
+    terrace: Entity,
+    court: Court,
+}
+
+#[derive(Component)]
+struct TradingHouse(Transform);
+
+fn neighbourhood_changed(
+    arrivals: Query<(), Changed<TradingHouse>>,
+    mut shut: RemovedComponents<TradingHouse>,
+    updates: Query<(), Changed<Sanctuary>>,
+    mut gone: RemovedComponents<Sanctuary>,
+) -> bool {
+    let removed = gone.read().count() + shut.read().count();
+    removed != 0 || !updates.is_empty() || !arrivals.is_empty()
 }
 
 #[derive(Default)]
 struct Vault {
-    brass: Option<Handle<StandardMaterial>>,
     amber: Option<Handle<StandardMaterial>>,
-    globe: Option<Handle<Mesh>>,
+    globe: [Option<Handle<Mesh>>; 3],
     sparks: Option<Handle<Mesh>>,
 }
 
@@ -39,57 +73,59 @@ type Masonry<'w> = (
     ResMut<'w, Assets<Image>>,
 );
 
-#[allow(clippy::too_many_arguments)] // Scene readiness needs both the local pose and shared building materials.
 fn enshrine(
     ready: On<WorldInstanceReady>,
     mut commands: Commands,
     roots: Query<(&WorldAssetRoot, &ChildOf)>,
     poses: Query<&Transform>,
+) {
+    let Ok((scene, parent)) = roots.get(ready.entity) else {
+        return;
+    };
+    let Some(name) = scene
+        .0
+        .path()
+        .and_then(|p| p.path().file_name())
+        .and_then(|s| s.to_str())
+    else {
+        return;
+    };
+    let Ok(root) = poses.get(parent.parent()) else {
+        return;
+    };
+    if matches!(name, "v2_neutral_market.glb" | "lot-neutral_market.glb") {
+        commands.entity(ready.entity).insert(TradingHouse(*root));
+    } else if name == "v2_sacred_site.glb"
+        && let Ok(model) = poses.get(ready.entity)
+    {
+        commands.entity(ready.entity).insert(Sanctuary {
+            at: root.translation,
+            model: *model,
+            upright: Transform::from_rotation(
+                root.rotation.inverse() * Quat::from_rotation_y(FRAC_PI_4),
+            ),
+        });
+    }
+}
+
+// Scene readiness can arrive on different frames. Refit both sides at
+// discovery and removal, only rebuilding a terrace whose boundaries changed.
+fn fit(
+    mut commands: Commands,
+    sites: Query<(Entity, &Sanctuary, Option<&Finished>)>,
+    markets: Query<&TradingHouse>,
     field: Option<Res<BattlefieldMap>>,
     (mut meshes, mut mats, mut images): Masonry,
     mut joinery: ResMut<Joinery>,
     mut vault: Local<Vault>,
 ) {
-    let Ok((scene, parent)) = roots.get(ready.entity) else {
-        return;
-    };
-    if scene
-        .0
-        .path()
-        .and_then(|p| p.path().file_name())
-        .and_then(|s| s.to_str())
-        != Some("v2_sacred_site.glb")
-    {
-        return;
-    }
-    let (Some(field), Ok(root)) = (field, poses.get(parent.parent())) else {
+    let Some(field) = field.filter(|_| !sites.is_empty()) else {
         return;
     };
     let yaw = Quat::from_rotation_y(FRAC_PI_4);
-    let upright = Transform::from_rotation(root.rotation.inverse() * yaw);
-    let at = root.translation;
     let stone = joinery
         .material
         .get_or_insert_with(|| mats.add(surfaces::material(&mut images)))
-        .clone();
-    let metal = vault
-        .brass
-        .get_or_insert_with(|| {
-            let mats_swatch = mats
-                .get(&stone)
-                .map(|s| (s.base_color_texture.clone(), s.normal_map_texture.clone()))
-                .unwrap_or_default();
-            mats.add(StandardMaterial {
-                metallic: 0.71,
-                perceptual_roughness: 0.295,
-                reflectance: 0.47,
-                base_color_texture: mats_swatch.0,
-                normal_map_texture: mats_swatch.1,
-                double_sided: true,
-                cull_mode: None,
-                ..default()
-            })
-        })
         .clone();
     let amber = vault
         .amber
@@ -102,35 +138,80 @@ fn enshrine(
             })
         })
         .clone();
-    let globe = vault.globe.get_or_insert_with(|| meshes.add(sun())).clone();
     let lamp = vault
         .sparks
         .get_or_insert_with(|| meshes.add(gems()))
         .clone();
-    let mut stones = pavement(|v| {
-        let w = at + yaw * v;
-        let map = &field.document;
-        if w.x < 0.
-            || w.z < 0.
-            || w.x >= map.width as f32
-            || w.z >= map.height as f32
-            || crate::battlefield::water_surface(map, w.x, w.z).is_some()
-            || crate::battlefield::deck_height(map, w.x, w.z).is_some()
-        {
-            return None;
+    for (scene, site, old) in &sites {
+        let at = site.at;
+        let court = Court::new(
+            sites
+                .iter()
+                .filter(|(id, _, _)| *id != scene)
+                .map(|(_, other, _)| (yaw.inverse() * (other.at - at)).xz()),
+            at,
+            yaw.inverse(),
+            markets.iter().map(|m| &m.0),
+        );
+        if let Some(previous) = old {
+            if previous.court == court {
+                continue;
+            }
+            commands.entity(previous.terrace).despawn();
         }
-        let h = crate::battlefield::ground_height(map, w.x, w.z) - at.y;
-        (h.abs() < 0.37).then_some(h)
-    });
-    crate::architecture::patina::bake(&mut stones);
-    debug!("meridian: site at {:.2},{:.2}", at.x, at.z);
-    for (mesh, mat) in [(meshes.add(stones), stone), (globe, metal), (lamp, amber)] {
-        commands.spawn((
-            ChildOf(ready.entity),
-            upright,
-            Mesh3d(mesh),
-            MeshMaterial3d(mat),
-        ));
+        let cradle = court.cradle();
+        let dial = match cradle {
+            None => Dial::Sun,
+            Some(frame) if frame.translation.x < 0. => Dial::Moon,
+            Some(_) => Dial::Dawn,
+        };
+        let globe = vault.globe[dial as usize]
+            .get_or_insert_with(|| meshes.add(instrument(dial)))
+            .clone();
+        let mut stones = pavement(&court, |v| {
+            let w = at + yaw * v;
+            let map = &field.document;
+            if w.x < 0.
+                || w.z < 0.
+                || w.x >= map.width as f32
+                || w.z >= map.height as f32
+                || crate::battlefield::water_surface(map, w.x, w.z).is_some()
+                || crate::battlefield::deck_height(map, w.x, w.z).is_some()
+            {
+                return None;
+            }
+            let h = crate::battlefield::ground_height(map, w.x, w.z) - at.y;
+            (h.abs() < 0.37).then_some(h)
+        });
+        court.pier(&mut stones);
+        astrolabe::censer(&mut stones);
+        let plinth = court.plinth();
+        let mut model = site.model;
+        model.scale *= plinth;
+        commands.entity(scene).insert(model);
+        let mut stones = stones.finish();
+        crate::architecture::patina::bake(&mut stones);
+        let terrace = commands
+            .spawn((
+                ChildOf(scene),
+                site.upright.with_scale(Vec3::ONE / plinth),
+                Mesh3d(meshes.add(stones)),
+                MeshMaterial3d(stone.clone()),
+            ))
+            .id();
+        for (mesh, mat) in [(globe, stone.clone()), (lamp.clone(), amber.clone())] {
+            commands.spawn((
+                ChildOf(terrace),
+                cradle.unwrap_or_default(),
+                Mesh3d(mesh),
+                MeshMaterial3d(mat),
+            ));
+        }
+        commands.entity(scene).insert(Finished {
+            terrace,
+            court,
+            crown: (dial == Dial::Sun).then(astrolabe::zenith),
+        });
     }
 }
 
@@ -144,8 +225,9 @@ fn point(r: f32, a: f32) -> Vec3 {
 
 // Wide, broken apron: a stepped scallop on each axis and shadow in
 // the mortar. Sample the corners individually so stones follow the earth.
-fn pavement(ground: impl Fn(Vec3) -> Option<f32>) -> Mesh {
+fn pavement(court: &Court, ground: impl Fn(Vec3) -> Option<f32>) -> Kit {
     let mut k = Kit::default();
+    let compact = court.cradle().is_some();
     for (ring, (r, s, h, n)) in [
         (1.294, 1.51, 0.071, 32),
         (1.515, 1.69, 0.053, 32),
@@ -164,10 +246,24 @@ fn pavement(ground: impl Fn(Vec3) -> Option<f32>) -> Mesh {
             }
             let a = TAU * (i as f32 - 0.5) / n as f32 + 0.005;
             let b = TAU * (i as f32 + 0.5) / n as f32 - 0.005;
-            let mut top = [point(r, a), point(s, a), point(s, b), point(r, b)];
+            let wear = if ring == 4 {
+                0.098
+            } else if ring == 3 && !cardinal {
+                0.036
+            } else {
+                0.
+            };
+            let left = s - wear * ((key * 17) % 11) as f32 * 0.1;
+            let right = s - wear * ((key * 7 + 3) % 11) as f32 * 0.1;
+            let mut top = [
+                court.fan(r, a),
+                court.fan(left, a),
+                court.fan(right, b),
+                court.fan(r, b),
+            ];
             let mut ok = true;
             for p in &mut top {
-                if let Some(y) = ground(*p) {
+                if let Some(y) = ground(*p).filter(|_| court.fits(*p, 0.)) {
                     p.y = y + h;
                 } else {
                     ok = false;
@@ -185,131 +281,52 @@ fn pavement(ground: impl Fn(Vec3) -> Option<f32>) -> Mesh {
                 2 if i % 5 == 0 => PALE,
                 _ => ROCK,
             };
-            k.face(
-                &top.map(|v| v.to_array()),
-                mix(dye, 0.72 + key as f32 * 0.016),
-            );
-            for j in 0..4 {
-                let (a, b) = (top[j], top[(j + 1) % 4]);
-                k.face(
-                    &[b, a, a - Vec3::Y * 0.144, b - Vec3::Y * 0.144].map(|p| p.to_array()),
-                    mix(dye, 0.49),
-                );
-            }
+            court::paving_block(&mut k, top, ring, key, dye);
             if ring == 2 {
                 let mid = (top[0] + top[1] + top[2] + top[3]) * 0.25;
                 let inset = top.map(|p| p.lerp(mid, 0.22) + Vec3::Y * 0.009);
-                k.face(
-                    &inset.map(|p| p.to_array()),
-                    if i % 5 == 0 { BRONZE } else { DARK },
-                );
+                let inlay = if i % 5 == 0 { BRONZE } else { DARK };
+                k.inlay(stock(inlay), |k| {
+                    k.hewn(&inset.map(|p| p.to_array()), inlay)
+                });
                 let star = std::array::from_fn::<_, 4, _>(|i| {
                     ((inset[i] + inset[(i + 1) % 4]) * 0.5 + Vec3::Y * 0.009).to_array()
                 });
-                k.face(&star, if i % 5 == 0 { GOLD } else { LIME });
+                let glaze = if i % 5 == 0 { GOLD } else { mix(LIME, 0.87) };
+                k.inlay(stock(glaze), |k| k.hewn(&star, glaze));
             }
         }
     }
     for s in [-1., 1.] {
         for (x, z, h) in [(1.68, -0.62, 1.91), (1.88, 0.33, 0.44), (1.40, 1.25, 0.24)] {
-            let p = Vec3::new(s * x, 0., z);
-            if let Some(y) = ground(p) {
-                column(&mut k, p + Vec3::Y * y, h, s);
+            let p = Vec3::new(s * x, 0., z) * (0.80 + 0.20 * court.plinth().x);
+            if !(compact && h > 1.)
+                && court.fits(p, 0.33)
+                && let Some(y) = ground(p)
+            {
+                court::column(&mut k, p + Vec3::Y * y, h, s);
             }
         }
     }
-    for i in 0..9 {
-        let a = (i as f32 - 4.) * 0.165;
-        let at = Vec3::new(1.63 * a.sin(), 0., -1.63 * a.cos());
-        if let Some(h) = ground(at) {
-            for j in 0..(if i == 0 || i == 8 { 5 } else { 2 }) {
-                k.boxed(
-                    [at.x, h + 0.085 + j as f32 * 0.19, at.z],
-                    [0.28, 0.185, 0.34],
-                    mix(ROCK, 0.72 + (i % 4) as f32 * 0.073),
-                );
-            }
-        }
-    }
-    k.finish()
+    court.parapet(&mut k, ground);
+    k
 }
 
-fn column(k: &mut Kit, at: Vec3, h: f32, s: f32) {
-    let [x, y, z] = at.to_array();
-    for (rise, r, b, dye) in [
-        (-0.245, 0.32, 0.36, DARK),
-        (0.115, 0.296, 0.058, LIME),
-        (0.173, 0.26, 0.061, BRONZE),
-        (0.234, 0.224, 0.085, ROCK),
-    ] {
-        k.drum([x, y + rise, z], r, r * 0.994, b, 8, dye);
+fn stock(dye: Dye) -> Stock {
+    if [BRONZE, GOLD, PALE].contains(&dye) {
+        Stock::Brass
+    } else if dye == JADE || dye == DEEP {
+        Stock::Glaze
+    } else {
+        Stock::Limestone
     }
-    let count = if h > 1. { 7 } else { 2 };
-    let dz = h / count as f32;
-    for j in 0..count {
-        let a = y + 0.319 + j as f32 * dz;
-        let r = 0.204 - j as f32 * 0.005;
-        k.drum(
-            [x, a, z],
-            r,
-            r - 0.003,
-            dz - 0.006,
-            12,
-            mix(ROCK, 0.99 + 0.16 * (j % 3) as f32),
-        );
-        for i in 0..12 {
-            let d = point(r, TAU * i as f32 / 12.);
-            k.beam(
-                [x + d.x, a, z + d.z],
-                [x + d.x * 0.986, a + dz - 0.009, z + d.z * 0.986],
-                0.022,
-                0.021,
-                LIME,
-            );
-        }
-    }
-    let top = y + h + 0.319;
-    for (offset, r, b, dye) in [
-        (-0.055, 0.224, 0.055, JADE),
-        (0., 0.24, 0.046, GOLD),
-        (0.046, 0.276, 0.083, ROCK),
-        (0.129, 0.247, 0.048, BRONZE),
-    ] {
-        k.drum([x, top + offset, z], r, r * 1.035, b, 8, dye);
-    }
-    if h < 1. {
-        k.dome([x, top + 0.175, z], 0.154, 0.115, 9, JADE);
-        k.drum([x, top + 0.25, z], 0.079, 0., 0.164, 8, GOLD);
-        return;
-    }
-    // Winged shrine capitals: individual repoussé feathers catch the low sun.
-    for i in 0..7 {
-        let t = i as f32 / 6.;
-        let a = Vec3::new(x + s * (0.066 - t * 0.12), top + 0.18, z);
-        let b = Vec3::new(x + s * (0.58 - t * 0.52), top + 0.76 - t * 0.28, z - 0.073);
-        k.beam(
-            a.to_array(),
-            b.to_array(),
-            0.084,
-            0.088,
-            if i % 2 == 0 { JADE } else { BRONZE },
-        );
-        k.beam(
-            (a.lerp(b, 0.4) + Vec3::Z * 0.052).to_array(),
-            (b + Vec3::Z * 0.052).to_array(),
-            0.014,
-            0.022,
-            GOLD,
-        );
-    }
-    k.drum([x, top + 0.16, z], 0.12, 0.044, 0.42, 9, GOLD);
 }
 
-use astrolabe::{gems, sun};
+use astrolabe::{Dial, gems, instrument};
 
 #[test]
 fn open_forecourt_and_a_landmark_above_the_riders() {
-    let paving = pavement(|_| Some(0.));
+    let paving = pavement(&Court::default(), |_| Some(0.)).finish();
     let p = paving
         .attribute(Mesh::ATTRIBUTE_POSITION)
         .unwrap()
@@ -319,7 +336,7 @@ fn open_forecourt_and_a_landmark_above_the_riders() {
         p.iter()
             .all(|&[x, y, z]| x.is_finite() && (x.abs() > 0.90 || z < 0. || y < 0.10))
     );
-    let globe = sun();
+    let globe = instrument(Dial::Sun);
     assert!(
         globe
             .attribute(Mesh::ATTRIBUTE_POSITION)

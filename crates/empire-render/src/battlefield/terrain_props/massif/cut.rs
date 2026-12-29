@@ -1,9 +1,8 @@
 //! Cross sections through two rock families. Slate separates into steep,
 //! leaning blades; worn sandstone retreats in shelves below a pale cap.
 //! Vertex pigment is linear reflectance relative to the region's rock scan.
+use super::super::polish;
 use super::{Kind, Ridge, Rng};
-use bevy::asset::RenderAssetUsages;
-use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
 use std::f32::consts::TAU;
 
@@ -19,13 +18,13 @@ pub(super) struct Bed {
 // Uneven retreats between courses; the insets are narrower than the rims.
 const BUTTE: &[[f32; 3]] = &[
     [0., 1.14, 0.58],
-    [0.53, 0.99, 0.68],
-    [0.66, 0.80, 0.95],
-    [0.77, 0.71, 0.83],
-    [0.83, 0.62, 0.69],
-    [0.91, 0.61, 0.98],
-    [0.96, 0.65, 1.23],
-    [1.00, 0.50, 1.10],
+    [0.46, 1.02, 0.78],
+    [0.61, 0.86, 1.04],
+    [0.69, 0.72, 0.79],
+    [0.77, 0.74, 0.96],
+    [0.88, 0.61, 0.86],
+    [0.95, 0.602, 1.013],
+    [1.00, 0.47, 1.05],
 ];
 const TOE: &[[f32; 3]] = &[
     [0., 1.23, 0.51],
@@ -36,11 +35,10 @@ const TOE: &[[f32; 3]] = &[
 ];
 #[derive(Default)]
 pub(super) struct Quarry {
-    strata: bool,
     pub(super) xyz: Vec<[f32; 3]>,
-    uv: Vec<[f32; 2]>,
     colour: Vec<[f32; 4]>,
     tangents: Vec<[f32; 4]>,
+    planes: Vec<polish::Plane>,
 }
 
 #[derive(Clone, Copy)]
@@ -58,7 +56,8 @@ struct Joint {
 
 pub(super) fn mineral(kind: Kind, at: Vec2, shade: f32) -> Vec3 {
     // Correlate neighbouring slabs. Beds continue across fractures.
-    let u = (0.56 * at.x + 0.23 * at.y).sin() * 0.36 + (0.89 * at.y - 0.28 * at.x).cos() * 0.14 + 0.5;
+    let u =
+        (0.56 * at.x + 0.23 * at.y).sin() * 0.36 + (0.89 * at.y - 0.28 * at.x).cos() * 0.14 + 0.5;
     let pigment = match kind {
         Kind::Slate => Vec3::new(0.102, 0.204, 0.286).lerp(Vec3::new(0.36, 0.563, 0.696), u),
         Kind::Sandstone => Vec3::new(0.41, 0.142, 0.108).lerp(Vec3::new(0.91, 0.50, 0.34), u),
@@ -66,88 +65,52 @@ pub(super) fn mineral(kind: Kind, at: Vec2, shade: f32) -> Vec3 {
     pigment * shade
 }
 
-impl Corner {
-    fn halfway(self, b: Self) -> Self {
-        Self {
-            at: (self.at + b.at) * 0.5,
-            tint: (self.tint + b.tint) * 0.5,
-        }
-    }
-
-    // Bedding runs continuously through an arch and its abutments. A
-    // shallow dip and wandering contact keep it distinct from contour lines.
-    fn layer(mut self) -> Self {
-        let p = self.at;
-        let u = p.y + (p.x * 0.46 + p.z * 0.21).sin() * 0.19 - p.z * 0.038;
-        let ledge = (u * 5.83 + 0.76 * (u * 2.5).sin()).sin();
-        let clay = (u * 3.31).cos();
-        let wear = 0.54 + 0.28 * (p.x * 1.47 - 0.52 * u).sin() + 0.18 * (p.z * 2.16 + 0.68 * u).sin();
-        let hard = (ledge * 1.72 + wear * 0.79 - 1.44).clamp(0., 1.);
-        self.tint = self.tint.lerp(Vec3::new(1.04, 0.74, 0.49), hard * 0.145)
-            * (0.97 + wear * 0.10 * ledge + 0.073 * clay);
-        self
-    }
-}
-
 impl Quarry {
-    pub(super) fn ridge(kind: Kind) -> Self {
-        Self {
-            strata: kind == Kind::Sandstone,
-            ..default()
-        }
-    }
-
     pub(super) fn face(&mut self, a: Corner, b: Corner, c: Corner, light: f32) {
-        if self.strata {
-            self.laminate([a, b, c], light, 0);
-        } else {
-            self.write(a, b, c, light);
-        }
-    }
-
-    // Linear interpolation alone stretches a stripe into a vertical
-    // streak on steep triangles. Refine only the long edges in height;
-    // insert coplanar points, never displace or open up the surface.
-    fn laminate(&mut self, tri: [Corner; 3], light: f32, depth: u8) {
-        let fall = |j: usize| (tri[j].at.y - tri[(j + 1) % 3].at.y).abs();
-        let mut i = usize::from(fall(1) > fall(0));
-        if fall(2) > fall(i) {
-            i = 2;
-        }
-        if depth < 5 && fall(i) > 0.27 {
-            let (a, b, c) = (tri[i], tri[(i + 1) % 3], tri[(i + 2) % 3]);
-            let mid = a.halfway(b);
-            self.laminate([a, mid, c], light, depth + 1);
-            self.laminate([mid, b, c], light, depth + 1);
-        } else {
-            self.write(tri[0].layer(), tri[1].layer(), tri[2].layer(), light);
-        }
-    }
-
-    fn write(&mut self, a: Corner, b: Corner, c: Corner, light: f32) {
         let normal = (b.at - a.at).cross(c.at - a.at);
-        let plane = normal.abs();
-        if plane.max_element() < 0.00001 {
+        self.project([a, b, c], normal, normal, light);
+    }
+
+    // The diagonal is a tessellation decision, not a fault in the rock.
+    // Keep the same UV plane across it except where the rock folds back.
+    pub(super) fn panel(&mut self, ring: [Corner; 4], light: f32) {
+        self.dressed(ring, light, |v, _| v);
+    }
+
+    pub(super) fn dressed(
+        &mut self,
+        ring: [Corner; 4],
+        light: f32,
+        coat: impl Fn(Corner, f32) -> Corner,
+    ) {
+        let [a, b, c, d] = ring;
+        let u = (b.at - a.at).cross(c.at - a.at);
+        let v = (c.at - a.at).cross(d.at - a.at);
+        let p = u.normalize_or_zero();
+        let q = v.normalize_or_zero();
+        if p.dot(q) > 0.83 {
+            let direction = p + q;
+            let up = direction.normalize().y;
+            let [a, b, c, d] = ring.map(|point| coat(point, up));
+            self.project([a, b, c], u, direction, light);
+            self.project([a, c, d], v, direction, light);
+        } else {
+            self.project([a, b, c].map(|point| coat(point, p.y)), u, p, light);
+            self.project([a, c, d].map(|point| coat(point, q.y)), v, q, light);
+        }
+    }
+
+    fn project(&mut self, points: [Corner; 3], normal: Vec3, chart: Vec3, light: f32) {
+        if normal.abs().max_element() < 0.00001 {
             return;
         }
-        // Project each cut on its dominant plane. Surface gradients of
-        // the other two axes give a stable tangent even on a sheer cliff.
-        let (u, v) = if plane.y > plane.x.max(plane.z) {
-            (Vec3::X, Vec3::NEG_Z)
-        } else if plane.z > plane.x {
-            (Vec3::X, Vec3::Y)
-        } else {
-            (Vec3::Z, Vec3::Y)
-        };
-        let sign = normal.dot(u.cross(v)).signum();
-        let tangent = v.cross(normal).normalize() * sign;
-        self.tangents.extend([tangent.extend(sign).to_array(); 3]);
-        for vertex in [a, b, c] {
-            let p = vertex.at;
-            let uv = Vec2::new(p.dot(u), p.dot(v));
-            self.xyz.push(p.to_array());
-            self.uv.push((uv * 0.38).to_array());
-            self.colour.push((vertex.tint * light).extend(1.).to_array());
+        let plane = polish::Plane::new(normal, chart);
+        self.tangents.extend([plane.tangent(); 3]);
+        self.planes.push(plane);
+        for vertex in points {
+            self.xyz.push(vertex.at.to_array());
+            self.colour
+                .push((vertex.tint * light).extend(1.).to_array());
         }
     }
 
@@ -168,8 +131,8 @@ impl Quarry {
                 let ray = ridge.limit(bed.origin, ray);
                 let slot = rng.float() < 0.2;
                 let split = if slot { rng.range(0.66, 0.88) } else { 1. };
-                let grade =
-                    (planar.x * dip + planar.y * rake * 0.41).clamp(-0.83, 0.58) + rng.range(-0.11, 0.09);
+                let grade = (planar.x * dip + planar.y * rake * 0.41).clamp(-0.83, 0.58)
+                    + rng.range(-0.11, 0.09);
                 let tint = mineral(
                     ridge.kind,
                     bed.origin + ray,
@@ -198,8 +161,11 @@ impl Quarry {
                 let p = bed.origin + ridge.limit(bed.origin, run);
                 let z = bed.height * h + joint.grade * shoulder + rng.range(-0.028, 0.028);
                 let at = Vec3::new(p.x, z, p.y);
-                let band = if h >= 0.94 {
-                    joint.tint.lerp(Vec3::new(1.04, 0.91, 0.68), 0.33)
+                let band = if h >= 0.88 {
+                    // Bleach the most exposed ribs, not a white lid at a
+                    // fixed height around every sandstone pillar.
+                    let crown = ((h - 0.87) * 1.94 + joint.grade * 0.38).clamp(0.03, 0.34);
+                    joint.tint.lerp(Vec3::new(1.04, 0.91, 0.68), crown)
                 } else if (0.60..0.78).contains(&h) {
                     joint.tint * Vec3::new(0.94, 0.84, 0.76)
                 } else {
@@ -216,8 +182,7 @@ impl Quarry {
                 for i in 0..sides {
                     let j = (i + 1) % sides;
                     let facet = 0.91 + 0.10 * joints[i].split;
-                    self.face(previous[i], ring[i], ring[j], facet);
-                    self.face(previous[i], ring[j], previous[j], facet * 0.974);
+                    self.panel([previous[i], ring[i], ring[j], previous[j]], facet);
                 }
             }
             std::mem::swap(&mut previous, &mut ring);
@@ -227,25 +192,90 @@ impl Quarry {
         let p = bed.origin + ridge.limit(bed.origin, bed.lean);
         let summit = Corner {
             at: Vec3::new(p.x, bed.height + 0.072, p.y),
-            tint: Vec3::new(1.11, 0.98, 0.73) * shade,
+            tint: mineral(ridge.kind, p, shade).lerp(Vec3::new(1.06, 0.81, 0.58) * shade, 0.43),
         };
         for i in 0..sides {
             self.face(summit, previous[(i + 1) % sides], previous[i], 1.);
         }
     }
 
-    pub(super) fn finish(self) -> Option<Mesh> {
-        if self.xyz.is_empty() {
-            return None;
+    // The sculpted ridge can stand several metres above the gameplay
+    // plane. Cut seats for masonry and timber *before* dropping brush onto
+    // the outcrop. Keep all XZ coordinates, fault order and buried edges.
+    pub(super) fn recess(&mut self, site: &Transform, kind: Kind) {
+        let forward = (site.rotation * Vec3::Z).xz();
+        let (centre, half, runout) = match kind {
+            // Lightly expose the plinth and the main buttress root.
+            // Leave the high slate horns behind the broken springers.
+            Kind::Slate => (0.58, Vec2::new(0.78, 0.50) * site.scale.x, 0.72),
+            Kind::Sandstone => (0.26, Vec2::new(1.31, 0.83), 0.59),
+        };
+        for (i, face) in self.xyz.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let mut altered = false;
+            for v in &mut *face {
+                let d = Vec3::from(*v) - site.translation;
+                if d.y <= 0. || d.x.abs() > 3.31 || d.z.abs() > 3.05 {
+                    continue;
+                }
+                let front = d.xz().dot(forward);
+                let side = d.xz().perp_dot(forward);
+                // Rounded, asymmetrical tool cut. Leave a buttress behind
+                // the lifting drum, dip in front of the ladder and tub.
+                let edge = (Vec2::new(side, front - centre).abs() - half).max(Vec2::ZERO);
+                let t = edge.length() * runout;
+                if t >= 1. {
+                    continue;
+                }
+                let blend = t * t * (3. - 2. * t);
+                let grade = match kind {
+                    Kind::Slate => {
+                        (0.917 + front * 0.98 + (side * 4.4).sin() * 0.129).clamp(0.16, 2.4)
+                    }
+                    Kind::Sandstone => {
+                        (1.17 + front * 0.65 + 0.136 * (side * 4.7).sin()).clamp(0.46, 2.2)
+                    }
+                };
+                let shelf = d.y / (1. + grade * d.y);
+                v[1] = site.translation.y + shelf.lerp(d.y, blend);
+                altered = true;
+            }
+            if altered {
+                let [a, b, c] = face.map(Vec3::from);
+                let n = (b - a).cross(c - a);
+                if n.abs().max_element() > 0.00001 {
+                    let plane = polish::Plane::new(n, n);
+                    self.tangents[i * 3..i * 3 + 3].fill(plane.tangent());
+                    self.planes[i] = plane;
+                }
+            }
         }
-        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.xyz)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, self.tangents)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colour)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv);
-        mesh.compute_flat_normals();
-        Some(mesh)
     }
+
+    pub(super) fn finish(self) -> Option<Mesh> {
+        (!self.xyz.is_empty()).then(|| {
+            polish::index(
+                &self.xyz,
+                &self.colour,
+                &self.planes,
+                polish::Grain::Mountain(&self.tangents),
+            )
+        })
+    }
+}
+
+#[test]
+fn high_cuts_keep_one_face_and_a_consistent_tangent_frame() {
+    let mut mesh = Quarry::default();
+    let positions = [Vec3::ZERO, 4. * Vec3::Y, 2. * Vec3::X];
+    let [a, b, c] = positions.map(|at| Corner {
+        at,
+        tint: Vec3::ONE,
+    });
+    mesh.face(a, b, c, 0.75);
+    assert_eq!(mesh.xyz, positions.map(|p| p.to_array()));
+    assert_eq!(mesh.tangents.len(), 3);
+    assert!(mesh.tangents.iter().all(|t| *t == mesh.tangents[0]));
+    assert_eq!(mesh.colour, [[0.75, 0.75, 0.75, 1.]; 3]);
 }
 
 #[test]
@@ -285,7 +315,7 @@ fn crests_stay_on_rock_and_their_cliff_texture_has_a_tangent() {
             level: 4,
             kind,
         };
-        let mut mesh = Quarry::ridge(kind);
+        let mut mesh = Quarry::default();
         spine.carve(&ridge, &mut Rng::new(1, 1, 1, 1), &mut mesh);
         assert!(mesh.xyz.iter().any(|p| p[1] > 4.6));
         let mut contacts = 0;

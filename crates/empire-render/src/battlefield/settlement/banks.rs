@@ -6,8 +6,8 @@ use bevy::prelude::*;
 use empire_contracts::map::{MapDocument, TerrainType};
 use std::f32::consts::TAU;
 
-mod marsh;
 pub(super) mod fringe;
+mod marsh;
 pub(super) mod quay;
 
 struct Stream(u32);
@@ -42,6 +42,32 @@ fn rooted(map: &MapDocument, p: Vec2) -> Vec3 {
 // tiles, but one bank never simply mirrors the opposite shore.
 fn moisture(p: Vec2, phase: f32) -> f32 {
     0.5 + 0.32 * (0.79 * p.x + 0.62 * p.y + phase).sin() + 0.18 * (1.66 * p.x - 1.07 * p.y).cos()
+}
+
+// A mill is worked from the road. Curve the last few yards back to
+// the abutment, never a cart track out into the middle of the river.
+pub(super) fn towpaths(paint: &mut Paint) {
+    for [steps, bend, head] in crate::wonders::towpaths(paint.map) {
+        let mut prev = steps;
+        for i in 1..=5 {
+            let t = i as f32 * 0.2;
+            let next = steps.lerp(bend, t).lerp(bend.lerp(head, t), t);
+            let span = next - prev;
+            let length = span.length_squared().max(0.0001);
+            paint.brush(prev, next, 1.02, |p| {
+                let run = (p - prev).dot(span) / length;
+                let foot = prev + span * run.clamp(0., 1.);
+                let d = (foot - steps).length();
+                let fret = 0.041 * (p.x * 7.53 + p.y * 8.77).cos()
+                    + 0.038 * (p.y * 5.37 - p.x * 1.21).sin();
+                let mouth = (1. - d * 0.64).max(0.);
+                let width = 0.369 + 0.24 * mouth + 0.043 * (d * 3.7).cos();
+                let fall = ((width + fret - p.distance(foot)) * 2.61 + 0.31).clamp(0., 1.);
+                Vec4::new(fall * (0.774 + 0.21 * mouth), 0., mouth * fall * 0.395, 0.)
+            });
+            prev = next;
+        }
+    }
 }
 
 fn clear(paint: &Paint, p: Vec2) -> bool {

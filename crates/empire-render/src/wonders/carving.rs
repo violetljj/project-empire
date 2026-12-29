@@ -2,7 +2,7 @@
 //! following the same convention about their own axis. Pigments are linear.
 use super::Kit;
 use bevy::prelude::*;
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::TAU;
 
 pub(super) const OAK: Vec3 = Vec3::new(0.165, 0.072, 0.029);
 pub(super) const CUT: Vec3 = Vec3::new(0.36, 0.178, 0.076);
@@ -28,82 +28,42 @@ pub(super) fn bar(k: &mut Kit, a: Vec3, b: Vec3, w: f32, c: Vec3) {
     k.beam(a.to_array(), b.to_array(), w, w, c.to_array());
 }
 
-// A regular drum with uneven illumination, usable for an axle, a
-// chamfered coin, the taper of a broken branch or a single round rivet.
+// A turned axle, a chamfered coin or a single round rivet.
 pub(super) fn spindle(k: &mut Kit, a: Vec3, b: Vec3, r: f32, s: f32, c: Vec3) {
-    let Some(axis) = (b - a).try_normalize() else {
-        return;
-    };
-    let x = axis.any_orthonormal_vector();
-    let z = x.cross(axis);
-    let around: [Vec3; 10] = std::array::from_fn(|i| {
-        let (sn, cs) = (TAU * i as f32 / 10.).sin_cos();
-        x * cs + z * sn
-    });
-    let lo = around.map(|v| a + v * r);
-    let mut hi = around.map(|v| b + v * s);
-    join(k, lo, hi, c);
-    k.face(&lo.map(|v| v.to_array()), (c * 0.88).to_array());
-    hi.reverse();
-    k.face(&hi.map(|v| v.to_array()), (c * 1.1).to_array());
+    k.dowel(a, b, r, s, c);
 }
 
 pub(super) fn oval(k: &mut Kit, p: Vec3, r: Vec3, c: Vec3) {
-    const N: usize = 9;
-    let ring = |i: f32| {
-        let (h, s) = (i * FRAC_PI_2 / 3.).sin_cos();
-        std::array::from_fn::<_, N, _>(|j| {
-            let (z, x) = (TAU * j as f32 / N as f32).sin_cos();
-            p + r * Vec3::new(s.max(0.) * x, h, s.max(0.) * z)
-        })
-    };
-    let mut lo = ring(-3.);
-    for i in -2..=3 {
-        let hi = ring(i as f32);
-        join(k, lo, hi, c * (0.94 + i as f32 * 0.039));
-        lo = hi;
-    }
+    k.cabochon(p, r, c);
 }
 
-// Chipped corners and lighter lips make the block readable at a raking angle.
-pub(super) fn ashlar(k: &mut Kit, p: Vec3, size: Vec3, c: Vec3) {
-    let h = size * 0.5;
-    let e = (h.min_element() * 0.28).min(0.067);
-    let ring = |y: f32, b: f32| {
-        let x = h.x - b;
-        let z = h.z - b;
-        let a = e * 1.08;
-        [
-            (-x + a, -z),
-            (x - a * 1.3, -z),
-            (x, -z + a),
-            (x, z - a * 0.9),
-            (x - a, z),
-            (-x + a * 1.4, z),
-            (-x, z - a * 1.5),
-            (-x, -z + a),
-        ]
-        .map(|(u, v)| p + Vec3::new(u, y, v))
-    };
-    let base = ring(-h.y, e * 0.62);
-    let low = ring(-h.y + e, 0.);
-    let high = ring(h.y - e, 0.);
-    let mut cap = ring(h.y, e);
-    join(k, base, low, c * 0.73);
-    join(k, low, high, c);
-    join(k, high, cap, c * 1.15);
-    cap.reverse();
-    k.face(&cap.map(|v| v.to_array()), (c * 1.07).to_array());
-    k.face(&base.map(|v| v.to_array()), (c * 0.68).to_array());
-}
+pub(super) use crate::architecture::masonry::{ashlar, mortar};
 
 pub(super) fn ring(k: &mut Kit, p: Vec3, r: f32, w: f32, c: Vec3) {
-    let point = |i| {
-        let (y, x) = (TAU * i as f32 / 20.).sin_cos();
-        p + Vec3::new(x * r, y * r, 0.)
-    };
-    for i in 0..20 {
-        bar(k, point(i), point(i + 1), w, c * (0.91 + 0.05 * (i % 4) as f32));
+    k.hoop(p, r, w, c);
+}
+
+/// One continuous rounded section per bend, rather than separate
+/// butt-ended boxes. The guide fixes the lay even on the straight runs.
+pub(super) fn cord(k: &mut Kit, spans: usize, guide: Vec3, radius: f32, dye: Vec3, path: impl Fn(f32) -> Vec3) {
+    let mut previous = None;
+    let step = 1. / spans as f32;
+    for i in 0..=spans {
+        let t = i as f32 / spans as f32;
+        let p = path(t);
+        let tangent = (path((t + step).min(1.)) - path((t - step).max(0.))).normalize_or(Vec3::X);
+        let a = (guide - tangent * tangent.dot(guide)).normalize_or(tangent.any_orthonormal_vector());
+        let b = a.cross(tangent);
+        let rim: [_; 5] = std::array::from_fn(|j| {
+            let (s, c) = (TAU * j as f32 / 5.).sin_cos();
+            p + (a * c + b * s) * radius
+        });
+        let twill = std::array::from_fn(|j| dye * (0.934 + 0.11 * (3.9 * i as f32 + 2.51 * j as f32).cos()));
+        let linen = |turn: f32| {
+            let curl = (t * 13. + turn * TAU).sin();
+            [0.026 + t * 0.448, 0.037 + turn * 0.426 + curl * 0.009]
+        };
+        previous = Some(k.cambium(rim, tangent, 0., twill, linen, previous));
     }
 }
 
@@ -111,14 +71,31 @@ pub(super) fn twist(k: &mut Kit, start: Vec3, end: Vec3, r: f32, c: Vec3) {
     let axis = (end - start).normalize_or(Vec3::Y);
     let a = axis.any_orthonormal_vector();
     let b = a.cross(axis);
-    let mut p = start;
-    for i in 0..=28 {
-        let u = i as f32 / 28.;
+    cord(k, 32, axis, 0.18 * r, c, |u| {
         let (s, t) = (3.6 * TAU * u).sin_cos();
-        let q = start.lerp(end, u) + (a * s + b * t) * r;
-        if i > 0 {
-            bar(k, p, q, 0.33 * r, c);
-        }
-        p = q;
-    }
+        let tuck = 0.87 + 0.13 * (u * (1. - u) * 31.).min(1.);
+        start.lerp(end, u) + (a * s + b * t) * (r * tuck)
+    });
+}
+
+// Broken bedrock, from the heel of a cedar to the load in the bucket.
+pub(super) fn spall(k: &mut Kit, centre: Vec3, span: Vec3, seed: f32, ink: Vec3) {
+    let point = |i: usize| {
+        let a = seed + TAU * (i % 6) as f32 / 6.;
+        let h = (a * 3. + 0.7 * seed).sin();
+        Vec3::new(a.cos() * (0.82 + 0.14 * h), 0.32 * h, a.sin())
+    };
+    let face = |y: f32, r: f32| {
+        std::array::from_fn::<_, 6, _>(|i| {
+            let axis = point(i);
+            centre + span * (axis * r + Vec3::new(0.233 * y, y, 0.134 * y))
+        })
+    };
+    let base = face(-0.91, 0.61);
+    let waist = face(0.116, 1.);
+    let mut top = face(0.67, 0.744);
+    mortar(k, base, waist, ink * 0.73);
+    mortar(k, waist, top, ink);
+    top.reverse();
+    k.hewn(&top.map(|p| p.to_array()), (ink * 1.3).to_array());
 }

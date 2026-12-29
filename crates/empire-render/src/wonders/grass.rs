@@ -6,30 +6,50 @@ use bevy::prelude::*;
 use empire_host::battlefield::WaterArea;
 use std::f32::consts::{FRAC_1_SQRT_2, TAU};
 
+mod solstice;
+
 const SUN: Vec3 = Vec3::new(0.876, 0.571, 0.198);
 const MADDER: Vec3 = Vec3::new(0.498, 0.088, 0.037);
 const LAKE: Vec3 = Vec3::new(0.067, 0.239, 0.268);
 
-pub(super) fn rings(map: &MapDocument, areas: &[WaterArea], scene: &mut Ensemble) {
+// One rule for the wind-carved reef, the calendar and its reflection
+// layer. No river ford or inlet ending at a map border is a spring.
+pub(crate) fn is_spring(map: &MapDocument, pool: &WaterArea) -> bool {
+    (43..=62).contains(&pool.cells.len())
+        && !pool.open_edges.contains(&true)
+        && pool
+            .cells
+            .iter()
+            .all(|&i| map.terrain[i] == TerrainType::DeepWater)
+}
+
+pub(crate) fn spring_centre(map: &MapDocument, pool: &WaterArea) -> Option<Vec2> {
+    if !is_spring(map, pool) {
+        return None;
+    }
     let width = map.width as usize;
+    let sum = pool
+        .cells
+        .iter()
+        .map(|&i| Vec2::new((i % width) as f32, (i / width) as f32) + 0.5)
+        .sum::<Vec2>();
+    Some(sum / pool.cells.len() as f32)
+}
+
+/// A quiet patch of open water in front of the windstone. Keep both
+/// the reflection and the full swimming circuit clear of the stone.
+pub(crate) fn mirror_pool(centre: Vec2) -> Vec2 {
+    centre + Vec2::splat(0.133)
+}
+pub(crate) const OPEN_POOL: f32 = 1.42;
+
+pub(super) fn rings(map: &MapDocument, areas: &[WaterArea], scene: &mut Ensemble) {
     let front = Vec2::splat(FRAC_1_SQRT_2);
     let mid = Vec2::new(map.width as f32, map.height as f32) * 0.5;
     for pool in areas {
-        if !(43..=62).contains(&pool.cells.len())
-            || pool.open_edges.contains(&true)
-            || pool
-                .cells
-                .iter()
-                .any(|&i| map.terrain[i] != TerrainType::DeepWater)
-        {
+        let Some(c) = spring_centre(map, pool) else {
             continue;
-        }
-        let c = pool
-            .cells
-            .iter()
-            .map(|&i| Vec2::new((i % width) as f32, (i / width) as f32) + 0.5)
-            .sum::<Vec2>()
-            / pool.cells.len() as f32;
+        };
         let Some(y) = water_surface(map, c.x, c.y) else {
             continue;
         };
@@ -65,25 +85,24 @@ pub(super) fn rings(map: &MapDocument, areas: &[WaterArea], scene: &mut Ensemble
             let pos = frame.transform_point(base).xz();
             if !(0..12).all(|j| {
                 let q = pos + Vec2::from_angle(TAU * j as f32 / 12.) * r * 1.42;
-                tile(map, q) == Some(TerrainType::DeepWater) && water_surface(map, q.x, q.y) == Some(y)
+                tile(map, q) == Some(TerrainType::DeepWater)
+                    && water_surface(map, q.x, q.y) == Some(y)
             }) {
                 continue;
             }
-            let height = h * (1. + 0.087 * seed);
-            tooth(&mut stones, base, r, height, seed + i as f32);
+            let age = seed + i as f32;
+            let height = h
+                * (1.
+                    + 0.087 * seed
+                    + if i == 1 {
+                        0.
+                    } else {
+                        0.149 * (age * 3.87).sin()
+                    });
+            let crown = solstice::tooth(&mut stones, base, r, height, age, i);
             count += 1;
             if i == 1 {
-                let top = base + Vec3::Y * (height + 0.79);
-                spindle(
-                    &mut stones,
-                    base + Vec3::Y * (height * 0.773),
-                    top,
-                    0.049,
-                    0.034,
-                    OAK,
-                );
-                spindle(&mut stones, top, top + Vec3::Y * 0.172, 0.067, 0.006, BRASS);
-                ring(&mut stones, top, 0.138, 0.027, SUN);
+                let top = solstice::mast(&mut stones, crown);
                 for (j, tint) in [MADDER, FLAX, LAKE].into_iter().enumerate() {
                     let start = top - Vec3::Y * (0.214 + j as f32 * 0.177);
                     let strip = pennon(tint, 1.38 - j as f32 * 0.193, j as f32);
@@ -98,79 +117,39 @@ pub(super) fn rings(map: &MapDocument, areas: &[WaterArea], scene: &mut Ensemble
         if count != 0 {
             scene.mark("calendar", c);
             scene.put(stones, frame, None);
-            scene.protect_water(first, c, 3.57);
+            scene.protect_water(first, c, 3.57, None);
         }
-    }
-}
-
-fn tooth(k: &mut Kit, base: Vec3, r: f32, h: f32, seed: f32) {
-    let pigment = Vec3::new(0.369, 0.244, 0.162) * (0.93 + 0.14 * seed.cos());
-    let cut = |u: f32| Vec3::new(u * 0.143 * seed.cos(), u * h, -u * 0.081);
-    let rim = |j: usize, y: f32, size: f32| {
-        let a = j as f32 * TAU / 10.;
-        let f = 0.96 + 0.076 * (a * 3. + seed).sin();
-        let d = Vec3::new(a.cos(), (a * 2. + seed).cos() * 0.086, 0.78 * a.sin());
-        base + cut(y) + d * (f * size * r)
-    };
-    let mut low = std::array::from_fn::<_, 10, _>(|j| rim(j, -0.18, 1.19));
-    for (u, s, gain) in [
-        (0.10, 1.12, 0.53),
-        (0.21, 0.963, 0.87),
-        (0.32, 0.91, 0.98),
-        (0.364, 0.845, 0.79),
-        (0.389, 0.919, 0.947),
-        (0.65, 0.79, 1.05),
-        (0.741, 0.663, 0.85),
-        (0.762, 0.733, 1.18),
-        (0.94, 0.715, 1.04),
-        (1., 0.51, 1.12),
-    ] {
-        let high = std::array::from_fn(|j| rim(j, u, s));
-        join(k, low, high, pigment * gain);
-        low = high;
-    }
-    low.reverse();
-    k.face(&low.map(|v| v.to_array()), (pigment * 1.19).to_array());
-    if h < 1.1 {
-        return;
-    }
-    let c = base + cut(0.563) + Vec3::Z * r * 0.668;
-    // Old ochre ticks, not an icon on a camera-facing quad.
-    spindle(k, c - Vec3::Z * 0.122, c, 0.17, 0.155, OXIDE * 0.8);
-    ring(k, c + Vec3::Z * 0.009, 0.129, 0.022, SUN);
-    spindle(k, c, c + Vec3::Z * 0.017, 0.058, 0.048, BRASS);
-    for i in -2..=2 {
-        let x = i as f32 * 0.068;
-        let a = c + Vec3::new(x, 0.23, -0.024 - x * x * 1.97);
-        bar(k, a, a + Vec3::Y * (0.18 - 0.8 * x.abs()), 0.029, FLAX);
-    }
-    // Layers of sun-bleached ribbon still knotted around the outcrop.
-    for i in 0..10 {
-        let a = |j| rim(j, 0.336, 1.016);
-        bar(k, a(i), a(i + 1), 0.043, MADDER);
     }
 }
 
 fn pennon(tint: Vec3, len: f32, phase: f32) -> Kit {
     let mut k = Kit::default();
-    let point = |j: f32, h: f32| {
-        let t = j / 14.;
-        Vec3::new(
-            t * len,
-            h * (1. - 0.58 * t) + t * (0.083 * (8. * t + phase).sin() - 0.23),
-            t * 0.127 * (11. * t + phase).cos(),
-        )
-    };
-    for i in 0..14 {
-        let j = i as f32;
-        let c = if i == 2 || i == 10 { SUN } else { tint };
-        for (a, b, shade) in [(-0.078, -0.058, FLAX), (-0.058, 0.059, c), (0.059, 0.079, FLAX)] {
-            quad(
-                &mut k,
-                [point(j, a), point(j + 1., a), point(j + 1., b), point(j, b)],
-                shade,
-            );
-        }
-    }
+    // Handwoven streamers: a turned selvedge and two sun-dyed bars.
+    // Both ends of each bar take the twist of the strip beneath them.
+    k.linen(26, 5, |i, j| {
+        let t = i as f32 / 26.;
+        let v = [0., 0.096, 0.25, 0.73, 0.904, 1.][j];
+        let twist = (8. * t + phase).sin() * (0.68 * t);
+        let (sn, cs) = twist.sin_cos();
+        let drop = 0.074 * (1. - 2. * v) * (1. - 0.55 * t);
+        let x = t * len
+            + if i == 26 {
+                0.019 * (v * 13. + phase).sin()
+            } else {
+                0.
+            };
+        let p = Vec3::new(
+            x,
+            drop * cs + t * (0.073 * (8. * t + phase).sin() - 0.23),
+            drop * sn + t * 0.127 * (11. * t + phase).cos(),
+        );
+        let dye = match (i, j) {
+            (_, 0 | 5) => FLAX,
+            (_, 1 | 4) => tint * 0.61,
+            (4 | 5 | 19 | 20, _) => SUN,
+            _ => tint,
+        };
+        (p, dye * (0.926 + 0.093 * (13. * t + v).cos()))
+    });
     k
 }

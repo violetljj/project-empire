@@ -81,8 +81,7 @@ pub(super) fn open(s: &Spine, r: &Ridge, rng: &mut Rng, out: &mut Quarry, statio
             for i in 0..N {
                 let j = (i + 1) % N;
                 let shade = if matches!(k, 9 | 17 | 23) { 0.89 } else { 1. };
-                out.face(prev[i], ring[i], ring[j], shade);
-                out.face(prev[i], ring[j], prev[j], shade);
+                out.panel([prev[i], ring[i], ring[j], prev[j]], shade);
             }
         }
         prev = ring;
@@ -128,55 +127,82 @@ pub(super) fn open(s: &Spine, r: &Ridge, rng: &mut Rng, out: &mut Quarry, statio
     }
 }
 
-// Wider rim on a narrow neck. The topmost cut has a very thin pale seam.
-// Axis and scale live together to keep a column's cap seated on its stem.
+// Hard strata overhang a softer neck. A cross-joint carries right through
+// the crown: two thin incisions, not a smooth ivory disc on a red cylinder.
 pub(super) fn cap(out: &mut Quarry, r: &Ridge, rng: &mut Rng, p: Vec2, axis: Vec2, size: Vec2, h: f32) {
     const N: usize = 15;
-    let mut rays = [Vec2::ZERO; N];
-    for (i, ray) in rays.iter_mut().enumerate() {
-        let (s, c) = ((i as f32 + rng.range(-0.23, 0.23)) * TAU / N as f32).sin_cos();
-        *ray = (axis * c * size.x + axis.perp() * s * size.y) * rng.range(0.77, 1.21);
+    const K: usize = N + 4;
+    let phase = p.dot(Vec2::new(0.717, -1.44));
+    let mut joints = [(Vec2::ZERO, 0., 0.); K];
+    let mut count = 0;
+    for i in 0..N {
+        // Adding the two short returns must not reroll any neighbouring
+        // buttes or shrubs. Keep the original two draws per station.
+        let angle = (i as f32 + rng.range(-0.23, 0.23)) * TAU / N as f32 + phase;
+        let width = rng.range(0.76, 1.148);
+        let shoulders: &[(f32, f32)] = if i == 0 || i == N / 2 {
+            &[(-0.093, 0.), (0., 1.), (0.079, 0.)]
+        } else {
+            &[(0., 0.)]
+        };
+        for &(jitter, split) in shoulders {
+            let (s, c) = (angle + jitter).sin_cos();
+            let spur = axis * c * size.x + axis.perp() * s * size.y;
+            let dip = 0.113 * (4.86 * angle).sin() - 0.071 * (3.31 * angle).cos();
+            joints[count] = (spur * width, dip, split);
+            count += 1;
+        }
     }
-    let mut prev = [Corner {
-        at: Vec3::ZERO,
-        tint: Vec3::ZERO,
-    }; N];
+    let mut prev = [Corner { at: Vec3::ZERO, tint: Vec3::ZERO }; K];
     for (k, (dy, scale, shade)) in [
-        (-1.16, 0.62, 0.41),
-        (-0.48, 0.86, 0.49),
-        (-0.26, 1.09, 0.87),
-        (-0.07, 1.03, 0.98),
-        (0.02, 1.04, 0.73),
-        (0.16, 1.02, 1.06),
-        (0.23, 0.95, 1.18),
-        (0.31, 0.76, 1.),
-        (0.34, 0., 1.07),
+        (-1.34_f32, 0.678, 0.55),
+        (-0.78, 0.854, 0.69),
+        (-0.42, 0.874, 0.85),
+        (-0.267, 0.783, 0.62),
+        (-0.106, 0.979, 0.82),
+        (0.086, 0.942, 0.93),
+        (0.327, 0.677, 1.02),
+        (0.401, 0.352, 0.96),
     ]
     .into_iter()
     .enumerate()
     {
         let mut ring = prev;
-        for (i, ray) in rays.iter().enumerate() {
-            let delta = *ray * scale;
-            let pos = p + r.limit(p, delta);
-            let y = h + dy + delta.dot(axis) * 0.16;
-            let tone = if k >= 5 {
-                Vec3::new(1.34, 0.956, 0.51)
-            } else {
-                oxide(y, pos.x * 0.1)
-            };
+        for (i, &(ray, dip, split)) in joints.iter().enumerate() {
+            // A hard band survives on the lee side. Shear the upper
+            // courses across the softer column, not two concentric lids.
+            let side = (axis.perp_dot(ray) / size.y.max(0.001)).clamp(-1., 1.);
+            let missing = ((side + 0.21) * 1.09).clamp(0., 1.);
+            let blade = (1. - dy.abs() * 1.96).max(0.);
+            let radius = scale - 0.23 * split - 0.243 * blade * missing
+                + 0.53 * dip * (k as f32 * 1.47 + phase).cos();
+            let run = ray * radius + axis * ((dy + 0.126).max(0.) * 0.33);
+            let delta = r.limit(p, run);
+            let pos = p + delta;
+            let land = delta.dot(axis) * 0.249 - delta.perp_dot(axis) * 0.13;
+            let y = h + dy + land + dip * scale - split * (0.097 + 0.128 * scale);
+            let rind = (0.12 + (dy + dip) * 1.16 + land * 0.61 - 0.24 * missing - 0.54 * split).clamp(0., 0.74);
+            let tone = oxide(y, pos.x * 0.1).lerp(Vec3::new(1.043, 0.69, 0.31), rind);
             ring[i] = Corner {
                 at: Vec3::new(pos.x, y, pos.y),
-                tint: tone * shade,
+                tint: tone * (shade + 0.91 * dip - 0.347 * split),
             };
         }
         if k > 0 {
-            for i in 0..N {
-                let j = (i + 1) % N;
-                out.face(prev[i], ring[i], ring[j], 1.);
-                out.face(prev[i], ring[j], prev[j], 0.93);
+            for i in 0..K {
+                let j = (i + 1) % K;
+                out.panel([prev[i], ring[i], ring[j], prev[j]], 0.965);
             }
         }
         prev = ring;
+    }
+    // The floor of the cleft sits above the inner core. End the faces at
+    // one buried point, rather than sending a row of zero-area quads to QC.
+    let centre = Corner {
+        at: Vec3::new(p.x, h + 0.276, p.y),
+        tint: oxide(h + 0.18, 0.1 * p.x) * 0.86,
+    };
+    for i in 0..K {
+        out.face(prev[i], centre, prev[(i + 1) % K], 1.);
     }
 }

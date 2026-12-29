@@ -23,7 +23,7 @@ pub(in crate::battlefield) enum Stone {
 }
 
 pub(super) fn bedrock(biome: &str, place: &Place) -> Option<Stone> {
-    if !matches!(place.prop, Prop::Cliff | Prop::Rock | Prop::Pebbles) {
+    if !matches!(place.prop, Prop::Cliff | Prop::Rock) {
         return None;
     }
     let at = place.at.xz();

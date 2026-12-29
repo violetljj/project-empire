@@ -2,6 +2,7 @@
 //! Both producers submit only this frame's visible posts. A lost report or a
 //! deselection takes the post, the cloth and their shadows away together.
 mod embroidery;
+mod heraldry;
 mod tailor;
 
 use crate::fog::FogImage;
@@ -101,9 +102,20 @@ fn a_rally_on_the_claim_plants_one_standard_in_either_order() {
     }
 }
 
+#[derive(Component, Clone, Copy, PartialEq)]
+enum Mount {
+    Ground,
+    Deck,
+    Cup,
+    Crown(Vec3),
+}
+
 #[derive(Default)]
 struct Locker {
     staff: [Option<Handle<Mesh>>; 2],
+    votive: Option<Handle<Mesh>>,
+    zenith: Option<Handle<Mesh>>,
+    deck: Option<Handle<Mesh>>,
     metal: Option<Handle<FoggedMaterial>>,
     cloth: HashMap<Cut, Handle<Mesh>>,
     dyes: HashMap<Silk, Handle<FoggedMaterial>>,
@@ -114,9 +126,9 @@ fn fly(
     mut commands: Commands,
     (field, fog): (Option<Res<BattlefieldMap>>, Option<Res<FogImage>>),
     (assets, mut meshes): (Res<AssetServer>, ResMut<Assets<Mesh>>),
-    existing: Query<(Entity, &Post)>,
-    mut requests: ResMut<Requests>,
-    mut locker: Local<Locker>,
+    existing: Query<(Entity, &Post, &Mount)>,
+    sanctuaries: Query<(&crate::meridian::Sanctuary, Option<&crate::meridian::Finished>)>,
+    (mut requests, mut locker): (ResMut<Requests>, Local<Locker>),
     time: Res<Time>,
 ) {
     let reset = field.as_ref().is_none_or(|m| m.is_changed()) || fog.as_ref().is_none_or(|f| f.is_changed());
@@ -128,8 +140,37 @@ fn fly(
     for post in pending.iter() {
         active[post.silk.cut() as usize] = true;
     }
-    for (entity, post) in &existing {
-        if !reset && let Some(i) = pending.iter().position(|p| p == post) {
+    // The flag report and the shrine scene can arrive independently.
+    // A surveyed capture point can be at the cup OR just behind
+    // the arc. Accept only a known altar on that point or a yoke
+    // directly over the same tile. The Post itself never moves.
+    let seat = |p: &Post| {
+        if p.silk == Silk::Rally {
+            return Mount::Ground;
+        }
+        for (site, fitted) in &sanctuaries {
+            let delta = site.at - p.foot;
+            if delta.length_squared() < 0.0025 {
+                return fitted.and_then(|f| f.crown).map_or(Mount::Cup, Mount::Crown);
+            }
+            if delta.length_squared() < 2.21
+                && let Some(crown) = fitted.and_then(|f| f.crown)
+            {
+                let socket = crown + Quat::from_rotation_y(-std::f32::consts::FRAC_PI_4) * delta;
+                if socket.xz().length_squared() < 0.45 * 0.45 {
+                    return Mount::Crown(socket);
+                }
+            }
+        }
+        Mount::Ground
+    };
+    for (entity, post, mounted) in &existing {
+        if !reset
+            // A deck is fixed for the lifetime of this map. Never refit
+            // the bridge or query shelter geometry on every flying frame.
+            && (*mounted == Mount::Deck || *mounted == seat(post))
+            && let Some(i) = pending.iter().position(|p| p == post)
+        {
             pending.swap_remove(i);
         } else {
             commands.entity(entity).despawn();
@@ -152,33 +193,52 @@ fn fly(
     let now = time.elapsed_secs();
     for post in pending.drain(..) {
         let rally = post.silk == Silk::Rally;
-        let staff = locker.staff[usize::from(rally)].get_or_insert_with(|| assets.add(tailor::staff(rally))).clone();
+        let mut mounted = seat(&post);
+        if !rally
+            && mounted == Mount::Ground
+            && crate::battlefield::deck_height(&field.document, post.foot.x, post.foot.z).is_some()
+        {
+            mounted = Mount::Deck;
+        }
+        let staff = match mounted {
+            Mount::Ground => locker.staff[usize::from(rally)].get_or_insert_with(|| assets.add(tailor::staff(rally))),
+            Mount::Deck => locker.deck.get_or_insert_with(|| assets.add(tailor::deck())),
+            Mount::Cup => locker.votive.get_or_insert_with(|| assets.add(tailor::votive())),
+            Mount::Crown(_) => locker.zenith.get_or_insert_with(|| assets.add(tailor::zenith())),
+        }
+        .clone();
         let metal = locker
             .metal
             .get_or_insert_with(|| {
-                let finish = StandardMaterial { perceptual_roughness: 0.48, metallic: 0.28, ..default() };
-                assets.add(wrap(finish, 0.))
+                let finish = StandardMaterial { perceptual_roughness: 0.71, ..default() };
+                assets.add(wrap(finish, crate::fog_material::SILK))
             })
             .clone();
         let cut = post.silk.cut();
         let cloth = locker.cloth.entry(cut).or_insert_with(|| meshes.add(tailor::cloth(cut, now))).clone();
         let dye = locker.dyes.entry(post.silk).or_insert_with(|| {
-            assets.add(wrap(StandardMaterial {
-                base_color_texture: Some(assets.add(embroidery::weave(post.silk))),
-                perceptual_roughness: 0.92,
-                reflectance: 0.21,
-                double_sided: true,
-                cull_mode: None,
-                ..default()
-            }, crate::fog_material::SILK))
+            assets.add(wrap(
+                StandardMaterial {
+                    base_color_texture: Some(assets.add(embroidery::weave(post.silk))),
+                    perceptual_roughness: 0.92,
+                    reflectance: 0.21,
+                    double_sided: true,
+                    cull_mode: None,
+                    ..default()
+                },
+                crate::fog_material::SILK,
+            ))
         });
-        // The socket stays on the capture tile. Change just the silk on
-        // handoff, never shorten the post when the clock becomes a tower.
-        let (scale, fastening) = tailor::fastening(rally, post.scale);
-        let pose = Transform::from_translation(post.foot)
+        // Change the silk on handoff, not the height of its fastening.
+        let (scale, mut fastening) = tailor::fastening(rally, post.scale);
+        let mut pose = Transform::from_translation(post.foot)
             .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_4))
             .with_scale(Vec3::splat(scale));
-        let root = commands.spawn((post, pose, Mesh3d(staff), MeshMaterial3d(metal))).id();
+        if let Mount::Crown(socket) = mounted {
+            pose.translation += pose.rotation * socket;
+            tailor::raise_to_dial(&mut fastening);
+        }
+        let root = commands.spawn((post, mounted, pose, Mesh3d(staff), MeshMaterial3d(metal))).id();
         commands.spawn((ChildOf(root), fastening, Mesh3d(cloth), MeshMaterial3d(dye.clone())));
     }
 

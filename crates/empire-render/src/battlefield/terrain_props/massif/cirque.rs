@@ -174,30 +174,27 @@ fn join<const N: usize>(
     forward: bool,
     foot: f32,
 ) {
-    let mut facet = |a: Corner, b: Corner, c: Corner| {
-        let (b, c) = if forward { (b, c) } else { (c, b) };
-        let norm = (b.at - a.at).cross(c.at - a.at).normalize_or_zero();
-        // Snow catches on upward shelves and in steep shaded chutes;
-        // the vertical walls below a cornice stay dark.
-        let dress = |mut v: Corner| {
-            let p = v.at;
-            let h = p.y - foot;
-            let lee = fault(p.x * 1.37 + h * 0.19, p.z * 1.17);
-            let hold = h * 0.23 + norm.y * 0.91 + 0.44 * lee - 1.31;
-            let ice = smooth(hold * 2.36) * smooth((h - 2.27) * 0.65);
-            v.tint = v.tint.lerp(Vec3::new(2.70, 3.07, 3.52), ice);
-            v
-        };
-        out.face(dress(a), dress(b), dress(c), 1.);
+    // Snow catches on upward shelves, not the vertical walls below.
+    // A pair of nearly coplanar triangles shares one snow exposure.
+    let dress = |mut v: Corner, up: f32| {
+        let p = v.at;
+        let h = p.y - foot;
+        let lee = fault(p.x * 1.37 + h * 0.19, p.z * 1.17);
+        let hold = h * 0.23 + up * 0.91 + 0.44 * lee - 1.31;
+        let ice = smooth(hold * 2.36) * smooth((h - 2.27) * 0.65);
+        v.tint = v.tint.lerp(Vec3::new(2.70, 3.07, 3.52), ice);
+        v
     };
     for j in 1..N {
         let (a, b, c, d) = (last[j - 1], last[j], row[j - 1], row[j]);
-        if a.at.distance_squared(d.at) < b.at.distance_squared(c.at) {
-            facet(a, b, d);
-            facet(a, d, c);
+        let mut ring = if a.at.distance_squared(d.at) < b.at.distance_squared(c.at) {
+            [a, b, d, c]
         } else {
-            facet(a, b, c);
-            facet(b, d, c);
+            [b, d, c, a]
+        };
+        if !forward {
+            ring.swap(1, 3);
         }
+        out.dressed(ring, 1., dress);
     }
 }

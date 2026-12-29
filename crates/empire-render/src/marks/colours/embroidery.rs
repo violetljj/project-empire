@@ -57,6 +57,47 @@ fn livery(i: usize) -> Dye {
     [seat.red, seat.green, seat.blue].map(|c| (c * 250.) as u8)
 }
 
+fn shade(dye: Dye, factor: f32) -> Dye {
+    dye.map(|v| (v as f32 * factor).clamp(0., 255.) as u8)
+}
+
+// Three crenellations still read as the original keep at strategy zoom.
+// Recesses, the stone courses and the pointed wicket live inside its outline;
+// none of these finer stitches carries a territorial rule.
+fn keep(p: Vec2, seat: usize, pale: bool) -> Dye {
+    let x = p.x.abs();
+    let y = p.y;
+    let field = livery(seat);
+    let ground = if pale { INK } else { CREAM };
+    if !tower(p) {
+        let tooth = Vec2::new(0.014, 0.);
+        let warp = Vec2::new(0., 0.014);
+        if tower(p + tooth) || tower(p - tooth) || tower(p + warp) || tower(p - warp) {
+            return if pale { CREAM } else { INDIGO };
+        }
+        return field;
+    }
+    let portal = (y - 0.061).max(0.);
+    if y > 0.041 && x < 0.11 && (portal > 0.093 || x < 1.12 * portal) {
+        return if x > 0.093 { INDIGO } else { GOLD };
+    }
+    let pier = x > 0.156;
+    let slit = (x - 0.187).abs() + 0.42 * (-0.012 - y).max(0.);
+    if slit < 0.021 && (-0.055..0.068).contains(&y) {
+        return field;
+    }
+    if (-0.125..-0.098).contains(&y) || (0.239..0.258).contains(&y) && pier {
+        return GOLD;
+    }
+    if (-0.098..-0.067).contains(&y) || (0.127..0.154).contains(&x) && y >= -0.066 {
+        return if pale { [87, 42, 27] } else { [160, 126, 81] };
+    }
+    if pier && y > -0.06 {
+        return shade(ground, if x < 0.20 { 1.04 } else { 0.84 });
+    }
+    shade(ground, if (y * 18.).fract().abs() < 0.15 { 0.89 } else { 1.0 })
+}
+
 // The timer sits on the broad hoist. The entrant dyes only the two
 // streamers. On neutral ground neither player gets a tower or a seat there.
 fn raising(u: f32, v: f32, entrant: usize, control: Option<usize>) -> Dye {
@@ -87,11 +128,21 @@ fn stitch(silk: Silk, u: f32, v: f32) -> Dye {
     let hem = v.min(1. - v).min(u * 1.4).min((1. - u) * 1.4);
     let rally = silk == Silk::Rally;
     let dark = if rally { INDIGO } else { INK };
-    if hem < 0.020 || (0.057..0.075).contains(&hem) {
+    if hem < 0.014 || (0.047..0.061).contains(&hem) {
         return dark;
     }
-    if hem < 0.057 {
-        return if rally { INDIGO } else { GOLD };
+    if hem < 0.047 {
+        if rally {
+            return INDIGO;
+        }
+        let twist = (u * 34. + v * 21.).fract();
+        return if hem < 0.022 {
+            [159, 95, 31]
+        } else if twist < 0.27 {
+            [255, 218, 127]
+        } else {
+            GOLD
+        };
     }
     if u < 0.101 || (!rally && u > 0.90) {
         return if u < 0.068 || u > 0.94 { dark } else { GOLD };
@@ -140,10 +191,15 @@ fn stitch(silk: Silk, u: f32, v: f32) -> Dye {
                     return if pale != split { INK } else { GOLD };
                 }
             }
-            if tower(p) {
-                return if pale { INK } else { CREAM };
+            if u > 0.67 && u < 0.879 {
+                // A little fretwork on the two flying tips. The broken
+                // and occupied variants replace this area with their own dye.
+                let d = (u - 0.785).abs() * 1.38 + (v.min(1. - v) - 0.18).abs();
+                if d < 0.021 || (0.048..0.066).contains(&d) {
+                    return GOLD;
+                }
             }
-            livery(i)
+            keep(p, i, pale)
         }
         Silk::Rally => {
             let x = u + (v - 0.5).abs() * 0.34;
@@ -153,16 +209,39 @@ fn stitch(silk: Silk, u: f32, v: f32) -> Dye {
 }
 
 pub(super) fn weave(silk: Silk) -> Image {
-    const W: usize = 192;
-    const H: usize = 128;
+    const W: usize = 288;
+    const H: usize = 192;
+    let at = |col: usize, row: usize, dx: f32, dy: f32| {
+        stitch(silk, (col as f32 + dx) / W as f32, (row as f32 + dy) / H as f32)
+    };
+    let field: Vec<_> = (0..W * H).map(|i| at(i % W, i / W, 0.5, 0.5)).collect();
     let mut atlas = Vec::with_capacity(W * H * 4);
     for row in 0..H {
         for col in 0..W {
-            let [u, v] = [(col as f32 + 0.5) / W as f32, (row as f32 + 0.5) / H as f32];
-            let dye = stitch(silk, u, v);
-            let grain = ((col * 17 + row * 7 + col * row) % 11) as f32 * 0.005;
-            let yarn = 0.974 - grain + 0.025 * (row % 2) as f32;
-            atlas.extend(dye.map(|c| (c as f32 * yarn) as u8));
+            let i = row * W + col;
+            let mut dye = field[i];
+            // Sample the coverage of sloped wickets and filigree only at
+            // colour boundaries. Weave once per livery, not per frame.
+            if col > 0
+                && col + 1 < W
+                && row > 0
+                && row + 1 < H
+                && [i - 1, i + 1, i - W, i + W].into_iter().any(|j| field[j] != dye)
+            {
+                let dots =
+                    [(0.125, 0.375), (0.625, 0.125), (0.375, 0.875), (0.875, 0.625)].map(|(x, y)| at(col, row, x, y));
+                dye = std::array::from_fn(|channel| {
+                    let power = dots.iter().map(|d| u32::from(d[channel]).pow(2)).sum::<u32>();
+                    (power / 4).isqrt() as u8
+                });
+            }
+            // The twill and a quiet lozenge repeat are dyed into the
+            // cloth. They filter out with the pattern rather than sparkling.
+            let grain = ((col * 17 + row * 7 + col * row) % 11) as f32 * 0.004;
+            let twill = (col + 2 * row) % 6 < 2;
+            let brocade = ((col + row) % 48).min((col + 48 - row % 48) % 48) < 3;
+            let yarn = 0.981 - grain + if twill { 0.065 } else { 0. } - if brocade { 0.064 } else { 0. };
+            atlas.extend(shade(dye, yarn));
             atlas.push(255);
         }
     }

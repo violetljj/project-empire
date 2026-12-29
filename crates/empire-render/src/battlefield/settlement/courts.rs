@@ -4,6 +4,8 @@ use super::super::ground_height;
 use super::{Lot, MeshBuilder, Paint, verges};
 use bevy::math::{Vec2, Vec3};
 
+mod goods;
+
 const OAK: Vec3 = Vec3::new(0.47, 0.325, 0.204);
 const GOLD: Vec3 = Vec3::new(0.81, 0.578, 0.246);
 const LINEN: Vec3 = Vec3::new(0.89, 0.825, 0.683);
@@ -140,31 +142,23 @@ impl Court {
             ]
         };
         for (start, width, len, color) in cloth {
-            let edge = |i: u32, t: f32| {
-                let f = i as f32 / 6.;
-                let wave = (i as f32 * 2.57 + start * 14.).sin();
-                point(
-                    start + width * f + t * (0.024 + 0.009 * wave),
-                    t * (len + 0.026 * wave) + 0.027 * (f * std::f32::consts::PI).sin(),
-                    t * (0.052 + 0.051 * wave) + 0.014,
-                )
-            };
-            for i in 0..6 {
-                let shade = [0.76, 0.88, 1.05, 0.92, 0.81, 0.99][i as usize];
-                for (a, b, dye) in [
-                    (0., 0.83, color),
-                    (0.83, 0.914, color * 0.53 + GOLD * 0.47),
-                    (0.914, 1., color),
-                ] {
-                    out.quad(
-                        edge(i, a),
-                        edge(i + 1, a),
-                        edge(i + 1, b),
-                        edge(i, b),
-                        dye * shade,
-                    );
-                }
-            }
+            out.surface::<13>(5, false, None, |i, j| {
+                let f = i as f32 / 12.;
+                let t = [0., 0.414, 0.807, 0.901, 1.][j];
+                let wave = (f * 14.6 + start * 14. - 1.27 * t).sin();
+                let pull = 4. * f * (1. - f);
+                let p = point(
+                    start + width * f + t * (0.024 + 0.008 * wave),
+                    t * (len + 0.016 * wave + 0.028 * pull),
+                    t * (0.052 + 0.044 * wave) + 0.008,
+                );
+                let yarn = if j == 3 {
+                    color * 0.42 + GOLD * 0.58
+                } else {
+                    color
+                };
+                (p, yarn * (0.94 + 0.074 * wave - 0.086 * (1. - t)))
+            });
         }
     }
 
@@ -224,42 +218,7 @@ impl Court {
 
     fn mill(&self, out: &mut MeshBuilder) {
         self.hurdle(out);
-        for i in 0..6 {
-            let x = (i % 3) as f32 * 0.39 - 0.48 + self.noise(i + 3) * 0.064;
-            let z = if i < 3 { 0.128 } else { -0.183 };
-            let height = 0.399 + self.noise(41 + i) * 0.288;
-            let sack = LINEN * (0.64 + self.noise(28 + i) * 0.198);
-            let edge = |k: u32, t: f32, r: f32| {
-                let (s, c) = (std::f32::consts::TAU * (k % 6) as f32 / 6. + i as f32).sin_cos();
-                self.point(
-                    x + r * c + 0.064 * t * t,
-                    t * height - 0.033,
-                    z + r * s * 0.88,
-                )
-            };
-            for k in 0..6 {
-                for (a, r, b, r2, color) in [
-                    (0., 0.148, 0.426, 0.19, sack * 0.73),
-                    (0.426, 0.19, 0.843, 0.061, sack),
-                    (0.843, 0.061, 0.893, 0.058, OAK),
-                    (0.893, 0.058, 1., 0.091, sack * 1.086),
-                ] {
-                    out.quad(
-                        edge(k, a, r),
-                        edge(k, b, r2),
-                        edge(k + 1, b, r2),
-                        edge(k + 1, a, r),
-                        color,
-                    );
-                }
-                out.tri(
-                    edge(k, 1., 0.091),
-                    edge(k, 1.05, 0.),
-                    edge(k + 1, 1., 0.091),
-                    GOLD,
-                );
-            }
-        }
+        self.sacks(out);
         self.herbs(out, self.point(0.678, 0., -0.167), 91, true);
     }
 }
@@ -292,47 +251,7 @@ impl Court {
                 OAK,
             );
         }
-        for (i, col) in [HERB, GOLD, MADDER].into_iter().enumerate() {
-            let x = (i as f32 - 1.) * 0.535;
-            for j in 0_u32..5 {
-                let a = x + if j.is_multiple_of(2) { -0.109 } else { 0.109 };
-                let z = (j / 2) as f32 * 0.163 - 0.162;
-                let peak = self.point(a, 0.649 - 0.078 * self.noise(j), z);
-                let foot = |k: u32| {
-                    let (s, c) = (std::f32::consts::TAU * (k % 5) as f32 / 5.).sin_cos();
-                    self.point(a + c * 0.147, 0.438, z + s * 0.139)
-                };
-                for k in 0..5 {
-                    out.tri(
-                        foot(k),
-                        peak,
-                        foot(k + 1),
-                        col * (0.93 + self.noise(j + k) * 0.29),
-                    );
-                }
-            }
-        }
-        let x = if self.noise(2) > 0.5 { 0.38 } else { -0.38 };
-        self.stake(out, x, -0.165, 1.433, 0.027);
-        let peak = self.point(x, 1.405, -0.165);
-        let dye = if self.noise(78) > 0.5 { MADDER } else { INDIGO };
-        let edge = |k: u32, t: f32, r: f32| {
-            let (s, c) = (std::f32::consts::TAU * (k % 10) as f32 / 10.).sin_cos();
-            self.point(x + c * r, t + s * r * 0.149, -0.165 + s * r)
-        };
-        for i in 0_u32..10 {
-            let color = if i.is_multiple_of(2) { LINEN } else { dye };
-            let a = edge(i, 1.154, 0.579);
-            let b = edge(i + 1, 1.154, 0.579);
-            out.tri(a, peak, b, color);
-            out.quad(
-                a,
-                b,
-                edge(i + 1, 1.071, 0.574),
-                edge(i, 1.071, 0.574),
-                color * 0.8,
-            );
-        }
+        self.greengrocery(out);
     }
 }
 

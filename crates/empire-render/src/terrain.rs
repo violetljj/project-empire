@@ -90,7 +90,7 @@ pub struct TerrainExtension {
     /// Occupied plots and lanes, painted from the host-filtered settlement.
     #[texture(118)]
     pub streets: Handle<Image>,
-    /// Integer lattice shared by the six slow fields; no CPU copy after upload.
+    /// R: noise corners, GBA: filtered cuts of turf and shingle. GPU-only after upload.
     #[texture(119)]
     pub lattice: Handle<Image>,
 }
@@ -136,30 +136,7 @@ fn repeat_sampler() -> ImageSampler {
     })
 }
 
-/// Mirror terrain.wesl::hash at the original signed grid points, not a repeating
-/// tile of prefiltered fBm. One R8 texel per corner, fetched in groups of four.
-fn noise_lattice() -> Image {
-    const SIDE: u32 = 1024;
-    const BIAS: u32 = 128;
-    let mut data = Vec::with_capacity((SIDE * SIDE) as usize);
-    for y in 0..SIDE {
-        let row = y.wrapping_sub(BIAS).wrapping_mul(0x85eb_ca6b);
-        for x in 0..SIDE {
-            let mut h = x.wrapping_sub(BIAS).wrapping_mul(0x9e37_79b9) ^ row;
-            h = (h ^ (h >> 16)).wrapping_mul(0x7feb_352d);
-            h = (h ^ (h >> 15)).wrapping_mul(0x846c_a68b);
-            let value = (h ^ (h >> 16)) as f32 * (1.0 / 4_294_967_296.0);
-            data.push((value * 255.).round() as u8);
-        }
-    }
-    Image::new(
-        Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        data,
-        TextureFormat::R8Unorm,
-        RenderAssetUsages::RENDER_WORLD,
-    )
-}
+mod seedbed;
 
 impl TerrainKit {
     pub(super) fn dress(
@@ -242,7 +219,7 @@ fn spawn_ground(
         splat: images.add(blank),
         fog: images.add(Image::default()),
         streets: images.add(Image::default()),
-        lattice: images.add(noise_lattice()),
+        lattice: images.add(seedbed::lattice()),
         ..default()
     };
     let mut surface = TerrainMaterial {

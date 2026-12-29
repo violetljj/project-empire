@@ -327,7 +327,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // faces, leather, mounts and the rest of the atlas entirely untouched.
     if !timber && any(paint.rgb < vec3<f32>(0.999)) {
         let floor_rgb = pbr_input.material.base_color.rgb * (0.14 + 0.14 * pbr_input.diffuse_occlusion.r);
-        out.color = vec4<f32>(out.color.rgb + max(floor_rgb - out.color.rgb, vec3<f32>(0.0)) * 0.65, out.color.a);
+        let cloth = out.color.rgb + max(floor_rgb - out.color.rgb, vec3<f32>(0.0)) * 0.65;
+        // A second daylight lobe from the open side of the diorama.
+        // Return warm light through the dye, not around its silhouette.
+        // Use one shoulder for all channels so folds retain their hue.
+        let day = smoothstep(1800.0, 12000.0, lights.directional_lights[0].color.r);
+        let vault = saturate(0.42 + dot(pbr_input.N, vec3(0.53, 0.55, 0.18)));
+        let wrap = vec3(1.12, 1.28, 1.46) + vec3(6.43, 4.38, 2.82) * (vault * vault);
+        let shoulder = day / (1.0 + 1.24 * max(cloth.r, max(cloth.g, cloth.b)));
+        out.color = vec4<f32>(cloth + floor_rgb * wrap * shoulder, out.color.a);
     }
 }
 

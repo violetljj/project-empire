@@ -125,10 +125,14 @@ fn carriage(code: vec4<f32>, dirt: f32, brush: vec3<f32>) -> vec4<f32> {
     let span = max(0.64, code.g * 2.55 * 0.86);
     // The verge is wider than a wheel. Let the rough bank wander, but
     // pin the central strip so even a narrow bend stays continuous.
-    let warp = 0.79 * wear + 0.49 * speckle + 0.29 * curl;
+    let warp = 1.22 * wear + 0.74 * speckle + 0.41 * curl;
     let edge = d - span + warp * smoothstep(0.31, 0.88, d / span);
     let core = (1.0 - smoothstep(-0.47, 0.54, edge)) * smoothstep(0.09, 0.76, dirt);
-    let rut = runnel(d - min(span * 0.48, 0.62) + 0.16 * wear + 0.041 * speckle, 0.165 + 0.070 * curl) * code.b;
+    let axle = d - min(span * 0.48, 0.62) + 0.17 * wear + 0.069 * speckle;
+    // A narrow compressed bottom and the lighter track of carts
+    // running a little wide. Both vanish at a true intersection.
+    let rut = (0.70 * runnel(axle, 0.135 + 0.096 * curl)
+             + 0.30 * runnel(axle - 0.034, 0.236)) * code.b;
     let lip = runnel(edge - 0.11, 0.54) * smoothstep(0.02, 0.58, dirt);
     return vec4<f32>(core, rut, lip, code.a);
 }
@@ -137,11 +141,15 @@ fn worn_road(earth: vec3<f32>, pigment: vec3<f32>, way: vec4<f32>, brush: vec3<f
     let fine = brush.x - 0.46;
     let dust = brush.y - 0.5;
     let long_mark = 0.20 * (brush.z - 0.5);
-    let packed = mix(earth, vec3<f32>(0.236, 0.202, 0.172) * pigment, 0.62);
-    let light = 1.04 + long_mark + 0.29 * fine + 0.16 * dust;
-    let groove = way.y * smoothstep(-0.33, 0.11, fine + dust * 0.49 + long_mark);
-    let clay = mix(earth, packed * (light - 0.50 * groove), way.x);
-    let bank = mix(vec3<f32>(0.68, 0.62, 0.56), vec3<f32>(0.99, 0.93, 0.81),
+    let packed = mix(earth, vec3<f32>(0.192, 0.148, 0.113) * pigment, 0.45);
+    let light = 0.98 + long_mark + 0.47 * fine + 0.25 * dust;
+    let groove = way.y * smoothstep(-0.35, 0.085, fine + dust * 0.68 + long_mark);
+    // Raised grass down a lightly used lane. Let the twins wear
+    // through the middle of a busy crossing rather than striping it.
+    let sprout = smoothstep(0.10, 0.33, long_mark + fine + 0.44*dust) * (1.0 - way.y);
+    let clay = mix(earth, packed * (light - 0.52 * groove)
+        * mix(vec3(1.0), vec3(0.58,0.71,0.54), sprout), way.x);
+    let bank = mix(vec3<f32>(0.47, 0.40, 0.34), vec3<f32>(0.99, 0.93, 0.81),
                    smoothstep(-0.23, 0.28, fine + dust));
     return clay * mix(vec3<f32>(1.0), bank, way.z);
 }

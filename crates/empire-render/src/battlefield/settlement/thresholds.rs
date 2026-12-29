@@ -88,6 +88,30 @@ fn flag(out: &mut MeshBuilder, centre: Vec3, side: Vec2, w: f32, d: f32, tint: f
     }
 }
 
+// A loose piece of split limestone has one blunt heel and one chipped
+// tip. Let the bevel disappear into the turf instead of putting another
+// bright square paving tile beside every shrub.
+fn spall(out: &mut MeshBuilder, base: Vec3, side: Vec2, size: f32, roll: f32) {
+    let axis = side.rotate(Vec2::from_angle(2.54 * roll - 1.17));
+    let length = Vec3::new(axis.x, 0., axis.y) * (0.073 + 0.051 * size);
+    let across = Vec3::new(-axis.y, 0., axis.x) * (0.077 - 0.031 * roll);
+    let centre = base + Vec3::Y * (0.013 + 0.021 * roll);
+    let edge = [
+        -length * 0.89 - across * 0.61,
+        across * (0.65 + 0.34 * size) - length * 0.39,
+        length * 0.54 + across * 0.64,
+        length * 0.97 - across * (0.28 + 0.47 * roll),
+    ];
+    let top = edge.map(|v| centre + v + Vec3::Y * (0.08 * v.x - 0.041 * v.z));
+    let toe = edge.map(|v| base + v * 1.69 - Vec3::Y * 0.062);
+    let hue = Vec3::new(0.51, 0.481, 0.417) * (0.89 + 0.19 * roll);
+    out.quad(top[0], top[1], top[2], top[3], hue);
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        out.quad(top[j], top[i], toe[i], toe[j], hue * 0.78);
+    }
+}
+
 // Run the first course under the sill. The lower course is broken into
 // offset stones, almost flush with the street where carts roll over it.
 fn stoop(out: &mut MeshBuilder, lot: Lot, paint: &Paint, seed: f32) {
@@ -219,26 +243,27 @@ pub(super) fn edge(lot: Lot, paint: &Paint, mut batch: Option<&mut MeshBuilder>)
                 );
             } else {
                 let s = noise(n + 2);
-                if s > 0.61 {
-                    flag(
-                        out,
-                        base + Vec3::Y * (0.015 + 0.043 * r),
-                        side,
-                        0.041 + s * 0.072,
-                        0.075,
-                        0.68 + 0.26 * r,
-                    );
+                if s > 0.63 {
+                    spall(out, base, side, noise(n + 4), r);
                 } else {
-                    let colour = Vec3::new(0.39, 0.437, 0.18) * (0.8 + r * 0.42);
-                    for blade in 0..6 {
-                        let angle = blade as f32 * 2.4 + r;
-                        let v = Vec3::new(angle.sin(), 0., angle.cos());
-                        let cross = Vec3::Y.cross(v) * 0.036;
-                        let tip = base
-                            + v * (0.094 + 0.162 * s)
-                            + Vec3::Y * (0.117 + 0.232 * noise(n + blade));
-                        out.tri(base + cross, base - cross, tip, colour);
-                    }
+                    // Short rosettes tuck under the eaves. Share the orchard's
+                    // cutout batch: four triangles, not six opaque spears.
+                    let spread = 0.093 + 0.116 * s + 0.032 * r;
+                    let height = 0.065 + 0.067 * noise(n + 3);
+                    let column = if s > 0.18 || j == 0 {
+                        0
+                    } else if r > 0.6 {
+                        3
+                    } else {
+                        2
+                    };
+                    out.leaves(
+                        base + Vec3::Y * (height * 0.71),
+                        Vec3::new(spread, height, spread * 0.89),
+                        r * 5.2,
+                        column,
+                        0.56 + 0.28 * noise(n + 4),
+                    );
                 }
             }
         }

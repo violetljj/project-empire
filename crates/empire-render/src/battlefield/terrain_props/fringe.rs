@@ -1,6 +1,7 @@
 //! Forest ecotones, gravel bars and reed beds. A shared noise field chooses habitats;
 //! the per-tile stream only breaks their edges, so this never reads as a hedge or a grid.
-use super::{Ground, Prop, Rng, facing};
+use super::{Ground, Place, Prop, Rng, facing};
+use crate::battlefield::{ground_height, water_surface};
 use bevy::prelude::*;
 use empire_contracts::map::TerrainType;
 use std::f32::consts::TAU;
@@ -64,18 +65,21 @@ impl Ground<'_> {
         }
     }
 
-    /// A grouping on the lip, not a miniature retaining wall: an off-axis exposed slab,
-    /// a smaller broken rock partly submerged beside it, and gravel on the flatter shoulder.
+    /// On a continuous ridge the straight cliff's sawn end is hidden
+    /// inside its neighbour. On a bank both ends are exposed. Use the
+    /// existing scanned boulder as the shoulder, not as a submerged toe
+    /// underneath a second wall mesh. Always bury its cut base.
     fn outcrop(&mut self, centre: Vec2, dir: Vec2, rng: &mut Rng) {
-        let side = dir.perp() * if rng.float() < 0.5 { 1.0 } else { -1.0 };
-        let p = centre + dir * rng.range(0.42, 0.65) - side * 0.10;
-        let yaw = facing(dir) + rng.range(-0.56, 0.56);
-        let scale = Vec3::new(rng.range(1.04, 1.69), rng.range(0.50, 0.89), rng.range(0.73, 1.14));
-        self.put(Prop::Cliff, rng.variant(), p.x, p.y, yaw, scale);
-        let toe = centre + dir * rng.range(0.54, 0.89) + side * rng.range(0.37, 0.70);
-        let s = rng.range(0.50, 0.92);
-        let scale = Vec3::new(s * 1.21, s * rng.range(0.58, 0.94), s);
-        self.put(Prop::Rock, 0, toe.x, toe.y, yaw + rng.range(-0.92, 0.92), scale);
+        // At a corner only the two cardinal neighbours are known to be
+        // water; the diagonal across them can be dry ground.
+        let adjacent = centre + if dir.x != 0. { Vec2::X * dir.x.signum() } else { dir };
+        let map = &self.field.document;
+        let Some(tide) = water_surface(map, adjacent.x, adjacent.y) else { return };
+        let p = centre + dir * rng.range(0.31, 0.415) + dir.perp() * rng.range(-0.16, 0.16);
+        let yaw = facing(dir) + rng.range(-0.43, 0.43) + if rng.float() < 0.5 { 0. } else { TAU * 0.5 };
+        let scale = Vec3::new(rng.range(0.97, 1.35), rng.range(0.61, 0.97), rng.range(0.62, 0.81));
+        let foot = (ground_height(map, p.x, p.y) - 0.19 * scale.y).min(tide - 0.15 * scale.y);
+        self.out.push(Place { prop: Prop::Rock, variant: 0, at: Vec3::new(p.x, foot, p.y), yaw, scale });
     }
 
     /// The bank continues above the waterline, in disconnected fans of damp vegetation.
@@ -134,7 +138,7 @@ impl Ground<'_> {
                         self.put(Prop::Reed, rng.variant(), p.x, p.y, rng.range(0.0, TAU), scale);
                     }
                 }
-                if (gravel > 0.41 || crag) && rng.float() < 0.56 {
+                if crag || (gravel > 0.41 && rng.float() < 0.56) {
                     let p = centre - dir * rng.range(0.12, 0.35) + along * rng.range(-0.23, 0.23);
                     let scale = Vec3::new(rng.range(0.57, 1.06), rng.range(1.43, 2.12), rng.range(0.53, 0.87));
                     self.put(

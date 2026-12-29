@@ -14,6 +14,7 @@ use crate::feedback::Construction;
 use crate::houses::HouseLook;
 use crate::look::{CurrentPreset, Preset};
 use crate::placeholder;
+use crate::wards::Portal;
 
 mod stamps;
 mod banks;
@@ -484,14 +485,17 @@ pub(super) fn refresh(
     mut shops: ResMut<Fronts>,
     obstacles: Query<(&crate::actors::ActorMark, &Transform), Without<Plot>>,
     mut landscape: landscape::Landscape,
-    mut resources: MessageReader<crate::actors::ResourceChange>,
+    (mut resources, portals, mut lost): (
+        MessageReader<crate::actors::ResourceChange>, Query<Ref<Portal>>, RemovedComponents<Portal>,
+    ),
 ) {
     let beds_changed = landscape.beds.changed();
+    let rehang = lost.read().count() != 0 || portals.iter().any(|gate| gate.is_changed());
     let changed = removed.read().count() + finished.read().count() > 0 || !changes.is_empty();
     let (Some(field), Some(kit)) = (field, kit) else { return };
     // A felled tree may open an arch or a lane. Only inspect the nearer half
     // of a possible lane at either end, plus the curve and shoulder allowance.
-    let repaint = changed || beds_changed || field.is_changed() || resources.read().any(|change| {
+    let repaint = changed || beds_changed || rehang || field.is_changed() || resources.read().any(|change| {
         // Near a bridge the other endpoint is terrain, not a second plot.
         let near_deck = field.document.bridges.iter().flatten().any(|bridge| {
             [(bridge.start_tile_x, bridge.start_tile_y), (bridge.end_tile_x, bridge.end_tile_y)]
@@ -572,6 +576,10 @@ pub(super) fn refresh(
     }
     paint.pixels.fill(0);
     let roads = paint_streets(&mut paint, &lots, &fixed, network);
+    banks::towpaths(&mut paint);
+    for gate in &portals {
+        paint.brush(gate.mid, gate.mid, 2.25, |p| gate.wear(p));
+    }
     shops.lofts.refresh(&mut commands, &assets, &mut paint, &lots, &fixed, preset.0 == Preset::Harvest);
     shops.update(&mut commands, &assets, &mut paint, &lots, &roads, &fixed);
     scenery.update(&mut commands, &assets, &mut paint, &lots, preset.0 == Preset::WinterNight);

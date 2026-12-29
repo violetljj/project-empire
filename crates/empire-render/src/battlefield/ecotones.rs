@@ -60,6 +60,24 @@ pub(super) struct Patch {
     half: Vec2,
 }
 
+/// Reuse the gravel family along the water too. Each dry step, bridge
+/// approach and newly built dock can uncover the underlying soil again.
+pub(super) fn shingle(variant: u8) -> Mesh {
+    specimens::mesh(Form::Gravel, variant + 7, false)
+}
+
+pub(super) fn riverbed(map: &empire_contracts::map::MapDocument, mut pose: Transform) -> (Transform, Patch) {
+    let centre = pose.translation.xz();
+    let height = |p: Vec2| super::ground_height(map, p.x, p.y);
+    let rise = |d: Vec2| height(centre + d * 0.26) - height(centre - d * 0.26);
+    let up = Vec3::new(-rise(Vec2::X), 0.52, -rise(Vec2::Y)).normalize();
+    let half = (pose.rotation * Vec3::X).xz() * pose.scale.x * 0.56;
+    pose.rotation = Quat::from_rotation_arc(Vec3::Y, up) * pose.rotation;
+    pose.translation.y -= 0.004;
+    pose.scale.y *= 0.304;
+    (pose, Patch { middle: centre, half })
+}
+
 impl Patch {
     // The same five points keep both static terrain and later streets clear.
     fn samples(&self) -> [Vec2; 5] {

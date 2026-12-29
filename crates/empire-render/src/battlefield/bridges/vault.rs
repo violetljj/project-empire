@@ -116,10 +116,10 @@ impl Vault {
 fn fit_courses(
     ready: On<WorldInstanceReady>,
     mut commands: Commands,
-    vaults: Query<&Vault>,
-    (children, extras): (Query<&Children>, Query<&GltfExtras>),
+    (vaults, children, extras): (Query<&Vault>, Query<&Children>, Query<&GltfExtras>),
     mut instances: Query<&mut Mesh3d>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut reflections: crate::battlefield::shore::mirror::Crossings,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let Ok(vault) = vaults.get(ready.entity) else {
@@ -143,6 +143,7 @@ fn fit_courses(
         if let Some(bounds) = fitted.get_aabb() {
             commands.entity(entity).insert(bounds);
         }
+        reflections.project(&fitted, vault.placement(), vault.level);
         instance.0 = meshes.add(fitted);
         commands.entity(entity).with_child((
             Mesh3d(meshes.add(reflection::wash(vault, profile))),

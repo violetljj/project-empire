@@ -1,5 +1,6 @@
 //! The dark, riven side of a rapid and the longer, sun-bleached tiers
 //! on the slow river. Cap and base share the actual shoreline envelope.
+use super::super::polish;
 use super::Rng;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::PrimitiveTopology;
@@ -8,15 +9,15 @@ use std::f32::consts::{PI, TAU};
 
 #[derive(Default)]
 pub(super) struct Carving {
-    pub rock: Sheet,
-    pub spray: Sheet,
+    pub rock: Sheet<true>,
+    pub spray: Sheet<false>,
 }
 
 #[derive(Default)]
-pub(super) struct Sheet {
+pub(super) struct Sheet<const STONE: bool> {
     points: Vec<[f32; 3]>,
     tints: Vec<[f32; 4]>,
-    uv: Vec<[f32; 2]>,
+    planes: Vec<polish::Plane>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -25,24 +26,18 @@ struct Vertex {
     c: Vec4,
 }
 
-impl Sheet {
+impl<const STONE: bool> Sheet<STONE> {
     fn face(&mut self, a: Vertex, b: Vertex, c: Vertex) {
         let n = (b.p - a.p).cross(c.p - a.p);
         if n.length_squared() < 1e-12 {
             return;
         }
-        let side = n.abs();
+        if STONE {
+            self.planes.push(polish::Plane::new(n, n));
+        }
         for v in [a, b, c] {
             self.points.push(v.p.to_array());
             self.tints.push(v.c.to_array());
-            let p = if side.y > side.x.max(side.z) {
-                v.p.xz()
-            } else if side.z > side.x {
-                v.p.xy()
-            } else {
-                v.p.zy()
-            };
-            self.uv.push((p * 0.76).to_array());
         }
     }
 
@@ -50,10 +45,28 @@ impl Sheet {
         if self.points.is_empty() {
             return None;
         }
-        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.points)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.tints)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv);
+        if STONE {
+            return Some(polish::index(
+                &self.points,
+                &self.tints,
+                &self.planes,
+                polish::Grain::River,
+            ));
+        }
+        // Foam is horizontal. Keep its tapered vertex alpha intact;
+        // neighbouring eddies must never share opacity with one another.
+        let uv: Vec<_> = self
+            .points
+            .iter()
+            .map(|&[x, _, z]| [x * 0.76, z * 0.76])
+            .collect();
+        let mut mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.points)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.tints)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv);
         mesh.compute_flat_normals();
         Some(mesh)
     }

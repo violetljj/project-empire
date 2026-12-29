@@ -109,8 +109,9 @@ fn wood_floor(ground: vec2<f32>, light: vec3<f32>, frost: f32, rough: f32, detai
 
 fn lattice_noise(p: vec2<f32>) -> f32 {
     // Gather on the junction of four texels: bias 128 + one corner.
-    // WGSL returns (01,11,10,00). Keep our cubic weights, not hardware filtering.
-    let v = textureGather(0, noise_lattice, splat_sampler, (floor(p) + 129.0) / 1024.0);
+    // WGSL returns (01,11,10,00). Use repeat, not clamp: the finer
+    // octaves of the verge distortion may cross the end of the table.
+    let v = textureGather(0, noise_lattice, t_sampler, (floor(p) + 129.0) / 1024.0);
     let f = fract(p);
     let u = f * f * (3.0 - 2.0 * f);
     return mix(mix(v.w, v.z, u.x), mix(v.x, v.y, u.x), u.y);
@@ -195,38 +196,14 @@ fn relief_slope(p: vec2<f32>, height: f32) -> vec2<f32> {
     return clamp(n.xy * sign(n.z) / max(abs(n.z), 0.0000001), vec2<f32>(-0.24), vec2<f32>(0.24));
 }
 
-// Small fans of bent stubble, with a darker root and a taper at the
-// tip. Thin strokes fade before a cell falls below a few pixels.
-fn sheaf(ground: vec2<f32>, wind: f32, width: f32) -> vec2<f32> {
-    let grid = ground * 5.9;
-    let seed = hash(floor(grid));
-    let pivot = vec2(0.35 + 0.30 * seed, 0.16 + 0.39 * fract(seed * 17.73));
-    let local = fract(grid) - pivot;
-    let t = local.y * (1.76 + 1.63 * fract(37.73 * seed));
-    let bend = (wind - 0.5) * 0.27 + (fract(21.71 * seed) - 0.5) * 0.31;
-    let dx = local.x - bend * t * t;
-    let blade = min(abs(dx), abs(abs(dx) - 0.14 * t));
-    let aa = clamp(width * 2.0, 0.008, 0.084);
-    let weight = (1.0 - smoothstep(0.01, 0.045 + aa, blade)) * 0.046 / (0.046 + aa);
-    let stem = weight * smoothstep(-0.05, 0.15, t) * (1.0 - smoothstep(0.44, 0.97, t));
-    return vec2(stem * (t - 0.33), stem);
-}
-
-// Half-buried flints. Compute a bevel in local ground space, not a
-// painted bright dot. Erode them on the travelled side of the shoulder.
-fn flint(p: vec2<f32>, aa: f32) -> vec4<f32> {
-    let cell = p * 4.6;
-    let seed = hash(floor(cell));
-    let centre = vec2<f32>(0.29 + fract(52.3 * seed) * 0.42, 0.32 + fract(273.3 * seed) * 0.36);
-    let delta = fract(cell) - centre;
-    let skew = 1.4 * fract(seed * 13.7) - 0.7;
-    let pt = vec2<f32>(delta.x + skew * delta.y, 1.47 * delta.y - skew * delta.x);
-    let d = max(abs(pt.x), max(abs(pt.y), 0.70 * abs(pt.x + pt.y)));
-    let radius = 0.068 + 0.164 * fract(seed * 81.7);
-    let cover = 1.0 - smoothstep(radius - aa, radius + aa, d);
-    let rim = 1.0 - smoothstep(radius, radius * 1.42 + aa, d);
-    let chips = step(0.48, seed);
-    return vec4<f32>(delta * 3.7 * cover, cover * (0.45 + fract(seed * 913.0)), rim) * chips;
+// One filtered fetch for bent blades, dry heads and chipped gravel.
+// Displace the bed with the same long folds as the grass. The derivative
+// footprint is measured before the distortion, not across a stone edge.
+fn seedbed(p: vec2<f32>, drift: vec2<f32>) -> vec3<f32> {
+    let uv = p / 14.6;
+    let offset = (drift - 0.5) * 0.033;
+    let sample = textureSampleGrad(noise_lattice, t_sampler, uv + offset, dpdx(uv), dpdy(uv));
+    return sample.gba - vec3<f32>(0.47, 0.125, 0.451);
 }
 
 // Split limestone flags. Keep the bed flat until the thin chipped edge.
@@ -242,12 +219,19 @@ fn paving(p: vec2<f32>, wear: f32, detail: f32) -> vec4<f32> {
     let x = fract(run) - select(0.0, cut, right) - 0.5 * width;
     let local = vec2<f32>(x, fract(course) - 0.5);
     let gap = (vec2<f32>(width, 1.0) * 0.5 - abs(local)) * vec2<f32>(3.0, 1.0);
-    let chip = max(0.0, 0.17 - gap.x - gap.y) * wear;
-    let edge = min(gap.x, gap.y) - chip + (wear - 0.5) * 0.047;
-    let joint = 1.0 - smoothstep(0.009, 0.072, edge);
-    let lip = 1.0 - smoothstep(vec2<f32>(0.014), vec2<f32>(0.089), gap);
+    // A knock takes one corner off a slab, not four identical corners.
+    // The tilted bed and the worn lip share its stone's original seed.
     let tone = hash(pair * 2.0 + vec2<f32>(select(0.0, 1.0, right), 5.0));
-    return vec4<f32>(sign(local) * lip * detail, mix(0.19, joint, detail), (tone - 0.5) * detail);
+    let tool = fract(tone * 13.73);
+    let heel = dot(local, vec2<f32>(tone - 0.5, tool - 0.5));
+    let chip = max(0.0, 0.113 + 0.57 * heel - gap.x - gap.y);
+    let tooth = (wear - 0.5) * (0.049 + 0.096 * tool);
+    let edge = min(gap.x, gap.y) - chip + tooth;
+    let joint = 1.0 - smoothstep(0.005, 0.052 + 0.038 * wear, edge);
+    let lip = 1.0 - smoothstep(vec2<f32>(0.012), vec2<f32>(0.103), gap + tooth - chip);
+    let cant = vec2<f32>(tool, tone) - 0.5;
+    return vec4<f32>((sign(local) * lip + 0.18 * cant) * detail, mix(0.17, joint, detail),
+        (tone - 0.5 + 0.34 * heel) * detail);
 }
 
 struct GroundOutput {
@@ -255,7 +239,7 @@ struct GroundOutput {
     @if(EMPIRE_TERRAIN_BAKE)
     @location(1) albedo: vec4<f32>,
     @if(EMPIRE_TERRAIN_BAKE)
-    @location(2) detail: vec4<f32>,
+    @location(2) detail: f32,
 }
 
 @fragment
@@ -296,17 +280,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
     var way = vec4<f32>(0.0);
     var alluvium = vec4<f32>(0.0);
     let rough_edge = value_noise(p * 4.7 + 14.0);
-    let tuft = fbm(p * 0.71 + 8.0);
+    let tuft = octaves(p * 0.71 + 8.0, true);
     let streak = value_noise(p * vec2<f32>(0.28, 0.42) + 2.2);
+    let bed_cut = seedbed(p, vec2(tuft, streak));
     let course = in.world_position.y * 13.5 + 3.0 * streak + 1.3 * tuft + rough_edge * 0.59;
     let course_width = fwidth(course);
     let footprint = length(fwidth(p));
     let geo_n = normalize(in.world_normal);
     if surface && terrain.map.z > 0.5 {
         // Jitter the lookup by up to ~0.6 tile so the tile grid never shows in the transitions.
-        let jitter = vec2<f32>(fbm(p * 0.9 + 11.0), fbm(p * 0.9 + 27.0)) - 0.5;
+        let jitter = vec2<f32>(octaves(p * 0.9 + 11.0, true), octaves(p * 0.9 + 27.0, true)) - 0.5;
         let ground = in.world_position.xz;
-        let world_xz = ground + jitter * 1.04;
+        let world_xz = ground + jitter * 1.04 + vec2(0.14, -0.19) * bed_cut.x;
         street = textureSampleLevel(street_map, splat_sampler, (ground + jitter * 0.32) / terrain.map.xy, 0.0);
         let splat = textureSampleLevel(splat_map, splat_sampler, world_xz / terrain.map.xy, 0, 0.0);
         let detail_uv = (ground + 0.14 * jitter) / terrain.map.xy;
@@ -336,8 +321,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
         // Raw dirt still fills gaps, junctions and very wide squares. Its
         // scalloped tile edge never paints over the smoother road shoulders.
         let soil = smoothstep(0.25, 0.98, splat.r);
-        let trampled = soil * (0.38 + 0.31 * tuft + 0.21 * (rough_edge - 0.5) - 0.12 * way.z);
-        let earth_weight = max(max(trampled, way.x), sandiness);
+        let trampled = soil * (0.37 + 0.34 * tuft + 0.26 * (rough_edge - 0.5) - 0.17 * way.z);
+        let cut = (0.75 * bed_cut.x + 0.41 * bed_cut.z) * way.z;
+        let earth_weight = max(max(trampled, way.x - cut), sandiness);
         let litter = smoothstep(0.16, 0.88, splat.g + (tuft - 0.5) * 0.15);
         let shingle = smoothstep(0.39, 0.70, eddies) * smoothstep(0.24, 0.53, waterline);
         let scree = land.scree * (1.0 - max(way.x, splat.g));
@@ -375,8 +361,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
     let comb = value_noise(brush * vec2<f32>(4.8, 10.3) + vec2<f32>(tuft * 1.4, streak * 2.6 + rough_edge * 0.62));
     let fine = 1.0 - smoothstep(0.055, 0.154, footprint);
     let grain = mix(0.5, comb, fine);
-    let tuft_slope = relief_slope(p, 0.016 * rough_edge + 0.060 * tuft + 0.012 * grain);
-    let rut_slope = relief_slope(p, -0.042 * (way.y + street.a * (1.0 - way.x)) + 0.007 * rough_edge * way.x);
+    let tuft_slope = relief_slope(p, 0.018 * rough_edge + 0.066 * tuft + 0.012 * grain + 0.023 * bed_cut.x);
+    let tread = way.y + street.a * (1.0 - way.x);
+    let rut_slope = relief_slope(p, -0.054 * tread + 0.013 * rough_edge * way.x + 0.022 * way.z);
+    let chip_slope = relief_slope(p, 0.035 * bed_cut.z);
 
     // Every lane has now evaluated both fwidths and all four layers' UV
     // derivatives. Unknown terrain depends only on the projected cloud bank,
@@ -437,7 +425,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
     // Compress the yellow/blue ribbons under resolved leaves. Preserve
     // the scanned grass and small local variations in the exposed soil.
     let soil = mix(cover * sward * fold, vec3(0.314, 0.482, 0.311) *
-        (0.78 + 0.24 * grain + 0.13 * clump), near_meadow * 0.48);
+        (0.78 + 0.24 * grain + 0.13 * clump), near_meadow * 0.26);
     let grass_colour = grass.colour * light * (1.0 - shoulder) * turf
         * mix(cover * sward, soil, temperate * (1.0 - max(moss, damp)));
     // Sand and river beds reuse the earth layer, bleached and warmed.
@@ -483,13 +471,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
     let growth = temperate * (1.0 - frost) * (1.0 - damp) * w.x * detail;
     let bristles = growth * (0.36 + 0.60 * smoothstep(0.21, 0.67, clump));
     surface_n += vec3<f32>(tuft_slope * bristles, 0.0);
-    let fringe = bristles * (1.0 - smoothstep(0.019, 0.048, footprint));
-    if fringe > 0.01 {
-        let blades = sheaf(brush, tuft, footprint)
-            + sheaf(vec2(brush.y, -brush.x) * 1.32 + 7.7, streak, footprint);
-        colour *= vec3(1.0) + fringe * blades.x * vec3(1.58, 1.17, 0.59);
-        surface_n += vec3(0.21, 0.16, 0.0) * blades.y * fringe;
-    }
+    // Cold sorrel pools and dry sheaves, separated by the same
+    // windrows that bend the rooted stems above them. Silt, snow,
+    // courtyard stone and the polished part of a rut stay clear.
+    let seed = smoothstep(0.37, 0.80, 0.47 * sweep + 0.32 * streak + 0.21 * tuft);
+    let dry = (0.53 + 0.88 * seed) * bed_cut.y;
+    let blade = vec3(1.44, 1.27, 0.94) * bed_cut.x + vec3(1.27, 0.78, 0.39) * dry;
+    let field_tint = mix(vec3(0.59, 0.76, 0.91), vec3(1.43, 1.13, 0.81), seed);
+    colour *= mix(vec3(1.0), max(field_tint + blade, vec3(0.19)), growth);
     if street_surface {
         // Weed tufts interrupt the dirt at the verge. Chips of the gravel scan
         // catch the sun along it, not over the entire street or the turf beyond.
@@ -497,7 +486,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
         // Let the last stones of a doorstep wear through individually. A
         // dirt road already has a scanned shoulder and wheel grooves; the two
         // surfaces should share that shoulder instead of drawing a second rim.
-        let setts = paving(p + 0.048 * vec2<f32>(tuft, rough_edge), rough_edge, detail);
+        var setts = vec4<f32>(0.0);
+        if street.g > 0.01 {
+            setts = paving(p + 0.049 * vec2<f32>(tuft, rough_edge), rough_edge, detail);
+        }
         let meet = max(way.x, way.z * 0.65);
         let skirt = min(1.0, 4.0 * street.r) * (1.0 - street.r);
         let cuts = 1.06 * broken + 0.32 * meet - 0.34 * (grain - 0.5);
@@ -510,12 +502,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
         let chip = smoothstep(0.33, 0.68, h.w + 0.24 * rough_edge) * rim * detail;
         // Dust beds into the joints on busy paving. Keep their darker edges
         // at the verge, not a black grid across the full width of the street.
-        let joint = setts.z * (1.0 - 0.43 * court);
-        let mortar = (1.0 - 0.47 * joint) * (1.0 + broken * 0.16);
+        // Retain the wet joints beside the sill. Rub the crests pale where
+        // feet cross it, carry dust into the hollows by the road.
+        let traffic = max(street.a, max(way.y, road * (1.0 - street.b)));
+        let scoured = traffic * (1.0 - frost);
+        let dusting = scoured * smoothstep(0.13, 0.85, streak + 0.41 * broken);
+        let joint = setts.z * (1.0 - 0.19 * court - 0.47 * dusting);
+        let mortar = (1.0 - 0.52 * joint) * (1.0 + broken * 0.22);
         // Cool flags stay distinct from the warmer trampled earth and the
         // sunlit bridge. Worn pale centres break into deeper joints at edges.
         let quarry = vec3<f32>(1.03, 0.964, 0.875) + setts.w * vec3<f32>(0.53, 0.42, 0.30);
-        let stonework = mix(gravel.colour, clay_scan, 0.38) * quarry * mortar;
+        let crest = scoured * (1.0 - setts.z) * 0.085;
+        let flags = mix(gravel.colour, clay_scan, 0.38) * quarry * mortar;
+        let stonework = mix(flags * (0.97 + crest), earth, setts.z * dusting * 0.35);
         let beaten = mix(earth * (0.94 + 0.22 * streak - 0.51 * rut), stone * 1.07, chip * 0.25);
         var lane = mix(beaten * (0.82 + 0.20 * tuft), stonework * (1.0 - 0.15 * joint), court);
         if harvest {
@@ -526,7 +525,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
                 stonework * vec3<f32>(0.82, 0.86, 0.94) * (1.0 - 0.14 * joint), court);
         }
         let path = mix(lane, snow, terrain.look.w * (0.23 + 0.20 * rough_edge - 0.16 * rut));
-        let root = street.b * (1.0 - 0.31 * street.g);
+        // Break the damp edge with the same fine relief as the adjacent
+        // soil. Contact stays at the actual wall, even on a narrow verge.
+        let tide = street.b * (1.0 - street.b) * (1.48 * broken + 0.63 * (grain - 0.5));
+        let root = saturate(street.b + tide) * (1.0 - 0.31 * street.g);
         let weeds = rim * (1.0 - rough_edge) * (1.0 - frost) * (1.0 - court) * (1.0 - street.a);
         // Dark damp stone at the sill, warm worn earth beyond. Dust eats
         // through the joint near the verge instead of ending in a hard disc.
@@ -537,30 +539,36 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
         // middle of roads or across the player's two wheel tracks.
         let chips = root * (1.0 - court) * smoothstep(0.32, 0.68, h.w + broken + 0.17);
         let bedrock = mix(path, stone, chips * 0.64 * (1.0 - frost));
-        let footing = mix(vec3<f32>(1.0), vec3<f32>(0.29, 0.33, 0.41), root);
+        let trapped = smoothstep(0.39, 0.76, tuft + 0.71 * broken) * (1.0 - scoured);
+        let damp = mix(vec3<f32>(0.38, 0.32, 0.30), vec3<f32>(0.215, 0.364, 0.24), trapped);
+        let footing = mix(vec3<f32>(1.0), damp, root);
         let sprouts = growth * weeds * smoothstep(0.42, 0.74, grain + 0.21 * tuft);
         colour = mix(colour, bedrock, road * (1.0 - sprouts)) * edge * footing * (1.0 - weeds * 0.24);
         let paved_n = vec3<f32>(gravel.normal.xy * 0.68 + setts.xy * 0.24, 1.0);
         surface_n = mix(surface_n, mix(dirt.normal, paved_n, court), road);
         ao = mix(ao, mix(dirt.ao, gravel.ao * (1.0 - 0.24 * joint), court), road);
-        let dry_rock = clamp(0.48 * gravel.rough + 0.52 + 0.06 * joint, 0.84, 0.98);
-        rough = mix(rough, mix(dirt.rough - 0.13 * rut, dry_rock, court), road);
+        let dry_rock = clamp(0.48 * gravel.rough + 0.52 + 0.06 * joint - crest, 0.76, 0.98);
+        rough = mix(rough, mix(dirt.rough - 0.13 * rut, dry_rock, court), road)
+            - 0.11 * root * (1.0 - frost) * road;
     }
     surface_n += vec3<f32>(rut_slope * detail * (1.0 - street.g) * (1.0 - frost), 0.0);
     // Combed fibres fade before they turn into flecks in the distance.
     colour *= 1.0 + growth * (1.0 - max(street.r, street.b)) * (grain - 0.5) * (0.18 + 0.22 * lay + 0.21 * bank);
     // The edge is stony, the rut itself bare, the yard worn smooth.
     let edge_stones = max(way.z, 3.6 * street.r * (1.0 - street.r));
-    let drift_stones = max(edge_stones, w.w * 0.52);
-    let shingle = drift_stones * detail * (1.0 - frost) * (1.0 - damp)
-        * (1.0 - max(way.y, max(street.g, street.a))) * smoothstep(0.24, 0.68, tuft + rough_edge * 0.23);
-    if shingle > 0.01 {
-        let chip = flint(brush, clamp(footprint * 1.7, 0.025, 0.13));
-        colour = colour * (1.0 - 0.38 * chip.w * shingle)
-            + vec3<f32>(0.074, 0.068, 0.059) * chip.z * shingle;
-        surface_n += vec3<f32>(vec2<f32>(0.84 * chip.x - 0.54 * chip.y,
-                                        0.54 * chip.x + 0.84 * chip.y) * shingle, 0.0);
-    }
+    let wheel = max(way.y, street.a);
+    let loose = max(edge_stones, max(w.w * 0.75, w.y * 0.58));
+    // The same aggregate is washed bare in pockets of the riverbank.
+    // A broken high-water mark survives the small chips as they mip out.
+    let gravel_bar = sedge * 0.62 + damp * (1.0 - submerged);
+    let shelf_wash = smoothstep(0.25, 0.66, 0.51*tuft + 0.32*rough_edge + 0.17*streak);
+    let shingle = max(loose * (1.0 - damp), gravel_bar * (0.33 + shelf_wash))
+        * detail * (1.0 - frost) * (1.0 - max(wheel, street.g))
+        * smoothstep(0.15, 0.63, tuft + rough_edge * 0.31);
+    colour *= mix(vec3(1.0), mix(vec3(0.39,0.44,0.42),vec3(0.96,0.87,0.81),shelf_wash),
+        gravel_bar * (1.0 - max(way.x, frost)));
+    colour *= 1.0 + shingle * bed_cut.z * vec3(1.46, 1.73, 2.06);
+    surface_n += vec3(chip_slope * shingle, 0.0);
     let close_detail = 1.0 - smoothstep(0.009, 0.033, footprint);
     if terrain.map.z > 0.5 && field.b > 0.001 {
         colour = wood_floor(in.world_position.xz, colour, frost, rough_edge, close_detail, field.b);
@@ -623,7 +631,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
 @if(EMPIRE_TERRAIN_BAKE) {
     out.color = vec4(pbr_input.N * 0.5 + vec3(0.5), 1.0);
     out.albedo = vec4(colour, pbr_input.material.perceptual_roughness);
-    out.detail = vec4(ao, 0.0, 0.0, 0.0);
+    out.detail = ao;
     return out;
 }
 @else {

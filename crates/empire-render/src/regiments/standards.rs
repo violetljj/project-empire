@@ -40,8 +40,14 @@ pub(super) fn order(kind: Kind, owner: i32, colour: i32, at: Transform, rotation
     let socket = if mounted { Vec3::new(-0.105, 0.66, -0.13) } else { Vec3::new(-0.073, 0.29, -0.085) };
     let foot = socket + Vec3::Y * ((1. - scale) * 0.50);
     let pose = Transform::from_translation(at.translation + at.rotation * foot)
-        .with_rotation(rotation).with_scale(Vec3::splat(scale));
-    let pattern = Pattern { dye: colour.max(0) as usize % TEAM_COLOURS.len(), emblem: owner.rem_euclid(8) as u8, cut: kind, bold: false };
+        .with_rotation(rotation)
+        .with_scale(Vec3::splat(scale));
+    let pattern = Pattern {
+        dye: colour.max(0) as usize % TEAM_COLOURS.len(),
+        emblem: owner.rem_euclid(8) as u8,
+        cut: kind,
+        bold: false,
+    };
     Order { pattern, pose }
 }
 
@@ -147,7 +153,9 @@ pub(super) fn carry(
     let Wardrobe { meshes, material } = &mut *rack;
     for (company, Order { pattern, pose }) in cues.standards.drain() {
         let material = material.get_or_insert_with(|| assets.add(cloth_material(&field, &fog)));
-        let mesh = meshes.entry((pattern.dye, pattern.emblem, pattern.cut as u8, pattern.bold)).or_insert_with(|| assets.add(standard(pattern)));
+        let mesh = meshes
+            .entry((pattern.dye, pattern.emblem, pattern.cut as u8, pattern.bold))
+            .or_insert_with(|| assets.add(standard(pattern)));
         commands.spawn((Standard { company, pattern }, pose, Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
     }
 }
@@ -157,20 +165,24 @@ const GOLD: Vec3 = Vec3::new(0.86, 0.50, 0.12);
 const SILK: Vec3 = Vec3::new(0.95, 0.86, 0.62);
 const ASH: Vec3 = Vec3::new(0.121, 0.062, 0.029);
 
-/// Dye-independent heraldry, distributed over a small grid in cloth coordinates.
-/// Pale seats use dark stitching; cutting into the cloth instead of overlaying it
-/// keeps the device attached through crests and troughs of the wave.
-fn embroidery(seat: u8, x: usize, y: usize, r: usize) -> bool {
-    // Match the minimap even when a lobby reassigns a player's dye.
-    // The second set of four seats repeats the device with a pierced heart.
-    let (u, v) = (x.abs_diff(r), y.abs_diff(r));
-    let motif = match seat % 4 {
-        0 => u * u + v * v <= r * r + 1, // roundel
-        1 => 2 * u <= y,         // mountain
-        2 => true,               // square
-        _ => u + v <= r,         // lozenge
+/// Positive inside the heraldic device. Distances travel with the silk
+/// to give a filtered edge rather than painting each quad a flat colour.
+/// The centre of the pierced device is an actual vertex in both cuts.
+fn stitched_edge(seat: u8, p: Vec2, radius: usize) -> f32 {
+    let a = p.abs();
+    let r = radius as f32;
+    let edge = match seat % 4 {
+        0 => (r * r + 1.43).sqrt() - p.length(),
+        1 => ((p.y + r + 0.5 - 2. * a.x) * 0.4472).min(r + 0.48 - p.y),
+        2 => r + 0.48 - a.max_element(),
+        _ => (r + 0.48 - a.x - a.y) * std::f32::consts::FRAC_1_SQRT_2,
     };
-    motif && (seat < 4 || u + v > r - 2)
+    if seat < 4 { edge } else { edge.min((a.x + a.y - r + 1.31) * std::f32::consts::FRAC_1_SQRT_2) }
+}
+
+#[cfg(test)]
+fn embroidery(seat: u8, x: usize, y: usize, r: usize) -> bool {
+    stitched_edge(seat, Vec2::new(x as f32, y as f32) - Vec2::splat(r as f32), r) > 0.
 }
 
 #[test]
@@ -196,19 +208,22 @@ fn standard(pattern: Pattern) -> Mesh {
     let mut motion = Vec::new();
     let mut indices = Vec::new();
     let phase = pattern.dye as f32 * 2.3 + pattern.cut as u8 as f32;
-    let mut face = |[a, b, c, d]: [Vec3; 4], tint: Vec3, weights: [f32; 4]| {
+    let mut uv = Vec::new();
+    let mut vertex = |p: Vec3, n: Vec3, tint: Vec3, w: f32, coords: [f32; 2]| {
         let i = positions.len() as u32;
-        let normal = (b - a).cross(d - a).normalize();
-        indices.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
-        positions.extend([a, b, c, d].map(|v| v.to_array()));
-        normals.extend([normal.to_array(); 4]);
-        colours.extend([tint.extend(1.).to_array(); 4]);
-        motion.extend(weights.map(|u| [u, phase]));
+        positions.push(p.to_array());
+        normals.push(n.to_array());
+        colours.push(tint.extend(1.).to_array());
+        motion.push([w, phase]);
+        uv.push(coords);
+        i
     };
-    // Tapered ash pole, gold socket rings and a faceted finial.
-    let pole = |angle: usize, (r, y): (f32, f32)| {
-        let (s, c) = (angle as f32 * std::f32::consts::FRAC_PI_3).sin_cos();
-        Vec3::new(c * r, y, s * r)
+    // The fine stave fits the original socket and silhouette. Its lacquer
+    // and bronze collars have continuous lathe normals around the seam.
+    const SIDES: usize = 8;
+    let radial = |i: usize| {
+        let (s, c) = ((i % SIDES) as f32 * std::f32::consts::TAU / SIDES as f32).sin_cos();
+        Vec3::new(c, 0., s)
     };
     let turned = [
         (0.021, 0.),
@@ -220,17 +235,27 @@ fn standard(pattern: Pattern) -> Mesh {
         (0.004, HEIGHT + 0.111),
     ];
     for (j, pair) in turned.windows(2).enumerate() {
-        for i in 0..6 {
-            let [a, b] = [pair[0], pair[1]];
-            // The ash stave has a darker foot and a rubbed grip; vary the
-            // six longitudinal facets, not the emblem or high-contrast dye.
-            let grain = [0.89, 1.05, 0.77, 0.94, 0.86, 1.08][i];
-            let tone = match j {
-                0 => ASH * (0.78 * grain),
-                3 => ASH * grain,
-                _ => GOLD * 0.68,
-            };
-            face([pole(i, a), pole(i, b), pole(i + 1, b), pole(i + 1, a)], tone, [0.; 4]);
+        let [(r, a), (s, b)] = [pair[0], pair[1]];
+        let roll = Vec2::new(b - a, r - s).normalize();
+        let finish = if matches!(j, 0 | 3) { [2., 0.83] } else { [2.69, 0.39] };
+        let metal = if j == 4 { 0.48 } else { 0.86 };
+        let tone = match j {
+            0 => ASH * 0.78,
+            3 => ASH,
+            _ => GOLD * metal,
+        };
+        let ring: [_; SIDES] = std::array::from_fn(|i| {
+            let ray = radial(i);
+            let n = ray * roll.x + Vec3::Y * roll.y;
+            [
+                vertex(ray * r + Vec3::Y * a, n, tone, 0., finish),
+                vertex(ray * s + Vec3::Y * b, n, tone, 0., finish),
+            ]
+        });
+        for i in 0..SIDES {
+            let [a, b] = ring[i];
+            let [d, c] = ring[(i + 1) % SIDES];
+            indices.extend([a, b, c, a, c, d]);
         }
     }
 
@@ -250,37 +275,47 @@ fn standard(pattern: Pattern) -> Mesh {
     };
     let [r, g, b, _] = TEAM_COLOURS[pattern.dye].to_linear().to_f32_array();
     let dye = Vec3::new(r, g, b) * 1.16 + SILK * 0.009;
-    let badge = if matches!(pattern.dye, 3 | 4 | 7) { Vec3::new(0.045, 0.028, 0.018) } else { SILK };
-    // A dark canton keeps a bright device legible against wheat and fire.
-    // The rest of the cloth, including the fly, still carries the seat dye.
-    let (rows, columns): (&[f32], usize) = if pattern.bold {
-        (&[0., 0.045, 0.115, 0.225, 0.335, 0.445, 0.555, 0.665, 0.775, 0.885, 0.955, 1.], 14)
+    let dark_ink = !pattern.bold && matches!(pattern.dye, 3 | 4 | 7);
+    let (rows, columns, radius, centre): (&[f32], usize, usize, f32) = if pattern.bold {
+        (&[0., 0.045, 0.115, 0.219, 0.324, 0.422, 0.5, 0.578, 0.676, 0.781, 0.885, 0.955, 1.], 14, 3, 4.)
     } else {
-        (&[0., 0.052, 0.208, 0.371, 0.531, 0.692, 0.847, 0.948, 1.], 11)
+        (&[0., 0.052, 0.186, 0.343, 0.5, 0.657, 0.814, 0.948, 1.], 11, 2, 3.)
     };
-    for i in 0..columns {
-        let (u, w) = (i as f32 / columns as f32, (i + 1) as f32 / columns as f32);
-        for (j, pair) in rows.windows(2).enumerate() {
-            let (a, b) = (pair[0], pair[1]);
-            let tint = match (i, j) {
-                _ if j == 0 || j + 2 == rows.len() => GOLD,
-                (1..=7, 2..=8) if pattern.bold && embroidery(pattern.emblem, i - 1, j - 2, 3) => SILK,
-                (0..=8, _) if pattern.bold => Vec3::new(0.018, 0.014, 0.01),
-                (1..=5, 1..=5) if embroidery(pattern.emblem, i - 1, j - 1, 2) => badge,
-                _ => dye,
-            };
-            // A narrow turned hem separates a dark flag from trees and
-            // a light one from wheat. Leave high-contrast devices untouched.
-            let shade = if pattern.bold { 1. } else if i + 1 == columns {
-                0.53
-            } else {
-                0.88 + 0.12 * ((u + w) * 5.4 + a * 1.6).cos()
-            };
-            face([cloth(u, a), cloth(u, b), cloth(w, b), cloth(w, a)], tint * shade, [u, u, w, w]);
+    let normal = |u: f32, v: f32| {
+        let across = cloth(u + 0.002, v) - cloth(u - 0.002, v);
+        let down = cloth(u, v + 0.002) - cloth(u, v - 0.002);
+        down.cross(across).normalize_or(Vec3::Z)
+    };
+    let stitch = |u: f32, v: f32| {
+        let p = Vec2::new(u * columns as f32 - centre, (v - 0.5) * if pattern.bold { 9.6 } else { 6.4 });
+        let edge = stitched_edge(pattern.emblem, p, radius).clamp(-1.48, 1.48);
+        [(if dark_ink { 12. } else { 6. }) + edge, 4. + v]
+    };
+    // Share a vertex on both sides of a fold. Only true dye boundaries
+    // need two copies; winding, motion weights and crest distances agree.
+    let mut strip = |left: usize, right: usize, ys: &[f32], tint: Vec3| {
+        let stride = (right - left + 1) as u32;
+        for (j, &v) in ys.iter().enumerate() {
+            for i in left..=right {
+                let u = i as f32 / columns as f32;
+                let c = vertex(cloth(u, v), normal(u, v), tint, u, stitch(u, v));
+                if j > 0 && i > left {
+                    let (a, b, d) = (c - stride - 1, c - 1, c - stride);
+                    indices.extend([a, b, c, a, c, d]);
+                }
+            }
         }
+    };
+    let field = &rows[1..rows.len() - 1];
+    strip(0, columns, &rows[..2], GOLD);
+    if pattern.bold {
+        strip(0, 9, field, Vec3::new(0.018, 0.014, 0.01));
     }
+    strip(if pattern.bold { 9 } else { 0 }, columns - 1, field, dye);
+    strip(columns - 1, columns, field, dye * 0.53);
+    strip(0, columns, &rows[rows.len() - 2..], GOLD);
     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0., 0.]; positions.len()])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, motion)
@@ -320,16 +355,12 @@ fn the_fly_hangs_clear_of_the_contact_lane_at_rest() {
 
     // Screen-space tiles above the pole socket at the regular play angle.
     // This checks the sewn cut. Wind and a deliberate rout tilt are dynamic.
-    let up = Transform::from_translation(crate::look::CAMERA_OFFSET)
-        .looking_at(Vec3::ZERO, Vec3::Y)
-        .up()
-        .as_vec3();
+    let up = Transform::from_translation(crate::look::CAMERA_OFFSET).looking_at(Vec3::ZERO, Vec3::Y).up().as_vec3();
     for cut in [Kind::Spear, Kind::Archer, Kind::LightCavalry, Kind::HeavyCavalry] {
         for bold in [false, true] {
             let mesh = standard(Pattern { cut, dye: 1, emblem: 1, bold });
             let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
-            let Some(VertexAttributeValues::Float32x2(motion)) = mesh.attribute(Mesh::ATTRIBUTE_UV_1)
-            else {
+            let Some(VertexAttributeValues::Float32x2(motion)) = mesh.attribute(Mesh::ATTRIBUTE_UV_1) else {
                 panic!("a standard must retain its wind weights");
             };
             let bottom = positions
@@ -347,14 +378,17 @@ fn the_fly_hangs_clear_of_the_contact_lane_at_rest() {
 #[test]
 fn all_four_cuts_keep_their_seams_wound_and_their_normals_finite() {
     for (cut, bold) in [Kind::Spear, Kind::Archer, Kind::LightCavalry, Kind::HeavyCavalry]
-        .into_iter().flat_map(|cut| [(cut, true), (cut, false)])
+        .into_iter()
+        .flat_map(|cut| [(cut, true), (cut, false)])
     {
         let mesh = standard(Pattern { cut, dye: 1, emblem: 1, bold });
         let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
         let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap().as_float3().unwrap();
         assert!(normals.iter().all(|&n| Vec3::from(n).is_normalized()));
-        for quad in positions.as_chunks::<4>().0 {
-            let [a, b, c, d] = quad.map(Vec3::from);
+        let indices: Vec<_> = mesh.indices().unwrap().iter().collect();
+        for &[i, j, k, m, n, l] in indices.as_chunks::<6>().0 {
+            assert_eq!((i, k), (m, n));
+            let [a, b, c, d] = [i, j, k, l].map(|index| Vec3::from(positions[index]));
             assert!((b - a).cross(c - a).dot((c - a).cross(d - a)) > 0.);
         }
     }

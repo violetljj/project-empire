@@ -6,6 +6,7 @@ const MOSS: Vec3 = Vec3::new(0.067, 0.084, 0.027);
 const WATERLOGGED: Vec3 = Vec3::new(0.027, 0.022, 0.016);
 
 pub(super) fn ties(k: &mut Kit, b: &Span, map: &MapDocument) {
+    b.threshold(k, map);
     let p = Vec3::new;
     for s in [-1., 1.] {
         let x = s * (b.radius - 1.32);
@@ -57,10 +58,17 @@ pub(super) fn paddles(k: &mut Kit) {
         let a = i as f32 * TAU / 20.;
         let radial = p(a.cos(), a.sin(), 0.);
         let side = p(-a.sin(), a.cos(), 0.);
-        let wet = 0.682 + 0.183 * (i as f32 * 3.9).sin();
+        let wet = 0.793 + 0.166 * (i as f32 * 3.9).sin();
+        let split = 0.012 * (i as f32 * 6.97).cos();
         // A raked, split board. Green at the edges where water collects;
         // soot-dark at the rib and exposed grain on the sheared end.
-        let pt = |u: f32, z: f32, d: f32| radial * (0.826 + u * 0.234) + side * (u * 0.098 + d) + Vec3::Z * z;
+        let pt = |u: f32, z: f32, d: f32| {
+            // Worn ends are not all square to the blade. Keep the
+            // bottom of every blade fixed to its original cog.
+            radial * (0.826 + u * (0.234 + (0.37 + 1.44 * z) * split))
+                + side * (u * 0.098 + d)
+                + Vec3::Z * z
+        };
         let mut a0 = 0.;
         for (a1, c) in [
             (0.21, WATERLOGGED),
@@ -78,18 +86,36 @@ pub(super) fn paddles(k: &mut Kit) {
             };
             join(k, rim(a0), rim(a1), c * wet);
             if a1 == 1. {
-                quad(k, rim(a1), CUT * wet);
+                let mut lip = rim(a1);
+                lip.reverse();
+                quad(k, lip, CUT * (1.17 * wet));
             }
             a0 = a1;
         }
         for end in [-1., 1.] {
             let start = pt(0., end * 0.208, 0.);
             bar(k, start, pt(0.54, end * 0.208, -0.082), 0.052, INK);
-            spindle(k, start, start + Vec3::Z * end * 0.115, 0.043, 0.029, OXIDE);
+            k.inlay(Stock::Brass, |k| {
+                spindle(
+                    k,
+                    start,
+                    start + Vec3::Z * end * 0.115,
+                    0.043,
+                    0.029,
+                    OXIDE.lerp(BRASS, 0.105),
+                )
+            });
         }
     }
     for z in [-0.186, 0.186] {
-        spindle(k, p(0., 0., z - 0.052), p(0., 0., z + 0.052), 0.224, 0.227, INK);
+        spindle(
+            k,
+            p(0., 0., z - 0.052),
+            p(0., 0., z + 0.052),
+            0.224,
+            0.227,
+            INK,
+        );
     }
 }
 
@@ -98,26 +124,61 @@ pub(super) fn paddles(k: &mut Kit) {
 pub(super) fn wash(k: &mut Kit, axis: Vec3) {
     let p = Vec3::new;
     let water = axis.with_y(0.019);
-    for side in [-1., 1.] {
-        for i in 0..18 {
-            let u = i as f32;
-            let dx = 0.482 + 0.137 * (u * 8.21).sin();
-            let start = water + p(dx * side, 0.005 * (u * 2.79).cos(), 0.358 * (u * 7.41).cos());
-            let bow = p(0.117 * side, 0.024, 0.063 * u.sin());
-            let tip = start + bow * 1.87 - Vec3::Y * 0.048;
-            let c = Vec3::new(0.338, 0.48, 0.464) * (0.85 + 0.32 * (u * 13.).cos());
-            quad(
-                k,
-                [
-                    start,
-                    start + bow + Vec3::Z * 0.019,
-                    tip,
-                    start + bow - Vec3::Z * 0.021,
-                ],
-                c,
-            );
+    // Travel is -X. Short cross-stream cusps wrap the entering blades;
+    // broken ribbons turn and fan out around the far end of the buckets.
+    // No unbroken line can read as a timber projecting from the wheel.
+    k.inlay(Stock::Spume, |k| {
+        for side in [-1., 1.] {
+            let discharge = side < 0.;
+            let count = if discharge { 11 } else { 7 };
+            for i in 0..count {
+                let seed = i as f32 * 2.374 + side;
+                let eddy = (3.52 * seed).sin();
+                let near = i < 5;
+                // On the discharge side the field of bubbles widens,
+                // beyond the rotating cheeks and the shadow of the wheel.
+                let offset = if near {
+                    -0.284 + i as f32 * 0.151
+                } else {
+                    0.416 * seed.sin() + 0.087
+                };
+                let fan = 0.48 * (seed * 3.71).sin() + 0.89 * offset;
+                let start = if near { 0.635 } else { 0.937 } + 0.139 * (seed * 3.42).cos();
+                let span = if near { 0.104 } else { 0.178 } + 0.041 * eddy;
+                let size = 0.029 + 0.009 * seed.cos();
+                let tone = p(0.282, 0.396, 0.437) * (0.89 + eddy * 0.22);
+                k.linen(5, 2, |j, bank| {
+                    let u = j as f32 * 0.2;
+                    let t = if discharge { u } else { 1. - u };
+                    let w = 4. * t * (1. - t);
+                    let v = bank as f32 - 1.;
+                    // Submerge both banks. An opaque upturned edge looks
+                    // like a piece of white card hanging from the bucket.
+                    let rise = if near { 0.051 } else { 0.023 };
+                    let taper = 0.86 + 0.27 * (seed + 10.27 * u).sin();
+                    let crest = (rise + 0.006 * eddy) * w * (1. - 1.24 * v.abs()) * taper;
+                    let tongue = t * 2. - 1.;
+                    let z = offset
+                        + if near {
+                            0.116 * tongue
+                        } else {
+                            0.171 * t * fan
+                        };
+                    let curl = w * (if near { 0.074 } else { 0.046 }) * (eddy + 0.2);
+                    let bend = if near { 0.23 } else { -0.71 * fan };
+                    let fray = v * size * (0.09 + w) * taper;
+                    let pt = p(
+                        side * (start + span * tongue)
+                            + if near { curl } else { 0. }
+                            + fray * if near { side } else { bend },
+                        -0.005 + crest,
+                        z + if near { 0. } else { 1.32 * curl } - fray,
+                    );
+                    (axis.with_y(0.) + pt, tone * (1.09 - 0.38 * t))
+                });
+            }
         }
-    }
+    });
     // The axle bears on a stout timber truss, not on open water.
     for s in [-1., 1.] {
         let q = water + p(0.409 * s, 0., -0.438);
@@ -145,9 +206,32 @@ pub(super) fn wash(k: &mut Kit, axis: Vec3) {
     );
 }
 
+// The eddy hugs the pile; do not draw a complete ring around a
+// selectable site. Both the highlights and their supports yield to ships.
+pub(super) fn eddy(k: &mut Kit, centre: Vec3, phase: f32) {
+    k.inlay(Stock::Spume, |k| {
+        for distance in [0.107, 0.188] {
+            k.linen(7, 2, |i, j| {
+                let u = i as f32 / 7.;
+                let v = j as f32 - 1.;
+                let w = 4. * u * (1. - u);
+                let (s, c) = (phase + 2.54 - 3.32 * u - 6.23 * distance).sin_cos();
+                let r = distance + (0.003 + 0.015 * w) * v + 0.013 * (12.39 * u).sin();
+                let ridge = -0.003 + (0.022 - 0.026 * v.abs()) * w;
+                let wave = Vec3::new(c * r, ridge, s * r);
+                (
+                    centre + wave,
+                    Vec3::new(0.213, 0.346, 0.376) * (1.51 - distance * 2.5),
+                )
+            });
+        }
+    });
+}
+
 pub(super) fn landing(k: &mut Kit, x: f32, side: f32) {
     let p = |u, y, z| Vec3::new(x + u, y, side + z);
     for s in [-1., 1.] {
+        eddy(k, p(s * 0.859, 0., 0.76), 0.8 * s);
         bar(
             k,
             p(s * 0.861, -0.079, 0.71),
@@ -174,7 +258,9 @@ pub(super) fn landing(k: &mut Kit, x: f32, side: f32) {
         let a = x + (i as f32 - 6.) * 0.147;
         let end = 0.843 + 0.067 * (i as f32 * 8.4).sin();
         let grain = (a * 16.53).sin();
-        let timber = CUT * (0.62 + 0.198 * grain);
+        let log = (a * 24.03 - 0.82).sin();
+        let timber = CUT * (0.653 + 0.214 * grain);
+        let salt = timber.lerp(Vec3::new(0.269, 0.238, 0.189), 0.34 + 0.14 * log);
         let r = 0.069 + 0.0016 * grain;
         let top = 0.274 + grain * 0.009;
         let plank = |t: f32| {
@@ -187,60 +273,93 @@ pub(super) fn landing(k: &mut Kit, x: f32, side: f32) {
                 Vec3::new(a + r, y - 0.057, z),
             ]
         };
-        join(k, plank(0.), plank(0.223), timber * 0.49);
-        join(k, plank(0.223), plank(0.862), timber);
-        join(k, plank(0.862), plank(1.), timber * 0.68);
-        quad(k, plank(1.), OAK * 0.59);
-        for j in 0..3 {
-            let f = j as f32;
-            let z = 0.1 * f + 0.145 * (grain + 1.4);
-            let u = Vec3::new(a + 0.038 * (f - 1.), top - 0.001, side + z);
-            bar(k, u, u + Vec3::new(0.006 * grain, -0.006, 0.287), 0.0064, OAK);
+        // A continuous board samples the new timber cut along its length.
+        // Remove the three paper-thin beams that impersonated grain.
+        let breaks = [0., 0.223, 0.862, 1.];
+        for pair in breaks.windows(2) {
+            let (a, b) = (plank(pair[0]), plank(pair[1]));
+            for j in [0, 2, 3] {
+                let n = (j + 1) % 4;
+                quad(k, [a[j], b[j], b[n], a[n]], timber * 0.67);
+            }
         }
+        k.strake(3, i, |j, v| {
+            let section = plank(breaks[j]);
+            let lift = [0., 0.003, 0.][v];
+            let point = section[2].lerp(section[1], v as f32 * 0.5) + Vec3::Y * lift;
+            let wear = [0.52, 1.04, 1.03, 0.49][j] * [0.71, 1.11, 0.87][v];
+            // Traffic polishes the centre; the outer boards still show
+            // grey salt, especially at the water end of the grain.
+            let dry = (i as f32 - 6.).abs() / 6.;
+            let bleach = (0.46 * dry + 0.51 * breaks[j] + 0.14 * grain).clamp(0., 1.);
+            (point, timber.lerp(salt, bleach) * wear)
+        });
+        let mut toe = plank(1.);
+        toe.reverse();
+        quad(k, toe, OAK * 0.59);
+        // A hand-peened head, flush to the actual bow of the plank.
+        // The shank and bottom plate of a turned cylinder were buried.
         for z in [0.121, 0.718] {
-            let peg = Vec3::new(a, top - 0.024, side + z);
-            spindle(k, peg, peg + Vec3::Y * 0.024, 0.012, 0.014, INK);
+            let crown = top - 0.013 * (z / end).powi(2) + 0.003;
+            let peg = Vec3::new(a + 0.018 * log, crown, side + z + 0.015 * grain);
+            k.inlay(Stock::Steel, |k| {
+                let head = peg + Vec3::Y * 0.006;
+                let rim = |i: u32| {
+                    let (s, c) = (i as f32 * (TAU / 6.) + grain).sin_cos();
+                    peg + Vec3::new(0.013 * s, 0.0009, 0.012 * c)
+                };
+                for j in 0..6 {
+                    k.face(&[head, rim(j), rim(j + 1)].map(|p| p.to_array()), (INK * 1.12).to_array());
+                }
+            });
         }
     }
-    for n in 0..3 {
-        let loop_at = |i: f32| {
-            let a = i / 14. * TAU;
-            p(
-                0.198 + 0.156 * a.sin(),
-                0.286 + 0.026 * n as f32,
-                0.382 + 0.146 * a.cos(),
-            )
-        };
-        for i in 0..14 {
-            bar(k, loop_at(i as f32), loop_at(i as f32 + 1.), 0.024, FLAX * 0.665);
-        }
-    }
+    // Pay the spare line out in loose flat turns. Its end runs over the
+    // last lap and trails down the boards instead of capping a cylinder.
+    cord(k, 48, Vec3::Y, 0.015, FLAX * 0.83, |t| {
+        let turn = (t * 48. / 42.).min(1.);
+        let (s, c) = (3. * TAU * turn).sin_cos();
+        let r = 0.071 + 0.135 * turn + 0.006 * (turn * 37.).sin();
+        let tail = (8. * t - 7.).max(0.);
+        let x = 0.096 + r * s + 0.351 * tail;
+        let z = 0.442 + r * c * 0.79 - 0.135 * (tail * 3.91).sin().powi(2);
+        let y = 0.288 + 0.005 * (11.1 * x).sin() + 0.029 * (1. - (t * 9. - 8.).abs()).max(0.);
+        p(x, y, z)
+    });
 }
 
 pub(super) fn fishing_tackle(k: &mut Kit) {
     let p = Vec3::new;
-    // Fish traps piled under a patched blue-grey canvas. The hoop supports
-    // and flax ties break the hull's open, perfectly thin outline.
-    for i in 0..6 {
-        let x = -0.411 + i as f32 * 0.114;
-        let hoop = |j: f32| {
-            let a = j * TAU / 20.;
-            p(x, 0.131 + 0.249 * a.sin(), 0.207 * a.cos())
+    // A waxed canvas creases where the three lashings hold the traps.
+    // Its crown sags between hoops, with a rolled edge at either end.
+    let cloth = |t: f32, v: f32| {
+        let (s, c) = (std::f32::consts::PI * v).sin_cos();
+        let fold = 0.013 * (t * 3. * TAU).sin() + 0.006 * (5. * TAU * v + 1.8 * t).sin();
+        let end = 0.018 * (1. - 16. * t.min(1. - t)).max(0.);
+        let h = 0.221 + fold + end + 0.027 * t;
+        p(-0.411 + 0.684 * t, 0.128 + h * s, -(0.207 + fold + end) * c)
+    };
+    k.linen(21, 12, |i, j| {
+        let t = i as f32 / 21.;
+        let v = j as f32 / 12.;
+        let patch = if (12..=17).contains(&i) && j < 5 {
+            0.91
+        } else {
+            1.
         };
-        for j in 0..10 {
-            let a = hoop(j as f32);
-            let b = hoop(j as f32 + 1.);
-            let edge = p(0.114, 0., 0.);
-            let c = if i == 2 || i == 5 {
-                FLAX * 0.62
-            } else {
-                OXIDE * (0.93 + 0.17 * (j as f32 * 6.86).sin())
-            };
-            quad(k, [a, b, b + edge, a + edge], c);
-            if i % 2 == 0 {
-                bar(k, a, b, 0.013, CUT);
-            }
-        }
+        let tint = if i == 1 || i == 18 {
+            OXIDE.lerp(FLAX, 0.25)
+        } else {
+            OXIDE * 1.11
+        };
+        let colour = tint * patch * (0.62 + 0.44 * (std::f32::consts::PI * v).sin());
+        (cloth(t, v), colour)
+    });
+    for t in [0.09, 0.433, 0.859] {
+        cord(k, 12, Vec3::X, 0.012, FLAX * 0.68, |v| {
+            let a = cloth(t, v);
+            a + p(0., a.y - 0.128, a.z) * 0.038
+        });
     }
     for s in [-1., 1.] {
         bar(
@@ -250,8 +369,8 @@ pub(super) fn fishing_tackle(k: &mut Kit) {
             0.042,
             OAK,
         );
-        for j in 0..5 {
-            let x = -0.361 + j as f32 * 0.126;
+        for t in [0.09, 0.433, 0.859] {
+            let x = -0.411 + t * 0.684;
             bar(
                 k,
                 p(x, 0.132, 0.202 * s),

@@ -134,11 +134,9 @@ impl Spine {
                 // Connect the shorter diagonals. Winding stays up even
                 // on the alternate rows of the sheared lattice.
                 if a.0.at.distance_squared(d.0.at) < b.0.at.distance_squared(c.0.at) {
-                    out.face(a.0, c.0, d.0, 1.);
-                    out.face(a.0, d.0, b.0, 1.);
+                    out.panel([a.0, c.0, d.0, b.0], 1.);
                 } else {
-                    out.face(a.0, c.0, b.0, 1.);
-                    out.face(b.0, c.0, d.0, 1.);
+                    out.panel([c.0, d.0, b.0, a.0], 1.);
                 }
             }
         }

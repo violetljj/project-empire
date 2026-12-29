@@ -20,15 +20,18 @@ fn rand(id: u32, salt: u32) -> f32 {
     (h ^ (h >> 15)) as f32 / u32::MAX as f32
 }
 
-fn furnishing(role: &str) -> (&'static str, f32) {
-    match role {
+// Work goods belong to a work yard. A paved approach alone does not
+// make a library, watch tower or bell court a place to unload casks.
+fn furnishing(role: &str) -> Option<(&'static str, f32)> {
+    Some(match role {
         "farm" | "mill" | "granary" => ("haystack", 0.52),
         "lumber_camp" | "house" | "siege_workshop" => ("cargo_logs", 0.95),
         "mining_camp" => ("cargo_stone", 0.72),
         "blacksmith" | "castle" => ("barrel", 0.59),
         "town_center" | "market" | "guild_hall" => ("cart", 0.53),
-        _ => ("barrel", 0.58),
-    }
+        "inn" | "dock" | "stable" => ("barrel", 0.58),
+        _ => return None,
+    })
 }
 
 pub(super) fn free(paint: &Paint, lots: &[Lot], here: Lot, p: Vec2, extent: f32) -> bool {
@@ -112,11 +115,11 @@ impl Scenery {
                 let gap = if slot < 5 { 1.0 } else { 0.12 };
                 let fits = |at| free_with_gap(paint, lots, lot, at, radius, gap);
                 if (lot.plot.street() && slot < 5) || !fits(p) {
-                    return;
+                    return false;
                 }
                 // Two rails may share a post, but never stack on the same pivot.
                 if paint.texel(p)[2] > 126 {
-                    return;
+                    return false;
                 }
                 // Check the two ends as well: a rail is 1.72 tiles long and a cart
                 // extends past its wheels. A clear pivot alone can still block an alley.
@@ -126,7 +129,7 @@ impl Scenery {
                     _ => Vec2::ZERO,
                 };
                 if axis != Vec2::ZERO && (!fits(p - axis) || !fits(p + axis)) {
-                    return;
+                    return false;
                 }
                 let key = (lot.root, slot);
                 let entity = if let Some(entity) = old.remove(&key) {
@@ -134,7 +137,7 @@ impl Scenery {
                 } else {
                     let path = format!("models/v2/v2_{name}.glb");
                     if !v2_exists(&path) {
-                        return;
+                        return false;
                     }
                     let y = ground_height(paint.map, p.x, p.y) - 0.014;
                     let frame = Transform::from_xyz(p.x, y, p.y)
@@ -187,36 +190,28 @@ impl Scenery {
                         Vec4::new(weight * 0.46, 0.0, weight * 0.87, 0.0)
                     });
                 }
+                true
             };
             // A cart parked obliquely by the hall, sheaves beyond a field, timber behind a home.
-            let (name, scale) = furnishing(role);
-            let setback = if name == "cart" { 0.53 } else { 0.44 };
-            let store = lot.centre + across * (half.x + setback) + lot.front * (half.y * 0.48);
-            put(
-                0,
-                name,
-                store,
-                scale,
-                angle + (rand(id, 77) - 0.5) * 0.67,
-                0.36,
-            );
-            if lot.plot.civic() || role == "mill" {
-                put(
-                    1,
-                    "barrel",
-                    store - lot.front * 0.74,
-                    0.53,
-                    angle + 0.7,
-                    0.2,
-                );
-                put(
-                    2,
-                    "barrel",
-                    store - lot.front * 1.08 + across * 0.12,
-                    0.44,
-                    angle,
-                    0.17,
-                );
+            if let Some((name, scale)) = furnishing(role) {
+                let setback = if name == "cart" { 0.53 } else { 0.44 };
+                let store = lot.centre + across * (half.x + setback) + lot.front * (half.y * 0.48);
+                let yaw = angle + (rand(id, 77) - 0.5) * 0.67;
+                // Don't strand an accessory in an alley after the cart or
+                // the mill's stack had to yield to the next foundation.
+                if put(0, name, store, scale, yaw, 0.36)
+                    && (name == "cart" || role == "mill")
+                    && put(1, "barrel", store - lot.front * 0.74, 0.53, angle + 0.7, 0.2)
+                {
+                    put(
+                        2,
+                        "barrel",
+                        store - lot.front * 1.08 + across * 0.12,
+                        0.44,
+                        angle,
+                        0.17,
+                    );
+                }
             }
             if matches!(role, "farm" | "stable" | "mill" | "house") {
                 let back = lot.centre - lot.front * (half.y + 0.19);

@@ -9,7 +9,7 @@ use bevy::prelude::*;
 const BUDGET: usize = 7600;
 // Four shingle stones, three sedges, two sprays (including their clipped
 // outer leaves), one hanging net.
-const EDGE_BUDGET: usize = 4 * 23 + 3 * 46 + 2 * 84 + 154;
+const EDGE_BUDGET: usize = 4 * marsh::MAX_COBBLE_TRIS + 3 * 46 + 2 * 84 + 154;
 const FLAX: Vec3 = Vec3::new(0.85, 0.71, 0.46);
 const OAK: Vec3 = Vec3::new(0.48, 0.31, 0.175);
 

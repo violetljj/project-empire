@@ -200,6 +200,7 @@ fn fit_boards(
     children: Query<&Children>,
     mut instances: Query<&mut Mesh3d>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut reflections: crate::battlefield::shore::mirror::Crossings,
 ) {
     let Ok(bay) = bays.get(ready.entity) else {
         return;
@@ -214,6 +215,9 @@ fn fit_boards(
         };
         if let Some(bounds) = mesh.get_aabb() {
             commands.entity(entity).insert(bounds);
+        }
+        if let Some(level) = bay.walk.water {
+            reflections.project(&mesh, bay.placement(), level);
         }
         instance.0 = meshes.add(mesh);
     }

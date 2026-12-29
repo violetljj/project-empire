@@ -8,8 +8,11 @@ use crate::{
     look::{CAMERA_OFFSET, CurrentPreset, Preset},
 };
 use bevy::{
-    asset::RenderAssetUsages, camera::ScalingMode, ecs::system::SystemParam,
-    mesh::PrimitiveTopology, prelude::*,
+    asset::RenderAssetUsages,
+    camera::ScalingMode,
+    ecs::system::SystemParam,
+    mesh::{AttributeQuantization, Indices, PrimitiveTopology},
+    prelude::*,
 };
 use empire_client_core::{BattlefieldMap, GraphicsQuality};
 use empire_contracts::map::{MapDocument, TerrainType};
@@ -214,6 +217,7 @@ pub(in crate::battlefield) fn grow(
 #[derive(Default)]
 struct Blades {
     detail: bool,
+    indices: Vec<u32>,
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     colours: Vec<[f32; 4]>,
@@ -221,13 +225,34 @@ struct Blades {
     sway: Vec<[f32; 2]>,
 }
 impl Blades {
-    fn triangle(&mut self, root: Vec3, points: [Vec3; 3], tone: Vec3, shade: [f32; 3]) {
-        let normal = (points[1] - points[0])
-            .cross(points[2] - points[0])
-            .normalize_or_zero();
-        let up = (Vec3::Y + normal * 0.31).normalize();
+    // A bent leaf has two shared vertices at the knee. Keep its two
+    // shoulders distinct, but interpolate light continuously through
+    // the bend rather than lighting each wedge as a separate facet.
+    fn strip<const N: usize>(
+        &mut self,
+        root: Vec3,
+        points: [Vec3; N],
+        tone: Vec3,
+        shade: [f32; N],
+    ) {
+        let start = self.positions.len() as u32;
+        let face = |i: usize| {
+            (points[i + 1] - points[i])
+                .cross(points[i + 2] - points[i])
+                .normalize_or_zero()
+        };
+        let low = face(0);
+        let high = if N == 5 { face(2) } else { low };
         let rgb = LinearRgba::from(Srgba::rgb(tone.x, tone.y, tone.z));
-        for (offset, k) in points.into_iter().zip(shade) {
+        for (i, (offset, k)) in points.into_iter().zip(shade).enumerate() {
+            let blend = if i < 2 {
+                0.
+            } else if i == 4 {
+                1.
+            } else {
+                0.61
+            };
+            let up = (Vec3::Y + low.lerp(high, blend) * 0.36).normalize();
             self.positions.push((root + offset).to_array());
             self.normals.push(up.to_array());
             self.colours
@@ -236,22 +261,42 @@ impl Blades {
             self.sway
                 .push([if self.detail { 6.5 } else { 4.5 }, offset.y]);
         }
+        self.indices.extend([start, start + 1, start + 2]);
+        if N >= 4 {
+            self.indices.extend([start + 1, start + 3, start + 2]);
+        }
+        if N == 5 {
+            self.indices.extend([start + 2, start + 3, start + 4]);
+        }
     }
+
     fn finish(self) -> Option<Mesh> {
         if self.positions.is_empty() {
             return None;
         }
-        Some(
-            Mesh::new(
-                PrimitiveTopology::TriangleList,
-                RenderAssetUsages::RENDER_WORLD,
-            )
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colours)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.offsets)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, self.sway),
+        let mut mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::RENDER_WORLD,
         )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colours)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.offsets)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, self.sway)
+        .with_inserted_indices(Indices::U32(self.indices));
+        // Keep the world-space roots exact. UVs are short local offsets;
+        // half floats also preserve HDR petal tips and both wind tags.
+        mesh.compress_indices();
+        mesh.compress_normals().expect("fresh float3 blade normals");
+        for attr in [
+            Mesh::ATTRIBUTE_COLOR,
+            Mesh::ATTRIBUTE_UV_0,
+            Mesh::ATTRIBUTE_UV_1,
+        ] {
+            mesh.quantize_float32_attribute(attr, AttributeQuantization::Float16)
+                .expect("fresh float2/float4 blade data");
+        }
+        Some(mesh)
     }
 }
 
@@ -296,11 +341,11 @@ fn patch(
                 Vec3::new(0.99, 0.96, 0.83)
             };
             let grass = if sea {
-                Vec3::new(0.70, 0.60, 0.31)
+                Vec3::new(0.416, 0.427, 0.245).lerp(Vec3::new(0.603, 0.55, 0.268), seedling)
             } else {
-                Vec3::new(0.266, 0.376, 0.175)
+                Vec3::new(0.242, 0.348, 0.168)
             };
-            let straw = Vec3::new(0.50, 0.459, 0.245);
+            let straw = Vec3::new(0.579, 0.488, 0.249);
             let origin = Vec2::new(x as f32, z as f32);
             let anchor = origin + Vec2::new(rng.range(0.17, 0.83), rng.range(0.17, 0.83));
             let stems = if rich_soil { 43 } else { 26 };
@@ -332,14 +377,15 @@ fn patch(
                     continue;
                 }
                 let h = if verge || j >= 4 {
-                    r.range(0.094, 0.215) * (0.59 + drift * 0.84)
+                    r.range(0.112, 0.218) * (0.48 + drift * 1.03)
                 } else {
                     r.range(0.047, 0.113)
                 };
                 let flower = wild && (4..8).contains(&j) && !sea;
                 let tone = grass.lerp(
                     straw,
-                    (1. - drift) * 0.27 + r.unit() * if rich_soil { 0.14 } else { 0.32 },
+                    ((1. - drift) * 0.45 + r.unit() * if rich_soil { 0.13 } else { 0.36 })
+                        .clamp(0., 1.),
                 );
                 let root = Vec3::new(p.x, ground_height(map, p.x, p.y) - 0.009, p.y);
                 plants.tuft(root, &mut r, h, tone, flower.then_some(bloom));

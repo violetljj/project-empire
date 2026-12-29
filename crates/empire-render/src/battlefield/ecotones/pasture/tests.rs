@@ -1,6 +1,54 @@
 use super::*;
 
 #[test]
+fn bent_blade_shares_a_knee_and_folds_back_to_the_root() {
+    use bevy::mesh::VertexAttributeValues;
+    let mut blades = Blades {
+        detail: true,
+        ..default()
+    };
+    let root = Vec3::new(135.92, 2.1, 16.4);
+    let points = [
+        Vec3::new(-0.01, 0., 0.),
+        Vec3::new(0.01, 0., 0.),
+        Vec3::new(0.023, 0.13, 0.017),
+        Vec3::new(0.035, 0.13, 0.022),
+        Vec3::new(0.092, 0.16, 0.044),
+    ];
+    blades.strip(root, points, Vec3::ONE, [0.31, 0.42, 0.74, 0.99, 1.51]);
+    assert_eq!(blades.indices, [0, 1, 2, 1, 3, 2, 2, 3, 4]);
+    assert!(blades.normals.iter().all(|n| n[1] > 0.8));
+    let mesh = blades.finish().unwrap();
+    assert_eq!(mesh.count_vertices(), 5);
+    assert!(matches!(mesh.indices(), Some(Indices::U16(_))));
+    let Some(VertexAttributeValues::Float16x4(colour)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+    else {
+        panic!()
+    };
+    assert!(colour[4][0].to_f32() > 1.5);
+    let uv = |attr| {
+        let Some(VertexAttributeValues::Float16x2(coords)) = mesh.attribute(attr) else {
+            panic!()
+        };
+        coords
+    };
+    let positions = mesh
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .unwrap()
+        .as_float3()
+        .unwrap();
+    for ((p, offset), sway) in positions
+        .iter()
+        .zip(uv(Mesh::ATTRIBUTE_UV_0))
+        .zip(uv(Mesh::ATTRIBUTE_UV_1))
+    {
+        assert_eq!(sway[0].to_f32(), 6.5);
+        let local = Vec3::new(offset[0].to_f32(), sway[1].to_f32(), offset[1].to_f32());
+        assert!((Vec3::from(*p) - local).distance(root) < 0.0001);
+    }
+}
+
+#[test]
 fn painted_streets_exclude_both_layers_and_restore_local_sprays() {
     let mut field = MapDocument {
         format_version: 1,

@@ -23,36 +23,24 @@ impl Blades {
             let rise = height * (1.03 - 0.56 * age);
             let lean = breeze + d * height * (0.20 + 0.73 * age);
             let tip = start + Vec3::Y * rise + lean;
-            let edge = Vec3::Y.cross(d) * height * rng.range(0.044, 0.083);
+            let edge = Vec3::Y.cross(d) * height * rng.range(0.064, 0.098);
             let knee = start + lean * 0.29 + Vec3::Y * (rise * 0.69 + height * age * 0.10);
             let leaf = tone * rng.range(0.87, 1.12);
             let fine = self.detail && i % 2 == 0;
             if fine {
-                let turn = (edge * 0.62 + d * (edge.length() * 0.37)) * (1. - 0.35 * age);
-                self.triangle(
+                let turn = (edge * 0.69 + d * (edge.length() * 0.33)) * (1. - 0.35 * age);
+                self.strip(
                     root,
-                    [start - edge, start + edge, knee - turn],
+                    [start - edge, start + edge, knee - turn, knee + turn, tip],
                     leaf,
-                    [0.37, 0.46, 0.81],
-                );
-                self.triangle(
-                    root,
-                    [start + edge, knee + turn, knee - turn],
-                    leaf,
-                    [0.46, 0.96, 0.81],
-                );
-                self.triangle(
-                    root,
-                    [knee - turn, knee + turn, tip],
-                    leaf,
-                    [0.81, 0.96, 1.38],
+                    [0.34, 0.46, 0.77, 0.99, 1.21],
                 );
             } else {
-                self.triangle(
+                self.strip(
                     root,
                     [start - edge, start + edge, tip],
                     leaf,
-                    [0.37, 0.52, 1.29],
+                    [0.34, 0.46, 1.18],
                 );
             }
         }
@@ -61,19 +49,13 @@ impl Blades {
             let top = breeze * 1.52 + Vec3::Y * height * 1.21;
             let head = top + Vec3::Y * 0.056 + breeze * 0.56;
             let side = Vec3::new(0.0038, 0., -0.0038);
-            self.triangle(
+            self.strip(
                 root,
-                [-side, side, top - side * 0.58],
+                [-side, side, top - side * 0.58, top + side * 0.58],
                 tone,
-                [0.33, 0.45, 1.],
+                [0.33, 0.45, 1., 1.1],
             );
-            self.triangle(
-                root,
-                [side, top + side * 0.58, top - side * 0.58],
-                tone,
-                [0.45, 1.1, 1.],
-            );
-            self.triangle(
+            self.strip(
                 root,
                 [top - side * 2.2, top + side * 2.2, head],
                 Vec3::new(0.532, 0.48, 0.262),
@@ -83,20 +65,20 @@ impl Blades {
         let Some(petal) = flower else { return };
         let at = Vec3::Y * height * 1.12 + breeze;
         let side = Vec3::new(0.004, 0., -0.004);
-        self.triangle(root, [-side, side, at], tone, [0.31, 0.34, 1.]);
-        let r = height * rng.range(0.092, 0.168);
+        self.strip(root, [-side, side, at], tone, [0.31, 0.34, 1.]);
+        let r = height * rng.range(0.111, 0.177);
         for i in 0..5 {
             let (s, c) = (phi + i as f32 * 1.257).sin_cos();
             let ray = Vec3::new(s, 0.29, c) * r;
             let w = ray.cross(Vec3::Y) * 0.54;
-            self.triangle(
+            self.strip(
                 root,
                 [at, at + ray - w, at + ray + w],
                 petal,
                 [0.73, 1.14, 1.02],
             );
         }
-        self.triangle(
+        self.strip(
             root,
             [
                 at + Vec3::X * r * 0.44,

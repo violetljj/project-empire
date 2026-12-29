@@ -186,40 +186,143 @@ impl Site {
         }
     }
 
+    // A sealed tun and an open grain measure rather than two copies of
+    // the same drum. The hoop shoulders are rows of the wall itself: the
+    // bands cannot sink through a bulging stave, even on a small pitch.
     pub(in super::super) fn bales(&self, m: &mut MeshBuilder) {
-        for (x, h, r) in [(-0.246, 0.39, 0.193), (0.095, 0.32, 0.139)] {
-            let radial = |i: u32, y: f32, scale: f32| {
-                let (s, c) = (i as f32 * std::f32::consts::TAU / 10.).sin_cos();
-                self.point(x + r * s * scale, y, r * c * scale)
+        let steel = Vec3::new(0.22, 0.231, 0.237);
+        let oak = Vec3::new(0.547, 0.347, 0.212);
+        let rim = Vec3::new(0.725, 0.519, 0.309);
+        self.staves::<18>(
+            m,
+            -0.247,
+            &[
+                (-0.037, 0.146, oak * 0.41),
+                (0.041, 0.169, oak * 0.73),
+                (0.043, 0.175, steel * 0.54),
+                (0.063, 0.178, steel),
+                (0.067, 0.173, oak * 0.85),
+                (0.186, 0.191, oak * 1.11),
+                (0.306, 0.176, oak * 0.91),
+                (0.308, 0.182, steel * 0.53),
+                (0.326, 0.181, steel * 1.24),
+                (0.330, 0.174, rim * 0.79),
+                (0.381, 0.167, oak * 0.88),
+                (0.391, 0.164, rim),
+                (0.391, 0.148, rim * 1.12),
+                (0.364, 0.146, oak * 0.42),
+            ],
+        );
+        self.head_boards(m);
+        self.staves::<14>(
+            m,
+            0.098,
+            &[
+                (-0.031, 0.106, OAK * 0.74),
+                (0.039, 0.116, ASH * 0.77),
+                (0.041, 0.119, OAK * 0.61),
+                (0.057, 0.120, OAK * 0.79),
+                (0.060, 0.117, ASH),
+                (0.207, 0.136, rim),
+                (0.210, 0.140, steel * 0.73),
+                (0.224, 0.141, steel * 1.22),
+                (0.231, 0.138, ASH * 0.76),
+                (0.259, 0.141, rim * 1.18),
+                (0.262, 0.124, rim),
+                (0.233, 0.121, OAK * 0.84),
+            ],
+        );
+        // A heap with an off-centre crown, shadow from the rim and a
+        // wooden scoop. Keep its handle within the surveyed 0.49 x 0.23.
+        let corn = Vec3::new(0.865, 0.622, 0.249);
+        let top = self.point(0.121, 0.294, -0.018);
+        m.surface::<14>(3, true, Some((top, corn * 1.14)), |i, j| {
+            let a = i as f32 * std::f32::consts::TAU / 14.;
+            let (s, c) = a.sin_cos();
+            let q = self.random(i as u32 + j as u32 * 17);
+            let (r, y, g) = [
+                (0.123, 0.237, 0.74),
+                (0.107, 0.25, 1.),
+                (0.063, 0.276, 1.09),
+            ][j];
+            (
+                self.point(0.098 + r * c, y + q * 0.009, r * s),
+                corn * (g - 0.12 + 0.22 * q),
+            )
+        });
+        self.beam(
+            m,
+            [0.059, 0.249, -0.039],
+            [0.047, 0.306, -0.055],
+            0.028,
+            ASH * 1.09,
+        );
+        self.beam(
+            m,
+            [0.047, 0.297, -0.055],
+            [0.024, 0.401, -0.11],
+            0.012,
+            OAK * 1.19,
+        );
+        let at = self.point(0.348, 0., 0.052);
+        self.pot(m, at, 0.100, Vec3::new(0.679, 0.375, 0.244));
+        self.rosette(
+            m,
+            at + Vec3::Y * self.scale * 0.105,
+            0.122,
+            29,
+            Some(LINEN * 1.15),
+        );
+    }
+
+    fn staves<const N: usize>(&self, m: &mut MeshBuilder, x: f32, profile: &[(f32, f32, Vec3)]) {
+        let grain: [f32; N] = std::array::from_fn(|i| self.random(i as u32 + 87));
+        let Some(&(y, _, _)) = profile.last() else {
+            return;
+        };
+        let mouth = self.point(x, y, 0.);
+        m.surface::<N>(profile.len(), true, Some((mouth, OAK * 0.39)), |i, j| {
+            let (y, r, dye) = profile[j];
+            let (s, c) = (std::f32::consts::TAU * i as f32 / N as f32).sin_cos();
+            let gain = if i % 2 == 0 {
+                1. + 0.147 * grain[i]
+            } else {
+                0.68 + 0.22 * grain[i]
             };
-            for i in 0..10 {
-                let colour = ASH * (0.81 + self.random(i) * 0.27);
-                for (u, v, a, b) in [(-0.12, 0.44, 0.87, 1.), (0.44, 1., 1., 0.88)] {
-                    m.quad(
-                        radial(i, h * u, a),
-                        radial(i + 1, h * u, a),
-                        radial(i + 1, h * v, b),
-                        radial(i, h * v, b),
-                        colour,
-                    );
-                }
-                let a = radial(i, h, 0.90);
-                let b = radial(i + 1, h, 0.90);
-                m.tri(a, b, self.point(x, h - 0.019, 0.), colour * 0.88);
-                for (y, f) in [(h * 0.16, 0.94), (h * 0.81, 0.948)] {
-                    m.quad(
-                        radial(i, y, f),
-                        radial(i + 1, y, f),
-                        radial(i + 1, y + 0.031, f),
-                        radial(i, y + 0.031, f),
-                        IRON,
-                    );
-                }
-            }
+            (self.point(x + c * r, y, s * r), dye * gain)
+        });
+    }
+
+    fn head_boards(&self, m: &mut MeshBuilder) {
+        // Cut the chords of the lid, leaving the dark backing visible only
+        // through the rebates. No radial wedge seams on end grain.
+        let (s, c) = (0.44 + 1.43 * self.random(39)).sin_cos();
+        let at = |u: f32, y: f32, v: f32| self.point(-0.247 + c * u - s * v, y, s * u + c * v);
+        let chord = |u: f32, d: f32| at(u, 0.369, d * (0.145 * 0.145 - u * u).max(0.).sqrt());
+        let cuts = [-0.143, -0.118, -0.079, -0.024, 0.032, 0.084, 0.117, 0.143];
+        for (i, pair) in cuts.windows(2).enumerate() {
+            let a = pair[0] + 0.002;
+            let b = pair[1] - 0.002;
+            m.quad(
+                chord(a, -1.),
+                chord(a, 1.),
+                chord(b, 1.),
+                chord(b, -1.),
+                ASH * (0.78 + 0.29 * self.random(i as u32 + 40)),
+            );
         }
-        let at = self.point(0.343, 0., 0.052);
-        self.pot(m, at, 0.108, LINEN * 0.93);
-        self.rosette(m, at + Vec3::Y * self.scale * 0.12, 0.118, 29, None);
+        self.bar(
+            m,
+            at(-0.115, 0.378, -0.062),
+            at(0.115, 0.378, -0.062),
+            0.012,
+            OAK * 1.28,
+        );
+        m.surface::<8>(2, true, Some((at(-0.041, 0.387, 0.067), ASH)), |i, j| {
+            let (a, b) = (std::f32::consts::TAU * i as f32 / 8.).sin_cos();
+            let (y, r, dye) = [(0.368, 0.024, OAK * 0.5), (0.386, 0.019, ASH * 1.17)][j];
+            (at(-0.041 + b * r, y, 0.067 + a * r), dye)
+        });
     }
 
     pub(in super::super) fn armoury(&self, m: &mut MeshBuilder) {

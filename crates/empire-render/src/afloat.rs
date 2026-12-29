@@ -22,6 +22,8 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use super::battlefield::water_surface;
 use empire_client_core::BattlefieldMap;
 
+mod waterline;
+
 /// The only movable primitive of a landing. The glTF centres its root on
 /// both parts; the gunwale lies 0.76 tiles beyond that centre on local +Z.
 #[derive(Component)]
@@ -83,6 +85,7 @@ pub(super) struct Afloat {
     turn: f32,
     phase: f32,
     wake: Entity,
+    line: Entity,
 }
 
 /// One point of a hull's path, laid down as it sails.
@@ -108,9 +111,10 @@ pub(super) struct Wake {
     life: f32,
 }
 
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub(super) struct WakeKit {
     material: Handle<StandardMaterial>,
+    line: waterline::Kit,
 }
 
 impl Hull {
@@ -138,7 +142,12 @@ const LIFT: f32 = 0.012;
 /// How far apart, in tiles sailed, the path is marked.
 const SPACING: f32 = 0.12;
 
-pub(super) fn make_kit(mut commands: Commands, mut images: ResMut<Assets<Image>>, mut materials: ResMut<Assets<StandardMaterial>>) {
+pub(super) fn make_kit(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
     let material = materials.add(StandardMaterial {
         // Unlit pale blue-grey: foam mostly shows the sky, so it keeps the water's cool tone in sun and
         // shade alike (lit, it took the low sun's orange and read as mud).
@@ -150,7 +159,8 @@ pub(super) fn make_kit(mut commands: Commands, mut images: ResMut<Assets<Image>>
         cull_mode: None,
         ..default()
     });
-    commands.insert_resource(WakeKit { material });
+    let line = waterline::Kit::new(&mut meshes, &mut materials);
+    commands.insert_resource(WakeKit { material, line });
 }
 
 /// Streaky foam that tiles along the wake (u) and thins to nothing at its sides (v).
@@ -213,6 +223,7 @@ pub(super) fn float_hulls(
     field: Option<Res<BattlefieldMap>>,
     time: Res<Time>,
     playback: Res<super::vat::Playback>,
+    kit: Res<WakeKit>,
     mut hulls: Query<(Entity, &Hull, &mut Transform, &Children, Option<&mut Afloat>)>,
     // Only the VAT mesh parts sway; a carried load keeps its own place on the unit.
     mut parts: Query<&mut Transform, (With<MeshTag>, Without<Hull>)>,
@@ -222,13 +233,14 @@ pub(super) fn float_hulls(
     let (dt, now) = (time.delta_secs().max(0.0001), playback.elapsed(time.elapsed()).as_secs_f32());
     for (entity, hull, mut root, children, afloat) in &mut hulls {
         let Some(surface) = water_surface(&field.document, root.translation.x, root.translation.z) else {
-            if afloat.is_some() {
+            if let Some(state) = afloat {
                 // Ashore (a landing transport): stand straight again; the wake fades on by itself.
                 for &child in children {
                     if let Ok(mut part) = parts.get_mut(child) {
                         *part = Transform::IDENTITY;
                     }
                 }
+                commands.entity(state.line).try_despawn();
                 commands.entity(entity).remove::<Afloat>();
             }
             continue;
@@ -241,7 +253,8 @@ pub(super) fn float_hulls(
         let Some(mut state) = afloat else {
             let wake = commands.spawn((Transform::IDENTITY, NoFrustumCulling, Wake::new(entity, hull, at))).id();
             let phase = hash(entity.to_bits() as u32, 7) * 40.0;
-            commands.entity(entity).insert(Afloat { last: at, last_yaw: yaw, speed: 0.0, turn: 0.0, phase, wake });
+            let line = kit.line.spawn(&mut commands, entity, hull);
+            commands.entity(entity).insert(Afloat { last: at, last_yaw: yaw, speed: 0.0, turn: 0.0, phase, wake, line });
             continue;
         };
         let ease = if playback.paused() { 0. } else { 1.0 - (-5.0 * dt).exp() };

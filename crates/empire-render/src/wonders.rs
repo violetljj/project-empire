@@ -1,7 +1,13 @@
 //! Public landmarks: banks, actual deck edges and the rock ribbon are the
 //! only survey inputs. No actors from an initial placement list, no extra
 //! simulation entities and, importantly, no lintel laid across a travel lane.
-use crate::{afloat::Hull, architecture::Kit, regiments::BattleReports};
+use crate::{
+    actors::{ActorMark, ResourceChange},
+    afloat::Hull,
+    architecture::Kit,
+    battlefield::settlement::Plot,
+    regiments::BattleReports,
+};
 use bevy::prelude::*;
 use empire_client_core::BattlefieldMap;
 use empire_contracts::{
@@ -11,11 +17,14 @@ use empire_contracts::{
 
 mod carving;
 mod ford;
+pub(crate) use ford::{moorings_in_water, towpaths};
 mod grass;
+pub(crate) use grass::{OPEN_POOL, is_spring, mirror_pool, spring_centre};
 mod palace;
 #[cfg(test)]
 mod tests;
 mod uplands;
+pub(crate) use uplands::{benches, gate_sites};
 
 pub(crate) fn install(app: &mut App) {
     if crate::scene() == crate::Scene::Battlefield {
@@ -24,6 +33,7 @@ pub(crate) fn install(app: &mut App) {
             (
                 build.run_if(resource_exists_and_changed::<BattlefieldMap>),
                 breathe,
+                clear_approaches,
                 yield_water,
             )
                 .chain(),
@@ -95,6 +105,47 @@ fn breathe(
 struct Mooring {
     centre: Vec2,
     reach: f32,
+    approach: Option<Vec2>,
+    blocked: bool,
+}
+
+// The gangway can be covered later by construction, or made usable
+// again by felling a tree. Only look when known obstacles actually
+// change; never read a list of opening actors through the fog.
+fn clear_approaches(
+    mut moorings: Query<&mut Mooring>,
+    lots: Query<(&Plot, &Transform)>,
+    built: Query<(), Added<Plot>>,
+    mut razed: RemovedComponents<Plot>,
+    scenery: Query<(&ActorMark, &Transform), Without<Plot>>,
+    mut changes: MessageReader<ResourceChange>,
+) {
+    if moorings.is_empty() {
+        return;
+    }
+    let changed = razed.read().count() != 0 || !built.is_empty();
+    let nearby = changes.read().any(|change| {
+        moorings.iter().any(|spot| {
+            spot.approach.is_some_and(|p| p.distance_squared(change.0) <= (change.1 + 1.).powi(2))
+        })
+    });
+    changes.clear();
+    for mut spot in &mut moorings {
+        let Some(p) = spot.approach else { continue };
+        if !changed && !nearby && !spot.is_added() {
+            continue;
+        }
+        let building = lots.iter().any(|(lot, pose)| {
+            let front = (pose.rotation * Vec3::Z).xz();
+            let d = p - pose.translation.xz();
+            let local = Vec2::new(front.perp_dot(d), front.dot(d));
+            (local.abs() - lot.half).max(Vec2::ZERO).length_squared() < 0.56 * 0.56
+        });
+        spot.blocked = building || scenery.iter().any(|(mark, pose)| {
+            !mark.unit && !mark.building
+                && p.distance_squared(pose.translation.xz()) < (0.49 + mark.radius.max(0.32)).powi(2)
+        });
+    }
 }
 
 fn yield_water(
@@ -102,10 +153,19 @@ fn yield_water(
     mut props: Query<(&Mooring, &mut Visibility)>,
 ) {
     for (spot, mut shown) in &mut props {
-        let busy = ships.iter().any(|(hull, position, visible)| {
-            visible.get()
-                && spot.centre.distance_squared(position.translation.xz())
-                    < (hull.half_length.max(hull.half_beam) + spot.reach).powi(2)
+        // A long galley passing parallel to the shore need not clear a
+        // circle as wide as it is long. Check its actual oriented bounds
+        // after a cheap rejection, retaining a handspan while it departs.
+        let reach = spot.reach + if *shown == Visibility::Hidden { 0.14 } else { 0. };
+        let busy = spot.blocked || ships.iter().any(|(hull, position, visible)| {
+            let delta = spot.centre - position.translation.xz();
+            if !visible.get() || delta.length_squared() >= (hull.half_length + hull.half_beam + reach).powi(2) {
+                return false;
+            }
+            let axis = (position.rotation * Vec3::Z).xz();
+            let along = (axis.dot(delta).abs() - hull.half_length).max(0.);
+            let across = (axis.perp_dot(delta).abs() - hull.half_beam).max(0.);
+            along * along + across * across < reach * reach
         });
         shown.set_if_neq(if busy {
             Visibility::Hidden
@@ -136,9 +196,9 @@ impl Ensemble {
     fn mark(&self, key: &str, p: Vec2) {
         info!(target:"empire_client::render::battlefield","wonder: {key} EMPIRE_LAB_FOCUS={:.2},{:.2}",p.x,p.y);
     }
-    fn protect_water(&mut self, start: usize, centre: Vec2, reach: f32) {
+    fn protect_water(&mut self, start: usize, centre: Vec2, reach: f32, approach: Option<Vec2>) {
         for part in &mut self.0[start..] {
-            part.water = Some(Mooring { centre, reach });
+            part.water = Some(Mooring { centre, reach, approach, blocked: false });
         }
     }
 }
@@ -178,13 +238,15 @@ fn build(
         water,
     } in scene.0
     {
+        let mut model = mesh.finish();
+        crate::architecture::patina::bake(&mut model);
+        let silhouette = water.as_ref().and_then(|spot| {
+            let level = crate::battlefield::water_surface(map, spot.centre.x, spot.centre.y)?;
+            Some(crate::battlefield::Berth::cast(map, &model, rest, level))
+        });
         let mut entity = commands.spawn((
             Landmark,
-            Mesh3d(meshes.add({
-                let mut model = mesh.finish();
-                crate::architecture::patina::bake(&mut model);
-                model
-            })),
+            Mesh3d(meshes.add(model)),
             MeshMaterial3d(material.clone()),
             rest,
         ));
@@ -193,6 +255,9 @@ fn build(
         }
         if let Some(m) = water {
             entity.insert(m);
+        }
+        if let Some(berth) = silhouette {
+            entity.insert(berth);
         }
     }
 }
