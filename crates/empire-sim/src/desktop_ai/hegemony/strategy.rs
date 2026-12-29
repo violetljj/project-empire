@@ -272,7 +272,7 @@ fn race(view: &PlayerView) -> Option<(i32, i32, Route)> {
                         .iter()
                         .any(|seat| seat.player_id == clock.player_id && rival_seat(view, seat))
             })
-            .map(|clock| (clock.player_id, clock.economy, clock.diplomacy)),
+            .map(|clock| (clock.player_id, clock.economy, clock.land())),
     )
 }
 

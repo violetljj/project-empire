@@ -25,7 +25,9 @@ use super::{
 pub(crate) use config::limited_war_params;
 use config::{OccupationRules, TerritoryConfig};
 use hegemony::Hegemony;
-pub use hegemony::{HegemonyStatus, HegemonyTargets, RaceReading, TradeBreak};
+pub use hegemony::{
+    BattleReport, BattleRule, HegemonyStatus, HegemonyTargets, RaceReading, TradeBreak,
+};
 
 #[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 struct Holders {
@@ -635,7 +637,8 @@ fn capture(world: &mut World, territory: &mut Territory) {
             territory.regions[index].participants.push(entity.id);
         }
     }
-    for (region, def) in territory.regions.iter_mut().zip(data) {
+    let battle = territory.battle_rule().is_some();
+    for (index, (region, def)) in territory.regions.iter_mut().zip(data).enumerate() {
         if world.treaty_remaining_ticks > 0
             || (!region.blockers.is_empty()
                 && region
@@ -721,6 +724,15 @@ fn capture(world: &mut World, territory: &mut Territory) {
                     .and_then(|seat| world.players.get_mut(&seat))
             {
                 add_loss(loser, territory.config.region_loss_weariness);
+            }
+            if battle
+                && reclaim.is_none()
+                && region.owner != Some(contender)
+                && let Some(previous) = region.controller
+            {
+                territory
+                    .hegemony
+                    .record_assault(world, contender, index, previous);
             }
             region.controller = Some(contender);
             if region.owner.is_none() {

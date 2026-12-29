@@ -11,6 +11,7 @@ fn a_visible_trade_gap_is_private_and_disappears_in_fog() {
     territory.regions = f.regions;
     territory.hegemony = f.ledger;
     territory.config.hegemony = Some(HegemonyThresholds {
+        battle: None,
         economy: Some(EconomicThreshold {
             min_guarded_trade_routes: 1,
             min_wealth: 14000,
@@ -124,6 +125,7 @@ fn paused_load_reconstructs_the_public_lead_and_frozen_clock_without_advancing_e
     t.regions = f.regions;
     t.hegemony = f.ledger;
     t.config.hegemony = Some(HegemonyThresholds {
+        battle: None,
         economy: Some(EconomicThreshold {
             min_guarded_trade_routes: 1,
             min_wealth: 14_000,

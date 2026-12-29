@@ -47,7 +47,7 @@ pub(in crate::desktop_ai) fn answer_alliance(view: &PlayerView, orders: &mut Vec
             !busy(p)
                 && !view.visible_attackers.contains(&p.player_id)
                 && !view.hegemony_countdowns.iter().any(|c| {
-                    c.player_id == p.player_id && (c.diplomacy.is_some() || c.economy.is_some())
+                    c.player_id == p.player_id && (c.land().is_some() || c.economy.is_some())
                 })
                 && peers().any(|other| {
                     other.team != p.team

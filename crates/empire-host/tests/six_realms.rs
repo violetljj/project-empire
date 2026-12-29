@@ -111,6 +111,8 @@ struct Seat {
     peak_routes: i32,
     peak_economic_ticks: i32,
     peak_territorial_ticks: i32,
+    peak_battle_ticks: i32,
+    battle: Option<empire_sim::rules::BattleReport>,
 }
 
 // Only currently visible occupations between two other countries, never
@@ -139,30 +141,32 @@ struct Watch {
     rival: i32,
     economic_left: Option<i32>,
     territorial_left: Option<i32>,
+    battle_left: Option<i32>,
     visible_occupation: Option<String>,
     first_visible_hits: [Option<u32>; 2],
 }
 
 impl Watch {
     fn at_peace(world: &World, signed: u32, parties: [i32; 2], until: u32) -> Option<Self> {
-        let (rival, economic_left, territorial_left, visible_occupation) = if let Some(c) = world
-            .hegemony_countdowns()
-            .min_by_key(|c| (c.economy.into_iter().chain(c.diplomacy).min(), c.player_id))
-        {
-            if world
+        let (rival, economic_left, territorial_left, battle_left, visible_occupation) =
+            if let Some(c) = world
                 .hegemony_countdowns()
-                .any(|c| parties.contains(&c.player_id))
+                .min_by_key(|c| (c.economy.into_iter().chain(c.land()).min(), c.player_id))
             {
-                return None;
-            }
-            (c.player_id, c.economy, c.diplomacy, None)
-        } else {
-            // With no public countdown, did one signatory see a third
-            // player holding a flag belonging to the other signatory?
-            let (_, rival, flag) = witnessed(world, parties[0], Some(parties[1]))
-                .or_else(|| witnessed(world, parties[1], Some(parties[0])))?;
-            (rival, None, None, Some(flag))
-        };
+                if world
+                    .hegemony_countdowns()
+                    .any(|c| parties.contains(&c.player_id))
+                {
+                    return None;
+                }
+                (c.player_id, c.economy, c.diplomacy, c.battle, None)
+            } else {
+                // With no public countdown, did one signatory see a third
+                // player holding a flag belonging to the other signatory?
+                let (_, rival, flag) = witnessed(world, parties[0], Some(parties[1]))
+                    .or_else(|| witnessed(world, parties[1], Some(parties[0])))?;
+                (rival, None, None, None, Some(flag))
+            };
         Some(Self {
             signed,
             parties,
@@ -170,6 +174,7 @@ impl Watch {
             rival,
             economic_left,
             territorial_left,
+            battle_left,
             visible_occupation,
             first_visible_hits: [None; 2],
         })
@@ -201,6 +206,10 @@ impl Audit {
                 && let Some((owner, holder, flag)) = witnessed(world, i as i32, None)
             {
                 s.first_witness = Some((world.tick, owner, holder, flag));
+            }
+            if let Some(b) = world.battle_report(i as i32) {
+                s.peak_battle_ticks = s.peak_battle_ticks.max(b.held);
+                s.battle = Some(b);
             }
             let p = world.hegemony_progress(i as i32).unwrap();
             s.peak_region_milli = s

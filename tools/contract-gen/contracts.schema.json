@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 b3eef6fb9d34ad2e994b4e18d192b0d813ef4064986699b12d4828561b6d5fcb",
+  "$comment": "Source SHA-256 62b9bc24bdb0d691a40a38a21c1cd04a5135980243c91c55bf25f3d4e76adceb",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -8400,6 +8400,7 @@
             "regicide",
             "economic_hegemony",
             "diplomatic_hegemony",
+            "battlefield_conquest",
             "vassalage",
             "challenge",
             "challenge_timeout"
@@ -11046,7 +11047,7 @@
             },
             "reason": {
               "type": "string",
-              "description": "DesktopV1 hegemony victories use economic_hegemony or diplomatic_hegemony."
+              "description": "DesktopV1 hegemony victories use economic_hegemony, diplomatic_hegemony or battlefield_conquest."
             }
           },
           "required": [

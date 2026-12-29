@@ -215,7 +215,7 @@ impl Orders {
             && view
                 .hegemony_countdowns
                 .iter()
-                .any(|c| c.player_id == view.player_id && c.diplomacy.is_some());
+                .any(|c| c.player_id == view.player_id && c.land().is_some());
         // A lone explorer can leave a safe, fully annexed flag. This only
         // waives the fresh-capture post, never a road, occupation or alarm.
         let exploring = intent.operation.is_some()
@@ -311,7 +311,7 @@ impl Orders {
                 if intent.route == Some(Route::Economy) {
                     c.economy
                 } else {
-                    c.diplomacy
+                    c.land()
                 }
             })
             .min();
@@ -346,7 +346,7 @@ impl Orders {
                 .find(|c| {
                     intent.route == Some(Route::Diplomacy) && Some(c.player_id) == intent.rival
                 })
-                .and_then(|c| c.diplomacy);
+                .and_then(|c| c.land());
             if let Some((index, raider)) =
                 local_relief(view, &mobile, issued, budget, territorial_ticks)
             {

@@ -49,7 +49,7 @@ impl Intent {
         };
         let alarms = &view.hegemony_countdowns;
         let danger = if let Some((_, leader, _)) =
-            fastest(alarms.iter().map(|c| (c.player_id, c.economy, c.diplomacy)))
+            fastest(alarms.iter().map(|c| (c.player_id, c.economy, c.land())))
         {
             // The army may be racing a different, reachable contender
             // while the earliest finisher is protected by a truce.

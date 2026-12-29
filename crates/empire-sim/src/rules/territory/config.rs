@@ -67,6 +67,8 @@ impl Default for OccupationRules {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct HegemonyThresholds {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battle: Option<super::hegemony::BattleRule>,
     pub economy: Option<EconomicThreshold>,
     pub min_region_permille: Option<i32>,
     pub diplomatic_hold_ticks: Option<i32>,
@@ -129,6 +131,9 @@ impl TerritoryConfig {
                     || hegemony.diplomatic_council_tick.is_some_and(|at| {
                         at == 0 || at > i32::MAX as u32 || hegemony.diplomatic_lead_decay.is_none()
                     })
+                    || hegemony
+                        .battle
+                        .is_some_and(|b| !b.valid() || hegemony.diplomatic_lead_decay.is_none())
                     || hegemony.economy.as_ref().is_some_and(|e| {
                         e.min_guarded_trade_routes <= 0 || e.min_wealth <= 0 || e.hold_ticks <= 0
                     })
@@ -172,6 +177,9 @@ impl TerritoryConfig {
         if let Some(at) = thresholds.and_then(|h| h.diplomatic_council_tick) {
             hash.write_string("diplomatic_council_tick");
             hash.write_int(at as i32);
+        }
+        if let Some(battle) = thresholds.and_then(|t| t.battle) {
+            battle.hash(hash);
         }
         let rules = &self.occupation;
         if rules != &OccupationRules::default() {

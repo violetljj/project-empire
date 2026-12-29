@@ -109,7 +109,7 @@ impl Controller {
 fn time_to_recover(view: &PlayerView) -> bool {
     view.hegemony_countdowns.iter().all(|c| {
         c.player_id == view.player_id
-            || [c.diplomacy, c.economy]
+            || [c.land(), c.economy]
                 .into_iter()
                 .flatten()
                 .all(|t| t > (10 * 60 * SIM_TPS) as i32)
@@ -204,7 +204,7 @@ impl Front {
                 .is_some_and(|p| p.economy.guarded_trade_routes == 0 && p.economy.held_ticks == 0)
             && !view.hegemony_countdowns.iter().any(|clock| {
                 clock.player_id == view.player_id
-                    && (clock.diplomacy.is_some() || clock.economy.is_some())
+                    && (clock.land().is_some() || clock.economy.is_some())
             })
             && view
                 .own_entities

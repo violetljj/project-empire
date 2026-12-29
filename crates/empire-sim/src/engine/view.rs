@@ -35,6 +35,15 @@ pub struct HegemonyCountdown {
     pub player_id: i32,
     pub economy: Option<i32>,
     pub diplomacy: Option<i32>,
+    pub battle: Option<i32>,
+}
+
+impl HegemonyCountdown {
+    /// Both land clocks can be interrupted by retaking flags. Keep the
+    /// individual clocks for the ledger, use the closer deadline in plans.
+    pub fn land(&self) -> Option<i32> {
+        self.diplomacy.into_iter().chain(self.battle).min()
+    }
 }
 
 #[derive(Clone)]
@@ -234,11 +243,6 @@ impl World {
         self.territory
             .iter()
             .flat_map(|territory| territory.countdowns(self.tick))
-            .map(|(player_id, economy, diplomacy)| HegemonyCountdown {
-                player_id,
-                economy,
-                diplomacy,
-            })
     }
 
     pub fn player_view(&self, id: i32) -> Option<PlayerView> {

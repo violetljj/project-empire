@@ -10,6 +10,8 @@ use crate::{engine::World, math::StateHasher};
 use super::{Region, Territory, config::HegemonyThresholds, living, region_at};
 use crate::rules::diplomacy::sovereign;
 
+mod battle;
+pub use battle::{BattleReport, BattleRule};
 mod reading;
 #[cfg(test)]
 mod tests;
@@ -24,6 +26,7 @@ pub struct HegemonyStatus {
 /// The map's hegemony thresholds, for the HUD ledger. Public rules, the same for every seat.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HegemonyTargets {
+    pub battle: Option<BattleRule>,
     pub guarded_trade_routes: Option<i32>,
     pub wealth: Option<i32>,
     pub economy_hold_ticks: Option<i32>,
@@ -92,6 +95,8 @@ impl Route {
 
 #[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 struct SeatProgress {
+    #[serde(default, skip_serializing_if = "battle::Campaign::empty")]
+    campaign: battle::Campaign,
     guarded_routes: i32,
     economic_ticks: i32,
     diplomatic_ticks: i32,
@@ -315,7 +320,9 @@ impl Hegemony {
         let claims = &mut self.claims;
         claims.tally(world, regions, thresholds, occupied_permille);
         let leadership = claims.leadership;
-        // Simultaneous finishes resolve in seat order, then economy before diplomacy.
+        // Battle takes precedence on a simultaneous finish. Otherwise preserve
+        // the original seat order, then economy before diplomacy.
+        let mut conquest = None;
         let mut winner = None;
         for (&seat, player) in &world.players {
             if player.defeated {
@@ -397,6 +404,14 @@ impl Hegemony {
                 );
                 progress.receding = false;
             }
+            if progress.campaign.step(
+                thresholds.and_then(|r| r.battle),
+                credit,
+                rival,
+                regions.len(),
+            ) {
+                conquest.get_or_insert((seat, "battlefield_conquest"));
+            }
             let status = progress.status(thresholds);
             if status.economic {
                 winner.get_or_insert((seat, "economic_hegemony"));
@@ -404,7 +419,7 @@ impl Hegemony {
                 winner.get_or_insert((seat, "diplomatic_hegemony"));
             }
         }
-        winner
+        conquest.or(winner)
     }
 }
 
@@ -522,7 +537,7 @@ impl Territory {
     pub(crate) fn countdowns(
         &self,
         tick: u32,
-    ) -> impl Iterator<Item = (i32, Option<i32>, Option<i32>)> + '_ {
+    ) -> impl Iterator<Item = crate::engine::HegemonyCountdown> + '_ {
         let thresholds = self.config.hegemony.as_ref();
         let economy = thresholds
             .and_then(|t| t.economy.as_ref())
@@ -533,7 +548,17 @@ impl Territory {
             .filter_map(move |(&seat, progress)| {
                 let economy = remaining(progress.economic_ticks, economy);
                 let diplomacy = progress.diplomatic_countdown(thresholds, tick);
-                (economy.is_some() || diplomacy.is_some()).then_some((seat, economy, diplomacy))
+                let battle = progress
+                    .campaign
+                    .countdown(thresholds.and_then(|r| r.battle));
+                (economy.is_some() || diplomacy.is_some() || battle.is_some()).then_some(
+                    crate::engine::HegemonyCountdown {
+                        player_id: seat,
+                        economy,
+                        diplomacy,
+                        battle,
+                    },
+                )
             })
     }
 
@@ -562,6 +587,7 @@ impl World {
         }
         let t = self.territory.as_ref()?.config.hegemony.as_ref()?;
         Some(HegemonyTargets {
+            battle: t.battle,
             guarded_trade_routes: t.economy.as_ref().map(|e| e.min_guarded_trade_routes),
             wealth: t.economy.as_ref().map(|e| e.min_wealth),
             economy_hold_ticks: t.economy.as_ref().map(|e| e.hold_ticks),
@@ -599,6 +625,7 @@ impl Hegemony {
             hash.write_int(progress.guarded_routes);
             hash.write_int(progress.economic_ticks);
             hash.write_int(progress.diplomatic_ticks);
+            progress.campaign.hash(hash);
             if progress.receding {
                 hash.write_string("receding_claim");
             }

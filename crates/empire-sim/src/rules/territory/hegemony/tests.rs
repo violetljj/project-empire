@@ -1,3 +1,4 @@
+mod battlefield;
 mod lead;
 mod vision;
 
@@ -104,6 +105,7 @@ impl Fixture {
 
     fn step(&mut self) -> (i32, i32) {
         let thresholds = HegemonyThresholds {
+            battle: None,
             economy: Some(EconomicThreshold {
                 min_guarded_trade_routes: 1,
                 min_wealth: 14_000,
@@ -128,6 +130,7 @@ fn the_real_council_boundary_accelerates_control_not_commerce_or_the_public_cloc
     let mut f = Fixture::working_route();
     let at = 42 * 60 * SIM_TPS;
     let thresholds = HegemonyThresholds {
+        battle: None,
         economy: Some(EconomicThreshold {
             min_guarded_trade_routes: 1,
             min_wealth: 14_000,

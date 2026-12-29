@@ -185,7 +185,7 @@ impl Expedition {
         let clock = view
             .hegemony_countdowns
             .iter()
-            .filter_map(|c| c.diplomacy.map(|remaining| (c.player_id, remaining)))
+            .filter_map(|c| c.land().map(|remaining| (c.player_id, remaining)))
             .min_by_key(|&(id, remaining)| (remaining, id));
         let contested_front = self.race.contested(view.tick, clock, stalemate_ticks);
         if regions.len() > self.known.len() {

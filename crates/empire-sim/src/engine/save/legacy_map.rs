@@ -100,6 +100,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("wildGuardRadiusTiles");
+        // This snapshot predates both campaign credit and the longer
+        // commercial race. Do not inherit either from today's bundled pack.
+        rules["hegemony"].as_object_mut().unwrap().remove("battle");
+        rules["hegemony"]["economy"] = json!({
+            "minGuardedTradeRoutes": 1, "minWealth": 14000, "holdTicks": 2400
+        });
         rules["hegemony"]["diplomaticHoldTicks"] = 26_400.into();
         rules["hegemony"]["diplomaticLeadDecay"] = Value::Null;
         rules["hegemony"]["diplomaticCouncilTick"] = Value::Null;
@@ -125,15 +131,19 @@ mod tests {
         let resumed = Engine::from_save(current.clone(), live.capture_save().unwrap()).unwrap();
         assert_eq!(live.state_hash(), resumed.state_hash());
         let goals = resumed.world().hegemony_targets().unwrap();
+        assert_eq!(goals.battle, None);
+        assert_eq!(goals.wealth, Some(14_000));
+        assert_eq!(goals.economy_hold_ticks, Some(2400));
         assert_eq!(goals.diplomacy_hold_ticks, Some(26_400));
         assert_eq!(goals.council_tick, None);
         assert_eq!(goals.lead_decay, None);
         // Today's campaign must still start at the revised pace.
         let fresh = Engine::new(current, live.world().config.clone()).unwrap();
-        assert_eq!(
-            fresh.world().hegemony_targets().unwrap().council_tick,
-            Some(50_400)
-        );
+        let latest = fresh.world().hegemony_targets().unwrap();
+        assert_eq!(latest.council_tick, Some(50_400));
+        assert!(latest.battle.is_some());
+        assert_eq!(latest.wealth, Some(26_000));
+        assert_eq!(latest.economy_hold_ticks, Some(7200));
     }
 
     #[test]

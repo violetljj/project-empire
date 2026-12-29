@@ -294,6 +294,8 @@ pub enum DesktopHudOutcomeReason {
     EconomicHegemony,
     #[serde(rename = "diplomatic_hegemony")]
     DiplomaticHegemony,
+    #[serde(rename = "battlefield_conquest")]
+    BattlefieldConquest,
     #[serde(rename = "vassalage")]
     Vassalage,
     #[serde(rename = "challenge")]

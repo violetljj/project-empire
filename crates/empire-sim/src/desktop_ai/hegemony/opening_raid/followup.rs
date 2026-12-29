@@ -161,7 +161,7 @@ impl OpeningRaid {
             // still accommodate the ride and return; a tight race cannot.
             || view.hegemony_countdowns.iter().any(|clock|{
                 clock.economy.is_some()
-                    || clock.diplomacy.is_some_and(|time|time <= (2*SORTIE) as i32)
+                    || clock.land().is_some_and(|time|time <= (2*SORTIE) as i32)
             })
             || !trail.enemy(view)
             || !trail.riders.is_disjoint(withdrawing)

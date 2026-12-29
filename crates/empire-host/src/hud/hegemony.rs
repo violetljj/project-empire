@@ -26,6 +26,8 @@ pub(super) struct Ledger {
 #[serde(rename_all = "camelCase")]
 struct Targets {
     #[serde(skip_serializing_if = "Option::is_none")]
+    battle: Option<empire_sim::rules::BattleRule>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     routes: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     wealth: Option<i32>,
@@ -51,6 +53,8 @@ struct Clock {
     economy: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     diplomacy: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    battle: Option<i32>,
 }
 
 /// One currently visible trader per public economic contender. This is a
@@ -142,6 +146,7 @@ pub(super) fn ledger(
             },
             economy: clock.economy,
             diplomacy: clock.diplomacy,
+            battle: clock.battle,
         })
         .collect();
     Some(Ledger {
@@ -149,6 +154,7 @@ pub(super) fn ledger(
         contacts: BTreeMap::new(),
         exposed_posts: Vec::new(),
         targets: Targets {
+            battle: t.battle,
             routes: t.guarded_trade_routes,
             wealth: t.wealth,
             economy_hold: t.economy_hold_ticks,
@@ -309,6 +315,7 @@ mod tests {
                 relation: if rival { "enemy" } else { "ally" },
                 economy: Some(300),
                 diplomacy: None,
+                battle: None,
             }];
             ledger.with_march(view, selected, &posts)
         };

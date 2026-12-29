@@ -148,6 +148,7 @@ pub(super) fn finish_casualty(world: &mut World, frame: &mut CombatFrame, hit: &
         }
     }
     if hostile && !livestock {
+        world.record_battle_loss(hit.owner_id, hit.target_id);
         if kind == EntityKind::Building {
             crate::economy::residents::Residents::record_ruin(world, hit.target_id);
         }

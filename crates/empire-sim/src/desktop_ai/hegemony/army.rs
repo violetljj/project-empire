@@ -185,7 +185,7 @@ impl Orders {
             && intent.intercept
             && view.hegemony_countdowns.iter().any(|clock| {
                 Some(clock.player_id) == intent.rival
-                    && [clock.economy, clock.diplomacy]
+                    && [clock.economy, clock.land()]
                         .into_iter()
                         .flatten()
                         .min()

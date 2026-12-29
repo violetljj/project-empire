@@ -35,6 +35,7 @@ impl Contest {
                 .collect(),
             race: Hegemony::default(),
             rule: HegemonyThresholds {
+                battle: None,
                 economy: None,
                 min_region_permille: Some(428),
                 diplomatic_hold_ticks: Some(6),

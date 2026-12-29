@@ -284,7 +284,7 @@ impl Orders {
             && !group.siege(view)
             && !view.hegemony_countdowns.iter().any(|c| {
                 c.player_id != player_id
-                    && [c.economy, c.diplomacy]
+                    && [c.economy, c.land()]
                         .into_iter()
                         .flatten()
                         .any(|left| left <= (45 * super::SIM_TPS) as i32)

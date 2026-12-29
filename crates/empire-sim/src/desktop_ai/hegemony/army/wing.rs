@@ -35,7 +35,7 @@ pub(super) fn needed(view: &PlayerView, intent: Intent, columns: usize) -> bool 
             opposition(view, id, id)
                 && unexplained_lead(view, id)
                 && view.hegemony_countdowns.iter().any(|c| {
-                    c.player_id == id && c.diplomacy.is_some_and(|t| t > (45 * SIM_TPS) as i32)
+                    c.player_id == id && c.land().is_some_and(|t| t > (45 * SIM_TPS) as i32)
                 })
         })
         && !ring(view, 2).any(|p| discovered(view, &p))

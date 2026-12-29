@@ -10,6 +10,8 @@ use super::{Route, World, sovereign, wealth};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RaceReading {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub battle: Option<super::BattleReport>,
     /// Public rule, not the exact tick count or garrison of any hidden flag.
     capture_ticks: u32,
     pub(super) lead: &'static str,
@@ -159,6 +161,7 @@ impl World {
         let viewer = view.player_id;
         let progress = territory.hegemony.seats.get(&viewer)?;
         let mut reading = progress.reading;
+        reading.battle = self.battle_report(viewer);
         reading.capture_ticks = territory.config.capture_ticks;
         let occupation = territory.config.occupation.occupied_value_permille;
         // Presentation history is deliberately not serialized. On a paused

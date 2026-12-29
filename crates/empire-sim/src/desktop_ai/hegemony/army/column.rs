@@ -77,7 +77,7 @@ impl Watch {
             })
             || view.hegemony_countdowns.iter().any(|clock| {
                 clock.player_id != view.player_id
-                    && [clock.economy, clock.diplomacy]
+                    && [clock.economy, clock.land()]
                         .into_iter()
                         .flatten()
                         .any(|left| left <= (45 * SIM_TPS) as i32)

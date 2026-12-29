@@ -63,6 +63,7 @@ impl SeatEndgame {
                     }
                     "conquest" if world.united_with_subjects(*winner_team) => Reason::Vassalage,
                     "conquest" => Reason::Conquest,
+                    "battlefield_conquest" => Reason::BattlefieldConquest,
                     "economic_hegemony" => Reason::EconomicHegemony,
                     "diplomatic_hegemony" => Reason::DiplomaticHegemony,
                     "challenge" => Reason::Challenge,

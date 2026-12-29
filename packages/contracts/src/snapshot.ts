@@ -238,7 +238,7 @@ export const DesktopHudOutcomeSchema = z.object({
   result: z.enum(['victory', 'defeat']),
   reason: z.enum([
     'conquest', 'surrender', 'wonder', 'relic', 'sacred_sites', 'regicide',
-    'economic_hegemony', 'diplomatic_hegemony', 'vassalage', 'challenge', 'challenge_timeout',
+    'economic_hegemony', 'diplomatic_hegemony', 'battlefield_conquest', 'vassalage', 'challenge', 'challenge_timeout',
   ]),
   tick: z.number().int().min(0).max(0xffff_ffff),
 });
@@ -637,7 +637,7 @@ export const SimEventSchema = z.discriminatedUnion('type', [
     type: z.literal('game_over'),
     tick: z.number().int(),
     winnerTeam: z.number().int(),
-    reason: z.string().describe('DesktopV1 hegemony victories use economic_hegemony or diplomatic_hegemony.'),
+    reason: z.string().describe('DesktopV1 hegemony victories use economic_hegemony, diplomatic_hegemony or battlefield_conquest.'),
   }),
   z.object({
     type: z.literal('diplomacy_changed'),

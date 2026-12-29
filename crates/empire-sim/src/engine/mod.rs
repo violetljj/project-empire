@@ -57,8 +57,8 @@ pub use actor_view::VisibleEntityView;
 pub use entity::{Entity, EntityStore, OrderKind, Projectile, QueuedOrder};
 pub use hash_entity::entity_state_hash;
 pub use motion_hash::{HashWord, MotionHash, write as write_movement_hash};
+pub use view::{HegemonyCountdown, PlayerView, PublicSeat};
 pub(crate) use view::{PlannerCache, SurveyRow};
-pub use view::{PlayerView, PublicSeat};
 pub use world::{AlliedFlareView, EngineError, MatchConfig, Player, World};
 
 use crate::content::ContentRegistry;

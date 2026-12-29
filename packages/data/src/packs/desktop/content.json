@@ -238,8 +238,9 @@
         "tributeGold": 30,
         "tributeIntervalTicks": 400,
         "hegemony": {
-          "_comment": "经济需守住一条跨区商路，四种库存合计一万四，并连续维持两分钟。外交需本国与藩属实控至少 42.8% 的地区并领先所有异队宗主十四分钟；扳平等速回退，落后或失去门槛双倍回退。42 分钟后仅领先方的积累加倍。每秒 20 tick。",
-          "economy": { "minGuardedTradeRoutes": 1, "minWealth": 14000, "holdTicks": 2400 },
+          "_comment": "战场征服需有歼敌与攻坚战功，达四十分并控四分之一旗权、独自领先两分半。经济需守住一条跨区商路，四种库存合计两万六，并连续维持六分钟。领土需本国与藩属实控至少 42.8% 的地区并领先所有异队宗主十四分钟；扳平等速回退，落后或失去门槛双倍回退。42 分钟后仅领先方的积累加倍。每秒 20 tick。",
+          "battle": { "unit": 1, "building": 5, "flag": 10, "target": 40, "regionPermille": 250, "holdTicks": 3000 },
+          "economy": { "minGuardedTradeRoutes": 1, "minWealth": 26000, "holdTicks": 7200 },
           "minRegionPermille": 428,
           "diplomaticHoldTicks": 16800,
           "diplomaticLeadDecay": 2,
@@ -248,9 +249,9 @@
         "snapshotOverrides": {
           "m24": {
             "inwardMuster": false, "wildGuardRadiusTiles": null,
-            "hegemony": {"diplomaticHoldTicks": 26400, "diplomaticLeadDecay": null, "diplomaticCouncilTick": null}
+            "hegemony": {"battle": null, "economy": {"minGuardedTradeRoutes": 1, "minWealth": 14000, "holdTicks": 2400}, "diplomaticHoldTicks": 26400, "diplomaticLeadDecay": null, "diplomaticCouncilTick": null}
           },
-          "desktop-25": {"hegemony": {"diplomaticCouncilTick": null}}
+          "desktop-25": {"hegemony": {"battle": null, "economy": {"minGuardedTradeRoutes": 1, "minWealth": 14000, "holdTicks": 2400}, "diplomaticCouncilTick": null}}
         },
         "maps": {
           "hegemony_review": {

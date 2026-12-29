@@ -32,7 +32,7 @@ impl Orders {
             .hegemony_countdowns
             .iter()
             .filter(|c| intent.intercept && Some(c.player_id) == intent.rival)
-            .flat_map(|c| [c.economy, c.diplomacy])
+            .flat_map(|c| [c.economy, c.land()])
             .flatten()
             .min();
         // A breach of the opponent's exchange is part of the interception,
