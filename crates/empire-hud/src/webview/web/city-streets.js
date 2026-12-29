@@ -195,12 +195,29 @@ export function siteImpact(state, tool) {
   if (is(tags.home)) {
     items.push(covered(defenses, protectionRadius) ? '有防护' : '防护外');
     if (state.hegemony?.canTrade !== false) items.push(covered(markets, marketRadius) ? '有市场' : '市场外');
+    // The preview knows distances, not whether future occupants will work
+    // here. Never promise a new assignment before the next census.
+    const q = board.quarters;
+    const near = (site, radius) => Math.hypot(site.at[0] - at[0], site.at[1] - at[1]) <= radius;
+    const rebuilding = q?.scars.some(s => s.remaining > 0 && near(s, 8000));
+    const open = q?.sites.filter(s => s.homes.length < 2 && near(s, 7000)).length;
+    if (rebuilding || open) {
+      items.push(rebuilding ? '近战损旧址' : '近 ' + open + ' 处未满产业');
+      return items.filter(Boolean).join(' · ');
+    }
   } else if (is(tags.market) || tags.defenses.some(is)) {
     if (is(tags.market)) items.push('新覆盖 ' + gain(markets, marketRadius) + ' 座住宅');
     if (tags.defenses.some(is)) items.push('新增防护 ' + gain(defenses, protectionRadius) + ' 座住宅');
   } else if (board.center && !tool.tags.some(t => ['gate', 'wall'].includes(t))) {
     const distance = Math.min(...[board.center, ...markets].map(s => nearby(s, at)));
     items.push('距最近城心或市场直线 ' + (distance / 1000).toFixed(1) + ' 格');
+  }
+  // A big barracks can touch a house but still miss its centre. Count
+  // buildings only: occupancy and competing jobs can change before opening.
+  if (board.quarters && !is(tags.home) && !tags.defenses.some(is)
+      && [tags.market, 'military', 'farm', 'drop_off'].some(is)) {
+    const count = homes.filter(h => nearby(h, at) <= 7000).length;
+    items.splice(1, 0, '7 格内 ' + count + ' 座住宅');
   }
   return items.filter(Boolean).slice(0, 2).join(' · ');
 }

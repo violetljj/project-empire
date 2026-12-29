@@ -59,12 +59,12 @@
 /* Street names, recovery and return journeys sit on one disclosure. The
    unfolded register scrolls internally; links only move the camera. */
 .city-register { position: relative; grid-column: 1 / -1; color: var(--cool); font-size: var(--fs-md); line-height: 1.5; }
-.city-register summary {
+:is(.city-register, .city-quarters) summary {
   display: flex; align-items: center; gap: 9px; cursor: pointer; width: fit-content;
   min-height: 32px; padding: 1px 8px 1px 0; font-weight: 550; letter-spacing: .05em;
 }
-.city-register summary .hud-svg { width: 18px; height: 18px; flex: none; }
-.city-register summary::after {
+:is(.city-register, .city-quarters) summary .hud-svg { width: 18px; height: 18px; flex: none; }
+:is(.city-register, .city-quarters) summary::after {
   content: ""; width: 6px; height: 6px; rotate: 45deg; margin: -3px 2px 0 0;
   border: solid currentColor; border-width: 0 1px 1px 0;
 }
@@ -93,6 +93,63 @@
 .city-register button::after { content: "›"; margin-top: -2px; }
 .city-register section > button { width: 100%; }
 .city-register section > button span { margin-right: auto; }
+
+/* Three leaves in the same advisor margin. No hanging overlay or new
+   native input surface, even when playing with larger HUD typography. */
+.city-quarters {
+  grid-column: 1 / -1; color: var(--gold); min-width: 0;
+  text-shadow: var(--shadow-fine);
+}
+.city-quarters summary { max-width: 100%; white-space: nowrap; }
+.city-quarters summary small {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  color: var(--ink); font-weight: 400; letter-spacing: 0;
+}
+.city-quarters summary::after { flex: none; }
+.city-quarters summary:is(:hover,:focus-visible) { color: var(--bright); }
+.city-quarters nav { display: flex; gap: 21px; border-bottom: 1px solid var(--line); }
+.city-quarters nav button {
+  color: var(--muted); min-width: 3.5em;
+  justify-content: center; font-weight: 550; letter-spacing: .08em;
+}
+.city-quarters nav button::after { content: none; }
+.city-quarters nav button[aria-pressed=true] {
+  color: var(--gold); box-shadow: inset 0 -2px var(--brass);
+}
+#advisor-guide:has(.city-quarters[open]):not(.coaching) #advisor-detail { max-height: 86px; }
+#advisor-guide:has(.city-quarters[open]) #advisor-detail li + li { margin-top: 22px; }
+#advisor-guide:has(.city-quarters[open]) #guide-body {
+  max-height: clamp(88px, calc(var(--field-height, 900px) - 630px), 230px);
+  overflow-y: auto; overscroll-behavior: contain;
+}
+#advisor-guide .city-quarters section {
+  max-height: clamp(104px, calc(var(--field-height, 900px) - 548px), 334px);
+  padding: 9px 10px 11px 1px; scrollbar-gutter: stable;
+}
+#advisor-guide:not(.coaching):has(#advisor-detail[hidden]) .city-quarters section {
+  max-height: clamp(142px, calc(var(--field-height, 900px) - 480px), 372px);
+}
+#advisor-guide.coaching:has(#guide-body:not([hidden])) .city-quarters section {
+  max-height: clamp(104px, calc(var(--field-height, 900px) - 548px), 176px);
+}
+#advisor-guide:has(.city-quarters[open].city-register)::before {
+  content: ""; background: linear-gradient(90deg, rgb(var(--night-rgb) / .97) 14%,
+    rgb(var(--night-rgb) / .9) 76%, transparent);
+}
+.city-quarters .quarter-hint { color: var(--ink); line-height: 1.6; }
+.city-quarters .quarter-help { margin-top: 8px; color: var(--muted); line-height: 1.65; }
+.city-quarters section > .quarter-rows { display: block; margin-top: 6px; }
+.quarter-rows button {
+  width: 100%; padding: 5px 2px; text-align: start;
+  background: linear-gradient(to right, var(--brass) var(--fill, 0%), var(--line) 0) bottom/100% 1px no-repeat;
+}
+.quarter-rows button:is(:hover,:focus-visible,[data-pick]) { background-color: rgb(var(--brass-rgb) / .12); }
+.quarter-rows button .hud-svg { width: 17px; height: 17px; flex: none; }
+.quarter-rows button .quarter-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: auto; }
+.quarter-rows button em { flex: none; font-family: var(--font-number); }
+.quarter-rows button:is([data-active],[data-kind=renew]) :is(em,.hud-svg) { color: var(--gold); }
+.quarter-rows button[data-kind=ruin] :is(em,.hud-svg) { color: var(--danger); }
+.quarter-rows button[data-kind=home] { padding-left: 25px; font-size: var(--fs-sm); }
 
 /* The statement unfolds under one stock only. No new permanent numbers in
    the top bar, and no price pulse moves a neighbouring resource target. */

@@ -89,6 +89,7 @@ pub struct HousingTags {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CityPlayerView {
+    pub quarters: super::QuarterView,
     pub wood_rebuild: bool,
     pub relief_wood_gold: Option<i32>,
     /// Content recipes only. No resource sites, visibility or mutable stock.
@@ -272,6 +273,7 @@ impl Residents {
             .map(|(need, houses)| NeedGap { need, houses })
             .collect();
         CityPlayerView {
+            quarters: Default::default(),
             wood_rebuild: false,
             relief_wood_gold: None,
             extraction: self.extraction.clone(),

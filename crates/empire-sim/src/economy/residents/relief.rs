@@ -76,6 +76,7 @@ impl Residents {
     pub fn local_view(&self, world: &World, owner: i32) -> CityPlayerView {
         let need = self.timber_need(world, owner);
         CityPlayerView {
+            quarters: self.quarter_view(owner),
             wood_rebuild: need.rebuild,
             relief_wood_gold: need.price,
             ..self.player_view(owner)

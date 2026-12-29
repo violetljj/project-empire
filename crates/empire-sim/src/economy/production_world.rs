@@ -82,6 +82,10 @@ fn bonus_ticks(world: &World, building: &Entity, bonuses: &BTreeMap<u32, i32>) -
     let mut pct = if has_tag(host, "military") {
         bonuses.get(&building.id).copied().unwrap_or_default()
             + edict_effect(world, owner, "trainSpeedPct")
+            + world
+                .residents
+                .as_ref()
+                .map_or(0, |city| city.muster_pct(world, building))
     } else {
         0
     };

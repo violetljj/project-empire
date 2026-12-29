@@ -49,9 +49,9 @@
 
 #### 桌面联机与存档的版本边界
 
-- 桌面联机检查锁步协议、[宿主规则](../crates/empire-host/src/saves/identity.rs)（当前 `desktop-26.r7`）和[内容标记](../crates/empire-host/src/network.rs)（注册表、地图目录与桌面内容）。创建、加入和重连使用同一个 `simulationBuild`；不同代不能同房。发现和「复制版本」只公布版本三元组，不公布邀请码、地址或重连凭据。版本标记用于排障，不是身份凭证。
-- [中继](../tools/mp-server/src/desktop-session.ts)通过端到端 `welcome.serverVersion` 的 `+field7` 后缀宣告能力，不改变 `LOCKSTEP_PROTOCOL_VERSION` 或指令带格式。当前客户端对 `+field1` 至 `+field7` 可用私密信号与收回共管；当前 r7 只在 `+field7` 开放单方认输。中继分别接受 r2 至 r7 房内本席原主控的认输；较早客户端不认识新后缀时禁用扩展功能，需配套更新。无能力时不把私密句子降级到全局聊天。
-- [单机存档](../crates/empire-host/src/saves/)在引擎兼容、玩法内容校验通过时允许 r1 至 r6 迁移到 r7，原件不因读取而改写。更早未标记档走既有结构和内容检查，不推断等价性。迁移后按现规则推进，原始指令的旧版本标记不改写。若桌面旧局的指令版本和当前不同，新快照另记当前版本；从恢复点开始只回看后来新录的续局片段，不尝试重演旧指令。[最近一战](../crates/empire-host/src/replay/review.rs)只回看同规则代且内容匹配的完整记录，旧录像提示使用录制时的游戏包。公共 `desktop-26` 与固定指令回归输入没有随宿主修订号改变。
+- 桌面联机检查锁步协议、[宿主规则](../crates/empire-host/src/saves/identity.rs)（当前 `desktop-26.r8`）和[内容标记](../crates/empire-host/src/network.rs)（注册表、地图目录与桌面内容）。创建、加入和重连使用同一个 `simulationBuild`；不同代不能同房。发现和「复制版本」只公布版本三元组，不公布邀请码、地址或重连凭据。版本标记用于排障，不是身份凭证。
+- [中继](../tools/mp-server/src/desktop-session.ts)通过端到端 `welcome.serverVersion` 的 `+field8` 后缀宣告能力，不改变 `LOCKSTEP_PROTOCOL_VERSION` 或指令带格式。当前客户端对 `+field1` 至 `+field8` 可用私密信号与收回共管；当前 r8 只在 `+field8` 开放单方认输。中继分别接受 r2 至 r8 房内本席原主控的认输；较早客户端不认识新后缀时禁用扩展功能，需配套更新。无能力时不把私密句子降级到全局聊天。
+- [单机存档](../crates/empire-host/src/saves/)在引擎兼容、玩法内容校验通过时允许 r1 至 r7 迁移到 r8（旧档缺少的街坊记录从空白开始，不倒推战损），原件不因读取而改写。更早未标记档走既有结构和内容检查，不推断等价性。迁移后按现规则推进，原始指令的旧版本标记不改写。若桌面旧局的指令版本和当前不同，新快照另记当前版本；从恢复点开始只回看后来新录的续局片段，不尝试重演旧指令。[最近一战](../crates/empire-host/src/replay/review.rs)只回看同规则代且内容匹配的完整记录，旧录像提示使用录制时的游戏包。公共 `desktop-26` 与固定指令回归输入没有随宿主修订号改变。
 
 ### 3.2 工作区清单
 

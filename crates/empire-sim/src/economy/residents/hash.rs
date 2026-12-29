@@ -3,6 +3,9 @@ use crate::math::StateHasher;
 
 impl Residents {
     pub fn write_hash(&self, h: &mut StateHasher) {
+        for (&owner, boroughs) in &self.quarters {
+            boroughs.write_hash(owner, h);
+        }
         h.write_string("desktop_v1/residents");
         h.write_int(self.next_draft);
         if let Some(revision) = self.topology {

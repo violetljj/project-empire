@@ -357,11 +357,20 @@ fn step_cart(world: &mut World, id: u32, bonuses: &BTreeMap<u32, i32>) {
             _ => amount,
         };
         let food = match_param(world, owner_id, "tradeBonusFood", 0);
+        let crossed = world.trade_crosses_regions(home, remote);
+        let amount = if crossed
+            && amount > 0
+            && let Some(city) = &mut world.residents
+        {
+            city.receive_caravan(world.tick, owner_id, home, amount)
+        } else {
+            amount
+        };
         let paid = PaidTrip {
             tick: world.tick,
             cart: id,
             home: home.id,
-            crossed: world.trade_crosses_regions(home, remote),
+            crossed,
             resource: kind,
             amount,
             bonus_food: food,

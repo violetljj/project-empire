@@ -44,7 +44,7 @@ fn running_quickload_stops_before_a_change_of_map_but_not_a_new_arc() -> Result<
 #[test]
 fn a_prior_revision_can_resume_but_unknown_revisions_are_not_assumed_safe() {
     use super::super::identity::{RULE_REVISION, resumable};
-    assert!((1..=6).all(resumable) && resumable(RULE_REVISION));
+    assert!((1..=7).all(resumable) && resumable(RULE_REVISION));
     assert!(!resumable(0) && !resumable(RULE_REVISION + 1));
 }
 

@@ -18,11 +18,12 @@ pub(crate) type Stamp = [u8; 32];
 // combat and economy tuning. r4 includes the revised movement rules.
 // r5 changes how blocked units resume movement. r6 seals the subsequent
 // navigation and AI revisions. r7 adds lane relief and regroup rules.
+// r8 adds competing neighbourhoods, reconstruction and multilateral AI.
 // A compatible pack permits resuming older worlds, not replaying them.
-pub(crate) const RULE_REVISION: u16 = 7;
+pub(crate) const RULE_REVISION: u16 = 8;
 
 pub(crate) fn resumable(revision: u16) -> bool {
-    revision == RULE_REVISION || (1..=6).contains(&revision)
+    (1..=RULE_REVISION).contains(&revision)
 }
 
 pub(crate) fn desktop_rules() -> String {

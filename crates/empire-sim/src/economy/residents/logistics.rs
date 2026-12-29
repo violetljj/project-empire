@@ -18,6 +18,7 @@ mod stores;
 
 /// Shared only during one ordered pass over workers. Nothing crosses a tick or a save.
 pub(super) struct Shift<'a> {
+    pub(super) quarters: Option<&'a std::collections::BTreeMap<i32, super::quarters::Boroughs>>,
     rules: &'a ResidentRules,
     first_batch: u32,
     stores: Option<Vec<u32>>,
@@ -27,6 +28,7 @@ pub(super) struct Shift<'a> {
 impl<'a> Shift<'a> {
     pub(super) fn new(rules: &'a ResidentRules) -> Self {
         Self {
+            quarters: None,
             rules,
             first_batch: rules
                 .workplaces
@@ -171,6 +173,15 @@ impl Delivery {
                     return (state, false);
                 }
                 self.work_ticks += 1;
+                if world.tick.is_multiple_of(4)
+                    && let Some(quarters) = shift.quarters
+                    && let Some(worker) = world.entities.get(id)
+                    && quarters
+                        .get(&worker.owner_id)
+                        .is_some_and(|q| q.craft(workplace))
+                {
+                    self.work_ticks += 1;
+                }
                 // No recipe can finish earlier, even after a reassignment
                 // or a content change. Only look up the exact batch when due.
                 if self.work_ticks < shift.first_batch {

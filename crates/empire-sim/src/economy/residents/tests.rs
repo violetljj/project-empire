@@ -13,7 +13,7 @@ use crate::{
     engine::{Engine, MatchConfig},
 };
 
-fn town() -> Engine {
+pub(super) fn town() -> Engine {
     let mut fixture: Value =
         serde_json::from_str(include_str!("../fixtures/settlement.json")).unwrap();
     let catalogue: Value =
@@ -29,7 +29,13 @@ fn town() -> Engine {
                 .filter(|d| {
                     matches!(
                         d["id"].as_str(),
-                        Some("mining_camp" | "lumber_camp" | "militia" | "palisade_wall")
+                        Some(
+                            "mining_camp"
+                                | "lumber_camp"
+                                | "militia"
+                                | "palisade_wall"
+                                | "barracks"
+                        )
                     )
                 })
                 .cloned(),
@@ -46,7 +52,7 @@ fn town() -> Engine {
     engine
 }
 
-fn place(engine: &mut Engine, def: &str, x: i32, y: i32) -> u32 {
+pub(super) fn place(engine: &mut Engine, def: &str, x: i32, y: i32) -> u32 {
     engine
         .world_mut()
         .spawn_entity_at_tile(&placement(def.into(), 0, x, y), true)

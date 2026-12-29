@@ -8,6 +8,7 @@ mod hash;
 mod idle_walk;
 mod logistics;
 mod population;
+mod quarters;
 mod relief;
 #[cfg(test)]
 mod tests;
@@ -45,6 +46,7 @@ fn support(beds: i32, def: &EntityDef, base: &EntityDef, company_tag: Option<&st
     .max(0)
 }
 
+pub use quarters::QuarterView;
 pub use views::{CityEntityView, CityPlayerView, HomeMove, HousingTags, JobDefaults};
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
@@ -128,6 +130,7 @@ pub struct Residents {
     birth_pacing: BTreeMap<i32, birth_pacing::BirthPacing>,
     crew_watches: BTreeMap<u32, foundations::CrewWatch>,
     lost_timber: BTreeSet<i32>,
+    quarters: BTreeMap<i32, quarters::Boroughs>,
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -142,6 +145,8 @@ pub(crate) struct SavedResidents {
     crew_watches: BTreeMap<u32, foundations::CrewWatch>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     lost_timber: BTreeSet<i32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    quarters: BTreeMap<i32, quarters::Boroughs>,
 }
 
 impl Residents {
@@ -155,6 +160,7 @@ impl Residents {
             birth_pacing: self.birth_pacing.clone(),
             crew_watches: self.crew_watches.clone(),
             lost_timber: self.lost_timber.clone(),
+            quarters: self.quarters.clone(),
         }
     }
 
@@ -167,6 +173,7 @@ impl Residents {
         self.birth_pacing = saved.birth_pacing;
         self.crew_watches = saved.crew_watches;
         self.lost_timber = saved.lost_timber;
+        self.quarters = saved.quarters;
     }
 
     pub fn new(registry: &ContentRegistry) -> Result<Self, EngineError> {
@@ -198,6 +205,7 @@ impl Residents {
             birth_pacing: BTreeMap::new(),
             crew_watches: BTreeMap::new(),
             lost_timber: BTreeSet::new(),
+            quarters: BTreeMap::new(),
         })
     }
 
@@ -276,6 +284,7 @@ impl Residents {
         // discover already prunes before assigning posts. Between scans, do
         // that work in the same ascending-ID pass as delivery and attendance.
         let mut shift = logistics::Shift::new(&self.rules);
+        shift.quarters = Some(&self.quarters);
         self.people.retain(|&id, person| {
             let Some(actor) = world
                 .entities
@@ -330,6 +339,13 @@ impl Residents {
             self.settle_workers(world);
         }
         self.publish_outputs();
+        if world.tick > 0
+            && world
+                .tick
+                .is_multiple_of(empire_contracts::generated::SIM_TPS)
+        {
+            self.review_quarters(world);
+        }
         population_changed
     }
 }

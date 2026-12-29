@@ -20,6 +20,7 @@ type Site = (u32, i32, i32);
 #[serde(rename_all = "camelCase")]
 pub(in crate::hud) struct Settlement {
     tps: u32,
+    quarters: empire_sim::economy::residents::QuarterView,
     food_threshold: i32,
     market_radius: i32,
     protection_radius: i32,
@@ -208,6 +209,7 @@ impl Settlement {
         let tags = &city.housing_tags;
         let mut result = Self {
             tps: SIM_TPS,
+            quarters: city.quarters.clone(),
             food_threshold: city.food_threshold,
             market_radius: city.market_radius_milli,
             protection_radius: city.protection_radius_milli,

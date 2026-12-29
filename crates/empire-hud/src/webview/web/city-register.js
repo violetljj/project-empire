@@ -7,6 +7,7 @@ import { camera, postFor, recoveryTracker, reopeningTracker } from './city-facts
 export function createRegister(guide, { hudIcon, esc, put, putHtml, send }) {
   const panel = document.createElement('details');
   panel.className = 'city-register';
+  panel.name = 'city-disclosure';
   panel.hidden = true;
   panel.innerHTML = '<summary>' + hudIcon('home') + '<span></span></summary><section></section>';
   guide.append(panel);

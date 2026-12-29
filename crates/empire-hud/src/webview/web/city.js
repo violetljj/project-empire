@@ -12,6 +12,7 @@
 import { ageName } from './court.js';
 import { cityAdvice, housingStatus } from './city-advice.js';
 import { createRegister } from './city-register.js';
+import { createQuarters } from './city-quarters.js';
 import { household, laborRisk, postFor, postStatus, priorityName as PRIORITY_ZH } from './city-facts.js';
 import { cartWatch, creditTime, district, marketPlan } from './city-streets.js';
 import { createBrief } from './realm-note.js';
@@ -58,6 +59,7 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
   // ── Advisor (browser advisor-guide.ts): what the city lacks, said as the next thing to do ──────
   const guide = $('advisor-guide');
   const register = createRegister(guide, { hudIcon, esc, put, putHtml, send });
+  const quarters = createQuarters(guide, { hudIcon, put, send });
   const brief = createBrief(guide, { send, put });
   const toggle = guide.querySelector('.advisor-toggle');
   const detail = $('advisor-detail');
@@ -132,6 +134,7 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
       state.matchEnded || !!state.defeated || !!state.observing);
     if (reset != null) {
       register.render(state, reset);
+      quarters.render(state, reset);
       brief.render(state, reset);
     }
     if (guide.hidden || state.trial) {
@@ -286,7 +289,7 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
     get advice() { return current; },
     get cartStay() { return cartStay; },
     get recovery() { return register.pending; },
-    dismiss() { return register.dismiss() || brief.closePreview(); },
+    dismiss() { return quarters.dismiss() || register.dismiss() || brief.closePreview(); },
     endPeek() { peek(false); brief.closePreview(); },
     render(state, hostReset = false) {
       const reset = hostReset || !last || state.playerId !== last.playerId || state.civId !== last.civId || state.tick < last.tick;
