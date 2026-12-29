@@ -60,13 +60,9 @@ fn the_route_to_a_target_is_not_a_hit_or_a_work_cycle() {
 
 pub(super) fn project(entity: &Entity, definition: &EntityDef, model_index: u32) -> EntityView {
     let activity = visible_activity(entity.action, !entity.waypoints.is_empty());
-    let carrying = if entity.carry_amount > 0 {
-        entity.carry_type
-    } else if entity.trade_gold_carried > 0 {
-        entity.trade_cargo_resource
-    } else {
-        None
-    };
+    // Back sockets are for gathered goods. A trade preference is public,
+    // but a wagon's loaded state belongs only to its owner's PlayerView.
+    let carrying = entity.carry_type.filter(|_| entity.carry_amount > 0);
     EntityView {
         id: entity.id,
         regiment_id: None,

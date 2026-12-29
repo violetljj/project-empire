@@ -74,10 +74,22 @@ fn one_street_loses_a_wagon_and_reopens_after_real_peace() {
         .expect("the first cart really picks up cargo before the raid");
     let wagon = game.engine().world().entities.get(carts[0]).unwrap();
     assert!(wagon.trade_gold_carried > 0);
+    let door = |frame: &WorldView| {
+        frame
+            .player_view
+            .as_ref()?
+            .own_entities
+            .iter()
+            .find(|e| e.id == carts[0])?
+            .receiving_market
+    };
+    assert_eq!(door(&outbound), None);
+    assert_eq!(door(&loaded), Some(market));
     assert_ne!(caravan(&loaded, &carts[1..])["id"], carts[0]);
     // Clearing the aisle now leaves time for another delivery.
     // Check individual unloads, not just a higher number on the HUD.
     let mut trips = Vec::new();
+    let mut received = WorldView::default();
     for _ in game.engine().world().tick..RAID {
         game.tick(&[]);
         let world = game.engine().world();
@@ -88,6 +100,13 @@ fn one_street_loses_a_wagon_and_reopens_after_real_peace() {
             assert!(trip.crossed && trip.home == market && trip.amount > 0);
             trips.push(trip);
             assert_eq!(account.crossings as usize, trips.len());
+            game.write_view(&mut received);
+            assert!(received.deliveries.iter().any(|t| t.cart == trip.cart
+                && t.home == market
+                && t.amount == trip.amount
+                && t.tick == trip.tick));
+            // WorldView.tick is stamped by the host mailbox, not write_view.
+            assert_eq!(received.player_view.as_ref().unwrap().tick, trip.tick + 1);
         }
     }
     assert_eq!(trips.len(), 3);

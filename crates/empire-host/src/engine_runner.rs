@@ -442,6 +442,12 @@ impl SimRunner for EngineRunner {
             Arc::new(player)
         });
         out.observed_names.project(w, out.player_view.as_deref());
+        out.deliveries.clear();
+        if let Some(player) = out.player_view.as_deref()
+            && let Some(ledger) = w.analytics.as_ref().and_then(|a| a.treasury(player.player_id))
+        {
+            out.deliveries.extend(ledger.delivered(w.tick));
+        }
         out.regions = match out.player_view.as_deref() {
             Some(player) => player.regions.clone(),
             None => w.region_views(self.viewer),
@@ -504,7 +510,6 @@ impl SimRunner for EngineRunner {
             }
         }
         self.last_seen.publish(&mut out.remembered);
-        self.flights.publish(out);
         let project = |e: &empire_sim::engine::Entity| {
             if e.garrisoned_in_id.is_some() && w.is_registered_captive(e.id) {
                 return;
@@ -531,6 +536,7 @@ impl SimRunner for EngineRunner {
                 .filter(|e| last_seen::live_actor(w, self.viewer, e))
                 .for_each(project);
         }
+        self.flights.publish(out);
         out.camps.clear();
         out.unpack_sites.clear();
         for (id, camp, tiles) in w.camp_views(self.viewer, |id| {

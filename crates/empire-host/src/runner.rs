@@ -149,6 +149,17 @@ pub struct BuildingLoss {
     pub tick: u32,
 }
 
+/// An observed release, tied to a seat-local projectile ID. No destination,
+/// aim, lifetime, target or weapon data. Dropped on the first visibility gap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Launch {
+    pub shot: i32,
+    pub source: u32,
+    pub tick: u32,
+    /// First observed head, in host x/y/elevation milli-tiles.
+    pub origin: [i32; 3],
+}
+
 /// Session-local world projection. Entity IDs are sorted and coordinates are in milli-tiles.
 /// Live entities use the x/y plane for the battlefield and z for elevation.
 #[derive(Clone, Default)]
@@ -175,6 +186,8 @@ pub struct WorldView {
     /// Seat-visible flight only. Velocity is displacement over the last observed tick,
     /// in milli-tiles; IDs are local to this observer, not simulation sequence numbers.
     pub projectiles: Vec<ProjectileRenderState>,
+    /// Only shots witnessed leaving a visible source can use a weapon socket.
+    pub launches: Vec<Launch>,
     /// Last observations on explored tiles that are no longer visible, sorted by ID.
     /// Consecutive views share the immutable slice until a memory enters or leaves it.
     pub remembered: Arc<[RememberedView]>,
@@ -200,6 +213,9 @@ pub struct WorldView {
     pub city_player: Option<CityPlayerView>,
     /// Local seat only. Never inferred from wallet changes.
     pub harvest: Option<crate::hud::Harvest>,
+    /// Actual deposits of the viewing seat, including simultaneous returns.
+    /// Runtime-only: never an estimate from cargo disappearance or a wallet.
+    pub deliveries: Vec<empire_sim::economy::PaidTrip>,
     /// Visible camp state. Only the local seat receives usable unpack coordinates.
     pub camps: BTreeMap<u32, DesktopCampState>,
     pub unpack_sites: BTreeMap<u32, Vec<Vec2i>>,

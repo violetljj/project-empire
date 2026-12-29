@@ -91,6 +91,10 @@ pub struct VisibleEntityView {
     /// whether this shipment is actually loaded is private to its owner.
     #[serde(skip)]
     pub(crate) loaded_cart: bool,
+    /// Our receiving door, only while loaded. Not a route, order target or
+    /// scout memory: this seat-local hint disappears on delivery/cancellation.
+    #[serde(skip)]
+    pub receiving_market: Option<u32>,
     /// End of our current move only. Never expose another seat's route or
     /// persist it in a scout report.
     #[serde(skip)]
@@ -172,6 +176,7 @@ impl VisibleEntityView {
         production_queue: Vec<ProductionQueueItemView>,
         garrisoned_ids: Vec<u32>,
     ) -> Self {
+        let loaded_cart = own && e.action == EntityActionState::Trading && e.trade_gold_carried > 0;
         Self {
             id: e.id,
             regiment_id: None,
@@ -227,7 +232,8 @@ impl VisibleEntityView {
             } else {
                 None
             },
-            loaded_cart: own && e.action == EntityActionState::Trading && e.trade_gold_carried > 0,
+            loaded_cart,
+            receiving_market: loaded_cart.then_some(e.trade_home_market_id).flatten(),
             work_target_id: if own {
                 match e.action {
                     EntityActionState::Returning => e.drop_off_target_id,
@@ -336,15 +342,19 @@ fn trade_inspection_never_publishes_loaded_carts() {
     let mut actor = Entity::new(65, "trade_cart".into(), 0, 0);
     actor.action = EntityActionState::Trading;
     actor.trade_gold_carried = 80;
+    actor.trade_home_market_id = Some(79);
     let own = VisibleEntityView::observe(&actor, true, false);
     let rival = VisibleEntityView::observe(&actor, false, false);
     assert!(own.loaded_cart() && !rival.loaded_cart());
+    assert_eq!(own.receiving_market, Some(79));
+    assert_eq!(rival.receiving_market, None);
     let encoded = serde_json::to_value(own).unwrap();
     assert!(encoded.get("loaded_cart").is_none());
     let restored: VisibleEntityView = serde_json::from_value(encoded).unwrap();
-    assert!(!restored.loaded_cart);
+    assert!(!restored.loaded_cart && restored.receiving_market.is_none());
     actor.trade_gold_carried = 0;
-    assert!(!VisibleEntityView::observe(&actor, true, false).loaded_cart);
+    let empty = VisibleEntityView::observe(&actor, true, false);
+    assert!(!empty.loaded_cart && empty.receiving_market.is_none());
 }
 
 #[test]

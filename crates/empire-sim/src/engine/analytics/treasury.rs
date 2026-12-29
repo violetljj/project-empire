@@ -2,7 +2,7 @@
 //! wallet changes are left unclassified instead of being called production.
 use super::MatchTracker;
 use crate::economy::{MarketFill, PaidTrip};
-use empire_contracts::generated::{ResourceBundle, ResourceType};
+use empire_contracts::generated::{ResourceBundle, ResourceType, SIM_TPS};
 use std::collections::VecDeque;
 
 #[derive(Clone, Default)]
@@ -20,6 +20,9 @@ pub struct Treasury {
     pub spot_in: Totals,
     pub sales: VecDeque<(u32, u32, MarketFill)>,
     pub last_trip: Option<PaidTrip>,
+    /// A short presentation window, outside authoritative state. Several
+    /// wagons can be paid in one tick; the statement alone keeps only one.
+    deliveries: VecDeque<PaidTrip>,
     pub last_crossing: Option<PaidTrip>,
     pub crossings: u32,
 }
@@ -55,10 +58,26 @@ impl MatchTracker {
 }
 
 impl Treasury {
+    /// The credit is booked *during* tick N, visible in snapshot N+1.
+    pub fn delivered(&self, tick: u32) -> impl Iterator<Item = PaidTrip> + '_ {
+        self.deliveries.iter().copied().filter(move |trip| {
+            tick.checked_sub(trip.tick)
+                .is_some_and(|age| (1..=2 * SIM_TPS).contains(&age))
+        })
+    }
+
     pub(crate) fn unload(&mut self, trip: PaidTrip) {
         self.caravans.credit(trip.resource, trip.amount);
         self.caravans.credit(ResourceType::Food, trip.bonus_food);
         if trip.amount > 0 || trip.bonus_food > 0 {
+            while self
+                .deliveries
+                .front()
+                .is_some_and(|t| trip.tick.saturating_sub(t.tick) >= 2 * SIM_TPS)
+            {
+                self.deliveries.pop_front();
+            }
+            self.deliveries.push_back(trip);
             self.last_trip = Some(trip);
             let receipts = if trip.crossed {
                 self.last_crossing = Some(trip);
@@ -136,5 +155,18 @@ mod tests {
         assert_eq!((t.cross_receipts.food, t.cross_receipts.gold), (2, 1));
         assert_eq!((t.cross_revenue.food, t.cross_revenue.gold), (110, 75));
         assert_eq!(t.crossings, 2);
+        assert_eq!(t.delivered(9).count(), 0);
+        assert_eq!(
+            t.delivered(10).map(|p| p.cart).collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        assert_eq!(t.delivered(9 + 2 * SIM_TPS).count(), 3);
+        assert_eq!(t.delivered(10 + 2 * SIM_TPS).count(), 0);
+        t.unload(PaidTrip {
+            tick: 60,
+            cart: 4,
+            ..trip
+        });
+        assert_eq!(t.deliveries.len(), 1);
     }
 }
