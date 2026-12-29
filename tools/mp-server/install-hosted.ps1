@@ -10,6 +10,8 @@ if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) { throw 'Ta
 if (Get-NetTCPConnection -LocalPort 8787 -State Listen -ErrorAction SilentlyContinue) { throw 'Port occupied.' }
 $node = (Get-Command node.exe).Source
 if ([int](& $node -p 'process.versions.node.split(".")[0]') -lt 22) { throw 'Node.js 22+ required.' }
+& $node -e "const db = new (require('node:sqlite').DatabaseSync)(':memory:'); if (!db.isOpen) process.exit(1); db.close()"
+if ($LASTEXITCODE -ne 0) { throw 'Hosted friends require Node with built-in SQLite and DatabaseSync.isOpen (tested on Node 24).' }
 $action = New-ScheduledTaskAction -Execute $node -WorkingDirectory $folder -Argument '--max-old-space-size=384 relay.cjs'
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1)
 $owner = [Security.Principal.WindowsIdentity]::GetCurrent().Name

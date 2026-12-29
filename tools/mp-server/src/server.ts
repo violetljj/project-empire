@@ -4,12 +4,14 @@ import { decodeClient, encodeServer, plainReplay } from './turn-codec.js';
 import { TurnTokens } from './turn-tokens.js';
 import { TurnStream } from './turn-stream.js';
 import type { IncomingMessage } from 'node:http';
+import type { Friends } from './friends.js';
 import type { LockstepTurnBundle, ServerNetMessage } from '../../../packages/contracts/dist/index.js';
 
 interface ServerOptions {
   turnTimeoutMs?: number;
   staticDir?: string;
   admit?: (req: IncomingMessage) => boolean;
+  friends?: Friends;
   embedded?: {
     ownerPath: string;
     admit(req: IncomingMessage): boolean;
@@ -20,8 +22,26 @@ interface ServerOptions {
   };
 }
 
+// The TLS proxy can keep or strip its /mp prefix. Only the HUD route accepts a
+// browser origin. Bad handshakes on that route don't consume the match budget.
+export function createHostedServer(friends?: Friends) {
+  let start = performance.now(), gameUpgrades = 0, friendUpgrades = 0;
+  return createMpServer({
+    friends,
+    admit(req) {
+      if (req.socket.remoteAddress !== '127.0.0.1') return false;
+      const now = performance.now();
+      if (now - start >= 10_000) { start = now; gameUpgrades = friendUpgrades = 0; }
+      const path = req.url ?? '';
+      if (friends?.handles(path)) return ++friendUpgrades <= 36;
+      return !req.headers.origin && ['/', '/mp', '/mp/'].includes(path) && ++gameUpgrades <= 60;
+    },
+  });
+}
+
 export function createMpServer(options: number | ServerOptions = {}) {
-  const { turnTimeoutMs, staticDir, embedded, admit } = typeof options === 'number' ? { turnTimeoutMs: options } : options;
+  const { turnTimeoutMs, staticDir, embedded, admit, friends } =
+    typeof options === 'number' ? { turnTimeoutMs: options } : options;
   const rooms = new RoomManager(turnTimeoutMs);
   function attach(peer: WebSocketPeer, path: string): PeerHandlers {
     let version = 0;
@@ -63,12 +83,15 @@ export function createMpServer(options: number | ServerOptions = {}) {
       onClose: client.disconnect,
     };
   }
+  const gate = embedded?.admit ?? admit;
   const transport = createWebSocketServer((peer, path) => {
+    if (friends?.handles(path)) return friends.connect(peer);
     if (embedded?.signal?.path === path) {
       return embedded.signal.accept(peer, direct => attach(direct, '/'));
     }
     return attach(peer, path);
-  }, { staticDir, admit: embedded?.admit ?? admit });
+  }, { staticDir, admit: friends ? req =>
+    (!friends.handles(req.url ?? '') || friends.admit(req)) && (!gate || gate(req)) : gate });
   return {
     lobbyRooms: () => rooms.lobbyRooms(),
     listen(port = 8787, host = '0.0.0.0'): Promise<number> {
@@ -85,7 +108,8 @@ export function createMpServer(options: number | ServerOptions = {}) {
     },
     async close(ownerLeft = false): Promise<void> {
       rooms.close(ownerLeft && !!embedded);
-      await transport.close();
+      try { await transport.close(); }
+      finally { friends?.close(); }
     },
   };
 }
