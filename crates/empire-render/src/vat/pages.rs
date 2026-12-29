@@ -207,7 +207,8 @@ impl Atlas {
         if columns.is_empty() {
             return;
         }
-        // vat_mesh installs consecutive IDs on the single source primitive.
+        // A single source primitive can be partitioned into several draws
+        // (cart body, wheels and cargo). Each keeps its source vertex IDs.
         for (handle, _) in &kind.parts {
             let mesh = meshes
                 .get_mut_untracked(handle)
@@ -216,8 +217,16 @@ impl Atlas {
             else {
                 unreachable!("vat_mesh installs u32 vertex IDs")
             };
-            ids.copy_from_slice(columns);
+            rekey_part(ids, columns);
         }
+    }
+}
+
+fn rekey_part(ids: &mut [u32], columns: &[u32]) {
+    // Paired poses use the whole output word for row + column. The input's
+    // upper byte is a grip code, not part of the source vertex index.
+    for id in ids {
+        *id = columns[(*id & 0x00ff_ffff) as usize];
     }
 }
 
@@ -359,6 +368,17 @@ fn fold(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_draws_follow_their_original_vertices_into_the_packed_atlas() {
+        let columns = [0, 0xa000_0001, 0x0004_0002, 0x0004_0002, 0x0008_0000];
+        let mut body = [4, 0, 3];
+        let mut wheels = [2, 0x9100_0001];
+        rekey_part(&mut body, &columns);
+        rekey_part(&mut wheels, &columns);
+        assert_eq!(body, [columns[4], columns[0], columns[3]]);
+        assert_eq!(wheels, [columns[2], columns[1]]);
+    }
 
     #[test]
     fn partial_lanes_crop_only_when_writes_cannot_overtake_unread_poses() {
