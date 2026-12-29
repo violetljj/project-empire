@@ -60,7 +60,9 @@ def weights(x, y, z):
             * eased((.095 - abs(x - .055)) / .040)
             * eased((z - .437) / .017) * (1 - eased((z - .868) / .088)))
     legs, limb = _leg_weights(x, y, z)
-    neck = eased((-y - .133) / .206) * eased((z - .621) / .104)
+    # The heavy neck rolls over the brisket. A narrow weight band folds
+    # the underside through itself just before the muzzle reaches the grass.
+    neck = eased((-y - .101) / .277) * eased((z - .58) / .204)
     middle = neck * eased((-y - .341 + .35 * (z - .867)) / .189)
     upper = middle * eased((z - .882 + .90 * (-y - .533)) / .177)
     # Keep the crown on the skull and let the bend fall across the throat and poll.

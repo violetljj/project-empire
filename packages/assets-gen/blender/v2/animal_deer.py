@@ -82,7 +82,9 @@ def head_weights(x, y, z):
 
 
 def weights(x, y, z):
-    tail = blend(.817, .903, y) * blend(.735, .793, z) * (1 - blend(1.133, 1.232, z))
+    # Keep the tail tuft free but ease its root into the haunch on both
+    # sides of the UV seam as the short tail flicks.
+    tail = blend(.791, .919, y) * blend(.735, .793, z) * (1 - blend(1.133, 1.232, z))
     if tail > 0:
         return {"Tail": tail, "Torso": 1 - tail}
     neck_axis = -y + .53 * (z - 1.03)
@@ -90,7 +92,7 @@ def weights(x, y, z):
         return leg_weights(x, y, z)
 
     # Overlapping diagonal bands distribute the neck bend across the shoulder and throat.
-    neck = blend(.205, .430, neck_axis) * blend(.815, 1.095, z)
+    neck = blend(.205, .474, neck_axis) * blend(.815, 1.124, z)
     lower = blend(.320, .580, neck_axis)
     mid = blend(.465, .675, neck_axis)
     head = max(blend(1.241, 1.493, z), blend(-.605, -.774, y))

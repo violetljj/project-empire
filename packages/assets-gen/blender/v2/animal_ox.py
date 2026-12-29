@@ -55,7 +55,8 @@ def _leg_skin(x, y, z):
     blend = eased((z - .307) / .105)
     strength = (1.0 - blend + blend * upper) * (1.0 - eased((z - .392) / (hip_z - .367)))
     shin = 1.0 - eased((z - knee_z + .074) / .136)
-    hoof = 1.0 - eased((z - ankle_z + .014) / .067)
+    # Carry the flex through the pastern above the cloven hoof.
+    hoof = 1.0 - eased((z - ankle_z + .039) / .118)
     return name, strength, shin, hoof
 
 

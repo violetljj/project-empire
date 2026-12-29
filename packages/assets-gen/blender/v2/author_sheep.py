@@ -2,9 +2,12 @@
 
 import argparse
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
@@ -13,6 +16,7 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 
 from animal_scale import scale_authored_animal
+from animal_surface import weld_skin
 from finish import verify_glb
 from mesh import activate
 from sheep_motion import animate_sheep, eased
@@ -72,6 +76,10 @@ def fit_rig(transform):
 def sheep_weights(x, y, z):
     side = "L" if x < 0 else "R"
     tail = eased((y - .795) / .13) * eased((z - .49) / .10)
+    # Carry the base of the neck down through the brisket. Ending its
+    # influence wherever the first leg weight appears pinches the whole
+    # ring in two when grazing, even for a leg weight as low as 0.01.
+    neck = eased((-y - .252 + (z - .72) * .28) / .262) * eased((z - .51) / .28)
     if z < .65:
         leg = ("Fore" if y < .12 else "Hind") + side
         _, hip, _, _, knee_z, ankle, _ = SOURCE_LEGS[leg]
@@ -79,21 +87,110 @@ def sheep_weights(x, y, z):
         thigh = (1 - eased((abs(y - hip) - .10) / .18)) * eased((abs(x) - .012) / .055)
         strength = (1 - join + join * thigh) * (1 - eased((z - .44) / .21))
         if strength > 0:
-            hoof = 1 - eased((z - .046) / .096)
+            hoof = 1 - eased((z - .022) / .15)
             shin = 1 - eased((z - knee_z + .075) / .15)
-            return {"Torso": (1 - strength) * (1 - tail), "Tail": (1 - strength) * tail,
+            trunk = (1 - strength) * (1 - tail)
+            return {"Torso": trunk * (1 - neck), "Neck": trunk * neck, "Tail": (1 - strength) * tail,
                     leg: strength * (1 - shin),
                     leg + "Shin": strength * shin * (1 - hoof), leg + "Hoof": strength * shin * hoof}
 
     if tail > 0:
         return {"Torso": 1 - tail, "Tail": tail}
-    neck = eased((-y - .252 + (z - .72) * .28) / .262)
     head = neck * eased((-y - .516 + (z - 1.10) * .26) / .230)
     ear = eased((z - 1.208) / .079) * eased((abs(x - .042) - .083) / .092)
     jaw = eased((-y - .720) / .134) * (1 - eased((z - 1.017) / .055))
     ear_side = "L" if x < .042 else "R"
     return {"Torso": 1 - neck, "Neck": neck - head, "Head": head * (1 - ear) * (1 - jaw),
             "Ear" + ear_side: head * ear, "Jaw": head * (1 - ear) * jaw}
+
+
+# Reserve small rings where a silhouette matters. The broad woolly body
+# needs fewer triangles than the nose, four cloven feet and two cupped ears.
+RIM_EDGES = 60
+
+
+def rim_edges(skin):
+    ears = [[], []]
+    lips, toes = [], []
+    for edge in skin.edges:
+        a, b = edge.verts
+        x, y, z = (a.co + b.co) * .5
+        across = .964 * (x - .042) + .266 * (y + .64)
+        facing = .266 * (x - .042) - .964 * (y + .64)
+        curve = 1. - a.normal.dot(b.normal)
+        score = edge.calc_length() * (.3 + curve)
+        item = (score, edge.index, edge)
+        if z > 1.17 and abs(across) > .081 and -.046 < facing < .119:
+            ears[int(across > 0)].append(item)
+        elif facing > .18 and z > .96:
+            lips.append(item)
+        elif z < .105:
+            toes.append(item)
+
+    def best(items, count):
+        return [e for _, _, e in sorted(items, reverse=True)[:count]]
+
+    chosen = best(ears[0], 18) + best(ears[1], 18) + best(lips, 12)
+    return chosen + best(toes, RIM_EDGES - len(chosen))
+
+
+def round_fleece(mesh):
+    """Round off angular tips without adding to the animal's draw budget."""
+    skin = bmesh.new()
+    try:
+        skin.from_mesh(mesh)
+        skin.normal_update()
+        skin.edges.index_update()
+        # A cut in one shared edge costs two triangles on a closed skin.
+        bmesh.ops.subdivide_edges(skin, edges=rim_edges(skin), cuts=1,
+                                  smooth=.51, use_grid_fill=True)
+        bmesh.ops.triangulate(skin, faces=[face for face in skin.faces if len(face.verts) > 3])
+        bmesh.ops.smooth_vert(skin, verts=list(skin.verts), factor=.18,
+                              use_axis_x=True, use_axis_y=True, use_axis_z=True)
+        for v in skin.verts:
+            x, y, z = v.co
+            across = .964 * (x - .042) + .266 * (y + .64)
+            facing = .266 * (x - .042) - .964 * (y + .64)
+            # A shallow concha and tapered pinna, not a flat tab. Shape
+            # both sides in the head's own oblique frame.
+            rim = eased((z - 1.152) / .077) * eased((abs(across) - .085) / .087)
+            if -.046 < facing < .119 and rim:
+                side = 1. if across > 0. else -1.
+                tip = eased((abs(across) - .144) / .075)
+                length = side * (.018 + .029 * tip)
+                curl = (.034 - facing) * (.27 + .44 * tip)
+                lift = (.008 - .016 * side - .034 * tip
+                        + (1.286 - z) * (.09 + .64 * tip))
+                v.co += rim * Vector((.964 * length + .266 * curl,
+                                      .266 * length - .964 * curl, lift))
+        skin.normal_update()
+        skin.to_mesh(mesh)
+    finally:
+        skin.free()
+    mesh.update()
+
+
+def bind_fleece(mesh, groups):
+    """Soften pinches between the moving shoulders and the still ribcage."""
+    weights = [sheep_weights(*v.co) for v in mesh.vertices]
+    near = [[] for _ in mesh.vertices]
+    for edge in mesh.edges:
+        a, b = edge.vertices
+        near[a].append(b)
+        near[b].append(a)
+    for v, adjacent in zip(mesh.vertices, near, strict=True):
+        own = weights[v.index]
+        blend = dict(own)
+        if .14 < v.co.z < .94:
+            # Diffuse only along the surface, never across adjacent legs.
+            for i in adjacent:
+                for name, w in weights[i].items():
+                    blend[name] = blend.get(name, 0.) + .92 * w / len(adjacent)
+        active = sorted(blend.items(), key=lambda kv: -kv[1])[:4]
+        total = sum(w for _, w in active)
+        for name, w in active:
+            if w > 0.:
+                groups[name].add([v.index], w / total, "REPLACE")
 
 
 def build(source, destination):
@@ -103,11 +200,13 @@ def build(source, destination):
     model, = (obj for obj in bpy.context.scene.objects if obj.type == "MESH")
     model.name = "Body"
     activate(model)
+    weld_skin(model.data)
     model.data.calc_loop_triangles()
     decimate = model.modifiers.new("Sheep triangle budget", "DECIMATE")
-    decimate.ratio = TRIANGLE_LIMIT / len(model.data.loop_triangles)
+    decimate.ratio = (TRIANGLE_LIMIT - 2 * RIM_EDGES) / len(model.data.loop_triangles)
     decimate.use_collapse_triangulate = True
     bpy.ops.object.modifier_apply(modifier=decimate.name)
+    round_fleece(model.data)
     for face in model.data.polygons:
         face.use_smooth = True
 
@@ -118,10 +217,7 @@ def build(source, destination):
     transform = Matrix.Scale(scale, 4) @ Matrix.Translation(center)
     rig, legs = fit_rig(transform)
     groups = {bone.name: model.vertex_groups.new(name=bone.name) for bone in rig.data.bones}
-    for vertex in model.data.vertices:
-        for name, weight in sheep_weights(*vertex.co).items():
-            if weight > 0:
-                groups[name].add([vertex.index], weight, "REPLACE")
+    bind_fleece(model.data, groups)
     model.data.transform(transform)
     model.parent = rig
     model.modifiers.new("Sheep skin", "ARMATURE").object = rig
@@ -129,6 +225,10 @@ def build(source, destination):
     clips = animate_sheep(rig, model, legs=legs, scale=.62, neck_pitch=1.58)
     export_rigged(destination, ("Body",))
     scale_authored_animal(destination, model, rig)
+    # The material is authored against the final tangent basis. Build it
+    # once, before the VAT writer fingerprints the packed file.
+    subprocess.run([shutil.which("python") or "python", "-B", str(RAW.with_name("fleece.py")),
+                    str(destination)], check=True)
     glb, report = verify_glb(destination, TRIANGLE_LIMIT)
     validate_unit(glb, SHEEP_ID, clips, ("Body",), heraldry=False)
     print(f"{SHEEP_ID}: {report['triangles']} triangles, {', '.join(clips)}",

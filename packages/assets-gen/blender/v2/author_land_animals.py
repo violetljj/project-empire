@@ -18,6 +18,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent)]
 
 from animal_predators import PROFILES as PREDATORS
 from animal_scale import scale_authored_animal
+from animal_surface import settle_skin, weld_skin
 from author_sheep import SHEEP_ID
 from author_wild_horse import HORSE_IDS, build_wild_horses
 from finish import verify_glb
@@ -44,10 +45,16 @@ def import_body(source, profile):
     body.name = "Body"
     activate(body)
     body.data.calc_loop_triangles()
+    reducing = len(body.data.loop_triangles) > profile.TRIANGLE_LIMIT
+    if reducing:
+        weld_skin(body.data)
+        body.data.calc_loop_triangles()
     reduce = body.modifiers.new("Desktop triangle budget", "DECIMATE")
     reduce.ratio = min(1.0, profile.TRIANGLE_LIMIT / len(body.data.loop_triangles))
     reduce.use_collapse_triangulate = True
     bpy.ops.object.modifier_apply(modifier=reduce.name)
+    if reducing:
+        settle_skin(body.data)
     for face in body.data.polygons:
         face.use_smooth = True
     body.data.uv_layers[0].name = UV_SURFACE
