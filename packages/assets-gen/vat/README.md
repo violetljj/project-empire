@@ -1,5 +1,24 @@
 # 单位顶点动画贴图预研
 
+## 桌面人物：西欧村民双人版
+
+[作者入口](../blender/v2/authoring/sources/field-workers/build.py) 将造型、工种、负重分开。男版从高密度曲面提炼轮廓和法线；女版以已提炼的 `linen.npz` 和对应桌面作者 GLB 的材质为输入，不从运行目录反推。两版共享腕部握点、步幅时钟和动作语义，不要求肩宽、衣摆或腿形相同。实例按实体 ID 稳定选型，缺少配对文件时保留原单位。不是新增两种模拟单位。
+
+```powershell
+$source = 'packages/assets-gen/blender/v2/authoring/sources/field-workers'
+python -B "$source/build.py" --check  # 临时重建并逐件比对，不发布
+python -B "$source/build.py"          # 更新作者源；仅动作变化且已有造型中间件时可加 --motion-only
+$ids = 'v2_villager_west_europe_man,v2_villager_west_europe_woman'
+pnpm assets:build --only $ids
+pnpm assets:validate --only $ids
+```
+
+工具：Python（NumPy、SciPy、Pillow）与 Blender 5.3.1（可用 `--blender` 指定）。`--only man` / `--only woman` 单件制作，`--studio` 另存可编辑男版母模和审片图。中间件默认在 `tmp/field-workers`，可用 `EMPIRE_WORKER_STAGE` 隔离。同一工种变更应重烘两版。
+
+GLB 为单面绑定网格；实际动作直接在顶点上创作，不在 GLB 伪造骨骼轨道。校验器对照作者侧的逐帧量化前包围盒、分块前顶点摘要、法线文件和背部挂点。每人 8 段、546 帧；步行按位移推进，采集按当前工种选斧、镐或空手，建造用锤。背负按实际资源和容量分三档，挂点来自胸背表面的刚体拟合。验收应看空手出发、首次采集、加量、返程、交货、空手再出发，不能只看单帧摆拍。
+
+## 早期实验
+
 Blender 5.3.0 以 30 fps 采样桌面 GLB 的原始动画。每个单位目录包含位置贴图、八面体法线贴图、`vat.json` 和审片卡。卡片每个动作有三个时间点，左图是 Blender 原骨骼姿势，右图是从磁盘读取 PNG 后插值出的姿势，机位、材质和尺度一致。
 
 | 单位 | GLB 顶点 | 帧数 | 贴图尺寸 | 两张 PNG | GPU 纹素数据 | 烘焙帧最大位置误差 | 采样区间中点最大位置误差 |

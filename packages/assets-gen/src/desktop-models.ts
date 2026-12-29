@@ -33,6 +33,10 @@ export const desktopRegimentIds = ['west_europe', 'steppe_nomad'].flatMap(style 
 const humanModelIds = new Set<string>(desktopHumanIds);
 export const desktopRegimentModels = desktopRegimentIds.filter(id => !humanModelIds.has(id))
   .map(id => ({ id, file: `models/v2/${id}.glb` }));
+// Paired field workers are desktop-only authored VAT bundles. Keep the
+// original GLB available for older installs, fixed review scenes and fallback.
+const fieldWorkers = ['v2_villager_west_europe_man', 'v2_villager_west_europe_woman']
+  .map(id => ({ id, file: `models/v2/${id}.glb` }));
 const desktopArmyModels = [
   ...vanguardIds,
   'v2_captive',
@@ -218,7 +222,7 @@ const thirdPairPilotUnits = [
   'v2_field_pioneer_nordic_viking',
   'v2_viking_longboat_nordic_viking', 'v2_shield_swordsman_nordic_viking', 'v2_jaguar_warrior_meso_sun',
 ].map(id => ({ id, file: `models/v2/${id}.glb` }));
-const authoredIds = [...desktopHumanIds, ...desktopAnimalIds, ...desktopRegimentModels.map(entry => entry.id),
+const authoredIds = [...fieldWorkers.map(entry => entry.id), ...desktopHumanIds, ...desktopAnimalIds, ...desktopRegimentModels.map(entry => entry.id),
   ...desktopShipFiles.map(entry => entry.id), ...desktopArmyModels.map(entry => entry.id),
   ...secondPairUnitModels.map(entry => entry.id), ...thirdPairPilotUnits.map(entry => entry.id), ...fourthPairUnitModels.map(entry => entry.id)];
 
@@ -260,6 +264,7 @@ export const blackwoodTrees = treePairs(['oak_tree', 'birch_tree', 'pine_tree'],
 export const blackwoodInteriors = blackwoodTrees.filter(model => model.id.endsWith('_lod1'));
 export const desktopGroves = treePairs(['palm_tree', 'bamboo_grove', 'sakura_tree'], resolve(authoringRoot, 'groves'));
 export const desktopAdditionalModels = [
+  ...fieldWorkers,
   ...desktopRegimentModels, ...desktopArmyModels, ...secondPairUnitModels, ...thirdPairPilotUnits, ...fourthPairUnitModels,
   ...desktopBuildingFiles, ...desktopTerrainModels, ...desktopObjectiveModels, ...desktopRichDeposits,
   ...desktopCargoModels, ...desktopGroves, ...desktopShipFiles,

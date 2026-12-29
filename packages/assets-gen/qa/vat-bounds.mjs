@@ -9,6 +9,7 @@ import { checkGuardRanks, guardActions, guardFrames } from './guard-frames.mjs';
 import { checkGuardTravel } from './guard-footing.mjs';
 import vanguardIds from '../src/v2/vanguard.json' with { type: 'json' };
 import { Worker } from 'node:worker_threads';
+import { checkWorkerFrames } from './worker-frames.mjs';
 
 // New direct bakes must ship their own four LODs and pose receipts.
 // Reuse the exact production IDs, never include an unreleased role by prefix.
@@ -272,6 +273,12 @@ export async function checkVat(model, folder, legacyId) {
     validateRegimentClips(meta, guardActions(meta.assetId), positions, scale);
     checkGuardTravel(parser.json.nodes[meta.primitives[0].node].name, meta, positions, scale);
     return guardFrames({ folder, meta, text, positions, scale });
+  }
+  // Direct deformation has no joint animation to replay in Three. Validate
+  // against the authoring tool's pre-atlas samples, never the decoded bake.
+  if (/^v2_villager_west_europe_(?:wo)?man$/u.test(meta.assetId)) {
+    if (animations.length) throw new Error('Field workers must have a single animation source');
+    return checkWorkerFrames({ folder, meta, text, positions, scale });
   }
   validateRegimentClips(meta, animations, positions, scale);
   const mixer = new AnimationMixer(scene);
